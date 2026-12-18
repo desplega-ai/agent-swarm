@@ -3,6 +3,7 @@ import { expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
   createWorkflow,
+  outputOf,
   triggerWorkflow,
   type WorkflowDef,
   waitForRun,
@@ -13,9 +14,8 @@ const FAST_RUN_LIMIT_MS = 2_000;
 const RUN_TIMEOUT_MS = 10_000;
 
 /**
- * AGENT_SWARM_TEST_MODE shortens the API's wait/retry poller tick from 5s to
- * 50ms. These workflows request a 1ms delay, so their timing assertions cover
- * how quickly the poller NOTICES due work, not the requested delay itself.
+ * Test mode caps a 5s timer and polls both waits and retries every 50ms.
+ * The retry requests a 1ms backoff to isolate the poller's cadence.
  *
  * The scenario restarts the real API with the flag and restores the base
  * environment afterwards. No worker or model is involved.
@@ -49,7 +49,7 @@ export const workflowTestMode: Scenario = {
   },
 };
 
-/** Edit the live duration while parked, then time the 1ms wait pinned at startup. */
+/** The timer runs faster, but downstream nodes still see the pinned duration. */
 async function measurePinnedWait(ctx: ScenarioContext): Promise<number> {
   const eventName = `e2e.release.${ctx.nonce}`;
   const workflowId = await createWorkflow(
@@ -69,10 +69,14 @@ async function measurePinnedWait(ctx: ScenarioContext): Promise<number> {
           config: { mode: "time", durationMs: "{{PAUSE_MS}}" },
           next: "done",
         },
-        { id: "done", type: "script", config: { runtime: "bash", script: "echo wait-done" } },
+        {
+          id: "done",
+          type: "script",
+          config: { runtime: "bash", script: 'echo "$0"', args: ["pause-{{PAUSE_MS}}"] },
+        },
       ],
     },
-    { params: { PAUSE_MS: 1 } },
+    { params: { PAUSE_MS: 5_000 } },
   );
   const { runId } = await triggerWorkflow(ctx, workflowId);
   await waitForStep(ctx, runId, "hold", "waiting");
@@ -92,7 +96,8 @@ async function measurePinnedWait(ctx: ScenarioContext): Promise<number> {
     [200],
     "release the pinned run",
   );
-  await waitForRun(ctx, runId, "completed", RUN_TIMEOUT_MS);
+  const detail = await waitForRun(ctx, runId, "completed", RUN_TIMEOUT_MS);
+  expect(outputOf(detail, "done").stdout === "pause-5000", "the pinned duration changed");
   return Date.now() - startedAt;
 }
 
@@ -129,6 +134,6 @@ async function measureCompletedRun(ctx: ScenarioContext, workflowId: string): Pr
 function expectFastRun(elapsedMs: number, kind: "wait" | "retry"): void {
   expect(
     elapsedMs < FAST_RUN_LIMIT_MS,
-    `test-mode ${kind} took ${elapsedMs}ms; the production 5s poller is still active`,
+    `test-mode ${kind} took ${elapsedMs}ms; expected less than ${FAST_RUN_LIMIT_MS}ms`,
   );
 }

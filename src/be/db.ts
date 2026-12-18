@@ -48,8 +48,6 @@ import type {
   SwarmConfigRow,
   SwarmRepoColumnUpdate,
   SwarmRepoRow,
-  TaskAttachmentRow,
-  TaskSteeringMessageRow,
   TaskTemplateRow,
 } from "@desplega/storage";
 import { type AttributionWindow, SKILL_SLIM_COLUMNS } from "@desplega/storage";
@@ -297,6 +295,7 @@ import { taskAttachmentWrite } from "./db/tasks/attachment-write";
 import { validateTaskDependencies } from "./db/tasks/dependencies";
 import { getEligibilityScanCap } from "./db/tasks/eligibility-scan";
 import { classifyTaskHumanFree, reclassifyTaskHumanFree } from "./db/tasks/human-free";
+import { resolveNewTaskOriginChain } from "./db/tasks/origin-chain";
 import {
   type AgentTaskRow,
   configureTaskReadDependencies,
@@ -308,7 +307,15 @@ import {
   rowToAgentTask,
   rowToAgentTaskSummary,
 } from "./db/tasks/read";
-import { parseSteeringAttachments } from "./db/tasks/steering-attachments";
+import {
+  getSteeringMessagesForTasks,
+  getTaskAttachmentsForTasks,
+  rowToSteeringMessage,
+  rowToTaskAttachment,
+} from "./db/tasks/steering-attachments";
+
+export { getSteeringMessagesForTasks, getTaskAttachmentsForTasks };
+
 import { configureTaskWriteDependencies, failTask } from "./db/tasks/write";
 import { parseUserAvatar } from "./db/users/avatar";
 import { tombstoneWorkflowIdempotencyKeys } from "./db/workflow-idempotency";
@@ -325,12 +332,13 @@ import {
   WorkflowStepNotExecutableError,
   wakeParentsOfDeletedRuns,
 } from "./db/workflow-runs";
-import { rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
+import { clearEventSubscribersCache, rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
 import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from "./rbac-roles";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
+import { autoShareSlackSession } from "./session-shares";
 import { promotePendingSteeringForTask } from "./steering";
 import { getStorage } from "./storage";
 import {
@@ -437,7 +445,11 @@ export {
   pinWorkflowDefinition,
   toPinnedDefinition,
 } from "./db/workflow-run-definitions";
-export { getWorkflowsByEventName } from "./db/workflows/read";
+export {
+  clearEventSubscribersCache,
+  getCachedWorkflowsByEventName,
+  getWorkflowsByEventName,
+} from "./db/workflows/read";
 
 configureAgentDependencies({
   createLogEntry: (entry) => createLogEntry(entry),
@@ -460,7 +472,7 @@ export {
   resolveSqliteVecExtensionPath,
   startPostgres,
 } from "./db/runtime";
-
+export { getTaskOriginChain } from "./db/tasks/origin-chain";
 export {
   countAgentDispatchesInThread,
   type ExistingTrackerContextWork,
@@ -1050,45 +1062,6 @@ export async function updateTaskVcs(
 // MUST stay in sync with the SQL CHECK constraint (migration 072) and the
 // `TaskAttachmentKindSchema` zod enum.
 
-function rowToTaskAttachment(row: TaskAttachmentRow): TaskAttachment {
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    agentId: row.agent_id,
-    name: row.name,
-    kind: row.kind as TaskAttachment["kind"],
-    url: row.url ?? undefined,
-    path: row.path ?? undefined,
-    pageId: row.page_id ?? undefined,
-    providerId: row.provider_id ?? undefined,
-    providerKey: row.provider_key ?? undefined,
-    capabilities: parseAttachmentCapabilities(row.capabilities),
-    orgId: row.agent_fs_org_id ?? undefined,
-    driveId: row.agent_fs_drive_id ?? undefined,
-    mimeType: row.mime_type ?? undefined,
-    sizeBytes: row.size_bytes ?? undefined,
-    sha256: row.sha256 ?? undefined,
-    intent: row.intent ?? undefined,
-    description: row.description ?? undefined,
-    isPrimary: !!row.is_primary,
-    createdAt: row.created_at,
-    createdBy: row.created_by ?? undefined,
-    updatedBy: row.updated_by ?? undefined,
-  };
-}
-
-function parseAttachmentCapabilities(value: string | null): Record<string, unknown> | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export interface InsertTaskAttachmentInput {
   taskId: string;
   agentId: string | null;
@@ -1529,34 +1502,6 @@ export async function getTaskAttachments(taskId: string): Promise<TaskAttachment
 // Task Steering Messages
 // ============================================================================
 
-function rowToSteeringMessage(row: TaskSteeringMessageRow): SteeringMessage {
-  const senderId =
-    row.created_by_kind === "user" ? row.created_by_user_id : row.created_by_agent_id;
-  const senderLabel =
-    row.created_by_kind === "system"
-      ? "system"
-      : `${row.sender_name?.trim() || senderId || "Unknown"} (${row.created_by_kind})`;
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    body: row.body,
-    mode: row.mode as SteerMode,
-    status: row.status as SteeringStatus,
-    deliveredMode: (row.delivered_mode as SteerMode | null) ?? undefined,
-    source: row.source as SteeringSource,
-    senderLabel,
-    createdByKind: row.created_by_kind as SteeringMessage["createdByKind"],
-    createdByUserId: row.created_by_user_id ?? undefined,
-    createdByAgentId: row.created_by_agent_id ?? undefined,
-    promotedTaskId: row.promoted_task_id ?? undefined,
-    createdAt: row.created_at,
-    deliveredAt: row.delivered_at ?? undefined,
-    handledAt: row.handled_at ?? undefined,
-    handledNote: row.handled_note ?? undefined,
-    attachments: parseSteeringAttachments(row.attachments),
-  };
-}
-
 export interface CreateSteeringMessageArgs {
   taskId: string;
   body: string;
@@ -1947,8 +1892,10 @@ export async function createTaskExtended(
    * `readCommitted`: run the INSERT transaction at READ COMMITTED on Postgres
    * when it is the outermost transaction (decision D7 opt-down). Only the
    * unkeyed REST create sets it; see the comment at the transaction.
+   * `originChain`: the ontology origin chain (migration 456), server-set only;
+   * when absent the task inherits it from its run, run token or source task.
    */
-  txMode?: { readCommitted?: boolean },
+  txMode?: { readCommitted?: boolean; originChain?: string[] },
 ): Promise<AgentTask> {
   if (typeof task !== "string" || task.trim().length === 0) {
     throw new Error("createTaskExtended: 'task' must be a non-empty string");
@@ -2169,6 +2116,9 @@ export async function createTaskExtended(
         options.inheritParentFollowUpConfig === true
       ) {
         options.followUpConfig = parent.followUpConfig;
+      }
+      if (parent.metadata && !options.metadata && options.inheritParentMetadata === true) {
+        options.metadata = parent.metadata;
       }
       if (parent.routingAffinityInvalid && options.inheritParentRoutingAffinity !== false) {
         // Never let a corrupt parent affinity create an apparently untagged
@@ -2434,8 +2384,14 @@ export async function createTaskExtended(
       });
 
       const provenance = getCurrentRunProvenance();
+      const originChain = await resolveNewTaskOriginChain(
+        txMode?.originChain,
+        options,
+        provenance?.objectChain,
+      );
       const inserted = await tasks.insertTask({
         id,
+        originChain,
         key: insertKey,
         agentId: options?.agentId ?? null,
         creatorAgentId: options?.creatorAgentId ?? null,
@@ -2488,6 +2444,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        metadata: options?.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
         contextKey: options?.contextKey ?? null,
@@ -2553,6 +2510,13 @@ export async function createTaskExtended(
       },
     });
   } catch {}
+
+  if (row.source === "slack" && options.slackParticipants) {
+    // Best effort: a failed share never fails the Slack task.
+    await autoShareSlackSession(row.id, options.slackParticipants).catch((err) =>
+      console.error("[db] Slack session auto-share failed:", err),
+    );
+  }
 
   emitTaskLifecycleTelemetryAfterCommit(
     "created",
@@ -6005,6 +5969,7 @@ export async function createWorkflow(
   source?: "api" | "mcp",
 ): Promise<Workflow> {
   const id = crypto.randomUUID();
+  getStorage().afterCommit(clearEventSubscribersCache);
   const row = await getStorage().repos.workflows.insertWorkflow({
     id,
     key: normalizeAssetKey(data.key ?? defaultAssetKey("workflow", id)),
@@ -6165,6 +6130,7 @@ export async function updateWorkflow(
   if (data.updatedBy !== undefined) update.updatedBy = data.updatedBy;
   if (data.updatedByAgentId !== undefined) update.updatedByAgentId = data.updatedByAgentId;
   if (Object.keys(update).length === 0) return await getWorkflow(id);
+  getStorage().afterCommit(clearEventSubscribersCache);
   const row = await getStorage().repos.workflows.updateWorkflowColumns(
     id,
     update,
@@ -6200,6 +6166,7 @@ async function deleteWorkflowRows(id: string, source?: "api" | "mcp"): Promise<b
   await tombstoneWorkflowIdempotencyKeys(id);
   // 6. Delete workflow
   const deleted = (await workflows.deleteWorkflow(id)) > 0;
+  getStorage().afterCommit(clearEventSubscribersCache);
   if (deleted) {
     // afterCommit: a caller's transaction that rolls back must not report the delete.
     const requestUserId = getCurrentRequestUserId();
@@ -6244,6 +6211,8 @@ export async function createWorkflowRun(data: {
   principal?: string;
   /** The schedule that triggered this run (migration 424). */
   scheduleId?: string;
+  /** Row and task event runs: the ontology origin chain (migration 456). Server-set only. */
+  originChain?: string[];
 }): Promise<WorkflowRun> {
   const now = new Date().toISOString();
   const scheduleId =
@@ -6271,6 +6240,7 @@ export async function createWorkflowRun(data: {
         : (getCurrentRunProvenance()?.sourceStepId ?? null),
     principal: data.principal ?? null,
     scheduleId,
+    originChain: data.originChain?.length ? JSON.stringify(data.originChain) : null,
   });
   if (!row) throw new Error("Failed to create workflow run");
   return rowToWorkflowRun(row);
@@ -7973,8 +7943,8 @@ export async function getPendingWaitsByEvent(
 
 /**
  * Atomic state transition: pending → fired|timeout. Returns `{updated: true}`
- * iff the caller won the race (UPDATE matched a pending row). Concurrent
- * callers see `{updated: false}` and should bail without further side effects.
+ * iff the caller won the race. While the run is live, a timer whose step is
+ * still running stays pending for the next poll and returns `{updated: false}`.
  */
 export async function resolveWaitState(
   id: string,
@@ -9899,8 +9869,14 @@ export async function listTaskTemplates(opts?: {
  * a plain JOIN, SQLite scanned all of agent_tasks to skip the sort. Each task carries its
  * `totalCostUsd`, so the session header can total the whole chain, not only the root.
  */
-export async function getRootTaskChain(rootTaskId: string): Promise<AgentTask[]> {
-  const rows = await getStorage().repos.sessions.listChainWithCosts(rootTaskId);
+export async function getRootTaskChain(
+  rootTaskId: string,
+  opts?: { isRoot?: boolean },
+): Promise<AgentTask[]> {
+  const sessions = getStorage().repos.sessions;
+  const rows = opts?.isRoot
+    ? await sessions.listRootChainWithCosts(rootTaskId)
+    : await sessions.listChainWithCosts(rootTaskId);
   return rows.map(rowToAgentTask);
 }
 

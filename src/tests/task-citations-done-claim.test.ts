@@ -39,6 +39,9 @@ describe("done claims and verification claims", () => {
     "Deploy succeeded.",
     "Shipped v2.",
     "Merged #123 at abc123.",
+    "B2 is fixed.",
+    "Demo reset succeeded.",
+    "Typecheck passes.",
   ])("%s is a done claim", (text) => {
     expect(doneClaim(text)).toBe(text);
   });
@@ -57,6 +60,9 @@ describe("done claims and verification claims", () => {
     "It will be deployed.",
     "They won't merge.",
     "Added a PR-merged wake.",
+    "Nothing merged.",
+    "Merged fixes:",
+    "- Other checks passed:",
   ])("%s is not a done claim", (text) => {
     expect(doneClaim(text)).toBeNull();
   });

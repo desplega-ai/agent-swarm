@@ -26,7 +26,7 @@ export const slackTaskOutputCitations: Scenario = {
   groups: ["visuals-v2"],
   async run(ctx) {
     await enableSlackRenderV2Only(ctx);
-    // Verifications are off by default: these cases run with them on.
+    // The SUT runs with verifications off: these cases turn them on.
     await ctx.restartSut({ env: { CITATION_VERIFIES_ENABLED: "true" } });
     try {
       await verificationsOn(ctx);
@@ -247,6 +247,25 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
         "[citation:9] is in the output but has no citation entry.",
         "Citation 3 fails validation: page",
         "with no verification",
+      ],
+      citationRefusals: 1,
+    },
+    {
+      // A web link under a typed kind tells the caller to use kind "url";
+      // non-URL refs and kind "url" itself omit that hint.
+      name: "web-link-under-typed-kind",
+      output: "Checked [citation:1] [citation:2] [citation:3] [citation:4].",
+      citations: [
+        { index: 1, kind: "agent-fs", ref: "https://docs.example.com/file/org/drive/report.md" },
+        { index: 2, kind: "github", ref: "https://example.com/report" },
+        { index: 3, kind: "github", ref: "not-a-ref" },
+        { index: 4, kind: "url", ref: "javascript:alert(1)" },
+      ],
+      refusedWith: [
+        'Citation 1 fails validation: ref does not resolve to a link; expected an agent-fs file path; to cite a web link as written, use kind "url".',
+        'Citation 2 fails validation: ref does not resolve to a link; expected owner/repo#N, owner/repo@<sha>, or a github.com pull, issues, or commit URL; to cite a web link as written, use kind "url".',
+        "Citation 3 fails validation: ref does not resolve to a link; expected owner/repo#N, owner/repo@<sha>, or a github.com pull, issues, or commit URL.",
+        "Citation 4 fails validation: ref does not resolve to a link; expected an http(s) URL.",
       ],
       citationRefusals: 1,
     },

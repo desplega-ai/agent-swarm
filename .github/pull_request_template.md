@@ -35,12 +35,18 @@ Say where each view comes from: the command, and main@<sha> against this branch.
 - API or MCP result, CLI output, log line, generated file, prompt or skill text: a `diff` block with the old and the new lines.
 - Config or env default, computed value, performance: a table (before | after).
 - Slack: frames from the Slack mock. `bun run e2e --only <scenario> --visuals <dir>`, then `bun run e2e:visuals <dir>`.
-- Dashboard: one screenshot pair. Add a recording only for a new or changed interaction or flow.
+- Dashboard: one screenshot pair. A new or changed interaction or flow also gets a recording under ## Recording.
 - Something new: show the "after" alone.
 - A one-line change: plain text, "Before: ... After: ...".
 - Nothing that a user, an agent or an operator can see (a refactor, a test fix, an internal hardening): one line, "No visible change: <reason>".
   CLI output, a log line, an API result, a prompt, a skill text and a docs page are all visible. The reviewer checks this line against the diff.
-At most 2 images and 1 recording here. Put more in <details>. -->
+At most 2 images here. Put more in <details>. -->
+
+## Recording <!-- optional -->
+
+<!-- A new or changed user flow: one recording, Loom style (REVIEW.md invariant 8). Start at the user's trigger, for example a
+Slack message through slack-mock or a click, and end at the outcome the user sees. A video of toggling a flag or a settings
+page does not count. Delete this section when no flow changed. -->
 
 ## Review map <!-- max rows: 5 -->
 
@@ -56,6 +62,24 @@ At most 2 images and 1 recording here. Put more in <details>. -->
 
 <!-- The shape of the change, not the source: pseudocode with +/- lines, a mermaid flow, or a tree with paths on the nodes.
 Order: schema/API, then types, then behaviour, then files. -->
+
+## Existing mechanisms checked <!-- optional -->
+
+<!-- Required for new core code (REVIEW.md invariant 5): core models, DB tables, public API or MCP tools, executors.
+One line each: the extension hooks, workflows, scripts, skills or generic fields (task `metadata`) you checked, and why
+each does not fit. Delete for a fix inside one module. -->
+
+## Why a migration <!-- optional -->
+
+<!-- Required when the PR adds a migration (REVIEW.md invariant 6), deleted otherwise: what data, why an existing column
+or `metadata` won't do, and how to roll back. -->
+
+## Design <!-- optional -->
+
+<!-- Link the signed-off design when the PR adds or changes a meaningful UI (new page, flow, navigation or reusable
+component: a mockup), core schema, public API or MCP, an executor, a lifecycle state, or a dependency (a design note of
+10 lines or fewer). Lead may write "design waived: <reason>" instead. Size alone does not need a design.
+External contributors: link the design issue when the PR is over 400 code lines or touches a core surface (see CONTRIBUTING.md). -->
 
 ## Heads-up <!-- optional -->
 

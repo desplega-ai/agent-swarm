@@ -331,6 +331,33 @@ test("Other adds the Where? text: stored with the answer and posted like the set
   });
 });
 
+test("An AI assistant asks Which one? and What did you ask?, then stores and posts both", async () => {
+  flowValues = {
+    acquisition_source: "ai_assistant",
+    acquisition_assistant: "claude_code",
+    acquisition_prompt: " best agent orchestration tool ",
+  };
+  const container = await mount();
+  await act(async () => button(container, "9")?.click());
+  expect(container.querySelector('[data-question="acquisition_assistant"]')?.textContent).toBe(
+    "Which one?",
+  );
+  expect(container.querySelector('[data-question="acquisition_prompt"]')?.textContent).toBe(
+    "What did you ask?",
+  );
+  await act(async () => button(container, "Submit")?.click());
+  expect(posted.at(-1)).toMatchObject({
+    acquisition_source: "ai_assistant",
+    message:
+      "[acquisition] source=ai_assistant assistant=claude_code surface=feedback\nbest agent orchestration tool",
+  });
+  expect(saves.at(-1)?.patch).toMatchObject({
+    acquisitionSource: "ai_assistant",
+    acquisitionAssistant: "claude_code",
+    acquisitionDetail: "best agent orchestration tool",
+  });
+});
+
 test("What would you tell a colleague? sends 150 characters and refuses 151", async () => {
   const container = await mount();
   await act(async () => button(container, "9")?.click());

@@ -17,7 +17,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { ackSlackMessage, reactionName, skipSlackMessageReaction } from "./ack";
 import { getSlackApp } from "./app";
 import { buildBufferFlushBlocks } from "./blocks";
-import { resolveSlackUserId, rewriteSlackMentions } from "./enrich";
+import { resolveSlackParticipant, rewriteSlackMentions } from "./enrich";
 import type { SlackFile } from "./files";
 import {
   attachSlackFilesToDraft,
@@ -31,7 +31,12 @@ import {
 import { isSlackThreadLeft } from "./left-threads";
 import { ensureSlackThreadPresentation, isSlackRenderV2Enabled } from "./render-v2";
 import { getAgentDisplayName, getAgentSlackIcon } from "./responses";
-import { formatSlackFoldAck, formatSlackSteeringAck, requestSlackThreadSteering } from "./steering";
+import {
+  autoShareSteeredSession,
+  formatSlackFoldAck,
+  formatSlackSteeringAck,
+  requestSlackThreadSteering,
+} from "./steering";
 import type { BufferedMessage } from "./thread-buffer-store";
 import * as bufferStore from "./thread-buffer-store";
 import {
@@ -380,13 +385,19 @@ async function slackFlush(
     );
   }
 
-  const requestedByUserId = app
-    ? await resolveSlackUserId(app.client, originalRequesterId, {
+  // shortcut: with no Slack client the sender's trust is unknown, so a steer
+  // auto-shares nothing; resolve trust from the user row if that path matters.
+  const sender = app
+    ? await resolveSlackParticipant(app.client, originalRequesterId, {
         sampleEventType: "buffered_thread_reply",
         sampleContext: items[0]!.text,
         userTeam: items[0]!.userTeam,
       })
-    : (await findUserByExternalId("slack", originalRequesterId))?.id;
+    : {
+        userId: (await findUserByExternalId("slack", originalRequesterId))?.id,
+        trust: "unknown" as const,
+      };
+  const requestedByUserId = sender.userId;
 
   // What steering is about to see: if this task is claimed while the thread is
   // read below, the messages steer it instead of becoming a second task.
@@ -435,6 +446,7 @@ async function slackFlush(
     console.log(
       `[Slack] Buffer flushed → steering ${steering.result.outcome} for task ${steering.task.id}`,
     );
+    await autoShareSteeredSession(steering.task.id, originalRequesterId, async () => sender);
 
     const agent = steering.task.agentId ? await getAgentById(steering.task.agentId) : undefined;
     if (app) {

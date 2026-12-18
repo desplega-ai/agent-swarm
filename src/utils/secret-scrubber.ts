@@ -1646,6 +1646,12 @@ export function findSecretsIn(text: string): SecretFindings {
   return { knownValues: [...knownValues].sort(), gitleaksRules: [...gitleaksRules].sort() };
 }
 
+/** Reuse one matcher for a synchronous walk over plain data. Resolve it
+ * again on the next call so newly registered secrets take effect. */
+export function scrubObjectWithSweep<T>(value: T): T {
+  return scrubObject(value, undefined, undefined, createSweepScrubber());
+}
+
 export function scrubObject<T>(
   value: T,
   seen = new WeakSet<object>(),

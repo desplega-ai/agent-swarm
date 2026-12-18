@@ -82,12 +82,15 @@ export function useTasks(filters?: TaskFilters, opts?: UseTasksOptions) {
 
 export function useTask(
   id: string,
-  opts?: { refetchInterval?: number | false | ((query: Query<TaskWithLogs>) => number | false) },
+  opts?: {
+    enabled?: boolean;
+    refetchInterval?: number | false | ((query: Query<TaskWithLogs>) => number | false);
+  },
 ) {
   return useQuery({
     queryKey: ["task", id],
     queryFn: () => api.fetchTask(id),
-    enabled: !!id,
+    enabled: !!id && (opts?.enabled ?? true),
     // A 403 (not shared) or 404 does not change on a retry. Other errors keep
     // the dashboard's two retries.
     retry: (failureCount, error) =>

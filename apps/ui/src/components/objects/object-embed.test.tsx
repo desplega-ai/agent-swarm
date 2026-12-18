@@ -47,6 +47,7 @@ mock.module("@/components/shared/data-grid", () => ({
 }));
 
 const { default: BoardView, AUTOSAVE_MS } = await import("./board-view");
+const { ObjectEmbed } = await import("./object-embed");
 const { default: SheetView } = await import("./sheet-view");
 const { useObject } = await import("./use-object");
 const { createRoot } = await import("react-dom/client");
@@ -158,7 +159,9 @@ type Put = { content: { elements: unknown[]; appState: Props }; ifMatch: number 
 function boardHarness(appState: Props) {
   const state = { elements: [] as Props[], appState: { ...appState } };
   const updates: Props[] = [];
+  const fits: [unknown, Props][] = [];
   const api = {
+    scrollToContent: (target: unknown, opts: Props) => fits.push([target, opts]),
     getSceneElements: () => state.elements,
     getAppState: () => state.appState,
     getFiles: () => ({}),
@@ -189,6 +192,7 @@ function boardHarness(appState: Props) {
     state,
     api,
     updates,
+    fits,
     puts,
     props,
     setLatest: (s: Props) => {
@@ -281,6 +285,61 @@ test("an unsaved local background meets a remote poll: conflict, then Take their
   await act(async () => (take as HTMLButtonElement).click());
   expect(h.state.appState.viewBackgroundColor).toBe("#0f0");
   expect(host.querySelector("[role=alert]")).toBeNull();
+});
+
+// ---------- BoardView: open zoomed to fit, once ----------
+
+/** Give the board's box a size, as layout does when its tab is shown. */
+function setBoxSize(host: HTMLElement, width: number, height: number) {
+  const box = host.firstElementChild as HTMLElement;
+  box.getBoundingClientRect = () => ({ width, height }) as DOMRect;
+}
+
+test("a board in a hidden tab fits once Excalidraw has measured it shown, then never again", async () => {
+  const h = boardHarness({ viewBackgroundColor: "#fff", width: 0, height: 0 });
+  const content = { elements: [{ id: "a", version: 1 }] };
+  h.state.elements = content.elements;
+  const { root, host } = await mountBoard(h, board(1, content));
+  expect(h.fits).toEqual([]); // hidden: 0x0
+
+  // Shown, but Excalidraw's size still lags a render: a fit now would zoom to 0x0.
+  setBoxSize(host, 800, 600);
+  await change(h);
+  expect(h.fits).toEqual([]);
+
+  h.state.appState = { ...h.state.appState, width: 800, height: 600 };
+  await change(h);
+  expect(h.fits).toEqual([[content.elements, { fitToContent: true, maxZoom: 1 }]]);
+
+  // A poll and the viewer's zoom keep the view; the zoom saves nothing.
+  await act(async () =>
+    root.render(<BoardView {...h.props} snapshot={board(2, content) as never} />),
+  );
+  h.state.appState = { ...h.state.appState, zoom: { value: 0.4 } };
+  const saves = await change(h);
+  expect(h.fits).toHaveLength(1);
+  expect(saves).toEqual([]);
+});
+
+// ---------- ObjectEmbed: fill keeps height as the minimum ----------
+
+test("fill grows the embed and keeps height as its minimum; without it the height is fixed", async () => {
+  const fetchFn = async () =>
+    Response.json({ object: { ...object, kind: "sheet" }, version: 1, content: { tabs: [] } });
+  const { root, host } = await mount(
+    <ObjectEmbed objectId="obj" fetch={fetchFn} height={300} fill />,
+  );
+  await act(async () => new Promise((r) => setTimeout(r, 0)));
+  let box = host.querySelector<HTMLElement>("[data-object-kind]");
+  expect(box?.className).toContain("flex-1");
+  expect(box?.style.minHeight).toBe("300px");
+  expect(box?.style.height).toBe("");
+
+  await act(async () => root.render(<ObjectEmbed objectId="obj" fetch={fetchFn} height={300} />));
+  box = host.querySelector<HTMLElement>("[data-object-kind]");
+  expect(box?.className).not.toContain("flex-1");
+  expect(box?.style.height).toBe("300px");
+  expect(box?.style.minHeight).toBe("");
 });
 
 // ---------- useObject: only the newest read counts ----------

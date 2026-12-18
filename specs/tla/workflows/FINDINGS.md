@@ -24,6 +24,8 @@ handlers, user cancel, user retry, crash). Code map: `ACTIONS.md`. Calibration: 
 | Open counterexamples on `main` @ `22357a328` (CX19 from #3851) | **1**, no repro test yet |
 | Closed by #4169 (the poller reviving a run a sibling failed; CX17) | **2** |
 | Narrowed by #4169 (CX9 to a stale-walk residual; CX18 now revived by `E2`) | **2**, no repro test yet |
+| Closed by #4167 (CX8, CX12, CX15, CX18, CX19, CX9's residual) | **6** |
+| Open counterexamples on `main` @ `e0761bcd9` (CX20, pre-existing) | **1**, no repro test yet |
 | Dropped as model drift | **0** (false-positive rate 0 / 7) |
 
 CX1-CX7 each have a repro in `src/tests/workflow-tla-races.test.ts`. The tests call the
@@ -1649,3 +1651,107 @@ and the same ten workflow test files plus `workflow-resume-task-row` and
 | `Probe-task-retry.cfg` | on | CX12 | 1,515,965 | 38 |
 | `Probe-task-skip.cfg` | on | holds | 178,432 | - |
 | `Probe-task-skip-sweep.cfg` | on | CX12 | 2,927,217 | 38 |
+
+## Sync with #4167 and #4205 (`main` @ `e0761bcd9`)
+
+#4167 rewrites the join gate and the step claim, now under the new fix flag F16 `FixJoinTrace`:
+
+- `WStart` / `WBatchEnd` (`readyBatch`, `stepRouting`, `hasPendingBranch`): the gate reads only the
+  step rows. A join waits while any predecessor, walking up through nodes with no row, has a latest
+  row that is `pending`, `running`, `waiting` or pending its retry, or was routed to and has no row.
+  The walk's in-memory `completedNodeIds`, which counted a branch it had failed with a retry
+  pending as done, no longer decides anything. A walk also re-checks the reached joins with no row
+  at its start and after a `failed` outcome.
+- `XDedup` (`getCurrentStepForNode`): a latest `failed` row is current, so the walk pauses on it
+  instead of inserting a new row (a retry-pending row always; a terminal one while no predecessor
+  completed after it).
+- `P4`: the poller reserves its row in `executingSteps` before the claim, so a walk pauses on the
+  poller's `running` row instead of re-claiming it, and the Case 7 sweep skips it.
+- `P6`: the checkpoint, the successor lookup and, when there are successors, run -> `running` share
+  one transaction with the successor-routing hold (`claimAndOweWalk`).
+
+F16 is on in every config with F15 on except `Probe-join-retry-control.cfg` (kept off so it still
+shows the pre-#3019 join), and off in the rest, which keep their verdicts and distinct-state
+counts. New config `Probe-join-trace-control.cfg` is `Workflows.cfg` with F16 off and still finds
+CX8. #4205 defers a timer wait while its step is still `running` in a live run; wait nodes are not
+modelled (ACTIONS.md, "Unreadable replay state"), so it changes no action.
+
+Closed by #4167 in the model, each checked against the code path that now stops it:
+
+- CX8: the gate holds the join while the poller runs the branch (`running` latest row).
+  `Probe-join-trace-control.cfg` (F16 off) keeps the trace.
+- CX12: the walk's claim finds the branch's row pending its retry (`failed` current) or owned by the
+  poller (`running`, reserved at `P4`), and pauses. `Probe-task-retry.cfg`,
+  `Probe-task-skip-sweep.cfg` and `Probe-child-run-control.cfg` now hold.
+- CX15: the Case 7 walk's claim finds `A` pending its retry and pauses instead of inserting a second
+  row. `Probe-orphan-sweep.cfg` holds.
+- CX19: the sweep's walk finds `B`'s settled `failed` row current (no predecessor completed after
+  it) and pauses instead of dispatching a second task. `Probe-checkpoint-throw-sweep.cfg` holds.
+- CX9's residual (#4169): the retry walk's claim finds the old `A` row pending its retry.
+  `Probe-user-retry-disarm.cfg` holds.
+- CX18: the stale recovery walk's claim finds `B`'s terminal `failed` row current (no predecessor
+  completed after it) and pauses, so no new `B` row goes pending its retry before `M`'s claim.
+  `Probe-join-retry-sweep.cfg` holds over its complete state graph.
+
+### CX20 (pre-existing, found during this sync): a stale walk inserts the join after a user retry revived a branch its gate saw fail
+
+The initial walk's batch runs `A` (fails with a retry pending) and `B` (completes). Before the
+batch ends, the poller re-runs `A`, which fails for good and fails the run. The batch gate then
+reads `B` completed and `A` terminally failed, a partial failure, so `M` is ready. Before the
+walk's claim for `M`, the user retries: `U2` resets `A` to `pending` and sets the run `running`.
+The claim re-checks only the run status and `M`'s own row, so it inserts `M` while `A` is
+`pending`. Neither the gate (a read outside the claim) nor `retryFailedRun` (it does not wait for a
+live walk) covers that window. CX8 and CX17 hid this trace because they were shorter.
+
+- Property: `JoinWaitsForBranches` (Inv3c). `Workflows.cfg`, 209,181 distinct states, trace 27.
+  Trace: `… XFail (A retry pending) → WPick → XDedup (B) → XRun → P1 → P2 → P3 → P4 (A) → P5 → XCkOk (B) → P7 (A failed, run failed) → WBatchEnd (gate passes M) → WPick → U1 → U2 (A pending, run running) → XDedup (M)`.
+- `Probe-join-retry-user.cfg` finds the same window as `JoinWaitsForRetry` (trace 33, branches
+  swapped): the retry walk re-runs `B` into a retry-pending row before the stale `XDedup (M)`.
+- Re-checking the gate inside the join's claim transaction would close it. No repro test yet.
+
+Re-run with tla2tools 2026.12.06, BFS, `-workers 4 -deadlock` (`-workers 8` for
+`Probe-join-retry-sweep.cfg`); the `.tla` changed, so no verdict comes from the cache (all 53
+configs, 1 new). Every config with F16 off keeps its verdict, and the holding ones keep their
+distinct-state counts. `Long.cfg` was stopped after 87 minutes with no violation through depth 34
+(58,752,875 distinct states, 22.7M left on the queue), so it has no verdict this sync. The 13
+workflow test files (`workflow-tla-races` and the twelve from the last sync, plus
+`workflow-wait-time` for #4205): 199 pass / 0 fail / 0 `test.failing`.
+
+| Config | F16 | Result | Distinct states | Trace |
+|---|---|---|---|---|
+| `Workflows.cfg` | on | `JoinWaitsForBranches` violated (CX20) | 209,181 | 27 |
+| `Probe-join-trace-control.cfg` (new) | off | `JoinWaitsForBranches` violated (CX8) | 36,944 | 25 |
+| `Long.cfg` | on | stopped, no violation through depth 34 | 58,752,875+ | - |
+| `Cal-*`, `Ctl-*`, `Fix-CX*`, `Probe-cancel-finalize`, `Probe-input-await`, the F15 controls | off | same verdicts; holding configs keep their counts | - | - |
+| `Probe-join-retry.cfg` / control | on / off | holds / found | 2,956,795 / 1,116 | - / 19 |
+| `Probe-join-retry-user.cfg` | on | CX20 window (`JoinWaitsForRetry`) | 1,610,858 | 33 |
+| `Probe-join-retry-sweep.cfg` | on | holds (CX18 closed) | 156,259,430 | - |
+| `Probe-user-retry-disarm.cfg` | on | holds (CX9 residual closed) | 88,598 | - |
+| `Probe-poller-revive.cfg` | on | holds | 1,016 | - |
+| `Probe-checkpoint-throw.cfg` | on | holds | 1,552,481 | - |
+| `Probe-checkpoint-throw-sweep.cfg` / control | on | holds (CX19 closed) / pre-#3851 `CompletedRunQuiescent` | 7,058,208 / 258,423 | - / 29 |
+| `Probe-child-run.cfg` / control | on | holds / holds (CX12 closed) | 6,425,346 / 2,670,014 | - |
+| `Probe-child-run-crash.cfg` / control | on | holds / #2364 bug | 10,704 / 540 | - / 18 |
+| `Probe-child-run-refusal.cfg` | on | holds | 16,395 | - |
+| `Probe-child-run-unreadable.cfg` | on | CX14 (`TerminalNeverFails`) | 1,354 | 19 |
+| `Probe-replay-unreadable.cfg` / control | on | CX14 / holds | 1,159 / 17,396 | 18 / - |
+| `Probe-orphan-sweep.cfg` | on | holds (CX15 closed) | 8,631 | - |
+| `Probe-successor-debt.cfg` / control | on | holds / CX16 | 335,124 / 347 | - / 18 |
+| `Probe-task-crash.cfg` / control | on | holds / found | 4,584 / 556 | - / 18 |
+| `Probe-task-retry.cfg` | on | holds (CX12 closed) | 5,862,566 | - |
+| `Probe-task-skip.cfg` | on | holds | 178,432 | - |
+| `Probe-task-skip-sweep.cfg` | on | holds (CX12 closed) | 8,595,582 | - |
+
+## Sync with #4231 (`main` @ `a4e6258eb`)
+
+#4231 lets `createTaskExtended` (`src/be/db.ts`) copy the parent's `metadata` onto a child task that
+opts in, and stores `metadata` as one more column of the same task INSERT. The INSERT keeps its F9
+`getStepExecutionBlock` check in the same transaction and adds no run or step write, so `XRun` and
+`XTaskIns` are unchanged and the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every
+`db.ts` line (+3 past the parent inheritance block, +4 past the INSERT); line shifts only.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 52 checked configs keep
+their verdicts and distinct-state counts from the #4167 table above, including `Workflows.cfg`
+(`JoinWaitsForBranches` violated, CX20, 209,181 distinct states). `Long.cfg` was not re-run, so it
+has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.

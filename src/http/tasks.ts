@@ -130,6 +130,7 @@ import {
   splitLegacyModelAlias,
   TaskAttachmentSchema,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
   TaskStatusKindSchema,
 } from "../types";
 import { runTaskUiAction } from "../ui-spec/actions";
@@ -491,6 +492,9 @@ const createTask = route({
       key: AssetKeySchema.optional(),
       source: AgentTaskSourceSchema.optional(),
       outputSchema: z.record(z.string(), z.unknown()).optional(),
+      metadata: TaskMetadataSchema.optional().describe(
+        "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`).",
+      ),
       contextKey: z.string().optional(),
       requestedByUserId: z.string().optional(),
       model: z
@@ -637,7 +641,12 @@ const updateSession = route({
       model: z.string().optional(),
       // Effort the session runs at; null when the harness default applies.
       effort: ReasoningEffortSchema.nullable().optional(),
-      providerMeta: z.object({ transport: z.enum(["cli", "sdk"]).optional() }).optional(),
+      providerMeta: z
+        .object({
+          transport: z.enum(["cli", "sdk"]).optional(),
+          nativeAgent: z.string().optional(),
+        })
+        .optional(),
       harnessVariant: z.string().optional(),
       harnessVariantMeta: z.record(z.string(), z.unknown()).optional(),
     }),
@@ -1700,6 +1709,7 @@ export async function handleTasks(
             source: item.source || "api",
             outputSchema: item.outputSchema || undefined,
             followUpConfig: item.followUpConfig || undefined,
+            metadata: item.metadata || undefined,
             contextKey: item.contextKey || undefined,
             slackChannelId: item.slackChannelId,
             slackThreadTs: item.slackThreadTs,
@@ -2027,6 +2037,7 @@ export async function handleTasks(
               : undefined,
           source: parsed.body.source || "api",
           outputSchema: parsed.body.outputSchema || undefined,
+          metadata: parsed.body.metadata || undefined,
           contextKey: parsed.body.contextKey || undefined,
           slackChannelId: parsed.body.slackChannelId,
           slackThreadTs: parsed.body.slackThreadTs,

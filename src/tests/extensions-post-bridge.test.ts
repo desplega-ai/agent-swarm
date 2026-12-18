@@ -17,6 +17,7 @@ import {
   createWorkflowRunStep,
   failTask,
   getDbClient,
+  getKv,
   initDb,
   releaseTask,
   skipTask,
@@ -27,8 +28,9 @@ import { reopenTask } from "../be/db/tasks/reopen";
 import { installExtension, setExtensionState } from "../be/extensions/db";
 import { indexMemoryContent } from "../be/memory/index-content";
 import { StorageMemoryStore } from "../be/memory/providers/storage-store";
+import { applyRating, ExplicitSelfDuplicateError } from "../be/memory/raters/store";
 import { getStorage } from "../be/storage";
-import type { SwarmEventMap } from "../extensions/contract";
+import type { MemoryPurgedEvent, SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
 import { ensureExtensionAgent } from "../extensions/identity";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
@@ -62,6 +64,7 @@ const NEW_EVENTS = [
   "post.workflow.run.finished",
   "post.jira.issue",
   "post.memory.changed",
+  "post.memory.rated",
   "post.schedule.fired",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
@@ -76,15 +79,20 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
-/** Register an in-process extension whose handlers record every new event they receive. */
-async function registerCapture(name: string) {
-  const bundle = await loadBundleFixture("minimal");
+/** Install and load a fixture bundle under `name`, with its own hooks; not yet registered. */
+async function loadFixture(fixture: string, name = fixture) {
+  const bundle = await loadBundleFixture(fixture);
   bundle.manifest = { ...bundle.manifest, name };
   const installed = await installExtension({ ...bundle, priority: 100 });
   const record = await setExtensionState(installed.extension.id, {
     agentId: await ensureExtensionAgent(installed.extension.name),
   });
-  const loaded = await loadExtension({ record: record!, ...bundle });
+  return loadExtension({ record: record!, ...bundle });
+}
+
+/** Register an in-process extension whose handlers record every new event they receive. */
+async function registerCapture(name: string) {
+  const loaded = await loadFixture("minimal", name);
   loaded.handlers = NEW_EVENTS.map((event) => ({
     event,
     priority: 100,
@@ -104,6 +112,40 @@ async function waitForEvents(count: number, timeoutMs = 5_000): Promise<void> {
     }
     await Bun.sleep(10);
   }
+}
+
+/** Wait until a real fixture extension's `ctx.state` counter reaches `count`. */
+async function waitForState(agentId: string, key: string, count: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const value = (await getKv(`task:agent:${agentId}`, key))?.value ?? 0;
+    if (value === count) return;
+    if (value > count || Date.now() >= deadline) {
+      throw new Error(`State ${key}: expected ${count}, got ${JSON.stringify(value)}`);
+    }
+    await Bun.sleep(10);
+  }
+}
+
+/** POST /api/memory/rate as `agentId`, through the real route. */
+async function rateOverHttp(agentId: string, events: Record<string, unknown>[]) {
+  const req = Readable.from([Buffer.from(JSON.stringify({ events }))]) as IncomingMessage;
+  req.method = "POST";
+  req.url = "/api/memory/rate";
+  req.headers = { "x-agent-id": agentId };
+  const reply = { status: 0, body: {} as Record<string, unknown> };
+  const res = {
+    writeHead: (status: number) => {
+      reply.status = status;
+      return res;
+    },
+    end: (chunk: string) => {
+      reply.body = JSON.parse(chunk);
+      return res;
+    },
+  } as unknown as ServerResponse;
+  await handleMemory(req, res, ["api", "memory", "rate"], agentId);
+  return reply;
 }
 
 /** Let any wrongly dispatched event arrive before asserting that none did. */
@@ -1166,6 +1208,184 @@ describe("extension post bridge: new events", () => {
         },
       },
       {
+        // A real extension, the memory-event-recorder fixture, counts purges in its ctx.state.
+        name: "memory purge: one event per committed batch of 500, ids only",
+        event: "post.memory.changed",
+        drive: async () => {
+          const store = new StorageMemoryStore();
+          const recorder = await loadFixture("memory-event-recorder");
+          registerLoaded(recorder);
+          const owner = await createAgent({ name: "mem-expired", isLead: false, status: "idle" });
+          // Nothing expired: no event.
+          expect(await store.purgeExpired()).toBe(0);
+          const rows = await store.storeBatch(
+            Array.from({ length: 501 }, (_, i) => ({
+              agentId: owner.id,
+              scope: "agent" as const,
+              source: "manual" as const,
+              name: `expired ${i}`,
+              content: `expired memory ${i}`,
+            })),
+            { actorAgentId: owner.id },
+          );
+          await waitForEvents(1);
+          received.length = 0;
+          await getDbClient().run(
+            `UPDATE agent_memory SET "expiresAt" = '2000-01-01T00:00:00.000Z' WHERE "agentId" = ?`,
+            [owner.id],
+          );
+          // A purge inside an outer transaction that aborts announces nothing and keeps the rows.
+          await expect(
+            getStorage().transaction(async () => {
+              await store.purgeExpired();
+              throw new Error("outer abort");
+            }),
+          ).rejects.toThrow("outer abort");
+          expect(await store.purgeExpired()).toBe(501);
+          expect(await store.purgeExpired()).toBe(0);
+          await waitForEvents(2);
+          await waitForState(recorder.record.agentId!, "ext:memory-event-recorder:purged", 2);
+          const batches = received.map((entry) => (entry.payload as MemoryPurgedEvent).memoryIds);
+          expect(batches.map((ids) => ids.length)).toEqual([500, 1]);
+          expect(batches.flat().sort()).toEqual(rows.map((row) => row.id).sort());
+          return batches.map((ids) => ({
+            action: "purged",
+            memoryIds: ids,
+            automatic: true,
+            changeId: `purge:${ids[0]}:${ids.length}`,
+            at: expect.any(String),
+          }));
+        },
+      },
+      {
+        // Through the real rate route and a real extension; a throwing extension changes nothing.
+        name: "memory ratings: one event per committed call, without reasons, capped at 100",
+        event: "post.memory.rated",
+        drive: async () => {
+          const store = new StorageMemoryStore();
+          const recorder = await loadFixture("memory-event-recorder");
+          registerLoaded(recorder);
+          const thrower = await loadFixture("minimal", "rated-thrower");
+          thrower.handlers = [
+            {
+              event: "post.memory.rated",
+              priority: 1,
+              handler: () => {
+                throw new Error("rated handler failure");
+              },
+            },
+          ];
+          registerLoaded(thrower);
+          const rater = await createAgent({ name: "mem-rater", isLead: false, status: "idle" });
+          const task = await createTaskExtended("rate me", { source: "api", agentId: rater.id });
+          const [a, b] = await store.storeBatch(
+            ["a", "b"].map((name) => ({
+              agentId: rater.id,
+              scope: "swarm" as const,
+              source: "manual" as const,
+              name: `rated ${name}`,
+              content: `rated memory ${name}`,
+              key: `/shared/rated-${name}`,
+            })),
+            { actorAgentId: rater.id },
+          );
+          await waitForEvents(1);
+          received.length = 0;
+
+          // No-op: an unknown memory applies nothing and announces nothing.
+          const unknown = await rateOverHttp(rater.id, [
+            { memoryId: "missing", signal: 1, weight: 1, source: "llm" },
+          ]);
+          expect(unknown).toMatchObject({ status: 200, body: { applied: 0 } });
+          // Failures: a duplicate explicit-self rating rolls the call back, an outer transaction
+          // that aborts rolls it back, and a bus that throws loses the event but not the rating.
+          const self = { memoryId: a!.id, signal: 1, weight: 1, source: "explicit-self" };
+          await expect(applyRating([self, self], { taskId: task.id })).rejects.toBeInstanceOf(
+            ExplicitSelfDuplicateError,
+          );
+          await expect(
+            getStorage().transaction(async () => {
+              await applyRating([{ ...self, source: "llm" }], { taskId: task.id });
+              throw new Error("outer abort");
+            }),
+          ).rejects.toThrow("outer abort");
+          // Throw only on memory.rated: another emit landing in this window must not eat the mock.
+          const realEmit = workflowEventBus.emit.bind(workflowEventBus);
+          const busDown = spyOn(workflowEventBus, "emit").mockImplementation((name, data) => {
+            if (name === "memory.rated") throw new Error("bus down");
+            realEmit(name, data);
+          });
+          try {
+            expect(await applyRating([{ ...self, source: "llm" }])).toMatchObject({ applied: 1 });
+          } finally {
+            busDown.mockRestore();
+          }
+
+          const rated = await rateOverHttp(rater.id, [
+            {
+              memoryId: a!.id,
+              signal: 1,
+              weight: 0.8,
+              source: "llm",
+              taskId: task.id,
+              reasoning: "quotes the private memory",
+              referencesSource: "customer:acme",
+            },
+            { memoryId: b!.id, signal: -0.5, weight: 1, source: "llm", taskId: task.id },
+          ]);
+          expect(rated).toMatchObject({ status: 200, body: { applied: 2 } });
+          // The capture extension's own rating does not reach it; the recorder still hears it.
+          const capture = listRegistered().find((loaded) => loaded.record.name === "capture")!;
+          const own = await rateOverHttp(capture.record.agentId!, [
+            { memoryId: b!.id, signal: 1, weight: 1, source: "llm" },
+          ]);
+          expect(own).toMatchObject({ status: 200, body: { applied: 1 } });
+          // Dispatches run concurrently: settle these two so lastRated ends on the capped call.
+          await waitForState(recorder.record.agentId!, "ext:memory-event-recorder:rated", 2);
+          const many = Array.from({ length: 101 }, () => ({
+            memoryId: b!.id,
+            signal: 1,
+            weight: 0.1,
+            source: "implicit-citation",
+          }));
+          expect(await applyRating(many)).toMatchObject({ applied: 101 });
+
+          await waitForState(recorder.record.agentId!, "ext:memory-event-recorder:rated", 3);
+          const last = (
+            await getKv(
+              `task:agent:${recorder.record.agentId}`,
+              "ext:memory-event-recorder:lastRated",
+            )
+          )?.value as { ratings: unknown[]; count: number };
+          expect(last.ratings).toHaveLength(100);
+          expect(last.count).toBe(101);
+          const runs = await getDbClient().query<{ action: string }>(
+            "SELECT action FROM extension_runs WHERE extensionId = ? AND event = ?",
+            [thrower.record.id, "post.memory.rated"],
+          );
+          expect(runs.map((run) => run.action)).toEqual(["error", "error", "error"]);
+          return [
+            {
+              taskId: task.id,
+              ratings: [
+                { memoryId: a!.id, signal: 1, weight: 0.8, source: "llm" },
+                { memoryId: b!.id, signal: -0.5, weight: 1, source: "llm" },
+              ],
+              count: 2,
+              actorAgentId: rater.id,
+              changeId: expect.any(String),
+              at: expect.any(String),
+            },
+            {
+              ratings: many.slice(0, 100),
+              count: 101,
+              changeId: expect.any(String),
+              at: expect.any(String),
+            },
+          ];
+        },
+      },
+      {
         name: "a schedule fire, skipping the extension that owns the schedule",
         event: "post.schedule.fired",
         drive: async () => {
@@ -1241,6 +1461,9 @@ describe("extension post bridge: new events", () => {
         { webhookEvent: "comment_updated", issue, comment: { id: "c-9", body: "x" } },
         "wh-4",
       );
+      // A purge with no ids and a rating call with no ratings are dropped.
+      workflowEventBus.emit("memory.purged", { action: "purged", memoryIds: [], changeId: "p" });
+      workflowEventBus.emit("memory.rated", { ratings: [], count: 0, changeId: "r" });
       // A valid event after them proves they were skipped, not still in flight.
       workflowEventBus.emit("gitlab.note.created", { repo: "acme/api", number: 4 });
       await waitForEvents(1);

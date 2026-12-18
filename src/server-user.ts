@@ -46,7 +46,7 @@ import {
 } from "./tools/steer-task";
 import { userCtx } from "./tools/task-tool-ctx";
 import { createToolRegistrar, type SwarmToolResult, toolErr } from "./tools/utils";
-import { ModelTierSchema, type User } from "./types";
+import { ModelTierSchema, TaskMetadataSchema, type User } from "./types";
 import { isSteeringEnabled } from "./utils/steering-enabled";
 
 type UserToolAdmissionConfig = {
@@ -79,6 +79,9 @@ export const userSendTaskInputSchema = z
       .describe(
         "Optional JSON Schema the assignee's final output must satisfy. store-progress rejects a completion that does not match. Supported keywords: type, required, properties, enum, const, items. An empty object {} means no schema.",
       ),
+    metadata: TaskMetadataSchema.optional().describe(
+      "Optional caller-supplied JSON object for harness-agnostic task metadata.",
+    ),
   })
   .superRefine((data, ctx) => checkOutputSchemaShape(data.outputSchema, ctx));
 

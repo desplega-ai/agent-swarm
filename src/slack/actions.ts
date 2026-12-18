@@ -3,7 +3,7 @@ import type { ChatUpdateArguments, WebClient } from "@slack/web-api";
 import { cancelTask, getAgentById, getLeadAgent, getTaskById } from "../be/db";
 import { slackContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
-import { runTaskUiAction, type TaskUiActionResult } from "../ui-spec/actions";
+import { runTaskUiAction, taskUiActionReply } from "../ui-spec/actions";
 import { UI_SPEC_ACTION_PREFIX } from "../utils/task-ui-spec";
 import { registerApprovalActionHandlers } from "./approval-actions";
 import { buildCancelledBlocks, getTaskLink } from "./blocks";
@@ -18,36 +18,6 @@ import { isUserAllowed } from "./handlers";
 import { ignoreSlackInbound, noteSlackInboundSideEffect } from "./inbound-dispatch";
 import { ensureSlackThreadPresentation, isSlackRenderV2Enabled } from "./render-v2";
 import { getAgentDisplayName, getAgentSlackIcon } from "./responses";
-
-/** The ephemeral reply to a card click, or `null` when the click needs none. */
-function uiActionReply(result: TaskUiActionResult, renderV2: boolean): string | null {
-  switch (result.status) {
-    case "started":
-      return null;
-    // v2 edits the outcome card in place; v1 keeps no record of the message.
-    case "refreshed":
-      return renderV2 ? null : "Card refreshed in the dashboard.";
-    case "forbidden":
-      return "Only the person who asked for this task can use its buttons.";
-    case "already_done":
-      return "This button already ran.";
-    case "disabled":
-      return "Card buttons are turned off on this swarm.";
-    case "unknown_action":
-      return "This button has no action.";
-    case "not_allowlisted":
-      return "This button's script is not allowlisted for card buttons.";
-    case "script_changed":
-      return "This button's script changed since it was allowlisted. An admin must re-pin it.";
-    case "running":
-      return "This button is already running. Try again in a moment.";
-    case "rate_limited":
-      return `This button ran recently. Try again in ${result.retryAfterSec}s.`;
-    case "script_failed":
-    case "invalid_output":
-      return `Refresh failed: ${result.error}`;
-  }
-}
 
 type ChatUpdatePayload = ChatUpdateArguments & {
   unfurl_links: false;
@@ -241,7 +211,8 @@ export function registerActionHandlers(app: App): void {
       if (isSlackRenderV2Enabled()) await ensureSlackThreadPresentation([result.taskId]);
       return;
     }
-    const reply = uiActionReply(result, isSlackRenderV2Enabled());
+    // v2 edits the outcome card in place; v1 keeps no record of the message.
+    const reply = taskUiActionReply(result, isSlackRenderV2Enabled());
     if (!channelId || !reply) return;
     try {
       await client.chat.postEphemeral({

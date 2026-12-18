@@ -62,6 +62,7 @@ import { getSecretInputKeys, redactSecretsForStorage, resolveInputs } from "./in
 import { validateJsonSchema } from "./json-schema-validator";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
+import { overEventRateCap, RATE_CAP_ERROR } from "./origin-guard";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { renderWorkflowParams } from "./run-definition";
 import { decideWorkflowRunPrincipal } from "./run-principal";
@@ -120,6 +121,13 @@ export interface WorkflowExecutionOptions {
   successorDebt?: SuccessorWalkDebt;
   /** The schedule that triggered this run (set by scheduler/triggers). */
   scheduleId?: string;
+  /**
+   * Row and task event runs: the origin chain the run carries, ending with
+   * this workflow (`workflow:<id>`). Server-set, never from trigger data.
+   */
+  originChain?: string[];
+  /** Recheck the per-minute event cap in the run transaction; a loser is a `rate-cap` skip. */
+  rateCap?: boolean;
 }
 
 /**
@@ -371,12 +379,15 @@ async function createRunWithInitialState(
     // triggers can both pass it before either run exists. The write lock is
     // held from BEGIN, across processes too, so this recheck sees every run
     // committed before it and the losing trigger records a skipped run.
+    // The event cap recheck closes the same race for concurrent row events.
     const state: InitialRunState =
       !initial.status &&
       workflow.cooldown &&
       (await shouldSkipCooldown(workflow.id, workflow.cooldown))
         ? { status: "skipped", error: "cooldown", finishedAt: new Date().toISOString() }
-        : initial;
+        : !initial.status && options.rateCap && (await overEventRateCap(workflow.id))
+          ? { status: "skipped", error: RATE_CAP_ERROR, finishedAt: new Date().toISOString() }
+          : initial;
     const definitionHash = await pinWorkflowDefinition(pinSource);
     // Decided from the same read as the pin, so a re-save while the run is in
     // flight cannot lend the creator's identity to a definition another agent wrote.
@@ -393,6 +404,7 @@ async function createRunWithInitialState(
       definitionHash,
       principal: JSON.stringify(principal),
       scheduleId: options.scheduleId,
+      originChain: options.originChain,
     });
     await updateWorkflowRun(
       runId,
@@ -693,53 +705,40 @@ async function walkGraphOwned(
     const hasPendingRetries = finalSteps.some(
       (s) => s.status === "failed" && s.nextRetryAt != null,
     );
-    // A foreach child's outcome is in its parent's aggregate; the parent step
-    // is authoritative for the run outcome.
-    const isForeachChild = (s: WorkflowRunStep) => resolveForeachParent(def, s.nodeId) !== null;
-    const failedSteps = finalSteps.filter(
-      (s) => s.status === "failed" && s.nextRetryAt == null && !isForeachChild(s),
-    );
-    // Exclude entry/trigger nodes when checking for completed steps — a trigger
-    // completing doesn't mean a meaningful branch succeeded. Without this filter,
-    // a linear workflow (trigger → mustPass validator → action) would be marked
-    // as partial-failure instead of failed when the validator fails.
-    const entryNodeIds = new Set(findEntryNodes(def).map((n) => n.id));
-    const hasCompletedSteps = finalSteps.some(
-      (s) => s.status === "completed" && !entryNodeIds.has(s.nodeId) && !isForeachChild(s),
-    );
-
     if (hasWaitingSteps) {
       // Async tasks still in progress — set back to waiting for next event
       await updateWorkflowRun(runId, { status: "waiting" });
     } else if (!hasPendingRetries) {
-      if (failedSteps.length > 0 && !hasCompletedSteps) {
-        // All branches failed — mark run as failed
-        const failedNodeIds = failedSteps.map((s) => s.nodeId).join(", ");
-        await updateWorkflowRun(runId, {
-          status: "failed",
-          error: `All branches failed. Failed nodes: ${failedNodeIds}`,
-          context: ctx,
-          finishedAt: new Date().toISOString(),
-        });
-      } else if (failedSteps.length > 0) {
-        // Partial failure — some branches succeeded, some failed.
-        // Mark as completed with error noting partial failure.
-        const failedNodeIds = failedSteps.map((s) => s.nodeId).join(", ");
-        await updateWorkflowRun(runId, {
-          status: "completed",
-          error: `Partial failure: nodes [${failedNodeIds}] failed (mustPass validation), but other branches completed successfully`,
-          context: ctx,
-          finishedAt: new Date().toISOString(),
-        });
-      } else {
-        await updateWorkflowRun(runId, {
-          status: "completed",
-          context: ctx,
-          finishedAt: new Date().toISOString(),
-        });
-      }
+      await updateWorkflowRun(runId, {
+        ...settledRunOutcome(def, finalSteps),
+        context: ctx,
+        finishedAt: new Date().toISOString(),
+      });
     }
   });
+}
+
+/** Classify the same settled branches whether the walk or a leaf retry finishes last. */
+export function settledRunOutcome(
+  def: WorkflowDefinition,
+  steps: WorkflowRunStep[],
+): { status: "completed" | "failed"; error?: string } {
+  // A foreach parent already accounts for its children's outcomes.
+  const isChild = (step: WorkflowRunStep) => resolveForeachParent(def, step.nodeId) !== null;
+  const failed = steps.filter((s) => s.status === "failed" && s.nextRetryAt == null && !isChild(s));
+  if (!failed.length) return { status: "completed" };
+
+  // A completed trigger alone does not make a failed linear run a partial success.
+  const entries = new Set(findEntryNodes(def).map((node) => node.id));
+  const succeeded = steps.some(
+    (s) => s.status === "completed" && !entries.has(s.nodeId) && !isChild(s),
+  );
+  const names = failed.map((s) => s.nodeId).join(", ");
+  if (!succeeded) return { status: "failed", error: `All branches failed. Failed nodes: ${names}` };
+  return {
+    status: "completed",
+    error: `Partial failure: nodes [${names}] failed (mustPass validation), but other branches completed successfully`,
+  };
 }
 
 /** Each node's latest step. Steps arrive in insert order (startedAt ASC). */

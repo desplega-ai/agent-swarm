@@ -1,7 +1,9 @@
 import { createLogEntry, getLatestActiveTaskInThread, getLatestLeadTaskInThread } from "../be/db";
+import { autoShareSlackSession } from "../be/session-shares";
 import { requestSteering } from "../be/steering";
 import type { AgentTask, SteerResult } from "../types";
 import { isSteeringEnabled } from "../utils/steering-enabled";
+import type { SlackParticipantResolution } from "./enrich";
 
 export interface SlackThreadSteeringRequest {
   channelId: string;
@@ -66,6 +68,30 @@ export async function requestSlackThreadSteering(
   }
 
   return { task, result };
+}
+
+/**
+ * A steered message creates no task, so task creation's auto-share never sees
+ * its sender. Share the steered session with them here, under the same rules
+ * (`autoShareSlackSession`: registered internal users only). `resolveSender`
+ * runs only after a successful steer. Best effort: a failure never fails the
+ * steer.
+ */
+export async function autoShareSteeredSession(
+  taskId: string,
+  slackUserId: string,
+  resolveSender: () => Promise<SlackParticipantResolution | undefined>,
+): Promise<void> {
+  try {
+    const sender = await resolveSender();
+    if (!sender?.userId) return;
+    await autoShareSlackSession(taskId, {
+      people: [{ slackUserId, userId: sender.userId, trust: sender.trust }],
+      more: 0,
+    });
+  } catch (error) {
+    console.error("[Slack] Steered session auto-share failed:", error);
+  }
 }
 
 /** Thread acknowledgement for buffered messages added to a task Lead has not started. */

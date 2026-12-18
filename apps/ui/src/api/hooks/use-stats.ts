@@ -6,6 +6,7 @@ export function useStats() {
   return useQuery({
     queryKey: ["stats"],
     queryFn: () => api.fetchStats(),
+    staleTime: 30_000,
   });
 }
 

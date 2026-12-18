@@ -141,9 +141,15 @@ describe("acquireProcessLock", () => {
     const admin = new Bun.SQL({ url: scratch.url, max: 1 });
     await writer.unsafe("SELECT pg_advisory_lock_shared($1)", [OWNER_FENCE_KEY]);
     let lock: Awaited<ReturnType<typeof acquireProcessLock>> | undefined;
-    const takeover = acquireProcessLock(scratch.url, { waitMs: 5000, pollMs: 50 }).then((l) => {
-      lock = l;
-    });
+    // The start can fail the moment its session is terminated, before the test
+    // reads the result: catch it at once, so the rejection is never unhandled.
+    const takeover = acquireProcessLock(scratch.url, { waitMs: 5000, pollMs: 50 }).then(
+      (l) => {
+        lock = l;
+        return undefined;
+      },
+      (err: unknown) => err as Error,
+    );
     try {
       // The new owner holds the process lock and polls the fence.
       let holder = 0;
@@ -161,11 +167,13 @@ describe("acquireProcessLock", () => {
       await admin.unsafe("SELECT pg_terminate_backend($1)", [holder]);
       await Bun.sleep(200);
       await writer.unsafe("SELECT pg_advisory_unlock_shared($1)", [OWNER_FENCE_KEY]);
-      await expect(takeover).rejects.toThrow(
+      // Whether the terminate failed a poll in flight or the next poll ran on a
+      // new session, the start fails and says the lock session ended.
+      expect((await takeover)?.message).toMatch(
         /lock session ended while waiting for the write fence/,
       );
     } finally {
-      await takeover.catch(() => {});
+      await takeover;
       await lock?.release();
       await writer.close();
       await admin.close();

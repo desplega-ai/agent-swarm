@@ -392,6 +392,52 @@ function harnessAlive(proc: HarnessProcess): boolean {
   return proc.exitCode === null && proc.signalCode === null && !proc.killed;
 }
 
+const WARM_EOF_GRACE_MS = 500;
+const TERMINATE_ERROR_LOG_INTERVAL_MS = 60_000;
+let lastTerminateErrorLogAt = 0;
+let suppressedTerminateErrors = 0;
+
+function isEsrchError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
+}
+
+function logTerminateError(context: string, pid: number, error: unknown): void {
+  if (isEsrchError(error)) return;
+  const now = Date.now();
+  if (
+    lastTerminateErrorLogAt !== 0 &&
+    now - lastTerminateErrorLogAt < TERMINATE_ERROR_LOG_INTERVAL_MS
+  ) {
+    suppressedTerminateErrors++;
+    return;
+  }
+  const suppressed = suppressedTerminateErrors;
+  suppressedTerminateErrors = 0;
+  lastTerminateErrorLogAt = now;
+  const suffix = suppressed > 0 ? ` (${suppressed} earlier errors suppressed)` : "";
+  const message = error instanceof Error ? error.message : String(error);
+  console.warn(`[scripts] failed to terminate ${context} pid=${pid}: ${message}${suffix}`);
+}
+
+async function waitForHarnessExit(proc: HarnessProcess, timeoutMs: number): Promise<boolean> {
+  if (!harnessAlive(proc)) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      proc.exited.then(
+        () => true,
+        () => true,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 function discardWarmHarness(entry: WarmHarness): void {
   clearTimeout(entry.idleTimer);
   const pool = warmHarnesses.get(entry.key);
@@ -400,9 +446,25 @@ function discardWarmHarness(entry: WarmHarness): void {
     if (rest.length > 0) warmHarnesses.set(entry.key, rest);
     else warmHarnesses.delete(entry.key);
   }
-  void terminateProcessGroup(entry.proc.pid)
-    .catch(() => {})
-    .finally(() => rm(entry.tmpdir, { recursive: true, force: true }).catch(() => {}));
+  // Close stdin first so an idle spare exits cleanly on EOF without needing
+  // kill(2) / CAP_KILL when the API drops children to an unprivileged UID.
+  try {
+    void Promise.resolve(entry.proc.stdin.end()).catch(() => {});
+  } catch {
+    // Stdin may already be closed if the child exited early.
+  }
+  void (async () => {
+    try {
+      const exited = await waitForHarnessExit(entry.proc, WARM_EOF_GRACE_MS);
+      if (!exited) {
+        await terminateProcessGroup(entry.proc.pid);
+      }
+    } catch (error) {
+      logTerminateError("warm harness", entry.proc.pid, error);
+    } finally {
+      await rm(entry.tmpdir, { recursive: true, force: true }).catch(() => {});
+    }
+  })();
 }
 
 /** Removes and returns a spare for `key` that is still waiting on stdin. */
@@ -541,7 +603,12 @@ export class NativeScriptExecutor implements ScriptExecutor {
       // must stop the spawn, not land between the writes and the listener.
       const onExternalAbort = () => {
         killed = true;
-        if (proc) void terminateProcessGroup(proc.pid);
+        if (proc) {
+          const pid = proc.pid;
+          void terminateProcessGroup(pid).catch((error) => {
+            logTerminateError("script", pid, error);
+          });
+        }
       };
       input.signal?.addEventListener("abort", onExternalAbort, { once: true });
       removeAbortListener = () => input.signal?.removeEventListener("abort", onExternalAbort);
@@ -568,7 +635,12 @@ export class NativeScriptExecutor implements ScriptExecutor {
 
       const timeout = setTimeout(() => {
         timedOut = true;
-        if (proc) void terminateProcessGroup(proc.pid);
+        if (proc) {
+          const pid = proc.pid;
+          void terminateProcessGroup(pid).catch((error) => {
+            logTerminateError("script", pid, error);
+          });
+        }
       }, input.resources.wallClockMs);
 
       const child = proc ?? spawnHarness(spec, tmpdir);
@@ -635,8 +707,13 @@ export class NativeScriptExecutor implements ScriptExecutor {
     } finally {
       phase.end();
       removeAbortListener?.();
-      if (proc) await terminateProcessGroup(proc.pid);
-      await rm(tmpdir, { recursive: true, force: true });
+      try {
+        if (proc) await terminateProcessGroup(proc.pid);
+      } catch (error) {
+        if (proc) logTerminateError("script", proc.pid, error);
+      } finally {
+        await rm(tmpdir, { recursive: true, force: true });
+      }
     }
   }
 }

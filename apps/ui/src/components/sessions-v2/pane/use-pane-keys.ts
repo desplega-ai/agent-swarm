@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { useKeyboardShortcuts } from "@/components/shared/questions/keyboard";
 import type { ShortcutKeyEvent } from "@/lib/approval-shortcuts";
 import { listKeyOf } from "../use-list-keys";
@@ -37,6 +38,17 @@ function matchPaneKey(
     currentTarget: null,
   });
   return key && PANE_KEYS.has(key) ? (key as PaneKey) : null;
+}
+
+/**
+ * Propagates pane-level shortcut eligibility directly to `TriageButtons` so
+ * flipping `keysActive` on tab switch does not invalidate `SessionHeader`'s
+ * `React.memo`. Defaults to `true` outside `SessionPane`.
+ */
+export const PaneKeysActiveContext = createContext(true);
+
+export function usePaneKeysActive(): boolean {
+  return useContext(PaneKeysActiveContext);
 }
 
 /**

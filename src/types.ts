@@ -903,7 +903,7 @@ export type ProviderMetaMap = {
   codex: NoProviderMeta;
   pi: NoProviderMeta;
   "claude-managed": NoProviderMeta;
-  opencode: NoProviderMeta;
+  opencode: { nativeAgent?: string };
   acp: NoProviderMeta;
   dsh: NoProviderMeta;
   amp: NoProviderMeta;
@@ -912,6 +912,15 @@ export type ProviderMetaMap = {
   fx: NoProviderMeta;
   antigravity: NoProviderMeta;
 };
+
+export const TASK_METADATA_MAX_BYTES = 16_384;
+
+export const TaskMetadataSchema = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= TASK_METADATA_MAX_BYTES,
+    `Task metadata must not exceed ${TASK_METADATA_MAX_BYTES} bytes.`,
+  );
 
 export const FollowUpConfigSchema = z
   .object({
@@ -1152,6 +1161,9 @@ export const AgentTaskSchema = z
     // Lead follow-up control (optional — null/undefined preserves default behavior)
     followUpConfig: FollowUpConfigSchema.optional(),
 
+    // Caller-supplied, harness-agnostic task metadata (optional JSON object)
+    metadata: TaskMetadataSchema.optional(),
+
     // Pause tracking
     wasPaused: z.boolean().default(false),
 
@@ -1291,6 +1303,8 @@ export const CreateTaskOptionsSchema = z.object({
    * a schema'd task should be defensive about JSON parsing.
    */
   outputSchema: z.record(z.string(), z.unknown()).optional(),
+  /** Caller-supplied, harness-agnostic metadata JSON object (max 16KB). */
+  metadata: TaskMetadataSchema.optional(),
   /**
    * When a `parentTaskId` is set, the child inherits the parent's `outputSchema`
    * by default. Set this to `false` to opt out — used by control-plane children
@@ -1319,6 +1333,8 @@ export const CreateTaskOptionsSchema = z.object({
    * `followUpConfig` always wins.
    */
   inheritParentFollowUpConfig: z.boolean().optional(),
+  /** Same continuation rule as `inheritParentFollowUpConfig`: carry parent `metadata` unless explicitly set. */
+  inheritParentMetadata: z.boolean().optional(),
   followUpConfig: FollowUpConfigSchema.optional(),
   requestedByUserId: z.string().optional(),
   contextKey: z.string().optional(),
@@ -3435,8 +3451,28 @@ export const WORKFLOW_EVENT_TRIGGER_NAMES = [
   "jira.issue.assigned",
   "jira.issue.commented",
   "jira.issue.transitioned",
+  "app.row.created",
+  "app.row.updated",
+  "app.row.deleted",
+  "swarm:task.updated",
 ] as const;
 export type WorkflowEventTriggerName = (typeof WORKFLOW_EVENT_TRIGGER_NAMES)[number];
+
+/**
+ * App row and task record events. Dispatched after commit straight to event
+ * triggers, never onto the workflow bus, so no `wait` node can receive them.
+ */
+export const ONTOLOGY_EVENT_NAMES = [
+  "app.row.created",
+  "app.row.updated",
+  "app.row.deleted",
+  "swarm:task.updated",
+] as const satisfies readonly WorkflowEventTriggerName[];
+export type OntologyEventName = (typeof ONTOLOGY_EVENT_NAMES)[number];
+
+export function isOntologyEventName(name: string): name is OntologyEventName {
+  return (ONTOLOGY_EVENT_NAMES as readonly string[]).includes(name);
+}
 
 const matchValue = (what: string) =>
   z.string().trim().min(1).describe(`${what} Compared case-insensitively.`);
@@ -3452,6 +3488,21 @@ export const EventTriggerMatchSchema = z
       "Assignee. On an `assigned` event, the new assignee (GitHub login, Jira display name or accountId); otherwise any current assignee.",
     ),
     status: matchValue("Jira status the issue moved to (payload `status`)."),
+    appId: z
+      .string()
+      .trim()
+      .min(1)
+      .describe("App id (payload `appId`). Required on `app.row.*`. Compared exactly."),
+    model: z.string().trim().min(1).describe("Model name (payload `model`). Compared exactly."),
+    changed: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe("Start when any of these columns changed (payload `changed`)."),
+    where: z
+      .union([z.record(z.string(), z.unknown()), z.string().max(2048)])
+      .describe(
+        'Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`.',
+      ),
   })
   .partial()
   .strict()
@@ -3465,6 +3516,8 @@ export type EventTriggerMatchField = keyof EventTriggerMatch;
 export function eventTriggerMatchFields(eventName: string): EventTriggerMatchField[] {
   if (eventName.startsWith("github.")) return ["repo", "label", "assignee"];
   if (eventName.startsWith("jira.")) return ["project", "label", "assignee", "status"];
+  if (eventName.startsWith("app.row.")) return ["appId", "model", "changed", "where"];
+  if (eventName === "swarm:task.updated") return ["changed", "where"];
   return [];
 }
 
@@ -3526,6 +3579,18 @@ export const TriggerConfigSchema = z
           });
         }
       }
+    }
+    if (
+      trigger.type === "event" &&
+      trigger.eventName.startsWith("app.row.") &&
+      !trigger.match?.appId
+    ) {
+      // Model names are app-local: without the app the trigger would fire on every app.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `match.appId is required on ${trigger.eventName}`,
+        path: ["match", "appId"],
+      });
     }
     if (trigger.type === "webhook" && trigger.verification && !trigger.hmacSecret) {
       ctx.addIssue({
