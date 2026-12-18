@@ -444,15 +444,14 @@ function rowToScriptApi(row: ScriptApiRow): ScriptApiRecord {
 
 /**
  * Register a new endpoint token with the scrubber once it is stored. In a
- * transaction, wait for the commit: a rolled-back or replayed attempt never
- * stores its token. Outside one the write is committed, so register now: a
- * plain afterCommit would run on a later turn.
+ * transaction, `onCommit` waits for the COMMIT, so a rolled-back or replayed
+ * attempt never registers its token, and it runs before `transaction()`
+ * resolves: the caller never holds a returned token that the scrubber does
+ * not know. `afterCommit` runs on a later turn, after the caller returned.
+ * Outside a transaction the write is committed and `onCommit` runs now.
  */
 function registerScriptApiToken(token: string | null, id: string): void {
-  const storage = getStorage();
-  const register = () => registerStoredSecret(token, scriptApiSecretName(id));
-  if (storage.inTransaction()) storage.afterCommit(register);
-  else register();
+  getStorage().onCommit(() => registerStoredSecret(token, scriptApiSecretName(id)));
 }
 
 function isUniqueConstraintError(err: unknown): boolean {

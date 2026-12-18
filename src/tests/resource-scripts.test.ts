@@ -5,8 +5,9 @@
  * SQLite. Scripts do not read RESTRICT_WORKER_WRITES, so the table runs once.
  * The operations suite proves that each operation enforces its gate in its
  * transaction. The transactional cases (write, rollback, race to 404, the app
- * reference block, one audit row per decision, one embed and one secret
- * registration after the commit, the endpoint id retry) run on SQLite, and on
+ * reference block, one audit row per decision, one embed after the commit, one
+ * secret registration at the commit before the operation returns, the endpoint
+ * id retry) run on SQLite, and on
  * Postgres under STORAGE_TX_REPLAY when
  * STORAGE_TEST_POSTGRES_URL is set (see `postgres()` in resource-test-helpers.ts).
  * Replay runs each transaction callback twice, so an audit, an embed or a
@@ -264,49 +265,62 @@ for (const engine of [sqlite(), postgres()]) {
     test("script API create, update, rotate and delete write, audit each allow once and register each token once", async () => {
       const script = await insertScript(scriptData("agent", agents.owner));
       const registered = spyOn(secretRegistry, "registerStoredSecret");
-      const created = await audited(() =>
-        createScriptApiFor(principals.lead, {
-          scriptId: script.id,
-          agentId: agents.owner,
-          authMode: "bearer",
-          label: "v1",
-        }),
-      );
-      const id = created.result!.id;
-      expect(created.result?.token).toMatch(/^xsk_/);
-      expect(created.rows).toEqual([{ verb: "script.api.create", allow: true }]);
+      // Restored in `finally`: a failed assertion must not leave the spy on the next engine.
+      try {
+        const tokens = () => registered.mock.calls.map(([token]) => token);
+        // The tokens registered when the operation resolved, read before `audited` sleeps: the
+        // caller sends the token in its response, so the scrubber must know it by then.
+        let onReturn: unknown[] = [];
+        const created = await audited(async () => {
+          const api = await createScriptApiFor(principals.lead, {
+            scriptId: script.id,
+            agentId: agents.owner,
+            authMode: "bearer",
+            label: "v1",
+          });
+          onReturn = tokens();
+          return api;
+        });
+        const id = created.result!.id;
+        expect(created.result?.token).toMatch(/^xsk_/);
+        // Only the token of the committed attempt: a replayed attempt's token is never stored.
+        expect(onReturn).toEqual([created.result!.token]);
+        expect(created.rows).toEqual([{ verb: "script.api.create", allow: true }]);
 
-      const updated = await audited(() =>
-        updateScriptApiFor(principals.lead, script.id, id, { enabled: false, label: "v2" }),
-      );
-      expect(updated.result).toMatchObject({ enabled: false, label: "v2" });
-      expect(updated.rows).toEqual([{ verb: "script.api.update", allow: true }]);
+        const updated = await audited(() =>
+          updateScriptApiFor(principals.lead, script.id, id, { enabled: false, label: "v2" }),
+        );
+        expect(updated.result).toMatchObject({ enabled: false, label: "v2" });
+        expect(updated.rows).toEqual([{ verb: "script.api.update", allow: true }]);
 
-      const rotated = await audited(() =>
-        rotateScriptApiSecretFor(principals.lead, script.id, id, null),
-      );
-      expect(rotated.result?.token).toMatch(/^xsk_/);
-      expect(rotated.result?.token).not.toBe(created.result?.token);
-      expect(rotated.rows).toEqual([{ verb: "script.api.rotate", allow: true }]);
-      // Only the tokens of committed attempts: a replayed attempt's token is never stored.
-      expect(registered.mock.calls.map(([token]) => token)).toEqual([
-        created.result!.token,
-        rotated.result!.token,
-      ]);
-      registered.mockRestore();
+        const rotated = await audited(async () => {
+          const api = await rotateScriptApiSecretFor(principals.lead, script.id, id, null);
+          onReturn = tokens();
+          return api;
+        });
+        expect(rotated.result?.token).toMatch(/^xsk_/);
+        expect(rotated.result?.token).not.toBe(created.result?.token);
+        expect(rotated.rows).toEqual([{ verb: "script.api.rotate", allow: true }]);
+        const committed = [created.result!.token, rotated.result!.token];
+        expect(onReturn).toEqual(committed);
+        // No late registration either.
+        expect(tokens()).toEqual(committed);
 
-      // A `none` endpoint has no token: null, which the route answers with 400.
-      const none = await endpointOf(script.id, "none");
-      const noToken = await audited(() =>
-        rotateScriptApiSecretFor(principals.lead, script.id, none.id, null),
-      );
-      expect(noToken.result).toBeNull();
-      expect(noToken.rows).toEqual(rotated.rows);
+        // A `none` endpoint has no token: null, which the route answers with 400.
+        const none = await endpointOf(script.id, "none");
+        const noToken = await audited(() =>
+          rotateScriptApiSecretFor(principals.lead, script.id, none.id, null),
+        );
+        expect(noToken.result).toBeNull();
+        expect(noToken.rows).toEqual(rotated.rows);
 
-      const deleted = await audited(() => deleteScriptApiFor(principals.lead, script.id, id));
-      expect(deleted.result).toBe(true);
-      expect(await getScriptApiById(id)).toBeNull();
-      expect(deleted.rows).toEqual([{ verb: "script.api.delete", allow: true }]);
+        const deleted = await audited(() => deleteScriptApiFor(principals.lead, script.id, id));
+        expect(deleted.result).toBe(true);
+        expect(await getScriptApiById(id)).toBeNull();
+        expect(deleted.rows).toEqual([{ verb: "script.api.delete", allow: true }]);
+      } finally {
+        registered.mockRestore();
+      }
     });
 
     test("a refusal in the transaction writes nothing and audits the deny once", async () => {
