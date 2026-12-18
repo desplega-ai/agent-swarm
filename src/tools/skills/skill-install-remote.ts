@@ -1,8 +1,8 @@
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createSkill, getAgentById } from "@/be/db";
-import { parseSkillContent } from "@/be/skill-parser";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";

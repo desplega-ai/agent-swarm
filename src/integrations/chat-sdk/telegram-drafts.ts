@@ -7,6 +7,7 @@ import { trackBackground } from "./background";
 import { errorMessage } from "./logger";
 import { formatChatTaskTag } from "./relay";
 import { getChatInstance } from "./runtime";
+import { telegramTaskTagEnabled } from "./telegram-settings";
 import { getChatSdkTestHooks } from "./test-hooks";
 
 /**
@@ -243,10 +244,9 @@ export async function streamTaskProgressDraft(data: unknown): Promise<void> {
   const adapter = draftAdapter();
   if (!adapter?.isDM(target.threadId)) return;
 
-  const text = `${formatChatTaskTag(task, agentName)}\n${progress.trim()}`.slice(
-    0,
-    TELEGRAM_TEXT_LIMIT,
-  );
+  // The same setting that drops the tag from the final answer drops it here.
+  const tag = telegramTaskTagEnabled() ? `${formatChatTaskTag(task, agentName)}\n` : "";
+  const text = `${tag}${progress.trim()}`.slice(0, TELEGRAM_TEXT_LIMIT);
   const now = Date.now();
   const previous = drafts.get(target.threadId);
   let draft: ThreadDraft;

@@ -165,6 +165,21 @@ describe("Telegram native draft streaming", () => {
     expect(draftsTo(chatId)).toHaveLength(afterFinish);
   });
 
+  test("the task tag setting off drops the tag from drafts too", async () => {
+    process.env.CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED = "false";
+    try {
+      const chatId = nextChatId;
+      const task = await runningChatTask(chatId, 7);
+      await updateTaskProgress(task.id, "⏳ Querying the db");
+      await waitFor(() => draftsTo(chatId).length > 0);
+
+      expect(String(draftsTo(chatId)[0]?.text)).toBe("⏳ Querying the db");
+      await finishAndRelay(task);
+    } finally {
+      delete process.env.CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED;
+    }
+  });
+
   test("updates closer than the minimum interval are throttled to the latest text", async () => {
     setChatSdkTestHooks({ draftMinIntervalMs: 300, draftRenewMs: 10_000 });
     const chatId = nextChatId;

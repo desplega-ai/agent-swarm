@@ -1220,6 +1220,26 @@
       "exempt": "identifier"
     }
   },
+  "extension_permissions": {
+    "extensionId": {
+      "exempt": "identifier"
+    },
+    "operation": {
+      "exempt": "enum or fixed-format value"
+    },
+    "contentHash": {
+      "exempt": "hash or digest"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    }
+  },
   "extension_runs": {
     "id": {
       "exempt": "identifier"

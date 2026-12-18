@@ -18,8 +18,8 @@
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import { buildSkillContent } from "../src/be/seed-skills/render";
-import { parseSkillContent } from "../src/be/skill-parser";
 import { scrubSecrets } from "../src/utils/secret-scrubber";
 import type { AgentAssetConfig } from "../templates/schema";
 

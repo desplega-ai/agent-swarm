@@ -289,7 +289,7 @@ Current worker-image defaults in `Dockerfile.worker`:
 - `CLAUDE_CODE_VERSION=2.1.352`
 - `PI_CODING_AGENT_VERSION=1.9.1`
 - `CODEX_VERSION=0.179.0`
-- `OPENCODE_VERSION=2.6.3` (installs `@opencode/cli` and `@opencode/sdk`)
+- `OPENCODE_VERSION=2.6.4` (installs `@opencode/cli` and `@opencode/sdk`)
 
 The image also sets `DISABLE_AUTOUPDATER=1` so Claude Code stays on the pinned version instead of self-updating at runtime.
 

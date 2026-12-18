@@ -43,7 +43,8 @@ export function registerAppActionRunTool(server: McpServer) {
       }),
     },
     async ({ appId, action, input, waitSeconds }, info) => {
-      if (info.callOrigin === "extension") return toolErr("Extensions cannot run app actions.");
+      if (info.callOrigin === "extension")
+        return toolErr("Extensions cannot run app actions.", { data: { code: "forbidden" } });
       if (!info.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       const agent = await getAgentById(info.agentId);
       const decision = can({

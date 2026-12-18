@@ -316,7 +316,11 @@ export const registerKvGetTool = (server: McpServer) => {
       const authErr = await kvReadAuthError(resolved.namespace, { agentId: requestInfo.agentId });
       if (authErr) {
         return toolErr(authErr, {
-          data: { yourAgentId: requestInfo.agentId, namespace: resolved.namespace },
+          data: {
+            yourAgentId: requestInfo.agentId,
+            namespace: resolved.namespace,
+            code: "forbidden",
+          },
         });
       }
 

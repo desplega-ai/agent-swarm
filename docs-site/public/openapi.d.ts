@@ -9960,6 +9960,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/extensions/{id}/runtime-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the runtime grants of an extension
+         * @description Returns the operations granted to the active version and its content hash. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its `ext:` agent.
+         */
+        get: operations["extensions_runtime_grants_get"];
+        /**
+         * Replace the runtime grants of an extension
+         * @description Replaces every grant of the installation with `operations` (at most 64). An empty list revokes every grant. Send `version` and `contentHash` from `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`: the grants bind to that version and content. When another version becomes active (an upgrade or a rollback), every grant is deleted. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its `ext:` agent.
+         */
+        put: operations["extensions_runtime_grants_replace"];
+        post?: never;
+        /**
+         * Revoke the runtime grants of an extension
+         * @description Deletes every grant of the installation, for all versions. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.
+         */
+        delete: operations["extensions_runtime_grants_revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/favorites": {
         parameters: {
             query?: never;
@@ -35758,6 +35786,18 @@ export interface components {
             subject: string | null;
             createdAt: string;
         };
+        ExtensionRuntimeGrants: {
+            extensionId: string;
+            activeVersion: number;
+            /** @description Content hash of the active version snapshot. Send it with `activeVersion` to grant. Null when the snapshot is missing. */
+            activeContentHash: string | null;
+            /** @description Granted operations of the active version and content hash, sorted */
+            operations: string[];
+            /** @description User who set the grants. Null for the operator key or without grants. */
+            grantedBy: string | null;
+            /** @description When the grants were set. Null without grants. */
+            grantedAt: string | null;
+        };
         UserFavorite: {
             id: string;
             userId?: string;
@@ -37753,6 +37793,146 @@ export interface operations {
             };
             /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runtime grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The active version that the caller reviewed */
+                    version: number;
+                    /** @description The content hash of that version */
+                    contentHash: string;
+                    /** @description The complete new list of granted operations */
+                    operations: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The stored runtime grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Invalid body or an unknown operation */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The version or content hash is not the active one */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runtime grants after the revoke */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

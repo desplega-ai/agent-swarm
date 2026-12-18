@@ -37,6 +37,6 @@ After you add or edit a template, regenerate the catalog and commit it. The API 
 bun run build:extension-catalog
 ```
 
-If you change `ExtensionManifestSchema` in `src/types.ts`, also run `bun run build:extension-schema` to regenerate `manifest.schema.json`.
+If you change `ExtensionManifestSchema` in `packages/extensions/src/schemas.ts`, also run `bun run build:extension-schema` to regenerate `manifest.schema.json`.
 
 The hook contract is served at `GET /api/extensions/type-defs`. The `swarm-extensions` seeded skill teaches agents the same flow.

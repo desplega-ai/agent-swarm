@@ -146,8 +146,9 @@ jobs:
           # Include source and dependency inputs, generators, and checked-in outputs.
           SCRIPT_TYPES=$(match '^(src/|packages/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|scripts/(bundle-(script|extension)-types\.ts|check-script-types-freshness\.sh)$)')
 
-          # openapi freshness: routes, types, generator, version, generated artifacts.
-          OPENAPI=$(match '^(src/http/|src/types\.ts$|scripts/generate-openapi\.ts$|openapi\.json$|packages/agent-swarm-sdk/|docs-site/content/docs/api-reference/|package\.json$)')
+          # openapi freshness: routes, types (src/types.ts and the extension manifest schemas
+          # in packages/extensions/), generator, version, generated artifacts.
+          OPENAPI=$(match '^(src/http/|src/types\.ts$|packages/extensions/src/|scripts/generate-openapi\.ts$|openapi\.json$|packages/agent-swarm-sdk/|docs-site/content/docs/api-reference/|package\.json$)')
 
           VENDORED_OPENAPI=$(match '^(vendored-openapi/|src/be/vendored-openapi\.ts$|src/be/script-connections\.ts$|src/http/script-connections\.ts$|src/tools/script-connections/|scripts/(check|refresh)-vendored-openapi\.ts$|scripts/vendored-openapi-utils\.ts$|package\.json$)')
 
@@ -164,7 +165,7 @@ jobs:
           # Playwright: the UI paths plus the API it boots (src/http/, src/be/) and the e2e
           # SUT it boots through (scripts/e2e/). Same set ui-e2e.yml filtered pull requests on.
           # The merge queue honours it too: a group with no such path skips Playwright.
-          UI_E2E=$(match '^(apps/ui/|packages/ui-e2e/|scripts/e2e/|src/http/|src/be/|bun\.lock|package\.json$|bunfig\.toml$|\.github/workflows/ui-e2e(-shards|-report)?\.yml$)')
+          UI_E2E=$(match '^(apps/ui/|packages/ui-e2e/|packages/extensions/src/|scripts/e2e/|src/http/|src/be/|bun\.lock|package\.json$|bunfig\.toml$|\.github/workflows/ui-e2e(-shards|-report)?\.yml$)')
 
           # dashboard image: everything Dockerfile.ui copies, plus its smoke test.
           UI_IMAGE_INPUTS='^(Dockerfile\.ui$|apps/ui/|packages/model-catalog/|src/|apps/templates-ui/package\.json$|apps/evals/package\.json$|packages/extensions/package\.json$|packages/model-routing/package\.json$|package\.json$|bun\.lock|bunfig\.toml$|\.dockerignore$|scripts/smoke-ui-image\.sh$)'
@@ -333,7 +334,7 @@ jobs:
           bun run tsc
           bun run build
 
-      # packages/extensions is not imported by src/, so the root tsc does not cover it.
+      # The root tsc checks only the package files that src/ imports, not the package tests.
       - name: Type check packages/extensions
         working-directory: packages/extensions
         run: bun run tsc

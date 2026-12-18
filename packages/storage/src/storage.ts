@@ -100,6 +100,8 @@ export interface Storage {
    */
   transaction<T>(fn: () => Promise<T>, opts?: TransactionOptions): Promise<T>;
   afterCommit(fn: () => void | Promise<void>): void;
+  /** `DbClient.onCommit`: synchronous, before `transaction()` resolves. In-process state only, never I/O. */
+  onCommit(fn: () => void): void;
   afterRollback(fn: () => void): void;
   onAttemptRollback(fn: () => void): void;
   inTransaction(): boolean;

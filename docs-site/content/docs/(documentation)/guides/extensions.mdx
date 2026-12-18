@@ -302,6 +302,57 @@ Five consecutive failures set the extension status to `auto-disabled`.
 Auto-disable also pauses the extension's schedules, workflows, and skills, the same way an explicit disable does.
 A lead, operator, or dashboard user must enable it again, which restores them.
 
+The run log also records denied operations, also when the hook catches the error or ignores `success: false`.
+After the handler finishes, an extra `error` row names the denied operations, without arguments or values.
+For now this is a record only: the handler's result applies as before, and the denial does not count toward auto-disable.
+That changes when extensions run under their own identity: then a denial fails the run.
+A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission` or `not_exposed`, or a tool refusal that carries `code: "forbidden"`.
+
+## Runtime grants
+
+An administrator can grant runtime operations to the active version of an installed extension.
+A grant binds to that version and its content hash.
+
+Grants are not enforced yet: an extension still acts as its `ext:<name>` agent with lead privileges.
+A later release runs each extension under its own identity.
+From then on, a hook can use only its own `ctx.state` and the operations it was granted.
+Grant what your hooks need before that upgrade, or their calls are denied.
+
+| Operation | What it allows |
+|---|---|
+| `db-query` | `ctx.swarm.db_query` |
+| `get-config` | `ctx.swarm.config_get` |
+| `get-tasks` | `ctx.swarm.task_list` |
+| `slack-post` | `ctx.swarm.slack_post` |
+| `system-one-decide` | `ctx.swarm.systemOne_decide` |
+| `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` calls on that one exact namespace |
+
+Anyone who can read extensions can read their grants.
+With RBAC on, only a user with the admin role can change grants: the operator key gets 403, so each change names a person.
+With RBAC off, the operator key can change them too.
+Agents, leads included, always get 403.
+
+```bash
+# Read the active version, its content hash, and the current grants.
+curl "$API/api/extensions/<id>/runtime-grants" \
+  -H "Authorization: Bearer $KEY"
+
+# Replace the grants as an admin user. Send the version and content hash that you reviewed.
+curl -X PUT "$API/api/extensions/<id>/runtime-grants" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"version":2,"contentHash":"<activeContentHash>","operations":["db-query"]}'
+
+# Revoke every grant.
+curl -X DELETE "$API/api/extensions/<id>/runtime-grants" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+A version or content hash that is not active returns 409. An unknown operation returns 400.
+When another version becomes active, by an upgrade or a rollback, the extension loses all its grants.
+An older version never gets its old grants back. Review the new active version and grant again.
+Uninstall deletes the grants.
+
 ## Install and operate
 
 For custom extensions, use [inline install](#inline-install) first. The catalog is for installing existing templates and promoting proven extensions on human request.

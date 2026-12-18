@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { parseManifestText } from "../extensions/manifest-format";
-import { ExtensionManifestSchema } from "../types";
+import { parseManifestText } from "./manifest-format";
+import { ExtensionManifestSchema } from "./schemas";
 
 const YAML_MANIFEST = `# yaml-language-server: $schema=../manifest.schema.json
 name: digest

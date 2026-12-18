@@ -8,6 +8,7 @@
  */
 
 import { join } from "node:path";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import agentBrowserConfig from "../../../templates/skills/agent-browser/config.json" with {
   type: "text",
 };
@@ -269,7 +270,6 @@ import {
 } from "../db";
 import { deleteSeedState, getSeedState } from "../seed/state-db";
 import type { Seeder, SeedItem } from "../seed/types";
-import { parseSkillContent } from "../skill-parser";
 import { getStorage } from "../storage";
 import bundledFilesManifest from "./bundled-files.generated.json";
 import { buildSkillContent, renderDialectSections, type SkillTemplateConfig } from "./render";
