@@ -533,6 +533,27 @@ export const pageKit: Scenario = {
         "an invalid data value falls back to the spec",
       );
 
+      // ── A run of `[` renders in linear time, and links beside it still render ─────────
+      const brackets = {
+        type: "Text",
+        props: { content: `[docs](https://example.com/a) ${"[".repeat(19_900)}` },
+      };
+      const started = performance.now();
+      const bracketPage = await createKitPage(session, `kit-brackets-${ctx.nonce}`, {
+        template: "report",
+        slots: {
+          header: { type: "Header", props: { title: "Brackets" } },
+          // 40 blocks took ~14 s with the old quadratic link pattern.
+          sections: Array(2).fill({ type: "Section", children: Array(20).fill(brackets) }),
+        },
+      });
+      const elapsed = performance.now() - started;
+      expect(elapsed < 5_000, `40 runs of 19,900 "[" render fast: ${Math.round(elapsed)} ms`);
+      expect(
+        (await served(ctx, bracketPage.id)).includes('<a href="https://example.com/a">docs</a>'),
+        "a link before a run of [ still renders",
+      );
+
       // ── A body write turns the page back into free HTML ───────────────────────────────
       const freeId = pages["kit-one-pager-trial-result"] as string;
       expectToolOk(

@@ -19,7 +19,8 @@ export function inlineMarkdown(md: unknown): string {
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
-  s = s.replace(/\[([^\]]+)\]\(((?:https:\/\/|#)[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  // Neither group crosses a `[`, so each scan stops at the next link start: linear on a run of `[`.
+  s = s.replace(/\[([^[\]]+)\]\(((?:https:\/\/|#)[^)\s[]+)\)/g, '<a href="$2">$1</a>');
   return s;
 }
 
