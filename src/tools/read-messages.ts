@@ -149,9 +149,9 @@ export const registerReadMessagesTool = (server: McpServer) => {
           });
         }
 
-        // Apply limit if not already applied (unreadOnly and mentionsOnly don't limit)
+        // Mentions arrive newest first, unread messages oldest first.
         if ((unreadOnly || mentionsOnly) && messages.length > limit) {
-          messages = messages.slice(-limit); // Keep most recent
+          messages = mentionsOnly ? messages.slice(0, limit) : messages.slice(-limit);
         }
 
         // Update read state if requested
