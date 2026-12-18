@@ -21,12 +21,12 @@ A swarm-written change in a design area needs a signed-off design before any cod
 
 | Area | Artifact | Sign-off |
 |---|---|---|
-| Meaningful UI: a new page or screen, a new user flow, changed navigation, a new reusable component | Mockup: a screenshot, an Excalidraw board or a throwaway branch preview | Taras, through a HITL request to his Slack DM |
+| Meaningful UI: a new page or screen, a new user flow, changed navigation, a new reusable component | Mockup: a screenshot, an Excalidraw board or a throwaway branch preview | The deployment's design approver (your Repository Guidelines or Lead name them), through a HITL request; with none named, Lead |
 | Core schema (a new DB table, a new column on tasks, agents or schedules), a new public API or MCP tool, a new workflow node type or executor, a task or PR lifecycle change, a new runtime dependency or vendor SDK | Design note, 10 lines at most, in the brief or a linked issue | Lead |
 
 The design note answers: the problem; the chosen shape; the existing mechanisms you checked; why a migration (only when there is one); the rollback. Run a time-boxed spike only when the note has an open "will this work" question, then throw the spike away.
 
-A brief in a design area with no design link: stop and ask Lead. Lead may waive the gate with one line, `design waived: <reason>`, in the brief or on the PR; the weekly count lists every waiver. Link the design in the PR body's `## Design` section. `pr-automerge-score` holds a swarm PR that adds a new table, page, MCP tool family or executor without a linked design or waiver.
+A brief in a design area passes when it carries one of: a linked design, a design note Lead signed off inline, or a Lead waiver (one line, `design waived: <reason>`). With none of these, stop and ask Lead. In the PR body's `## Design` section, link the approved design (an issue, board or doc URL) or copy the waiver line verbatim. An inline note has no link: paste it there and add `design waived: inline note signed off by Lead`, so the late catch in `pr-automerge-score` passes it and the weekly count lists it. `pr-automerge-score` holds a swarm PR that adds a new table, page, MCP tool family or executor without a linked design or waiver.
 
 ## Before you push
 
