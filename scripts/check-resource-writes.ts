@@ -57,6 +57,25 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
         "books the deferral schedule in the transaction that completes the task; task ownership is its gate, and RESTRICT_WORKER_WRITES lets the deferring worker do it",
     },
   },
+  {
+    resource: "workflow",
+    operations: "src/be/resources/workflows.ts",
+    mutations: [
+      "createWorkflow",
+      "updateWorkflow",
+      "deleteWorkflow",
+      "createWorkflowVersion",
+      "snapshotAndUpdateWorkflow",
+      "snapshotAndUpdateWorkflowInTx",
+      "insertWorkflow",
+      "updateWorkflowColumns",
+      "insertVersion",
+      "deleteStepsOfWorkflow",
+      "deleteRunsOfWorkflow",
+    ],
+    repository: "workflows",
+    allowedCallers: {},
+  },
 ];
 
 /** The repo path of an import specifier without its extension, or null for a package. */

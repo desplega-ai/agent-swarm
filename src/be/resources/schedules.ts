@@ -15,7 +15,7 @@
  * defer-task) call the raw db functions. scripts/check-resource-writes.ts keeps
  * src/http/ and src/tools/ off them.
  */
-import { can, decide, type RbacCheck, type RbacPrincipal } from "../../rbac";
+import type { RbacCheck, RbacPrincipal } from "../../rbac";
 import type { ScheduledTask } from "../../types";
 import {
   type CreateScheduledTaskData,
@@ -29,11 +29,9 @@ import { changesScheduleTarget } from "../schedules/validate";
 import { getStorage } from "../storage";
 import { scheduleWriteCheck, workerWritesRestricted } from "../worker-write-restriction";
 import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
+import { authorize, type Gate, precheck } from "./gates";
 
 type Source = "http" | "mcp";
-
-/** One RBAC check of a write, with the refusal to throw when it denies. */
-type Gate = { check: RbacCheck; refuse: (reason: string) => ResourceForbiddenError };
 
 const notFound = () => new ResourceNotFoundError("Schedule not found", "Schedule not found.");
 
@@ -113,34 +111,6 @@ function deleteGates(principal: RbacPrincipal, existing: ScheduledTask, source: 
   return workerWritesRestricted()
     ? [restrictedGate(scheduleWriteCheck(principal, existing, source))]
     : [];
-}
-
-/** Throw the first refusal, audited once. Allowed decisions are not audited here. */
-function precheck(gates: Gate[]): void {
-  for (const gate of gates) {
-    const decision = decide(gate.check);
-    if (!decision.allow) {
-      can(gate.check);
-      throw gate.refuse(decision.reason);
-    }
-  }
-}
-
-/** The check inside the write transaction: audits after the commit, or the refusal after the rollback. */
-function authorize(gates: Gate[]): void {
-  const storage = getStorage();
-  for (const gate of gates) {
-    const decision = decide(gate.check);
-    if (!decision.allow) {
-      storage.afterRollback(() => can(gate.check));
-      throw gate.refuse(decision.reason);
-    }
-  }
-  if (gates.length > 0) {
-    storage.afterCommit(() => {
-      for (const gate of gates) can(gate.check);
-    });
-  }
 }
 
 /** Throws ResourceForbiddenError when `principal` may not create a schedule. */

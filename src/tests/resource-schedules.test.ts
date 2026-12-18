@@ -12,20 +12,13 @@
  * so a test file cannot turn replay on for it.)
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
-  closeDb,
-  createAgent,
   createScheduledTask,
   deleteScheduledTask,
   getScheduledTaskById,
-  initDb,
   type UpdateScheduledTaskData,
 } from "../be/db";
 import { modelGroupRefError } from "../be/db/model-profiles";
-import { closeDatabase, startPostgres } from "../be/db/runtime";
 import { ResourceForbiddenError, ResourceNotFoundError } from "../be/resources/errors";
 import {
   assertCanCreateSchedule,
@@ -34,59 +27,29 @@ import {
   deleteSchedule,
   updateSchedule,
 } from "../be/resources/schedules";
-import { clearAuditSink, type PermissionVerb, type RbacPrincipal, setAuditSink } from "../rbac";
+import { clearAuditSink, type PermissionVerb, type RbacPrincipal } from "../rbac";
 import type { ScheduledTask } from "../types";
+import {
+  type Agents,
+  ALL_OK,
+  audited,
+  createAgents,
+  type Expected,
+  type Outcome,
+  outcome,
+  postgres,
+  principalsFor,
+  recordAudits,
+  saveEnv,
+  sqlite,
+  WHO,
+  type Who,
+  writersOnly,
+} from "./resource-test-helpers";
 
-const WHO = ["lead", "owner", "other", "userGranted", "userNoGrant", "operator", "guest"] as const;
-type Who = (typeof WHO)[number];
-type Outcome = "ok" | PermissionVerb;
-type Expected = Record<Who, Outcome>;
-
-const ALL_OK: Expected = {
-  lead: "ok",
-  owner: "ok",
-  other: "ok",
-  userGranted: "ok",
-  userNoGrant: "ok",
-  operator: "ok",
-  guest: "ok",
-};
 /** RESTRICT_WORKER_WRITES on, an ordinary schedule: schedule.write.any. */
-const WRITERS: Expected = {
-  lead: "ok",
-  owner: "schedule.write.any",
-  other: "schedule.write.any",
-  userGranted: "ok",
-  userNoGrant: "schedule.write.any",
-  operator: "ok",
-  guest: "schedule.write.any",
-};
+const WRITERS = writersOnly("schedule.write.any");
 const OTHER_REFUSED = (verb: PermissionVerb): Expected => ({ ...ALL_OK, other: verb });
-
-/** Fill in from the agents each suite creates: owner and other are workers. */
-type Agents = { lead: string; owner: string; other: string };
-
-function principalsFor(agents: Agents): Record<Who, RbacPrincipal> {
-  return {
-    lead: { kind: "agent", agentId: agents.lead, isLead: true },
-    owner: { kind: "agent", agentId: agents.owner, isLead: false },
-    other: { kind: "agent", agentId: agents.other, isLead: false },
-    userGranted: { kind: "user", userId: "granted", grant: { grantsAll: true, verbs: new Set() } },
-    userNoGrant: { kind: "user", userId: "plain", grant: { grantsAll: false, verbs: new Set() } },
-    operator: { kind: "operator" },
-    guest: { kind: "guest" },
-  };
-}
-
-async function createAgents(): Promise<Agents> {
-  const make = async (name: string, isLead: boolean) =>
-    (await createAgent({ name: `${name}-${crypto.randomUUID()}`, isLead, status: "idle" })).id;
-  return {
-    lead: await make("lead", true),
-    owner: await make("owner", false),
-    other: await make("other", false),
-  };
-}
 
 /** A recurring schedule that `owner` created. */
 const recurring = (owner: string) =>
@@ -116,41 +79,20 @@ const newSchedule = () => ({
   taskTemplate: "t",
 });
 
-async function outcome(run: () => unknown): Promise<Outcome> {
-  try {
-    await run();
-    return "ok";
-  } catch (error) {
-    if (error instanceof ResourceForbiddenError) return error.verb;
-    throw error;
-  }
-}
-
-/** Restore an environment variable to its value from before the suite. */
-function saveEnv(...keys: string[]) {
-  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-  return () => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
-}
-
 describe("schedule write authorization", () => {
-  const restore = saveEnv("DATABASE_URL", "RESTRICT_WORKER_WRITES");
+  const engine = sqlite();
+  const restore = saveEnv("RESTRICT_WORKER_WRITES");
   let agents: Agents;
   let principals: Record<Who, RbacPrincipal>;
 
   beforeAll(async () => {
-    delete process.env.DATABASE_URL;
-    initDb(":memory:");
+    await engine.open();
     agents = await createAgents();
     principals = principalsFor(agents);
   });
 
-  afterAll(() => {
-    closeDb();
+  afterAll(async () => {
+    await engine.close();
     restore();
   });
 
@@ -248,91 +190,18 @@ describe("schedule write authorization", () => {
   }
 });
 
-const pgAdminUrl = process.env.STORAGE_TEST_POSTGRES_URL;
-
-type Engine = {
-  name: string;
-  skip: boolean;
-  open(): Promise<void>;
-  close(): Promise<void>;
-};
-
-function sqlite(): Engine {
-  const restore = saveEnv("DATABASE_URL");
-  return {
-    name: "SQLite",
-    skip: false,
-    async open() {
-      delete process.env.DATABASE_URL;
-      initDb(":memory:");
-    },
-    async close() {
-      closeDb();
-      restore();
-    },
-  };
-}
-
-function postgres(): Engine {
-  const database = `st_resource_sched_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-  const restore = saveEnv("DATABASE_URL", "SWARM_DATA_DIR", "STORAGE_TX_REPLAY");
-  let dataDir = "";
-  return {
-    name: "Postgres under tx replay",
-    skip: !pgAdminUrl,
-    async open() {
-      const admin = new Bun.SQL(pgAdminUrl!);
-      try {
-        await admin.unsafe(
-          `CREATE DATABASE ${database} TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`,
-        );
-      } finally {
-        await admin.close();
-      }
-      const url = new URL(pgAdminUrl!);
-      url.pathname = `/${database}`;
-      dataDir = mkdtempSync(join(tmpdir(), "resource-sched-pg-"));
-      process.env.DATABASE_URL = url.toString();
-      process.env.SWARM_DATA_DIR = dataDir;
-      // Every transaction runs its callback twice: a side effect in it shows up twice.
-      process.env.STORAGE_TX_REPLAY = "1";
-      await startPostgres();
-    },
-    async close() {
-      await closeDatabase();
-      restore();
-      rmSync(dataDir, { recursive: true, force: true });
-      const admin = new Bun.SQL(pgAdminUrl!);
-      try {
-        await admin.unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-      } finally {
-        await admin.close();
-      }
-    },
-  };
-}
-
 for (const engine of [sqlite(), postgres()]) {
   describe.skipIf(engine.skip)(`schedule operations on ${engine.name}`, () => {
     const restore = saveEnv("RESTRICT_WORKER_WRITES");
-    const audit: { verb: string; allow: boolean }[] = [];
     let agents: Agents;
     let principals: Record<Who, RbacPrincipal>;
-
-    /** The audit rows a call adds, once its afterCommit and afterRollback hooks ran. */
-    async function audited(run: () => Promise<unknown>) {
-      audit.length = 0;
-      await run().catch(() => {});
-      await Bun.sleep(50);
-      return [...audit];
-    }
 
     beforeAll(async () => {
       process.env.RESTRICT_WORKER_WRITES = "false";
       await engine.open();
       agents = await createAgents();
       principals = principalsFor(agents);
-      setAuditSink((check, decision) => audit.push({ verb: check.verb, allow: decision.allow }));
+      recordAudits();
     }, 60_000);
 
     afterAll(async () => {
@@ -344,7 +213,7 @@ for (const engine of [sqlite(), postgres()]) {
     test("update writes the changes, returns the new row and audits the allow once", async () => {
       const row = await deferral(agents.owner);
       let updated: ScheduledTask | undefined;
-      const rows = await audited(async () => {
+      const { rows } = await audited(async () => {
         updated = await updateSchedule(
           principals.owner,
           row.id,
@@ -370,7 +239,7 @@ for (const engine of [sqlite(), postgres()]) {
     test("a refusal in the transaction writes nothing and audits the deny once", async () => {
       const row = await deferral(agents.owner);
       let error: unknown;
-      const rows = await audited(async () => {
+      const { rows } = await audited(async () => {
         await updateSchedule(
           principals.other,
           row.id,
@@ -389,7 +258,7 @@ for (const engine of [sqlite(), postgres()]) {
 
     test("a pre-check refusal audits the deny once", async () => {
       const row = await deferral(agents.owner);
-      const rows = await audited(async () =>
+      const { rows } = await audited(async () =>
         assertCanUpdateSchedule(principals.other, row, { description: "foreign" }, "http"),
       );
       expect(rows).toEqual([{ verb: "schedule.deferral.update.any", allow: false }]);
@@ -398,7 +267,7 @@ for (const engine of [sqlite(), postgres()]) {
     test("a failed write rolls back and audits nothing", async () => {
       const row = await deferral(agents.owner);
       let error: unknown;
-      const rows = await audited(async () => {
+      const { rows } = await audited(async () => {
         await updateSchedule(
           principals.owner,
           row.id,
@@ -418,7 +287,7 @@ for (const engine of [sqlite(), postgres()]) {
       assertCanUpdateSchedule(principals.owner, row, { taskTemplate: "own work" }, "http");
       await deleteScheduledTask(row.id);
       let error: unknown;
-      const rows = await audited(async () => {
+      const { rows } = await audited(async () => {
         await updateSchedule(
           principals.owner,
           row.id,
