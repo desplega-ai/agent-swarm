@@ -413,16 +413,33 @@ export default async function (args: unknown, ctx: ScriptContext) {
     errors.push(`workflowChanges: ${String(e?.message ?? e).slice(0, 200)}`);
   }
 
-  // Audits: latest completed script_runs.output per script. Never nest ctx.swarm.script_run.
+  // Audits: tonight's `audit-<name>` node output, else the latest completed script_runs.output per
+  // script. Never nest ctx.swarm.script_run: the workflow runs the audits as nodes before gather.
   const audit = async (name: string, pick: (o: any) => any) => {
+    const step = a.runId
+      ? await q(
+          `${name}-step`,
+          `SELECT output FROM workflow_run_steps WHERE "runId" = $1 AND "nodeId" = $2 AND status = 'completed'
+           ORDER BY "startedAt" DESC LIMIT 1`,
+          [a.runId, `audit-${name}`],
+        )
+      : null;
+    try {
+      const o = step?.length ? JSON.parse(step[0].output) : null;
+      // A failed node under onNodeFailure:"continue" completes without a result: fall back to the cache.
+      if (o?.exitCode === 0 && o.result != null) return { source: "run", ageMinutes: 0, ...pick(o.result) };
+    } catch {
+      // unparsable step output: fall back to the cache
+    }
     const c = await q(
       `${name}-latest`,
       // script_runs.startedAt holds both the ISO and the space format (text on both engines).
+      // A workflow node's own script_runs row carries no output, so it never shadows a real one.
       {
         sqlite: `SELECT output, ROUND((julianday('now') - julianday("startedAt")) * 1440) "ageMinutes"
-       FROM script_runs WHERE "scriptName" = $1 AND status = 'completed' ORDER BY "startedAt" DESC LIMIT 1`,
+       FROM script_runs WHERE "scriptName" = $1 AND status = 'completed' AND output IS NOT NULL ORDER BY "startedAt" DESC LIMIT 1`,
         postgres: `SELECT output, ROUND(CAST(EXTRACT(EPOCH FROM statement_timestamp() - CAST("startedAt" AS timestamptz)) / 60 AS numeric)) "ageMinutes"
-       FROM script_runs WHERE "scriptName" = $1 AND status = 'completed' ORDER BY "startedAt" DESC LIMIT 1`,
+       FROM script_runs WHERE "scriptName" = $1 AND status = 'completed' AND output IS NOT NULL ORDER BY "startedAt" DESC LIMIT 1`,
       },
       [name],
     );

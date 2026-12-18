@@ -72,7 +72,7 @@ let server: Server;
 let port = 0;
 let callTrigger: (args: Record<string, unknown>, agentId: string) => Promise<unknown>;
 
-/** The agents the `gather` node (the entry node, `dreaming-gather`) ran as. */
+/** The agents the `gather` node (`dreaming-gather`, after the audit nodes) ran as. */
 const gatherPrincipals = () =>
   calls.filter((c) => c.args.minTasks !== undefined).map((c) => c.agentId);
 
@@ -107,10 +107,16 @@ beforeAll(async () => {
   });
   // swarm-update-check: the seeded daily-swarm-update-check schedule targets it.
   for (const name of [
+    "context-budget-gate",
     "dreaming-gather",
     "dreaming-reports-check",
+    "failure-taxonomy",
     "procmem-mine",
+    "script-latency-headroom",
+    "script-storm-scan",
+    "stalled-approvals-scan",
     "swarm-update-check",
+    "workflow-silent-gate-scan",
   ]) {
     await upsertScriptByName({
       name,
@@ -351,7 +357,7 @@ describe("swarm-script principal for a creator-less workflow", () => {
     try {
       await dispatchScheduleTarget(schedule);
       expect(gatherPrincipals()).toEqual([leadId]);
-      expect(calls[0]?.args.leadAgentId).toBe(leadId);
+      expect(calls.find((c) => c.args.minTasks !== undefined)?.args.leadAgentId).toBe(leadId);
     } finally {
       await restoreDreaming();
     }
@@ -462,7 +468,7 @@ describe("swarm-script principal for a creator-less workflow", () => {
 
       await dispatchScheduleTarget(schedule);
       expect(gatherPrincipals()).toEqual([leadId]);
-      expect(calls[0]?.args.leadAgentId).toBe(leadId);
+      expect(calls.find((c) => c.args.minTasks !== undefined)?.args.leadAgentId).toBe(leadId);
     } finally {
       await restoreDreaming();
       await recordSeedState("workflow", "dreaming", state!.seededHash);

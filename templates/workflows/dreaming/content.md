@@ -4,6 +4,7 @@ Nightly self-improvement loop. The `dreaming-daily` workflow schedule starts it 
 
 How a night runs:
 
+- Six read-only audit scripts run first, one node each (`audit-<script>`): `failure-taxonomy`, `script-latency-headroom`, `script-storm-scan`, `stalled-approvals-scan`, `workflow-silent-gate-scan` and `context-budget-gate`. A failed audit does not stop the night. `gather` reads each node's result into `swarm.audits`, falling back to the script's latest standalone run (`source` says which: `run`, `cached`, `stale` or `missing`). The only write among them is `workflow-silent-gate-scan`'s hour-bucket cache for high-volume workflows.
 - `gather` (script) reads the last day of tasks, agent profiles, skills, memory and workflow changes. It also resolves who runs each step: the `leadAgentId` input, or the swarm's lead when empty. Empty `coderAgentId` and `writerAgentId` leave those tasks in the pool for any worker. `memtax-distill` always runs on the lead: its bullets become `/longterm` text that the lead writes.
 - Every active agent writes a short self-report. `procmem` (script `procmem-mine`, read-only, Postgres only) clusters the last 7 days of completed tasks by their tool-call sequence and hands the top 10 to the lead as measured scriptify candidates. The lead synthesizes the reports and the clusters into approved actions.
 - Lanes apply the approved actions: identity and memory ops (`apply`), profile trims (`trim-*`), the lead's heartbeat (`hb-*`), skills, script specs (`scriptify`), and the long-term memory taxonomy (`memtax-*`). Every write is capped, guarded, and logged to KV namespace `dreaming-v2` with its pre-image, so `dreaming-rollback` can undo a run.
@@ -27,7 +28,7 @@ Trim backups and heartbeat drafts use the assigned worker's default agent-fs dri
 ```json
 {
   "name": "dreaming",
-  "description": "Nightly self-improvement loop. gather -> per-agent self-reports (foreach) -> Lead synthesis -> apply, trim, heartbeat, skills, scriptify and memory lanes -> verify -> learn -> publish -> optional Slack receipt. Writes that need Lead authority run as Lead agent-tasks. Manual trigger {dryRun:true, agentIds?:[...]} runs read-only and skips Slack.",
+  "description": "Nightly self-improvement loop. audits -> gather -> per-agent self-reports (foreach) -> Lead synthesis -> apply, trim, heartbeat, skills, scriptify and memory lanes -> verify -> learn -> publish -> optional Slack receipt. Writes that need Lead authority run as Lead agent-tasks. Manual trigger {dryRun:true, agentIds?:[...]} runs read-only and skips Slack.",
   "cooldown": {
     "hours": 20,
     "from": "start"
@@ -44,6 +45,84 @@ Trim backups and heartbeat drafts use the assigned worker's default agent-fs dri
   },
   "onNodeFailure": "continue",
   "nodes": [
+    {
+      "id": "audit-failure-taxonomy",
+      "type": "swarm-script",
+      "label": "0a. Audit: failed-task taxonomy (last 3 days)",
+      "config": {
+        "scriptName": "failure-taxonomy",
+        "scope": "global",
+        "timeoutMs": 60000,
+        "args": {
+          "days": 3
+        }
+      },
+      "next": "audit-script-latency-headroom"
+    },
+    {
+      "id": "audit-script-latency-headroom",
+      "type": "swarm-script",
+      "label": "0b. Audit: script latency headroom",
+      "config": {
+        "scriptName": "script-latency-headroom",
+        "scope": "global",
+        "timeoutMs": 60000,
+        "args": {
+          "days": 14
+        }
+      },
+      "next": "audit-script-storm-scan"
+    },
+    {
+      "id": "audit-script-storm-scan",
+      "type": "swarm-script",
+      "label": "0c. Audit: script failure storms",
+      "config": {
+        "scriptName": "script-storm-scan",
+        "scope": "global",
+        "timeoutMs": 60000,
+        "args": {
+          "days": 3
+        }
+      },
+      "next": "audit-stalled-approvals-scan"
+    },
+    {
+      "id": "audit-stalled-approvals-scan",
+      "type": "swarm-script",
+      "label": "0d. Audit: stalled approvals and idle runs",
+      "config": {
+        "scriptName": "stalled-approvals-scan",
+        "scope": "global",
+        "timeoutMs": 60000,
+        "args": {}
+      },
+      "next": "audit-workflow-silent-gate-scan"
+    },
+    {
+      "id": "audit-workflow-silent-gate-scan",
+      "type": "swarm-script",
+      "label": "0e. Audit: silent workflow gates",
+      "config": {
+        "scriptName": "workflow-silent-gate-scan",
+        "scope": "global",
+        "timeoutMs": 60000,
+        "args": {}
+      },
+      "next": "audit-context-budget-gate"
+    },
+    {
+      "id": "audit-context-budget-gate",
+      "type": "swarm-script",
+      "label": "0f. Audit: identity file budgets",
+      "config": {
+        "scriptName": "context-budget-gate",
+        "scope": "global",
+        "timeoutMs": 60000,
+        "args": {}
+      },
+      "next": "gather"
+    },
     {
       "id": "gather",
       "type": "swarm-script",
