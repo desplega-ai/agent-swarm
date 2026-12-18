@@ -16,6 +16,9 @@
  * Type-only imports and local names that only look alike do not count. A row's
  * `allowedCallers` lists the files that may call its mutations, each with a
  * reason. A stale entry fails the check. To cover a new resource, add a row.
+ * This guard checks only direct writes from src/http/ and src/tools/, so
+ * writes through other src/be/ modules (for example src/be/extensions/assets.ts,
+ * reached from the extension install route) are out of its scope.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
