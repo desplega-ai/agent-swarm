@@ -154,10 +154,16 @@ Body line
       "hooks.ts": "export default () => {};\n",
     };
 
-    expect(Object.keys(canonicalFiles(filesA))).toEqual(Object.keys(canonicalFiles(filesB)));
+    // localeCompare puts "daily" before "Weekly". Code-unit order would not.
+    expect(Object.keys(canonicalFiles(filesA))).toEqual([
+      "hooks.ts",
+      "scripts/daily.ts",
+      "scripts/Weekly.ts",
+    ]);
     expect(bundleContentHash(manifest, filesA)).toBe(bundleContentHash(manifest, filesB));
+    // Digest from main's src/be/extensions/db.ts helpers at 9c32333ac4.
     expect(bundleContentHash(manifest, filesA)).toBe(
-      computeContentHash(JSON.stringify({ manifest, files: canonicalFiles(filesA) })),
+      "bdc430e3b372c63f09ba2a63bb395976f16d92bfaf18655ae5e3277c6d29b463",
     );
   });
 });
