@@ -44,8 +44,9 @@ async function handleMcp(req: Request): Promise<Response> {
 
 beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), "opencode-admission-"));
-  mcpServer = Bun.serve({ port: 0, fetch: handleMcp });
+  mcpServer = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handleMcp });
   unauthorizedServer = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: () => new Response("unauthorized", { status: 401 }),
   });
@@ -63,8 +64,35 @@ async function admit(url: string): Promise<string | null> {
     { apiUrl: "http://127.0.0.1:9", apiKey: "", agentId: "agent-1", taskId: "", isLead: false },
     { onToolRegistry: (lister) => (listTools = lister) },
   );
+  const origin = new URL(url).origin;
   const host = await OpenCode.create({
-    config: { content: JSON.stringify({ mcp: { swarm: { type: "remote", url } } }) },
+    config: {
+      directory,
+      project: false,
+      claude: false,
+      content: JSON.stringify({
+        mcp: { swarm: { type: "remote", url } },
+        plugins: [
+          "-opencode.models.dev",
+          "-opencode.wellknown",
+          "-opencode.warming",
+          "-opencode.provider.lmstudio",
+          "-opencode.provider.ollama",
+          "-opencode.provider.vllm",
+        ],
+        update: "disable",
+      }),
+    },
+    fetch: (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).origin !== origin) {
+        throw new Error(`Unexpected request outside fixture origin: ${request.url}`);
+      }
+      return fetch(request);
+    },
+    database: { path: ":memory:" },
+    models: { fetch: false, snapshot: false },
+    fs: { filewatcher: false, fff: false },
     plugins: [plugin],
     log: { level: "error", emit: () => {} },
   });

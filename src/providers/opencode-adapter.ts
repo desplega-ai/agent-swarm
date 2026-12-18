@@ -2,9 +2,9 @@
  * Opencode provider adapter (OpenCode 2).
  *
  * OpenCode 2 runs in-process through `@opencode/sdk`: one embedded host per
- * task, no `opencode serve` child, no port, no config or data-home files.
- * Config travels as a string, the database is in memory, and the swarm plugin
- * is a plain object (`opencode-swarm-plugin.ts`) passed to `OpenCode.create`.
+ * task, no `opencode serve` child or port. Swarm config travels as a string,
+ * optionally alongside an operator-supplied native config directory. The swarm
+ * plugin is a plain object (`opencode-swarm-plugin.ts`) passed to `OpenCode.create`.
  */
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -52,6 +52,7 @@ import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
 import { isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { OpenRouterBilling } from "./opencode-billing";
+import { type OpencodeNativeSettings, resolveOpencodeNativeConfig } from "./opencode-native-config";
 import {
   createOpencodeSwarmPlugin,
   type OpencodeRequestContext,
@@ -98,6 +99,8 @@ import type {
  * memory, so the ACP target and this adapter share one shape.
  */
 export type OpencodeConfig = {
+  skills?: string[];
+  experimental?: { subagent_depth?: number };
   provider?: Record<
     string,
     {
@@ -1411,6 +1414,8 @@ export class OpencodeSession implements ProviderSession {
 }
 
 export class OpencodeAdapter implements ProviderAdapter {
+  constructor(private readonly nativeSettings: OpencodeNativeSettings = {}) {}
+
   readonly name = "opencode";
 
   readonly traits: ProviderTraits = {
@@ -1444,6 +1449,10 @@ export class OpencodeAdapter implements ProviderAdapter {
     const taskId = config.taskId;
     const env = config.env ?? process.env;
     const nativeAgent = resolveOpencodeNativeAgent(config.taskMetadata, env);
+    const nativeConfig =
+      nativeAgent === undefined
+        ? undefined
+        : resolveOpencodeNativeConfig(this.nativeSettings, config.cwd);
     let nativeModel: { providerID: string; id: string } | undefined;
     if (nativeAgent !== undefined && config.model) {
       const slash = config.model.indexOf("/");
@@ -1504,6 +1513,13 @@ export class OpencodeAdapter implements ProviderAdapter {
     if (nativeAgent !== undefined) {
       delete opencodeConfig.agent;
       delete opencodeConfig.permission;
+    }
+    if (nativeConfig) {
+      if (nativeConfig.additionalSkills) opencodeConfig.skills = [nativeConfig.additionalSkills];
+      opencodeConfig.experimental = {
+        ...opencodeConfig.experimental,
+        subagent_depth: nativeConfig.depth,
+      };
     }
 
     // One picked key for the model's provider (D3). It stays in this
@@ -1577,7 +1593,13 @@ export class OpencodeAdapter implements ProviderAdapter {
     let host: OpenCode.Interface;
     try {
       host = await sdk.OpenCode.create({
-        config: { content: JSON.stringify(opencodeConfig) },
+        config: {
+          content: JSON.stringify(opencodeConfig),
+          ...(nativeConfig
+            ? { directory: nativeConfig.directory, project: false, claude: false }
+            : {}),
+        },
+        ...(nativeConfig ? { instructions: { claude: false } } : {}),
         plugins: [
           createOpencodeSwarmPlugin(swarm, {
             onToolRegistry: (lister) => {
@@ -1691,7 +1713,7 @@ export class OpencodeAdapter implements ProviderAdapter {
       if (session.isFinished) return;
       const prompt = await resolveSlashSkillPrompt(config.prompt, {
         providerLabel: "opencode",
-        skillsDir: defaultOpencodeSkillsDir(),
+        skillsDir: nativeConfig?.inlineSkills ?? defaultOpencodeSkillsDir(),
         emit: (event) => session.emitProviderEvent(event),
         onInline: config.onPromptSkill,
       });
