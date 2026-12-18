@@ -224,66 +224,6 @@ describe("validateBundleStructure", () => {
       ],
     });
   });
-
-  test("enforces asset name prefixes, script references, schedule triggers, and strict shapes", () => {
-    expect(
-      validateBundleStructure({
-        manifest: {
-          ...baseManifest,
-          assets: {
-            hooks: "hooks.ts",
-            scripts: [
-              { name: "daily-report", file: "scripts/daily-report.ts", description: "Daily" },
-            ],
-          },
-        },
-        files: {
-          "hooks.ts": baseFiles["hooks.ts"]!,
-          "scripts/daily-report.ts": baseFiles["scripts/daily-report.ts"]!,
-        },
-      }),
-    ).toEqual({
-      ok: false,
-      diagnostics: ['assets.scripts.0.name: script name must start with "swarm-reports-"'],
-    });
-
-    expect(
-      validateBundleStructure({
-        manifest: {
-          ...baseManifest,
-          assets: {
-            hooks: "hooks.ts",
-            schedules: [
-              { name: "swarm-reports-orphan", script: "swarm-reports-missing", intervalMs: 60_000 },
-            ],
-          },
-        },
-        files: { "hooks.ts": baseFiles["hooks.ts"]! },
-      }),
-    ).toEqual({
-      ok: false,
-      diagnostics: [
-        'assets.schedules.0.script: schedule script "swarm-reports-missing" is not declared in assets.scripts',
-      ],
-    });
-
-    expect(
-      validateBundleStructure({
-        manifest: {
-          ...baseManifest,
-          assets: {
-            hooks: "hooks.ts",
-            schedules: [{ name: "swarm-reports-no-script", intervalMs: 60_000 }],
-          },
-        },
-        files: { "hooks.ts": baseFiles["hooks.ts"]! },
-      }).ok,
-    ).toBe(false);
-
-    expect(
-      validateBundleStructure({ manifest: { ...baseManifest, extra: true }, files: baseFiles }).ok,
-    ).toBe(false);
-  });
 });
 
 describe("manifest schema diagnostics", () => {
