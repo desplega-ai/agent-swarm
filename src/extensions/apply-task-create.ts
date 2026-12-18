@@ -141,6 +141,8 @@ export async function applyPreTaskCreate(
   // The last extension that rewrote `model` or `agentId`. The final pair is re-checked
   // against the assignee's harness, because the caller validated the pre-hook pair only.
   let modelEditor: { id: string; name: string } | undefined;
+  // The last extension that rewrote `agentId` or `offeredTo`, for the backlog owner check below.
+  let ownerEditor: { id: string; name: string } | undefined;
   const result = await dispatchPre(
     "pre.task.create",
     {
@@ -152,6 +154,9 @@ export async function applyPreTaskCreate(
     },
     {
       skipExtensionId: creatingExtensionId,
+      // Changes go through modify() and the allowlist below; an in-place edit of event.options
+      // would otherwise reach the caller unchecked (e.g. an owner on a backlog task).
+      isolatePayload: true,
       transformModify: ({ data, currentPayload, extension }) => {
         const currentOptions = (currentPayload.options ?? {}) as CreateTaskOptions;
         const filtered: Record<string, unknown> = {};
@@ -178,6 +183,9 @@ export async function applyPreTaskCreate(
         if ("model" in optionChanges || "agentId" in optionChanges) {
           modelEditor = { id: extension.id, name: extension.name };
         }
+        if ("agentId" in optionChanges || "offeredTo" in optionChanges) {
+          ownerEditor = { id: extension.id, name: extension.name };
+        }
         return filtered;
       },
     },
@@ -192,6 +200,15 @@ export async function applyPreTaskCreate(
 
   const { description, ...optionChanges } = result.data;
   const options = CreateTaskOptionsSchema.parse({ ...args.options, ...optionChanges });
+  // createTaskExtended ranks an owner above `status: "backlog"`, so an owner added here would
+  // persist the task as pending or offered and skip the backlog. Rewrites that leave both empty
+  // pass through.
+  if (options.status === "backlog" && ownerEditor && (options.agentId || options.offeredTo)) {
+    return blocked(
+      `pre.task.create rewrite from extension "${ownerEditor.name}" is invalid: a backlog task cannot get an agentId or offeredTo.`,
+      ownerEditor,
+    );
+  }
   if (modelEditor) {
     const modelError = await explicitModelErrorForAgent({
       model: options.model,

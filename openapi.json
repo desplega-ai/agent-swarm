@@ -44390,6 +44390,13 @@
                   "draft": {
                     "type": "boolean"
                   },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "backlog"
+                    ],
+                    "description": "Initial status. `backlog` parks the task with no owner (no Lead default): no agent can claim it from the pool until it is moved out of the backlog. Exclusive with agentId, offeredTo, draft and continueModelGroup."
+                  },
                   "slackChannelId": {
                     "type": "string",
                     "minLength": 1,

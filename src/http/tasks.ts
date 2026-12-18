@@ -528,6 +528,12 @@ const createTask = route({
        * once the upload batch settles (or it self-promotes on a timeout).
        */
       draft: z.boolean().optional(),
+      status: z
+        .enum(["backlog"])
+        .optional()
+        .describe(
+          "Initial status. `backlog` parks the task with no owner (no Lead default): no agent can claim it from the pool until it is moved out of the backlog. Exclusive with agentId, offeredTo, draft and continueModelGroup.",
+        ),
       slackChannelId: z
         .string()
         .trim()
@@ -573,6 +579,20 @@ const createTask = route({
           code: z.ZodIssueCode.custom,
           message: "routingReason is required when agentId or offeredTo is supplied.",
           path: ["routingReason"],
+        });
+      }
+      if (
+        body.status === "backlog" &&
+        (body.agentId !== undefined ||
+          body.offeredTo !== undefined ||
+          body.draft ||
+          body.continueModelGroup)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "status 'backlog' creates an ownerless task: omit agentId, offeredTo, draft and continueModelGroup.",
+          path: ["status"],
         });
       }
     }),
@@ -1864,7 +1884,7 @@ export async function handleTasks(
     // picked up. Mirrors Slack's pattern (slack/actions.ts uses lead?.id when
     // there's no working agent).
     let defaultAgentId = parsed.body.agentId || undefined;
-    if (!defaultAgentId) {
+    if (!defaultAgentId && parsed.body.status !== "backlog") {
       const lead = await getLeadAgent();
       if (lead) defaultAgentId = lead.id;
     }
@@ -2042,7 +2062,7 @@ export async function handleTasks(
           slackChannelId: parsed.body.slackChannelId,
           slackThreadTs: parsed.body.slackThreadTs,
           requestedByUserId,
-          status: parsed.body.draft ? "draft" : undefined,
+          status: parsed.body.draft ? "draft" : parsed.body.status,
           ...splitLegacyModelAlias({
             model: parsed.body.model,
             modelTier: parsed.body.modelTier,
