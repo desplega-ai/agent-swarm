@@ -48,10 +48,13 @@ export function TasksKanban({
   tasks,
   agentNameById,
   loading,
+  alwaysShow,
 }: {
   tasks: AgentTask[];
   agentNameById: Map<string, string>;
   loading?: boolean;
+  /** Extra statuses to show as columns even when this page has none of them. */
+  alwaysShow?: AgentTaskStatus[];
 }) {
   const items = useMemo<TaskItem[]>(
     () =>
@@ -64,11 +67,14 @@ export function TasksKanban({
     [tasks],
   );
   const columns = useMemo(() => {
-    const present = new Set(tasks.map((t) => t.status));
+    const present = new Set<AgentTaskStatus>([
+      ...tasks.map((t) => t.status),
+      ...(alwaysShow ?? []),
+    ]);
     const known = STATUS_ORDER.filter((s) => CORE_STATUSES.has(s) || present.has(s));
     const unknown = [...present].filter((s) => !STATUS_ORDER.includes(s));
     return [...known, ...unknown].map((status) => ({ id: status, name: status }));
-  }, [tasks]);
+  }, [tasks, alwaysShow]);
 
   if (loading && tasks.length === 0) {
     return <div className="flex-1 text-sm text-muted-foreground">Loading tasks…</div>;
