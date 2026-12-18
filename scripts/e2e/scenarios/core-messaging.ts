@@ -234,7 +234,22 @@ async function reading(
   );
 
   // Without a channel: the unread digest across channels, with the channel in the author label.
-  await expectToolOk(poster, "post-message", { channel: name, content: `late news ${ctx.nonce}` });
+  const late = await expectToolOk(poster, "post-message", {
+    channel: name,
+    content: `late news ${ctx.nonce}`,
+    mentions: [readerId],
+  });
+  outcome = await expectToolOk(reader, "read-messages", {
+    channel: name,
+    mentionsOnly: true,
+    limit: 1,
+    markAsRead: false,
+  });
+  const latest = asRecords(outcome.data, "messages");
+  expect(
+    latest.length === 1 && latest[0]?.id === asRecord(late.data.posted).id,
+    `Expected the newest mention, got ${JSON.stringify(latest)}`,
+  );
   outcome = await expectToolOk(reader, "read-messages", { markAsRead: false });
   const digest = asRecords(outcome.data, "messages");
   expect(
