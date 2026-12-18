@@ -446,6 +446,10 @@
       "description": "Admin runtime grants: any extension reader reads them; with RBAC on only an admin user grants and revokes (viewer, Lead and operator key get 403), with RBAC off the operator key does and a Lead still gets 403; an unknown operation is 400, a stale version or content hash is 409; a staged version keeps the grants, activating it drops them, a rollback starts with none; a hook that ignores a denied ctx.swarm call leaves an extra error row naming the operation only, while the run continues and counts no failure",
       "scenarios": ["extension-runtime-grants"]
     },
+    "extension-asset-ownership": {
+      "description": "Extension asset ownership: operator settings merge three ways on upgrade, empty and cleared workflow input survive uninstall and reinstall, and the one-time stored-hash conversion from an older release",
+      "scenarios": ["extensions-operator-fields", "upgrade-extension-asset-hashes"]
+    },
     "claude-dynamic-prompt-cache-ttl": {
       "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
       "scenarios": ["core-prompt-cache-ttl"]
