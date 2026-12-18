@@ -254,6 +254,8 @@ const tabsProps = z.object({
   defaultTab: z.string().optional(),
   /** `line` (default) is the tab strip; `segmented` is a compact segmented control. */
   variant: z.enum(["line", "segmented"]).optional(),
+  /** Same `fill` contract as `Stack.fill`: the active panel grows to the remaining height. */
+  fill: z.boolean().optional(),
 });
 
 const accordionItemSchema = z.object({
@@ -387,6 +389,8 @@ const objectEmbedProps = z.object({
   objectId: z.string().uuid(),
   /** Height in CSS pixels (default 480). */
   height: z.number().int().min(160).max(1200).optional(),
+  /** Grow to the remaining height of a `fill`-aware parent (same contract as `Stack.fill`); `height` is then the minimum. */
+  fill: z.boolean().optional(),
   /** View only: no cell edits, the board opens in view mode. */
   readOnly: z.boolean().optional(),
   /** Sheet tab to open first. */
@@ -1578,7 +1582,7 @@ export const swarmCatalogSpec = {
       props: tabsProps,
       slots: ["default"],
       description:
-        'Tabbed sections. POSITIONAL children: children[i] is the body of tabs[i], so declare exactly as many children as tabs, in the same order. Only the active tab is visible but every child stays mounted, so polled Tables in background tabs keep their data warm. The active key is mirrored into state at `/ui/<id>/tab`, so other components can bind `{ "$state": "/ui/<id>/tab" }`. `defaultTab` picks the initial key (defaults to the first tab). Tab entries take an optional `icon` and `count` (a small count pill; a literal or a bound number). `variant: "segmented"` renders a compact segmented control instead of the tab strip (same state and warm panels).',
+        'Tabbed sections. POSITIONAL children: children[i] is the body of tabs[i], so declare exactly as many children as tabs, in the same order. Only the active tab is visible but every child stays mounted, so polled Tables in background tabs keep their data warm. The active key is mirrored into state at `/ui/<id>/tab`, so other components can bind `{ "$state": "/ui/<id>/tab" }`. `defaultTab` picks the initial key (defaults to the first tab). Tab entries take an optional `icon` and `count` (a small count pill; a literal or a bound number). `variant: "segmented"` renders a compact segmented control instead of the tab strip (same state and warm panels). `fill: true` makes Tabs grow to the remaining height of a `fill`-aware parent and passes that height to the active panel, so a `fill` child (e.g. an ObjectEmbed) fills it.',
     },
     Container: {
       props: containerProps,
@@ -1776,7 +1780,7 @@ export const swarmCatalogSpec = {
     ObjectEmbed: {
       props: objectEmbedProps,
       description:
-        "One board (Excalidraw) or sheet (formula grid) by `objectId`, editable in place by the viewer. Create the object with `ctx.boards.create` / `ctx.sheets.create` (or the board-* / sheet-* tools) on the swarm's shared drive and put its id here. Sheet edits and TSV pastes go to the server, which recalculates formulas; a formula cell shows its result and edits as its formula. A board autosaves 1.5 s after the last edit, and when someone else saved first it offers Keep mine / Take theirs. Both views poll every 4 s, so agent writes show up. `height` 160-1200 px (default 480); `readOnly` disables edits; `tab` opens a sheet tab; `range` (e.g. `Tasks!B2:F20`) shows only that window. A missing object, or one off the shared drive, shows an error with a copy-id button.",
+        "One board (Excalidraw) or sheet (formula grid) by `objectId`, editable in place by the viewer. Create the object with `ctx.boards.create` / `ctx.sheets.create` (or the board-* / sheet-* tools) on the swarm's shared drive and put its id here. Sheet edits and TSV pastes go to the server, which recalculates formulas; a formula cell shows its result and edits as its formula. A board autosaves 1.5 s after the last edit, and when someone else saved first it offers Keep mine / Take theirs. Both views poll every 4 s, so agent writes show up. A board opens zoomed to fit its whole content (never above 100%). `height` 160-1200 px (default 480); `fill: true` grows the embed to the remaining height of a `fill`-aware parent, with `height` as the minimum; `readOnly` disables edits; `tab` opens a sheet tab; `range` (e.g. `Tasks!B2:F20`) shows only that window. A missing object, or one off the shared drive, shows an error with a copy-id button.",
     },
     DateRange: {
       props: dateRangeProps,

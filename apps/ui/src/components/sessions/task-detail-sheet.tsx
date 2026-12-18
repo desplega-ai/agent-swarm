@@ -11,7 +11,7 @@ import { renderTaskCitations } from "../../../../../src/utils/task-citations";
 import { ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Streamdown } from "streamdown";
+import { defaultRehypePlugins, Streamdown } from "streamdown";
 import "streamdown/styles.css";
 import { useSessionCosts } from "@/api/hooks/use-costs";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
@@ -23,6 +23,12 @@ import { JsonTree } from "@/components/shared/json-tree";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { TaskAttachmentsSection } from "@/components/shared/task-attachments-section";
+import {
+  rehypeVerifiedChecks,
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedCheckComponents,
+} from "@/components/shared/task-citation-sources";
 import { TaskTranscript } from "@/components/shared/transcript/task-transcript";
 import { buildTranscriptRows } from "@/components/shared/transcript/transcript-rows";
 import { Button } from "@/components/ui/button";
@@ -39,6 +45,7 @@ import { taskReason } from "@/lib/task-reason";
 import { taskListTitle } from "@/lib/task-title";
 import { cn, normalizeNewlines } from "@/lib/utils";
 import { parseSessionLogs } from "@/logs-parser";
+import { useSessionPaneActive } from "./session-pane-active";
 
 export interface TaskDetailSheetProps {
   taskId: string;
@@ -48,6 +55,9 @@ export interface TaskDetailSheetProps {
   onOpenChange: (open: boolean) => void;
 }
 
+// Streamdown's own plugins, then the one that turns verification markers into checks.
+const OUTCOME_REHYPE_PLUGINS = [...Object.values(defaultRehypePlugins), rehypeVerifiedChecks];
+
 const usdFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -55,13 +65,15 @@ const usdFormatter = new Intl.NumberFormat("en-US", {
 });
 
 export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetailSheetProps) {
-  // Only fetch once the sheet opens — keeps idle session-list pages cheap.
-  const { data: logs, isLoading: logsLoading } = useTaskSessionLogs(open ? taskId : "");
+  const paneActive = useSessionPaneActive();
+  const activeOpen = open && paneActive;
+  // Only fetch once the sheet opens (and while its pane is visible) — keeps idle panes cheap.
+  const { data: logs, isLoading: logsLoading } = useTaskSessionLogs(activeOpen ? taskId : "");
   // The same steering gate and rows as the task page.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
   const { data: steering } = useTaskSteeringMessages(taskId, {
-    enabled: open && steerGate.supported && steeringEnabled,
+    enabled: activeOpen && steerGate.supported && steeringEnabled,
   });
   const rows = useMemo(
     () => buildTranscriptRows({ messages: parseSessionLogs(logs ?? []), steering }),
@@ -71,8 +83,11 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { data: costs, isLoading: costsLoading } = useSessionCosts({
     taskId,
-    enabled: open,
+    enabled: activeOpen,
   });
+
+  const citations = task?.citations;
+  const checkComponents = useMemo(() => verifiedCheckComponents(citations ?? []), [citations]);
 
   const totalCost = costs?.reduce((sum, c) => sum + c.totalCostUsd, 0) ?? 0;
   const totalSessions = costs?.length ?? 0;
@@ -88,11 +103,21 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
       ) : (
         <ShowMore>
           <div className="text-sm leading-relaxed text-foreground/90 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
-            <Streamdown>
-              {renderTaskCitations(normalizeNewlines(output), task?.citations ?? [], "markdown")}
+            <Streamdown components={checkComponents} rehypePlugins={OUTCOME_REHYPE_PLUGINS}>
+              {renderTaskCitations(
+                normalizeNewlines(output),
+                task?.citations ?? [],
+                "markdown",
+                false,
+                true,
+              )}
             </Streamdown>
+            <TaskCitationSources text={output} citations={task?.citations ?? []} inlineVerified />
           </div>
         </ShowMore>
+      )}
+      {outputJson ? null : (
+        <TaskVerifiedChecks citations={task?.citations ?? []} className="mt-1.5 -ml-1" />
       )}
     </div>
   ) : reason ? (

@@ -63,6 +63,7 @@ export function registerAppActionRunTool(server: McpServer) {
         name: action,
         input,
         actor: `agent:${info.agentId}`,
+        ...(info.sourceTaskId ? { callerTaskId: info.sourceTaskId } : {}),
         caller: { kind: "agent", id: info.agentId, ...(agent?.name ? { name: agent.name } : {}) },
       });
       if (output.status !== 200)

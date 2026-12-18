@@ -141,6 +141,81 @@ const REFRESH_SOURCE = `export default async function main(args: { label?: strin
 }
 `;
 
+/** What `pinCardScript` created, filled as it goes so cleanup undoes a partial setup. */
+export type CardScriptPin = {
+  scriptName?: string;
+  leadId?: string;
+  allowlistId?: string;
+  adminToken?: string;
+};
+
+/**
+ * A lead writes a global card script and an admin user pins its contentHash in
+ * UI_SPEC_SCRIPT_ACTIONS. Only a user token may write the allowlist: the
+ * operator key gets 403. Undo with `unpinCardScript`.
+ */
+export async function pinCardScript(
+  ctx: ScenarioContext,
+  label: string,
+  source: string,
+  pin: CardScriptPin,
+): Promise<string> {
+  pin.leadId = await registerLead(ctx, label);
+  const scriptName = `e2e-card-${label}-${ctx.nonce}`;
+  const upserted = await ctx.api("POST", "/api/scripts/upsert", {
+    agentId: pin.leadId,
+    body: {
+      name: scriptName,
+      scope: "global",
+      description: "Card refresh fixture",
+      intent: "Return a fresh card",
+      source,
+    },
+  });
+  expectStatus(upserted, [200], "upsert the card script");
+  pin.scriptName = scriptName;
+  const row = ctx.db.get<{ contentHash: string }>(
+    sql`SELECT "contentHash" FROM scripts WHERE name = ${scriptName} AND scope = 'global'`,
+  );
+  expect(Boolean(row?.contentHash), "The card script has no contentHash");
+  const allowlist = `${scriptName}@${row?.contentHash.slice(0, 12)}`;
+
+  const operatorWrite = await ctx.api("PUT", "/api/config", {
+    body: { scope: "global", key: "UI_SPEC_SCRIPT_ACTIONS", value: allowlist },
+  });
+  expectStatus(operatorWrite, [403], "operator writes UI_SPEC_SCRIPT_ACTIONS");
+  const admin = await createUser(ctx, `${label}-admin`);
+  // Granted explicitly: a later user is not admin by default, so the order of a run must not matter.
+  expectStatus(
+    await ctx.api("PUT", `/api/users/${admin}/roles`, { body: { roles: ["admin"] } }),
+    [200],
+    "grant the allowlist writer admin",
+  );
+  const minted = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
+    body: { label: `e2e ${ctx.nonce}` },
+  });
+  expectStatus(minted, [200], "mint an admin user token");
+  pin.adminToken = String(asRecord(minted.json).plaintext);
+  const userWrite = await ctx.api("PUT", "/api/config", {
+    apiKey: pin.adminToken,
+    body: { scope: "global", key: "UI_SPEC_SCRIPT_ACTIONS", value: allowlist },
+  });
+  expectStatus(userWrite, [200], "admin user writes UI_SPEC_SCRIPT_ACTIONS");
+  pin.allowlistId = String(asRecord(userWrite.json).id);
+  return scriptName;
+}
+
+export async function unpinCardScript(ctx: ScenarioContext, pin: CardScriptPin): Promise<void> {
+  if (pin.allowlistId && pin.adminToken) {
+    // The allowlist row is human-only, so the shared key cannot delete it.
+    const del = await ctx.api("DELETE", `/api/config/${pin.allowlistId}`, {
+      apiKey: pin.adminToken,
+    });
+    expectStatus(del, [200], "delete UI_SPEC_SCRIPT_ACTIONS");
+  }
+  if (pin.leadId) await retireAgent(ctx, pin.leadId);
+}
+
 /**
  * A card `script` action. The allowlist pins the script's contentHash, and
  * only a user token may write it: the operator key gets 403. The first click
@@ -152,9 +227,7 @@ export const taskUiScriptActions: Scenario = {
   async run(ctx) {
     const configIds: string[] = [];
     let taskId: string | undefined;
-    let leadId: string | undefined;
-    let allowlistId: string | undefined;
-    let adminToken: string | undefined;
+    const pin: CardScriptPin = {};
     try {
       for (const key of FLAGS) {
         const upsert = await ctx.api("PUT", "/api/config", {
@@ -164,43 +237,7 @@ export const taskUiScriptActions: Scenario = {
         configIds.push(String(asRecord(upsert.json).id));
       }
 
-      // A lead writes the global script the card runs.
-      leadId = await registerLead(ctx, "ui-script");
-      const scriptName = `e2e-card-refresh-${ctx.nonce}`;
-      const upserted = await ctx.api("POST", "/api/scripts/upsert", {
-        agentId: leadId,
-        body: {
-          name: scriptName,
-          scope: "global",
-          description: "Card refresh fixture",
-          intent: "Return a fresh card",
-          source: REFRESH_SOURCE,
-        },
-      });
-      expectStatus(upserted, [200], "upsert the card script");
-      const row = ctx.db.get<{ contentHash: string }>(
-        sql`SELECT "contentHash" FROM scripts WHERE name = ${scriptName} AND scope = 'global'`,
-      );
-      expect(Boolean(row?.contentHash), "The card script has no contentHash");
-      const allowlist = `${scriptName}@${row?.contentHash.slice(0, 12)}`;
-
-      // The allowlist is human-only: the shared key is refused, a user token writes it.
-      const operatorWrite = await ctx.api("PUT", "/api/config", {
-        body: { scope: "global", key: "UI_SPEC_SCRIPT_ACTIONS", value: allowlist },
-      });
-      expectStatus(operatorWrite, [403], "operator writes UI_SPEC_SCRIPT_ACTIONS");
-      const admin = await createUser(ctx, "ui-script-admin");
-      const minted = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
-        body: { label: `e2e ${ctx.nonce}` },
-      });
-      expectStatus(minted, [200], "mint an admin user token");
-      adminToken = String(asRecord(minted.json).plaintext);
-      const userWrite = await ctx.api("PUT", "/api/config", {
-        apiKey: adminToken,
-        body: { scope: "global", key: "UI_SPEC_SCRIPT_ACTIONS", value: allowlist },
-      });
-      expectStatus(userWrite, [200], "admin user writes UI_SPEC_SCRIPT_ACTIONS");
-      allowlistId = String(asRecord(userWrite.json).id);
+      const scriptName = await pinCardScript(ctx, "ui-script", REFRESH_SOURCE, pin);
       const live = await pollUntil(async () => {
         const response = await ctx.api(
           "GET",
@@ -265,15 +302,10 @@ export const taskUiScriptActions: Scenario = {
         );
         for (const child of children) await cancelQuietly(ctx, child.id);
       }
-      if (allowlistId && adminToken) {
-        // The allowlist row is human-only, so the shared key cannot delete it.
-        const del = await ctx.api("DELETE", `/api/config/${allowlistId}`, { apiKey: adminToken });
-        expectStatus(del, [200], "delete UI_SPEC_SCRIPT_ACTIONS");
-      }
+      await unpinCardScript(ctx, pin);
       for (const id of configIds) {
         expectStatus(await ctx.api("DELETE", `/api/config/${id}`), [200], "delete a card flag");
       }
-      if (leadId) await retireAgent(ctx, leadId);
       await waitForFlags(ctx, false);
     }
   },

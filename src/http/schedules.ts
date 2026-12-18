@@ -32,7 +32,11 @@ import {
 } from "../be/schedules/validate";
 import { getScript } from "../be/scripts/db";
 import { can } from "../rbac";
-import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
+import {
+  calculateNextRun,
+  dispatchManualSchedule,
+  ScheduleFireBlockedError,
+} from "../scheduler/scheduler";
 import {
   AgentTaskSchema,
   AssetKeySchema,
@@ -121,7 +125,7 @@ const createSchedule = route({
     name: z.string().min(1),
     description: z.string().optional(),
     cronExpression: z.string().optional(),
-    intervalMs: z.number().int().optional(),
+    intervalMs: z.number().int().positive().optional(),
     taskTemplate: z.string().min(1).optional(),
     taskType: z.string().optional(),
     tags: z.array(z.string()).optional(),
@@ -145,7 +149,7 @@ const createSchedule = route({
     params: z.record(z.string(), z.unknown()).optional(),
     requiredParams: z.array(z.string()).optional(),
     requires: z.array(AutomationIntegrationIdSchema).optional(),
-    delayMs: z.number().int().optional(),
+    delayMs: z.number().int().positive().optional(),
     runAt: z.string().optional(),
   }),
   responses: {
@@ -176,6 +180,7 @@ const runScheduleNow = route({
     },
     400: { description: "Schedule is disabled" },
     404: { description: "Schedule not found" },
+    409: { description: "An extension's pre.schedule.fire hook blocked the run" },
   },
   rbac: { permission: "schedule.run.any" },
 });
@@ -582,6 +587,10 @@ export async function handleSchedules(
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
       runScheduleNow.respond(res, 200, { schedule: updatedSchedule, workflowRunIds, task });
     } catch (error) {
+      if (error instanceof ScheduleFireBlockedError) {
+        jsonError(res, error.message, 409);
+        return true;
+      }
       jsonError(res, error instanceof Error ? error.message : "Failed to run schedule", 500);
     }
     return true;
@@ -746,18 +755,14 @@ export async function handleSchedules(
 
     // Validate merged timing state — catches cases where one side is null in the DB
     // and the patch nulls the other, which the schema-level check cannot see.
-    if (existing.scheduleType !== "one_time") {
-      const timing = mergeScheduleTiming(
-        {
-          cronExpression: existing.cronExpression ?? null,
-          intervalMs: existing.intervalMs ?? null,
-        },
-        { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-      );
-      if (validateRecurringTiming(timing)) {
-        jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
-        return true;
-      }
+    const previousTiming = {
+      cronExpression: existing.cronExpression ?? null,
+      intervalMs: existing.intervalMs ?? null,
+    };
+    const timing = mergeScheduleTiming(previousTiming, parsed.body);
+    if (existing.scheduleType !== "one_time" && validateRecurringTiming(timing)) {
+      jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
+      return true;
     }
 
     if (parsed.body.cronExpression) {
@@ -848,18 +853,12 @@ export async function handleSchedules(
         // paused snapshot could otherwise clear a concurrent resume's next run.
         body.nextRunAt = parsed.body.enabled === false ? null : undefined;
       } else if (
-        parsed.body.cronExpression !== undefined ||
-        parsed.body.intervalMs !== undefined ||
+        // The dashboard restates both fields even when only the description changed.
+        timing.mergedCron !== previousTiming.cronExpression ||
+        timing.mergedInterval !== previousTiming.intervalMs ||
         cronTimezoneChanged ||
         (parsed.body.enabled === true && !existing.enabled)
       ) {
-        const timing = mergeScheduleTiming(
-          {
-            cronExpression: existing.cronExpression ?? null,
-            intervalMs: existing.intervalMs ?? null,
-          },
-          { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-        );
         if (timing.mergedCron || timing.mergedInterval) {
           try {
             body.nextRunAt = calculateNextRun({

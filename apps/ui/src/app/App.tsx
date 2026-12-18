@@ -24,7 +24,7 @@ export default function App() {
           </div>
         </aside>
       ) : null}
-      <AppUpdateWatcher />
+      <AppUpdateWatcher router={router} />
     </Providers>
   );
 }

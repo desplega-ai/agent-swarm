@@ -8,10 +8,10 @@
  * Reference: https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/
  *
  * Supported node types: paragraph, heading, bulletList, orderedList, listItem,
- * text, mention, hardBreak, codeBlock, blockquote, inlineCard, blockCard,
- * embedCard. Unknown types descend into `content` if present, else are skipped
- * silently. In non-prod environments a debug line is emitted so unhandled cases
- * surface during dev.
+ * text, mention, emoji, status, date, hardBreak, codeBlock, blockquote,
+ * inlineCard, blockCard, embedCard. Unknown types descend into `content` if
+ * present, else are skipped silently. In non-prod environments a debug line is
+ * emitted so unhandled cases surface during dev.
  */
 
 import { getNodeEnv } from "../utils/node-env";
@@ -59,12 +59,33 @@ export function extractText(adf: unknown): string {
       }
       case "mention": {
         const attrs = node.attrs ?? {};
-        const text = typeof attrs.text === "string" ? attrs.text : null;
-        const id = typeof attrs.id === "string" ? attrs.id : null;
-        const display = text ?? id ?? "";
-        // Atlassian mention `text` already starts with "@" sometimes; normalize
-        // to a single leading "@".
-        out.push(display.startsWith("@") ? display : `@${display}`);
+        // Atlassian mention `text` already starts with "@" sometimes, and is
+        // "" when unhydrated. Use it when it names someone, else the accountId,
+        // with a single leading "@". Emit nothing when neither does.
+        const label = (value: unknown): string =>
+          typeof value === "string" ? value.trim().replace(/^@+/, "").trim() : "";
+        const display = label(attrs.text) || label(attrs.id);
+        if (display) out.push(`@${display}`);
+        return;
+      }
+      case "emoji": {
+        // `text` is the character itself and is optional; `shortName` is ":thumbsup:".
+        const { text, shortName } = node.attrs ?? {};
+        if (typeof text === "string" && text) out.push(text);
+        else if (typeof shortName === "string") out.push(shortName);
+        return;
+      }
+      case "status": {
+        const text = node.attrs?.text;
+        if (typeof text === "string") out.push(text);
+        return;
+      }
+      case "date": {
+        // `timestamp` is epoch milliseconds as a string. A blank one would parse
+        // as 0 (1970-01-01), so treat it as invalid.
+        const timestamp = String(node.attrs?.timestamp ?? "").trim();
+        const date = new Date(timestamp ? Number(timestamp) : Number.NaN);
+        if (!Number.isNaN(date.getTime())) out.push(date.toISOString().slice(0, 10));
         return;
       }
       case "hardBreak": {

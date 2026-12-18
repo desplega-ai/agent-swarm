@@ -37,6 +37,7 @@ export function useUsers(opts?: {
     queryKey: ["users", { recentEvents: opts?.recentEvents ?? null }],
     queryFn: () => api.listUsers({ recentEvents: opts?.recentEvents }),
     refetchInterval: opts?.refetchInterval ?? false,
+    staleTime: USERS_POLL_MS,
     // DES-771: token-bound tabs resolve identity from /api/whoami and never
     // need the full user directory — callers disable the poll entirely.
     enabled: opts?.enabled ?? true,

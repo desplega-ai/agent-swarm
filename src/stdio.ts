@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "@/server";
 import { closeDatabase } from "./be/db";
+import { startupEnvValue } from "./be/deployment-env";
 import { setDeploymentEnvReader } from "./be/memory";
 import {
   enqueueAuditRow,
@@ -10,7 +11,6 @@ import {
   stopAuditGc,
   stopAuditWriter,
 } from "./be/rbac-audit";
-import { getDeploymentEnvValue } from "./http/core";
 import { clearAuditSink, setAuditSink } from "./rbac";
 
 async function main() {
@@ -19,7 +19,7 @@ async function main() {
   // permission-audit sink here too (DES-445 Phase 6; plan "stdio blind spot").
   // Before any embed: the embedding provider exempts only the deployment env's
   // base URL from the SSRF check (same as src/http/index.ts).
-  setDeploymentEnvReader(getDeploymentEnvValue);
+  setDeploymentEnvReader(startupEnvValue);
   const server = await createServer();
   setAuditSink(enqueueAuditRow);
   startAuditWriter();

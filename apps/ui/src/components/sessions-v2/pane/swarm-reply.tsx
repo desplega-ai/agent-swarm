@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { AgentTask } from "@/api/types";
 import { ChainOfThought } from "@/components/sessions/chain-of-thought";
@@ -8,6 +8,7 @@ import { MessageCopyButton, messageActionClass } from "@/components/shared/messa
 import { RelativeTime } from "@/components/shared/relative-time";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { TaskPromptAttachments } from "@/components/shared/task-attachments-section";
+import { TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatRelative } from "@/lib/relative-time";
@@ -56,11 +57,11 @@ export function MessageTime({ at, focusable = true }: { at: string; focusable?: 
  * "Worked for", as a worker step does, then the text (`TaskOutcome`, without
  * its hover Copy), the files the agent attached (a link the text already
  * names is left out; other links read as chips), then a footer with the time, an always-visible Copy of the
- * same text, and a link to the task. A failed or cancelled one keeps the
+ * same text, a green check per verification, and a link to the task. A failed or cancelled one keeps the
  * tinted frame. `earlier` holds the tries a deploy or a crash cut before
  * `task` took the work over: they fold under the same "Worked for".
  */
-export function SwarmReply({
+export const SwarmReply = memo(function SwarmReply({
   task,
   earlier,
   waits,
@@ -105,8 +106,11 @@ export function SwarmReply({
           <StatusBadge status={task.status} />
         ) : null}
         {copyText ? <MessageCopyButton text={copyText} /> : null}
+        {task.status === "completed" && task.output ? (
+          <TaskVerifiedChecks citations={task.citations ?? []} />
+        ) : null}
         <MessageTaskLink taskId={task.id} />
       </div>
     </div>
   );
-}
+});

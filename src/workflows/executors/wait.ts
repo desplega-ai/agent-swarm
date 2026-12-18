@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ExecutorMeta } from "../../types";
+import { resolveTestModeWaitDurationMs } from "../../utils/test-mode";
 import { subscribeWaitToBus } from "../resume";
 import { compileStringFilter } from "../wait-filter";
 import type { ExecutorResult } from "./base";
@@ -99,7 +100,8 @@ export class WaitExecutor extends BaseExecutor<typeof WaitConfigSchema, typeof W
     // 2. Mode-specific creation.
     if (config.mode === "time") {
       const waitId = crypto.randomUUID();
-      const wakeUpAt = new Date(Date.now() + config.durationMs).toISOString();
+      const durationMs = resolveTestModeWaitDurationMs(config.durationMs);
+      const wakeUpAt = new Date(Date.now() + durationMs).toISOString();
       await db.createWaitState({
         id: waitId,
         workflowRunId: meta.runId,

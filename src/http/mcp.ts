@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { getAgentById, getResolvedConfig, getTaskById } from "@/be/db";
+import { getAgentHeader, getResolvedConfig, getTaskById } from "@/be/db";
 import { createServer } from "@/server";
 import { parseEnvFlag } from "@/utils/env-flag";
 import { getRequestAuth } from "@/utils/request-auth-context";
@@ -123,7 +123,7 @@ async function requireKnownAgent(
 ): Promise<string | true> {
   const agentId = headerValue(req.headers["x-agent-id"]);
   if (!agentId) return unauthorized(res, "Missing X-Agent-ID header");
-  if (!(await getAgentById(agentId))) return unauthorized(res, "Agent not found");
+  if (!(await getAgentHeader(agentId))) return unauthorized(res, "Agent not found");
   return agentId;
 }
 
@@ -145,6 +145,38 @@ function validateBoundAgent(
     return unauthorized(res, "X-Agent-ID does not match MCP session");
   }
   return undefined;
+}
+
+/**
+ * A client that drops a tool call's response stream (a killed harness, a
+ * closed session) sends no `notifications/cancelled`, so the call would run
+ * on for nobody. Cancel it the way that notification would: the handler's
+ * abort signal fires, and a long call such as await-tasks stops instead of
+ * deferring a caller whose session is gone.
+ */
+function cancelToolCallsOnDisconnect(
+  res: ServerResponse,
+  transport: StreamableHTTPServerTransport,
+  body: unknown,
+): void {
+  const requestIds = (Array.isArray(body) ? body : [body]).flatMap((message) => {
+    const rpc = message as { method?: unknown; id?: unknown } | null;
+    return rpc?.method === "tools/call" &&
+      (typeof rpc.id === "string" || typeof rpc.id === "number")
+      ? [rpc.id]
+      : [];
+  });
+  if (!requestIds.length) return;
+  res.once("close", () => {
+    if (res.writableFinished) return;
+    for (const requestId of requestIds) {
+      transport.onmessage?.({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId, reason: "client disconnected" },
+      });
+    }
+  });
 }
 
 export async function handleMcp(
@@ -222,6 +254,7 @@ export async function handleMcp(
       return respondNoMcpSession(res, sessionId);
     }
 
+    cancelToolCallsOnDisconnect(res, transport, body);
     await transport.handleRequest(req, res, body);
     markMcpTransportActivity(sessionActivity, transport.sessionId);
     return true;

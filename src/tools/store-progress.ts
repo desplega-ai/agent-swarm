@@ -26,6 +26,8 @@ import {
   CitationInputSchema,
   getTaskCitations,
   hasTaskCitationCheckRefusal,
+  hasTaskVerificationCheckRefusal,
+  isCitationVerifiesEnabled,
   MAX_TASK_CITATIONS,
   upsertTaskCitations,
 } from "@/be/task-citations";
@@ -38,7 +40,13 @@ import {
   getTaskOutputValidationError,
   guardTerminalTaskResultWrite,
 } from "@/tasks/terminal-result-guard";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  detailsWithData,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import {
   AgentTaskStatusSchema,
   type AttachmentInput,
@@ -50,7 +58,14 @@ import { scriptActionIssues, scriptActionPinIssues } from "@/ui-spec/script-acti
 import { validateTaskUiSpec } from "@/ui-spec/validate";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { scrubSecrets } from "@/utils/secret-scrubber";
-import { taskCitationIssues, taskCitationWarnings } from "@/utils/task-citations";
+import {
+  citationDropReason,
+  citationVerifies,
+  doneClaim,
+  taskCitationIssues,
+  taskCitationWarnings,
+} from "@/utils/task-citations";
+import { LINK_WRITING_RULE, vcsLinkMismatchWarnings } from "@/vcs/link-mismatch";
 import { ensure } from "../utils/business-use";
 
 // Phase 11: the `cost` / `costData` field was removed from this tool's input
@@ -212,7 +227,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .string()
           .optional()
           .describe(
-            "The task result (used when completing). For Slack-originated tasks, this is published verbatim in the thread's outcome card. Keep free-text output under 120 words by default. Name the result and every artifact link, plus any IDs the human needs. Link documents instead of inlining them; omit process narration, transcripts, and restatements of the brief. Exceed the target only when requested depth, enumerated results, essential evidence, caveats, or instructions require it, or when the task's outputSchema requires longer output. When the task carries an outputSchema, output must be JSON matching it.",
+            `The task result (used when completing). For Slack-originated tasks, this is published verbatim in the thread's outcome card. Keep free-text output under 120 words by default. Name the result and every artifact link, plus any IDs the human needs. Link documents instead of inlining them; omit process narration, transcripts, and restatements of the brief. ${LINK_WRITING_RULE} Exceed the target only when requested depth, enumerated results, essential evidence, caveats, or instructions require it, or when the task's outputSchema requires longer output. When the task carries an outputSchema, output must be JSON matching it.`,
           ),
         failureReason: z
           .string()
@@ -234,7 +249,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .catch([])
           .optional()
           .describe(
-            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. A refused completion lists the problems.",
+            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). A refused completion lists the problems.",
           ),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
           "Optional rich card next to output. See the ui-spec skill.",
@@ -678,15 +693,16 @@ export const registerStoreProgressTool = (server: McpServer) => {
           }
         }
 
-        // Citation accuracy: refuse the first inaccurate completion so the
-        // author fixes it while the context is fresh. Refuse at most once per
-        // task, so a citation the author cannot repair never strands the task.
+        // Citation accuracy and verification: refuse the first completion whose
+        // citations do not match the output, or whose done/fixed/live claim cites
+        // no verification, so the author fixes it while the context is fresh.
+        // Both checks report together and share one refusal per task, so a
+        // problem the author cannot repair never strands the task.
         // Progress, attachments, and citations from this call still commit.
         if (status === "completed" && existingTask.agentId === agent.id) {
-          const taskCitations = await getTaskCitations(taskId);
-          const issues = taskCitations.length
-            ? taskCitationIssues(output ?? existingTask.output ?? "", taskCitations)
-            : undefined;
+          const text = output ?? existingTask.output ?? "";
+          const taskCitations = await getTaskCitations(taskId, { withVerifies: true });
+          const issues = taskCitations.length ? taskCitationIssues(text, taskCitations) : undefined;
           const problems = issues
             ? [
                 ...issues.missingEntries.map(
@@ -701,17 +717,52 @@ export const registerStoreProgressTool = (server: McpServer) => {
                 ),
               ]
             : [];
-          if (problems.length && !(await hasTaskCitationCheckRefusal(taskId))) {
-            await createLogEntry({
-              eventType: "task_citation_check_refused",
-              agentId: agent.id,
-              taskId,
-              newValue: problems.join("\n"),
-            });
+          // A done/fixed/live claim needs a verification: a renderable citation
+          // with a non-blank `verifies`. Schema output is not prose.
+          const claim =
+            existingTask.outputSchema || !isCitationVerifiesEnabled() ? null : doneClaim(text);
+          const unverifiedClaim =
+            claim &&
+            !taskCitations.some((entry) => citationVerifies(entry) && !citationDropReason(entry))
+              ? claim
+              : null;
+          if (
+            (problems.length || unverifiedClaim) &&
+            !(await hasTaskCitationCheckRefusal(taskId)) &&
+            !(await hasTaskVerificationCheckRefusal(taskId))
+          ) {
+            if (problems.length) {
+              await createLogEntry({
+                eventType: "task_citation_check_refused",
+                agentId: agent.id,
+                taskId,
+                newValue: problems.join("\n"),
+              });
+            }
+            if (unverifiedClaim) {
+              await createLogEntry({
+                eventType: "task_verification_check_refused",
+                agentId: agent.id,
+                taskId,
+                newValue: unverifiedClaim,
+              });
+            }
+            const sections = [
+              ...(problems.length
+                ? [
+                    `Citations do not match the output. Fix these (resend citations by index to correct them):\n- ${problems.join("\n- ")}`,
+                  ]
+                : []),
+              ...(unverifiedClaim
+                ? [
+                    `The output claims "${unverifiedClaim}" with no verification. Add a citation with \`verifies\` naming the check you ran this task (CI run on the head SHA, HTTP fetch, screenshot), or write "not yet verified" instead.`,
+                  ]
+                : []),
+            ];
             return {
               success: false,
               task: existingTask,
-              message: `Completion refused: citations do not match the output. The task stays ${existingTask.status}. Fix these, then call store-progress with status "completed" again (resend citations by index to correct them):\n- ${problems.join("\n- ")}\nThis check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
+              message: `Completion refused. The task stays ${existingTask.status}. ${sections.join("\n")}\nThen call store-progress with status "completed" again. This check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
             };
           }
         }
@@ -918,15 +969,19 @@ export const registerStoreProgressTool = (server: McpServer) => {
           : {}),
         ...(learningResult ? { learning: learningResult } : {}),
       };
-      const warnings =
-        success && status === "completed"
+      const warnings = [
+        ...(success && status === "completed"
           ? taskCitationWarnings(
               result.task?.output ?? output ?? "",
-              await getTaskCitations(taskId),
+              await getTaskCitations(taskId, { withVerifies: true }),
             )
-          : [];
+          : []),
+        ...(success && output
+          ? await vcsLinkMismatchWarnings(output, `agent:${requestInfo.agentId}`)
+          : []),
+      ];
       return success
-        ? toolOk(message, { data, details: warnings.length ? warnings.join("\n") : undefined })
+        ? toolOk(message, { data, details: detailsWithData(data, warnings) })
         : toolErr(message, { data });
     },
   );

@@ -298,6 +298,12 @@ describe("workitem.commented", () => {
     const event = fixture(commentedFixture);
     event.resource.fields["System.History"] = "<div>just a note</div>";
     expect((await post(event)).json).toEqual({ created: false });
+    // A handle that only starts with the bot name (or its sign-in local part) is someone else.
+    for (const handle of ["@agent-swarm-bot-two", "@swarm-bot-staging"]) {
+      const other = fixture(commentedFixture);
+      other.resource.fields["System.History"] = `<div>${handle} can you check this?</div>`;
+      expect((await post(other)).json).toEqual({ created: false });
+    }
   });
 
   test("a mention while the task is active creates a child task and keeps the link", async () => {

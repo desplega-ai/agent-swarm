@@ -1,4 +1,12 @@
 import { validateChatSdkAdaptersValue } from "../integrations/chat-sdk/schema";
+import {
+  normalizeTelegramReactionEmoji,
+  TELEGRAM_DM_THREAD_REPLY_KEY,
+  TELEGRAM_FOLD_CHARS_KEY,
+  TELEGRAM_FOLD_CHARS_MAX,
+  TELEGRAM_REACTION_CONFIG_KEYS,
+  TELEGRAM_TASK_TAG_KEY,
+} from "../integrations/chat-sdk/telegram-settings";
 import { parseTelemetryRanking, TELEMETRY_RANKING_KEY } from "../ranking/telemetry-ranking";
 import { RoleNameSchema } from "../rbac/role-name";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
@@ -11,10 +19,12 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
-  ACQUISITION_DETAIL_MAX,
+  ACQUISITION_PROMPT_MAX,
   COMPANY_ACQUISITION_SOURCES,
+  COMPANY_AI_ASSISTANTS,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
+  LEGACY_AI_ASSISTANTS,
 } from "../utils/company-profile";
 import { envExportRestrictedError, isEnvExportRestrictedKey } from "../utils/config-env-export";
 import { validateEgressAllowlist } from "../utils/egress-guard";
@@ -412,6 +422,22 @@ function shortcodeValidators(keys: string[]): Record<string, ConfigValidator> {
   );
 }
 
+/** Build `{ KEY: validator }` entries accepting one Telegram reaction emoji, or empty. */
+function telegramReactionValidators(keys: string[]): Record<string, ConfigValidator> {
+  const message = (key: string) =>
+    `Invalid ${key} (must be empty to disable, or one emoji from the Telegram Bot API ReactionTypeEmoji list, such as 👀 👍 👎 ⚡ ✍ 🔥 🎉 🤔 🫡; ✅ and ❌ are not allowed)`;
+  return Object.fromEntries(
+    keys.map((key) => [
+      key,
+      (value: unknown) =>
+        typeof value === "string" &&
+        (value.trim() === "" || normalizeTelegramReactionEmoji(value) !== null)
+          ? null
+          : message(key),
+    ]),
+  );
+}
+
 /** Build `{ KEY: validator }` entries accepting integers >= `min`. */
 function integerValidators(keys: string[], min: number): Record<string, ConfigValidator> {
   return Object.fromEntries(
@@ -758,16 +784,22 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
-  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  ...enumValidator("SWARM_ORG_ACQUISITION_ASSISTANT", [
+    "",
+    ...COMPANY_AI_ASSISTANTS,
+    ...LEGACY_AI_ASSISTANTS,
+  ]),
+  // Free text behind "Other" or "An AI assistant" (the longer cap). Never read into telemetry.
   SWARM_ORG_ACQUISITION_DETAIL: (value) =>
-    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+    typeof value === "string" && value.length <= ACQUISITION_PROMPT_MAX
       ? null
-      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_PROMPT_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",
     "SWARM_DEV_MODE",
     "MULTI_RUNTIME_ENABLED",
+    "CLAUDE_PROMPT_CACHE_TTL_DYNAMIC",
     "STEERING_ENABLED",
     "MEMORY_HYBRID_SEARCH",
     "MEMORY_GRAPH_EXPANSION",
@@ -783,6 +815,8 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "CURSOR_NATIVE_SYSTEM_PROMPT",
     "SLACK_DISABLE",
     "CHAT_SDK_ENABLED",
+    TELEGRAM_TASK_TAG_KEY,
+    TELEGRAM_DM_THREAD_REPLY_KEY,
     "SLACK_RENDER_V2",
     "SLACK_RENDER_V2_TASK_TREE_ENABLED",
     "SLACK_REPLY_FOOTER_ENABLED",
@@ -919,6 +953,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       "EVENTS_RETENTION_DAYS",
       "SCRIPT_RUNS_RETENTION_DAYS",
       "WORKFLOW_RUNS_RETENTION_DAYS",
+      "SESSION_TOKENS_RETENTION_DAYS",
       // A kept-version count, not days. The floor of 1 is what guarantees the
       // sweep never deletes the newest version of any (agentId, field).
       "CONTEXT_VERSIONS_KEEP_LATEST",
@@ -942,6 +977,9 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   // Minutes a Chat SDK thread keeps its owner after the owner's task ends.
   // 0 keeps it only while the task is open; a day is the longest useful window.
   ...boundedIntegerValidators(["CHAT_SDK_OWNER_WINDOW_MIN"], 0, 1440),
+  // Telegram answer fold threshold in characters. 0 never folds.
+  ...boundedIntegerValidators([TELEGRAM_FOLD_CHARS_KEY], 0, TELEGRAM_FOLD_CHARS_MAX),
+  ...telegramReactionValidators(Object.values(TELEGRAM_REACTION_CONFIG_KEYS)),
   // Below ~100 tokens the preamble can't fit a useful summary; above 20000
   // (~80k chars) it risks the SIGTERM-143 context-saturation failure mode
   // the cap exists to prevent (see context-preamble.ts).

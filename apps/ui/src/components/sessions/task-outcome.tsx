@@ -6,7 +6,7 @@
  */
 
 import { Check, Copy } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { Streamdown } from "streamdown";
 import { renderTaskCitations } from "../../../../../src/utils/task-citations";
 import "streamdown/styles.css";
@@ -16,6 +16,12 @@ import { JsonTree } from "@/components/shared/json-tree";
 import { MarkdownImage } from "@/components/shared/markdown-image";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { ShowMore } from "@/components/shared/show-more";
+import {
+  rehypeVerifiedChecks,
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedCheckComponents,
+} from "@/components/shared/task-citation-sources";
 import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -34,7 +40,7 @@ export function outcomeCopyText(task: AgentTask): string | null {
   return renderTaskCitations(task.output, task.citations ?? [], "markdown").trim();
 }
 
-export function TaskOutcome({
+export const TaskOutcome = memo(function TaskOutcome({
   task,
   fallbackLines,
   hideCopy = false,
@@ -42,7 +48,10 @@ export function TaskOutcome({
 }: {
   task: AgentTask;
   fallbackLines?: string[];
-  /** Leave out the hover Copy of a completed output: the caller puts Copy elsewhere. */
+  /**
+   * Leave out the hover Copy and the verified checks of a completed output: the
+   * caller puts them in its own action row.
+   */
   hideCopy?: boolean;
   /** Clamp a long output behind "Show more" (a worker's outcome inside a turn). */
   clamp?: boolean;
@@ -64,7 +73,21 @@ export function TaskOutcome({
     return (
       <>
         <OutcomeProse
-          text={renderTaskCitations(task.output, task.citations ?? [], "markdown")}
+          text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false, true)}
+          citations={task.citations}
+          copyText={outcomeCopyText(task) ?? ""}
+          sources={
+            <TaskCitationSources
+              text={task.output}
+              citations={task.citations ?? []}
+              inlineVerified
+            />
+          }
+          verified={
+            hideCopy ? null : (
+              <TaskVerifiedChecks citations={task.citations ?? []} className="mt-1.5 -ml-1" />
+            )
+          }
           hideCopy={hideCopy}
           clamp={clamp}
         />
@@ -85,7 +108,7 @@ export function TaskOutcome({
       ))}
     </ul>
   );
-}
+});
 
 // Env-var names in inline code get a copy button; other inline code is unchanged.
 // Links to this swarm render as chips (`useSwarmLinkPlugins`), and embedded
@@ -96,37 +119,71 @@ const STREAMDOWN_COMPONENTS = {
   img: MarkdownImage,
 };
 
+const outcomePluginsCache = new WeakMap<
+  ReturnType<typeof useSwarmLinkPlugins>,
+  ReturnType<typeof useSwarmLinkPlugins>
+>();
+
 /**
  * Successful output — renders inline as plain prose, no border. Hover surfaces
  * a single Copy action top-right so the chrome is invisible until needed.
  */
 function OutcomeProse({
   text,
+  citations,
+  copyText,
+  sources,
+  verified,
   hideCopy,
   clamp,
 }: {
   text: string;
+  /** Draws the text's `[✓](#verified-N)` markers as checks. */
+  citations: AgentTask["citations"];
+  copyText: string;
+  /** Drawn under the text: the sources lines. */
+  sources: ReactNode;
+  /** The verified checks, under the clamp so "Show more" never hides them. */
+  verified: ReactNode;
   hideCopy: boolean;
   clamp: boolean;
 }) {
   const trimmed = text.trim();
-  const rehypePlugins = useSwarmLinkPlugins();
+  const linkPlugins = useSwarmLinkPlugins();
+  const rehypePlugins = useMemo(() => {
+    let cached = outcomePluginsCache.get(linkPlugins);
+    if (!cached) {
+      cached = [...linkPlugins, rehypeVerifiedChecks];
+      outcomePluginsCache.set(linkPlugins, cached);
+    }
+    return cached;
+  }, [linkPlugins]);
+  const hasVerified = Boolean(citations?.some((citation) => citation.verifies));
+  const components = useMemo(
+    () =>
+      hasVerified
+        ? { ...STREAMDOWN_COMPONENTS, ...verifiedCheckComponents(citations ?? []) }
+        : STREAMDOWN_COMPONENTS,
+    [hasVerified, citations],
+  );
   // The Sessions Cite action accepts selections inside one outcome body.
   const prose = (
     <div
       data-outcome-text=""
       className="text-sm leading-relaxed text-foreground/85 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full prose-chat"
     >
-      <Streamdown components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
+      <Streamdown mode="static" components={components} rehypePlugins={rehypePlugins}>
         {normalizeNewlines(trimmed)}
       </Streamdown>
+      {sources}
     </div>
   );
   // The clamp wraps only the text: the absolutely positioned Copy button is
   // taller than one line, and inside `ShowMore` it would count as overflow.
   return (
-    <OutcomeCopyShell copyText={trimmed} hideCopy={hideCopy}>
+    <OutcomeCopyShell copyText={copyText} hideCopy={hideCopy}>
       {clamp ? <ShowMore>{prose}</ShowMore> : prose}
+      {verified}
     </OutcomeCopyShell>
   );
 }
@@ -242,7 +299,9 @@ function OutcomeFrame({
           FRAME_TONE[tone].body,
         )}
       >
-        <Streamdown components={STREAMDOWN_COMPONENTS}>{normalizeNewlines(trimmed)}</Streamdown>
+        <Streamdown mode="static" components={STREAMDOWN_COMPONENTS}>
+          {normalizeNewlines(trimmed)}
+        </Streamdown>
       </div>
     </div>
   );

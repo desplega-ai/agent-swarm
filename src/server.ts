@@ -27,6 +27,7 @@ import { registerAppRollbackTool } from "./tools/app-rollback";
 import { registerAppRowTools } from "./tools/app-rows";
 import { registerAppSyncTool } from "./tools/app-sync";
 import { registerAppUpsertTool } from "./tools/app-upsert";
+import { registerAwaitTasksTool } from "./tools/await-tasks";
 import {
   registerBoardAddElementsTool,
   registerBoardCreateTool,
@@ -642,6 +643,7 @@ export async function createServer(
     registerListSchedulesTool(server);
     registerCreateScheduleTool(server);
     registerDeferTaskTool(server);
+    registerAwaitTasksTool(server);
     registerUpdateScheduleTool(server);
     registerPatchScheduleTool(server);
     registerDeleteScheduleTool(server);

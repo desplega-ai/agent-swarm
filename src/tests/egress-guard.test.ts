@@ -144,6 +144,18 @@ const DNS: Record<string, string[]> = {
   // One public and one private answer: a rebinding setup.
   "rebind.example": ["93.184.216.34", "127.0.0.1"],
   "v6private.example": ["fd00::5"],
+  "agent-fs.internal.example": ["10.0.0.5"],
+  "sub.agent-fs.internal.example": ["10.0.0.6"],
+  "agent-fs.public.example": ["203.0.113.40"],
+  "agent-fs.ula.example": ["fd00::7"],
+  "agent-fs.mixed.example": ["203.0.113.41", "10.0.0.8"],
+  "agent-fs.linklocal.example": ["10.0.0.9", "169.254.169.254"],
+  "agent-fs.metadata6.example": ["fd00:ec2::254"],
+  "agent-fs.metadata4.example": ["100.100.100.200"],
+  "agent-fs.metadata6c.example": ["fd00:c1::a9fe:a9fe"],
+  localhost: ["::1", "127.0.0.1"],
+  // A hosts file can point a loopback name anywhere.
+  "agent-fs.localhost": ["169.254.169.254"],
 };
 const resolve = async (host: string) => {
   const answer = DNS[host];
@@ -285,6 +297,194 @@ describe("createGuardedFetch", () => {
       { url: "https://internal.example/", serverName: null },
       { url: "https://93.184.216.34/", serverName: null },
     ]);
+  });
+});
+
+describe("allowPrivateOrigin", () => {
+  const ORIGIN = "https://agent-fs.internal.example";
+  const allowPrivateOrigin = (url: URL) => url.origin === ORIGIN;
+
+  test("lets one exact origin resolve privately and still pins the checked address", async () => {
+    const { base, connects } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, { policy: DENY, resolve, allowPrivateOrigin });
+    expect((await guarded(`${ORIGIN}/orgs/o/ops`)).status).toBe(200);
+    expect(connects).toEqual([
+      { url: "https://10.0.0.5/orgs/o/ops", serverName: "agent-fs.internal.example" },
+    ]);
+  });
+
+  test("another port, scheme, subdomain or private host stays refused", async () => {
+    const { base, hops } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, { policy: DENY, resolve, allowPrivateOrigin });
+    for (const url of [
+      "https://agent-fs.internal.example:8443/",
+      "http://agent-fs.internal.example/",
+      "https://sub.agent-fs.internal.example/",
+      "https://internal.example/",
+      "https://10.0.0.5/",
+    ]) {
+      await expect(guarded(url)).rejects.toThrow(/private or loopback/);
+    }
+    expect(hops).toHaveLength(0);
+  });
+
+  test("a redirect from the origin to another private address is refused at the hop", async () => {
+    const { base, hops } = fakeNetwork({
+      [`${ORIGIN}/away`]: redirect("https://internal.example/x"),
+      [`${ORIGIN}/literal`]: redirect("http://10.0.0.9/x"),
+      [`${ORIGIN}/same`]: redirect("/here"),
+    });
+    const guarded = createGuardedFetch(base, { policy: DENY, resolve, allowPrivateOrigin });
+    await expect(guarded(`${ORIGIN}/away`)).rejects.toThrow(/private or loopback/);
+    await expect(guarded(`${ORIGIN}/literal`)).rejects.toThrow(/private or loopback/);
+    expect((await guarded(`${ORIGIN}/same`)).status).toBe(200);
+    expect(hops.map((hop) => hop.url)).toEqual([
+      `${ORIGIN}/away`,
+      `${ORIGIN}/literal`,
+      `${ORIGIN}/same`,
+      `${ORIGIN}/here`,
+    ]);
+  });
+
+  test("public and unrelated destinations behave as without the option", async () => {
+    for (const options of [{}, { allowPrivateOrigin }]) {
+      const { base } = fakeNetwork({});
+      const guarded = createGuardedFetch(base, { policy: DENY, resolve, ...options });
+      expect((await guarded("https://public.example/x")).status).toBe(200);
+      await expect(guarded("https://internal.example/x")).rejects.toThrow(/private or loopback/);
+      await expect(guarded("https://rebind.example/")).rejects.toThrow(/private or loopback/);
+    }
+  });
+
+  test("a public origin gets no exemption: same result, same pinned address", async () => {
+    const origin = "https://agent-fs.public.example";
+    for (const options of [{}, { allowPrivateOrigin: (url: URL) => url.origin === origin }]) {
+      const { base, connects } = fakeNetwork({});
+      const guarded = createGuardedFetch(base, { policy: DENY, resolve, ...options });
+      expect((await guarded(`${origin}/x`)).status).toBe(200);
+      expect(connects).toEqual([
+        { url: "https://203.0.113.40/x", serverName: "agent-fs.public.example" },
+      ]);
+    }
+  });
+
+  test("a mixed, link-local or metadata answer set stays refused for the origin", async () => {
+    const { base, hops } = fakeNetwork({});
+    for (const host of [
+      "agent-fs.mixed.example",
+      "agent-fs.linklocal.example",
+      "agent-fs.metadata6.example",
+      "agent-fs.metadata4.example",
+      "agent-fs.metadata6c.example",
+    ]) {
+      const origin = `https://${host}`;
+      const guarded = createGuardedFetch(base, {
+        policy: DENY,
+        resolve,
+        allowPrivateOrigin: (url) => url.origin === origin,
+      });
+      await expect(guarded(`${origin}/x`)).rejects.toThrow(/private or loopback/);
+    }
+    expect(hops).toHaveLength(0);
+  });
+
+  test("an IPv6 unique local answer set passes for the origin", async () => {
+    const origin = "https://agent-fs.ula.example";
+    const { base, connects } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, {
+      policy: DENY,
+      resolve,
+      allowPrivateOrigin: (url) => url.origin === origin,
+    });
+    expect((await guarded(`${origin}/x`)).status).toBe(200);
+    expect(connects).toEqual([{ url: "https://[fd00::7]/x", serverName: "agent-fs.ula.example" }]);
+  });
+
+  test("an IP literal origin passes only when it is a service address", async () => {
+    const { base, hops } = fakeNetwork({});
+    const allowed = [
+      "http://127.0.0.1:3013",
+      "http://10.2.3.4",
+      "http://172.16.5.4",
+      "http://192.168.1.1",
+      "http://100.64.0.1",
+      "http://[::1]:8080",
+      "http://[fd12:3456::1]",
+      "http://[::ffff:10.0.0.1]",
+    ];
+    for (const origin of allowed) {
+      const guarded = createGuardedFetch(base, {
+        policy: DENY,
+        resolve,
+        allowPrivateOrigin: (url) => url.origin === new URL(origin).origin,
+      });
+      expect((await guarded(`${origin}/x`)).status).toBe(200);
+    }
+    for (const origin of [
+      "http://169.254.169.254",
+      "http://[fe80::1]",
+      "http://[::ffff:a9fe:a9fe]",
+      "http://0.0.0.0",
+      "http://[fd00:ec2::254]",
+      "http://100.100.100.200",
+      "http://[fd20:ce::254]",
+      "http://[fd00:c1::a9fe:a9fe]",
+      "http://169.254.0.1",
+      "http://169.254.170.2",
+      "http://169.254.170.23",
+      "http://169.254.0.23",
+      "http://169.254.42.42",
+      "http://192.0.0.192",
+      "http://[::ffff:169.254.169.254]",
+      "http://[::ffff:100.100.100.200]",
+      "http://[fd00:ec2::23]",
+      "http://[fd00:42::42]",
+      "http://[FD00:EC2:0:0:0:0:0:254]", // uppercase, uncompressed
+      "http://[::]",
+      "http://224.0.0.1",
+      "http://[ff02::1]",
+      "http://240.0.0.1",
+      "http://198.18.0.1",
+    ]) {
+      const guarded = createGuardedFetch(base, {
+        policy: DENY,
+        resolve,
+        allowPrivateOrigin: (url) => url.origin === new URL(origin).origin,
+      });
+      await expect(guarded(`${origin}/x`)).rejects.toThrow(/private or loopback/);
+    }
+    expect(hops).toHaveLength(allowed.length);
+  });
+
+  test("a loopback name origin is resolved, checked and pinned like other names", async () => {
+    const { base, connects } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, {
+      policy: DENY,
+      resolve,
+      allowPrivateOrigin: (url) => url.origin === "http://localhost:3013",
+    });
+    expect((await guarded("http://localhost:3013/x")).status).toBe(200);
+    expect(connects).toEqual([{ url: "http://127.0.0.1:3013/x", serverName: null }]);
+
+    const origin = "http://agent-fs.localhost";
+    const metadata = createGuardedFetch(base, {
+      policy: DENY,
+      resolve,
+      allowPrivateOrigin: (url) => url.origin === origin,
+    });
+    await expect(metadata(`${origin}/x`)).rejects.toThrow(/private or loopback/);
+    expect(connects).toHaveLength(1);
+  });
+
+  test("an allowlist still applies to the origin", async () => {
+    const { base, hops } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, {
+      policy: { allowPrivate: false, allowlist: ["public.example"] },
+      resolve,
+      allowPrivateOrigin,
+    });
+    await expect(guarded(`${ORIGIN}/x`)).rejects.toThrow(/not in SCRIPT_EGRESS_ALLOWLIST/);
+    expect(hops).toHaveLength(0);
   });
 });
 

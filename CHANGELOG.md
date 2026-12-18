@@ -6,6 +6,147 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.6] - 2026-12-17
+
+### Added
+- Tasks: `send-task` and `create-task-plan` accept a caller-supplied `metadata` object; `metadata.nativeAgent` runs a prepared native OpenCode agent, optionally limited by `OPENCODE_ALLOWED_AGENTS`. Resumes and deferred wake-ups inherit the metadata, and `pre.task.create` handlers can modify it (#4231).
+- Extensions: a `pre.memory.write` handler can veto deliberate memory writes (#4211), and `post.memory.changed` announces expiry purges and ratings (#4210).
+- Workflows: time waits are capped at 50 ms in test mode (#4218).
+
+### Changed
+- agent-fs pins bumped 0.18.53 -> 0.18.54.
+- Worker image: claude-code, codex, gemini, qwen, kiro and amp (#4220); dsh, copilot, amp and antigravity (#4229).
+- CI: the Postgres service image pull retries and falls back to a mirror (#4219).
+- Tests: UI tests wait for agent summary reads to settle (#4223) and the Agents rows to draw (#4225).
+- Docs: TLA+ heartbeat and workflows specs synced with main (#4222).
+
+### Fixed
+- Scripts: hardened EPERM teardown, warm harness stdin is closed, and capabilities are documented (#4230).
+- UI: the Agents table paints without waiting on the models snapshot (#4224).
+
+## [2.19.5] - 2026-12-16
+
+### Added
+- Extensions: a `pre.schedule.fire` handler can block a schedule before it dispatches (#4209).
+- Claude: opt-in dynamic prompt cache TTL per session with `CLAUDE_PROMPT_CACHE_TTL_DYNAMIC`: `5m` when the agent was active in the last 4 minutes, `1h` otherwise (#4123).
+- Integrations: SigNoz, so agents can investigate errors and latency (#4196).
+
+### Changed
+- agent-fs pins bumped 0.18.52 -> 0.18.53.
+- Scripts: smaller connection descriptors and a reused redaction matcher (#4207).
+- Worker image: claude-code, anthropic sdk, copilot, qwen, kiro, antigravity, dsh and amp (#4198); copilot, qwen and amp (#4208); agent-browser 0.45.1 (#4204).
+- Dependencies: minor-and-patch group, 51 updates (#4214).
+- Tests: e2e coverage for `post.schedule.fired` and `post.memory.changed` with a real extension (#4212); UI e2e citation specs wait for a cold first reply (#4216).
+- Docs: TLA+ heartbeat spec synced with #3897 (#4203).
+
+### Fixed
+- Scripts runtime: quickjs `ctx.fs` reaches a private agent-fs origin set by the operator (#4201).
+- Docker: the glab config directory belongs to the worker user again (#4213).
+- Workflows: expired timers defer until their steps enter waiting (#4205), and a parallel join waits for intermediate steps (#4167).
+- Script runs: a late process start no longer overwrites a pause (#4200).
+- Jira: emoji, status and date nodes stay in ADF text (#4194).
+
+## [2.19.4] - 2026-12-15
+
+### Changed
+- agent-fs pins bumped 0.18.50 -> 0.18.51 (#4197), then 0.18.51 -> 0.18.52.
+- Models: the codex `ultra` tier default moves to `gpt-6.3-astra`; untouched seeded profiles follow (#4189).
+- Worker image: amp and qwen-code (#4187).
+- Docs: amp `--model` and `--effort` CLI flags documented (#4177); TLA+ heartbeat and workflows specs synced with main (#4188); `kv-get` oversized-entry paging documented.
+
+### Fixed
+- KV: `kv-get` paging no longer repeats the same page when one entry exceeds the cap; `view.nextOffset` is `null` and `view.oversized` names the narrower path and the resume offset (#4195).
+- opencode: the parent session stays alive while native background descendants finish (#4127), and profile instructions are snapshotted per task, including on paused-task resume (#3897).
+- Scripts: `extractScriptSignature` resolves named default function exports (#4182).
+- Chat SDK: Rocket.Chat answers stay in their request threads (#4032).
+- Azure DevOps: legacy `vs-ssh.visualstudio.com` SSH remotes are parsed (#4193).
+
+## [2.19.3] - 2026-12-14
+
+### Changed
+- Worker image: codex, grok and amp (#4171); amp (#4176). pi stays held at 1.9.1 until its test fake supports pi 1.10.0.
+- Docs: TLA+ heartbeat spec synced with #4163 (#4172); the amp effort comment corrected (#4178); scripts-only mode guide points `wait-for-task` callers at `await-tasks`.
+- Evals: benchmark 1.0 published from the 2026-12-13 weekly run (#4173).
+
+### Fixed
+- Tasks: Lead waits on delegated tasks with the bounded `await-tasks` tool (holds up to 25 s, then defers with one settled wake-up) instead of polling `get-task-details` until the loop guard ends the session (#4175).
+- Workflows: a queued retry no longer restarts a run that a sibling step already failed (#4169).
+- Jira: an empty or bare `@` mention falls back to the accountId (#4183).
+- Azure DevOps: hyphenated handles no longer match the bot name in mentions (#4184).
+
+## [2.19.2] - 2026-12-13
+
+### Added
+- CLI: `AGENT_SWARM_API_HEADERS` sends extra headers to the swarm API from `codex-login`, `antigravity-login`, `claude-managed-setup`, `worker-token` and `ui-dev`, so they can pass an identity proxy. Failed API reads in `codex-login` and `claude-managed-setup` now stop the command instead of reading as empty (#4149).
+
+### Changed
+- agent-fs pins bumped 0.18.49 -> 0.18.50.
+- Worker image: claude-code, codex, ACP SDK, cursor, copilot and amp (#4159); qwen, dsh, amp and antigravity (#4161). pi stays at 1.9.1.
+- Docs: TLA+ heartbeat and workflows specs synced with main (#4160).
+
+### Fixed
+- Schedules: a nonpositive interval or delay is rejected before the schedule is created (#4165).
+- Tasks: a single task creation rejects a superseded dependency (#4163).
+
+## [2.19.1] - 2026-12-12
+
+### Added
+- Slack: verified checks render inline with one deduped caption line (#4139), with one check per claim across a reply and clickable proofs kept in the caption (#4141).
+- Sessions: verification citations render as an inline check (#4136).
+- Retention: the hourly sweep prunes dead session tokens through `SESSION_TOKENS_RETENTION_DAYS` (7 days on a new install) (#4135).
+
+### Changed
+- agent-fs pins bumped 0.18.48 -> 0.18.49.
+- Harnesses: Claude, Codex, pi and OpenCode sessions stop after their task closes (#4118).
+- Postgres: agent-row narrow reads on KV, poll, ping and `/me` (#4137); no per-search IDF probes and fewer FTS `ts_rank` branches (#4133); an index for the channel @mention lookup (#4134).
+- Prompts: the work-on-task turn prompt stays small (#4121).
+- agent-fs: shared provisioning is serialized through a bounded queue (#4124).
+- Worker image: pi, codex, cursor, amp, qwen, goose, kiro and anthropic-sdk (#4128); dsh, amp and antigravity (#4151).
+- Docs: prompt cache TTL and auto-compact env vars for Claude (#4150); TLA+ heartbeat and workflows specs synced with main (#4129).
+
+### Fixed
+- Replies: a warning when a reply links a PR or issue it does not mean (#4147).
+- Slack: citations render in mirrored Sessions replies (#4145).
+- Costs: a zero turn count is stored as unknown (#4144).
+- pi: the session-end handler runs in worker sessions (#4146).
+- Dashboard: multiple footer verified checks collapse into one popover (#4140) that opens on touch (#4142) and scrolls for multi-source checks (#4143).
+- Scheduler: Lord_Howe crons stay alive across the 30-minute fall-back (#4132).
+- Scrubber: a secret straddling a longer prefix-related match is redacted (#4131).
+- KV: a string page ends cleanly on a lone high surrogate (#4130).
+- Tests: the page-proxy-authed server boot retries when its port is taken (#4157).
+
+## [2.19.0] - 2026-12-11
+
+### Added
+- Citations: a citation can set `verifies` to the claim a check proves. Behind `CITATION_VERIFIES_ENABLED` (default off), a completion claiming done, fixed or live work without one is refused once, and verified sources show a check in Sessions and Slack (#4116).
+- Import: an npm source that imports a pinned package version (#4103).
+- Linear: Agent Sessions are native in Linear Workbench (#4100).
+- Extensions: `post.schedule.fired` announces schedule fires (#4089), `post.memory.changed` forwards memory writes (#4091), and `post.jira.issue` forwards Jira issue events (#4079).
+- RBAC: the task prompt shows the access roles of a task's people (#4093).
+- Antigravity: subscription quota windows are reported from `agy` usage (#4115).
+- Dashboard: live PR/MR and issue state on VCS link chips for any provider (#4110), live status icons on swarm link chips (#4117), CI and merge wait icons with PR links in Sessions (#4108), and a full-size preview for embedded markdown images (#4112).
+- Telemetry: the daily `org.snapshot` counts sheets and boards (#4098).
+- Deployment: the agent-env full-stack bundle (swarm + agent-fs) is documented (#4096).
+
+### Changed
+- Tools: smaller per-call tool payloads for Claude agents (#4097), and slimmer `get-task-details` and `send-task` results (#4120).
+- Postgres: new indexes, query rewrites and HNSW memory search from the query audit (#4119).
+- Slack: old uncarded follow-ups and wakes are no longer re-judged on every render pass (#4099).
+- Worker image: claude-code, acp sdk, amp and antigravity (#4109); opencode, anthropic-sdk, amp, fx, qwen and kiro (#4082); pi harness 1.9.0 (#4083).
+- Docs: README and release-2 OG images refreshed (#4094); TLA+ heartbeat and workflows specs synced with main (#4084).
+- Checks: `check:local` runs the unit-test allowlist check (#4088).
+
+### Fixed
+- Follow-ups: the Lead follow-up is kept when a result waits on a person's approval (#4111).
+- agent-fs: file links render real ids and guessed links open (#4102); fs routes retry provisioning and local-fs uploads are refused (#4107).
+- HTTP: body caps apply to chunked uploads, not only to `Content-Length` (#4086).
+- Defer: external-event wait labels are humanized in the UI and Slack (#4104).
+- Workflows: installation params render when a run resumes (#4081).
+- RBAC: the worker's own-scope secret-read probe is no longer audited (#4092).
+- Dashboard: Wrapped no longer shows its header button or auto-opens on swarms whose first task is under a week old (#4095).
+- CI: Docker images rebuild cold when the GHCR cache read fails (#4125); the db facade guard test is selected when `db.ts` changes (#4122); the Swarm Cloud image-release callback retries on transient 5xx (#4090).
+- Tests: the core-agent-tools e2e scenario seeds an admin keeper (#4105); the migration 112 rebuild fixture runs on an in-memory DB (#4106).
+
 ## [2.18.1] - 2026-12-10
 
 ### Added

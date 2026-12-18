@@ -19,7 +19,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { sessionSharesMutationOptions } from "@/lib/session-shares-mutation";
 import { sharesInput } from "@/lib/session-sharing";
 import { useSessionsFilter } from "@/lib/sessions-show";
-import { sessionRefetchInterval } from "@/lib/task-activity";
+import { SESSION_SETTLED_POLL_MS, sessionRefetchInterval } from "@/lib/task-activity";
 import { api } from "../client";
 import { LIVE_POLL_MS } from "./live-poll";
 import {
@@ -79,6 +79,29 @@ const BACKGROUND_SESSION_POLL_MS = 30_000;
  */
 export type SessionPoll = "pane" | "background" | "off";
 
+/**
+ * How long a cached session detail stays fresh across tab switches: 4s while a
+ * task is active, 30s once settled (matching the background tab poll cadence).
+ * Active panes still poll every 10s via `refetchInterval`.
+ */
+function sessionStaleTime(data: Parameters<typeof sessionRefetchInterval>[0]): number {
+  const interval = sessionRefetchInterval(data);
+  return interval === SESSION_SETTLED_POLL_MS ? BACKGROUND_SESSION_POLL_MS : interval;
+}
+
+/**
+ * Shared query options for one session detail, used by `useSession` and by
+ * hover/pointerdown prefetchers on sidebar rows.
+ */
+export function sessionDetailQueryOptions(rootTaskId: string, userId: string | null) {
+  return {
+    queryKey: sessionDetailKey(rootTaskId, userId),
+    queryFn: () => api.getSession(rootTaskId),
+    staleTime: (query: { state: { data?: Parameters<typeof sessionRefetchInterval>[0] } }) =>
+      sessionStaleTime(query.state.data),
+  };
+}
+
 export function useSession(rootTaskId: string | undefined, options?: { poll?: SessionPoll }) {
   // The detail carries the viewer's access and read state, so it is cached
   // per dashboard user: after a switch of user, the pane shows that user's
@@ -90,6 +113,7 @@ export function useSession(rootTaskId: string | undefined, options?: { poll?: Se
     queryKey: sessionDetailKey(rootTaskId, userId ?? null),
     queryFn: () => api.getSession(rootTaskId!),
     enabled: !!rootTaskId,
+    staleTime: (query) => sessionStaleTime(query.state.data),
     // A 403 does not get better with retries; it changes when the owner shares.
     retry: (failureCount, error) => sessionErrorStatus(error) !== 403 && failureCount < 3,
     // 4s while any task is active so live

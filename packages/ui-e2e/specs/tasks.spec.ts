@@ -67,6 +67,53 @@ test("fenced code uses the message column on Sessions and Tasks", async ({ page,
   }
 });
 
+test("task metadata: a known key in the summary, the rest under Technical details", async ({
+  page,
+  api,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const { id } = await api.post<{ id: string }>("/api/tasks", {
+    task: "e2e task with metadata",
+    source: "ui",
+    requestedByUserId: seed!.user.id,
+    metadata: { nativeAgent: "reviewer", ticket: "DES-1234", routing: { team: "infra" } },
+  });
+  // A session that started on a harness without native agents: the request was not applied.
+  await api.put(`/api/tasks/${id}/session`, {
+    claudeSessionId: crypto.randomUUID(),
+    provider: "claude",
+    providerMeta: { transport: "cli" },
+  });
+  await page.goto(`/tasks/${id}`);
+
+  // The page renders the rail in both layouts; only the wide one shows here.
+  const value = (label: string) =>
+    page
+      .locator("dt", { hasText: new RegExp(`^${label}$`) })
+      .filter({ visible: true })
+      .locator("xpath=following-sibling::dd");
+  await expect(value("Native agent")).toContainText("reviewer");
+  await expect(value("Native agent")).toContainText("Not applied");
+
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
+    .filter({ visible: true })
+    .click();
+  await expect(
+    page
+      .getByRole("heading", { level: 3, name: "Metadata", exact: true })
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(value("ticket")).toHaveText("DES-1234");
+  await expect(value("routing")).toContainText('"team": "infra"');
+  // A known key has its own row: it is not in the generic list too.
+  await expect(value("nativeAgent")).toHaveCount(0);
+
+  await clean.assertClean();
+});
+
 test.describe("below the 60rem page-width switch (tabs layout)", () => {
   test.use({ viewport: { width: 900, height: 900 } });
 

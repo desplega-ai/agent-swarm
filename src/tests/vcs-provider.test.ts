@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { detectVcsForTask } from "../commands/runner";
 import { detectVcsProvider } from "../vcs";
+import { canonicalAzureDevOpsRepoUrl, parseAzureDevOpsRepoUrl } from "../vcs/azure-devops";
 import { CHILD_PROCESS_TEST_BUDGET_MS, runChild } from "./test-proc";
 
 const originalGitLabUrl = process.env.GITLAB_URL;
@@ -165,4 +166,29 @@ describe.skipIf(process.platform === "win32")("detectVcsForTask", () => {
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
+});
+
+describe("legacy vs-ssh.visualstudio.com Azure Repos remotes", () => {
+  test.each([
+    "acme@vs-ssh.visualstudio.com:v3/acme/web/widgets",
+    "acme@vs-ssh.visualstudio.com:v3/acme/web/widgets.git",
+    "ssh://acme@vs-ssh.visualstudio.com:22/v3/acme/web/widgets",
+    "ssh://acme@vs-ssh.visualstudio.com/v3/acme/web/widgets",
+  ])("detects and parses %s", (url) => {
+    expect(detectVcsProvider(url)).toBe("azure-devops");
+    expect(canonicalAzureDevOpsRepoUrl(url)).toBe("https://acme.visualstudio.com/web/_git/widgets");
+    expect(parseAzureDevOpsRepoUrl(url)).toEqual({
+      orgUrl: "https://acme.visualstudio.com",
+      project: "web",
+      repository: "widgets",
+    });
+  });
+
+  test("leaves the dev.azure.com SSH form unchanged", () => {
+    expect(parseAzureDevOpsRepoUrl("git@ssh.dev.azure.com:v3/acme/web/widgets")).toEqual({
+      orgUrl: "https://dev.azure.com/acme",
+      project: "web",
+      repository: "widgets",
+    });
+  });
 });

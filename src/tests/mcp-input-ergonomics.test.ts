@@ -141,7 +141,7 @@ describe("store-progress input recovery", () => {
       const result = await call("store-progress", {
         taskId: row.id,
         status,
-        output: "done",
+        output: "Answer",
         failureReason: "failed",
       });
       expect(result.structuredContent?.success).toBe(true);

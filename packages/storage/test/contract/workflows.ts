@@ -157,6 +157,15 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.listRunLineageWorkflowIds("leaf", 32)).toEqual(["w3", "w2", "w1"]);
       expect(await repo.listRunLineageWorkflowIds("leaf", 1)).toEqual(["w3", "w2"]);
       expect(await repo.listRunLineage("missing", 32)).toEqual([]);
+      // A deleted ancestor workflow leaves the top row with a dangling parent link.
+      await repo.deleteStepsOfWorkflow("w1");
+      await repo.deleteRunsOfWorkflow("w1");
+      expect((await repo.listRunLineage("leaf", 32)).at(-1)).toEqual({
+        id: "mid",
+        status: "running",
+        parentStepId: "root-s",
+        depth: 1,
+      });
     });
 
     test("listChildRunIds orders by parent run, step, then attempt", async () => {
@@ -1222,6 +1231,50 @@ export function workflowsContract(engine: ContractEngine): void {
         updatedAt: T1,
       });
       expect(await repo.resolveWaitState("w1", "timeout", null, T2)).toBeNull();
+    });
+
+    test("a timer stays pending while its step is running, even on a retry", async () => {
+      await workflow("w1");
+      await run("r1");
+      await step("step-t", "r1", { nodeType: "wait", retryCount: 1 });
+      await repo.insertWaitState(wait("t", { mode: "time", wakeUpAt: PAST }));
+
+      expect(await repo.resolveWaitState("t", "fired", null, T1)).toBeNull();
+      expect(await repo.findWaitStateById("t")).toMatchObject({
+        status: "pending",
+        resolvedAt: null,
+      });
+      expect(await repo.parkRunningStep("r1", "step-t")).toBe(true);
+      expect(await repo.resolveWaitState("t", "fired", null, T2)).toMatchObject({
+        status: "fired",
+        resolvedAt: T2,
+      });
+    });
+
+    test("a running step defers its timer only while its run can still park it", async () => {
+      await workflow("w1");
+      await run("r1", { status: "waiting" });
+      await step("step-t", "r1", { nodeType: "wait" });
+      await repo.insertWaitState(wait("t", { mode: "time", wakeUpAt: PAST }));
+      expect(await repo.resolveWaitState("t", "fired", null, T1)).toBeNull();
+
+      await storage.executor.run(sql`UPDATE workflow_runs SET status = 'failed' WHERE id = 'r1'`);
+      expect(await repo.parkRunningStep("r1", "step-t")).toBe(false);
+      expect(await repo.resolveWaitState("t", "fired", null, T2)).toMatchObject({
+        status: "fired",
+      });
+      expect(await repo.listDueWaitStates()).toHaveLength(0);
+    });
+
+    test("an event arriving before its step parks still records the signal", async () => {
+      await workflow("w1");
+      await run("r1");
+      await step("step-e", "r1", { nodeType: "wait" });
+      await repo.insertWaitState(wait("e", { eventName: "ready" }));
+      expect(await repo.resolveWaitState("e", "fired", '{"ok":true}', T1)).toMatchObject({
+        status: "fired",
+        firedPayload: '{"ok":true}',
+      });
     });
 
     test("wait scans: due, event names, by event", async () => {

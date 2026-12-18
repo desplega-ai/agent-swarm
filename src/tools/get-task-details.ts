@@ -14,14 +14,20 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { type AgentTask, AgentTaskStatusSchema, TaskDependencyFailurePolicySchema } from "@/types";
+import {
+  type AgentTask,
+  AgentTaskStatusSchema,
+  isTerminalTaskStatus,
+  TaskDependencyFailurePolicySchema,
+} from "@/types";
 import { getUserCommsPrefs } from "@/utils/requester-comms";
 
 /**
- * Reductions the size fit may apply, each one opted out of by its `include` value:
- * `logs` returns every log row verbatim, `text` returns every text field uncut.
+ * Parts an agent-facing response leaves out or reduces, each one opted back in by its `include`
+ * value: `logs` returns every log row verbatim, `text` returns every text field uncut, and
+ * `requester` returns the full requester profile.
  */
-export const GET_TASK_DETAILS_INCLUDE = ["logs", "text"] as const;
+export const GET_TASK_DETAILS_INCLUDE = ["logs", "text", "requester"] as const;
 type GetTaskDetailsInclude = (typeof GET_TASK_DETAILS_INCLUDE)[number];
 
 export const getTaskDetailsInputSchema = z.object({
@@ -30,7 +36,7 @@ export const getTaskDetailsInputSchema = z.object({
     .array(z.enum(GET_TASK_DETAILS_INCLUDE))
     .optional()
     .describe(
-      'Opt out of the size fit. A response that fits the budget is never reduced. One that does not is reduced only as far as needed, and `fitted` lists what changed. "logs": every log row verbatim. "text": every text field (task, output, progress, failureReason, requester notes, log values) uncut. A result over the wire limit still spills to KV.',
+      'Opt out of the size fit. A response that fits the budget is never reduced. One that does not is reduced only as far as needed, and `fitted` lists what changed. "logs": every log row verbatim. "text": every text field (task, output, progress, failureReason, requester notes, log values) uncut. A result over the wire limit still spills to KV. "requester": the email, notes and comms preferences of the requester; the default is name and title.',
     ),
 });
 
@@ -114,6 +120,7 @@ export const looseAgentTaskOutputSchema = z.looseObject({
   contextKey: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   followUpConfig: looseFollowUpConfigSchema.optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   wasPaused: z.boolean().optional(),
   compactionCount: z.number().optional(),
   peakContextPercent: z.number().optional(),
@@ -227,6 +234,37 @@ export const getTaskDetailsOutputSchema = swarmToolOutputSchema({
 });
 
 type GetTaskDetailsArgs = z.infer<typeof getTaskDetailsInputSchema>;
+
+/**
+ * Harness and delivery bookkeeping that no agent acts on. Agent-facing calls omit these task
+ * keys; script and extension calls, the API and the dashboard keep them.
+ */
+const OPS_TASK_KEYS = [
+  "claudeSessionId",
+  "credentialKeySuffix",
+  "credentialKeyType",
+  "providerMeta",
+  "harnessVariant",
+  "harnessVariantMeta",
+  "peakContextPercent",
+  "peakContextTokens",
+  "contextWindowSize",
+  "compactionCount",
+  "notifiedAt",
+  "swarmVersion",
+  "routingAffinity",
+  "routingAffinityInvalid",
+  "slackProgressMessageTs",
+  "slackTreeRootMessageTs",
+  "vcsInstallationId",
+  "vcsNodeId",
+] as const satisfies ReadonlyArray<keyof AgentTask>;
+
+function withoutOpsKeys(task: AgentTask): AgentTask {
+  const view: Partial<AgentTask> = { ...task };
+  for (const key of OPS_TASK_KEYS) delete view[key];
+  return view as AgentTask;
+}
 
 /**
  * Payload budget for the agent-facing response, in UTF-8 bytes of the JSON data. The text
@@ -427,6 +465,30 @@ function fitToBudget(full: DetailsData, include: ReadonlySet<GetTaskDetailsInclu
   return view();
 }
 
+/** Reads of one active task, within one caller task, before the reply redirects to await-tasks. */
+export const ACTIVE_READ_REDIRECT_AT = 3;
+const MAX_TRACKED_ACTIVE_READS = 5_000;
+// shortcut: per-process counter, reset on restart and split across API replicas; move it to
+// storage if redirects come too late on a multi-replica deployment.
+const activeReads = new Map<string, number>();
+
+/**
+ * Count a model's read of a task that is still running and not its own. From
+ * the ACTIVE_READ_REDIRECT_AT-th read in one caller task, the reply opens with
+ * a redirect to await-tasks, well before the loop guard stops the session.
+ */
+function activeReadRedirect(key: string, task: AgentTask): string {
+  const count = (activeReads.get(key) ?? 0) + 1;
+  activeReads.delete(key);
+  activeReads.set(key, count);
+  if (activeReads.size > MAX_TRACKED_ACTIVE_READS) {
+    const oldest = activeReads.keys().next().value;
+    if (oldest !== undefined) activeReads.delete(oldest);
+  }
+  if (count < ACTIVE_READ_REDIRECT_AT) return "";
+  return `STOP POLLING: task ${task.id} is still ${task.status} and you have read it ${count} times. To wait for its result, call await-tasks {"taskIds":["${task.id}"]} once: it holds up to 25 s, then defers your task and wakes you once when the task settles. Otherwise move on. `;
+}
+
 export async function getTaskDetailsHandler(
   ctx: ToolCtx,
   { taskId, include }: GetTaskDetailsArgs,
@@ -468,22 +530,40 @@ export async function getTaskDetailsHandler(
   };
 
   // Script and extension calls never reach a model context, so they keep the full shape.
+  // A model gets the task without bookkeeping keys, and the requester as name and title:
+  // the task prompt already carries the profile of the session's own requester.
   const origin = ctx.kind === "owner" ? ctx.requestInfo?.callOrigin : undefined;
+  const included = new Set(include ?? []);
   const data =
     origin === "script-sdk" || origin === "extension"
       ? full
-      : fitToBudget(full, new Set(include ?? []));
+      : fitToBudget(
+          {
+            ...full,
+            task: withoutOpsKeys(task),
+            requestedBy:
+              requestedBy && !included.has("requester")
+                ? { name: requestedBy.name, title: requestedBy.title ?? requestedBy.role }
+                : requestedBy,
+          },
+          included,
+        );
   const reducedParts = data.fitted?.include ?? [];
   const fitNote = reducedParts.length
     ? ` Fitted to the size budget; include ${JSON.stringify(reducedParts)} for the rest.`
     : "";
+  const pollNote =
+    origin === "mcp" && agentId && !isTerminalTaskStatus(task.status) && task.agentId !== agentId
+      ? activeReadRedirect(
+          `${agentId}:${ctx.kind === "owner" ? (ctx.sourceTaskId ?? "") : ""}:${taskId}`,
+          task,
+        )
+      : "";
 
   return toolOk(
-    `Task "${taskId}" (${task.status}${task.statusKind ? `, ${task.statusKind}` : ""}) details retrieved.${fitNote}`,
-    {
-      details: JSON.stringify(data),
-      data,
-    },
+    `${pollNote}Task "${taskId}" (${task.status}${task.statusKind ? `, ${task.statusKind}` : ""}) details retrieved.${fitNote}`,
+    // `details` is the same JSON as `data`: the structured channel carries it once.
+    { details: JSON.stringify(data), data, omitStructuredDetails: true },
   );
 }
 
@@ -493,7 +573,7 @@ export const registerGetTaskDetailsTool = (server: McpServer) => {
     {
       title: "Get task details",
       description:
-        'Returns detailed information about a specific task, including output, failure reason, attachments and log history. A response over the size budget is fitted with the least loss: log rows drop fields that repeat the task, then the oldest non-lifecycle rows, then the longest text is cut. `fitted` lists each reduction; include ["logs", "text"] returns the rest.',
+        'Returns detailed information about a specific task, including output, failure reason, attachments and log history. A response over the size budget is fitted with the least loss: log rows drop fields that repeat the task, then the oldest non-lifecycle rows, then the longest text is cut. `fitted` lists each reduction; include ["logs", "text"] returns the rest. The requester is name and title; include ["requester"] returns the profile.',
       annotations: { readOnlyHint: true },
       inputSchema: getTaskDetailsInputSchema,
       outputSchema: getTaskDetailsOutputSchema,

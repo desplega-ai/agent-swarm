@@ -45,3 +45,24 @@ export async function getWorkflowsByEventName(eventName: string): Promise<Workfl
   const rows = await getStorage().repos.workflows.listEnabledByEventName(eventName);
   return rows.map(rowToWorkflow);
 }
+
+const EVENT_SUBSCRIBERS_TTL_MS = 5_000;
+const eventSubscribers = new Map<string, { at: number; workflows: Promise<Workflow[]> }>();
+
+/**
+ * `getWorkflowsByEventName` behind a 5 s per-name cache, for row and task
+ * events: a 10k-row sync pass would otherwise read the workflows 10k times.
+ * Every workflow write clears it after commit (`clearEventSubscribersCache`).
+ */
+export function getCachedWorkflowsByEventName(eventName: string): Promise<Workflow[]> {
+  const hit = eventSubscribers.get(eventName);
+  if (hit && Date.now() - hit.at < EVENT_SUBSCRIBERS_TTL_MS) return hit.workflows;
+  const workflows = getWorkflowsByEventName(eventName);
+  eventSubscribers.set(eventName, { at: Date.now(), workflows });
+  workflows.catch(() => eventSubscribers.delete(eventName));
+  return workflows;
+}
+
+export function clearEventSubscribersCache(): void {
+  eventSubscribers.clear();
+}

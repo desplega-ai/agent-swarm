@@ -22,7 +22,7 @@ import {
   PROTECTED_SOURCES,
   TTL_DEFAULTS,
 } from "../constants";
-import { emitMemoryChanged, memoryChangedEvent } from "../events";
+import { emitMemoryChanged, memoryChangedEvent, memoryPurgedEvent } from "../events";
 import { isLearningKey, isLongtermKey, LONGTERM_ROOT, tierSource } from "../key-paths";
 import { recencyDecay } from "../reranker";
 import { REVIEW_TASK_RULE } from "../review-recall-filter";
@@ -43,6 +43,7 @@ import type {
   MemoryVecPopulateStats,
   MemoryWriteOptions,
 } from "../types";
+import { assertJudgedRow, type JudgedMemoryRow } from "../write-conflict";
 
 const VECTOR_BYTES = EMBEDDING_DIMENSIONS * Float32Array.BYTES_PER_ELEMENT;
 
@@ -528,6 +529,15 @@ export class StorageMemoryStore implements MemoryStore {
     return rowToAgentMemory(row);
   }
 
+  async peekByKey(
+    key: string,
+    scope: AgentMemoryScope,
+    agentId: string | null,
+  ): Promise<AgentMemory | null> {
+    const row = await memoryRepo().findFirstChunk({ key, scope, agentId });
+    return row ? rowToAgentMemory(row) : null;
+  }
+
   async search(
     embedding: Float32Array,
     agentId: string,
@@ -984,6 +994,7 @@ export class StorageMemoryStore implements MemoryStore {
           });
 
       if (!row) throw new Error("memory not found");
+      assertJudgedRow(input.judged, row);
       // A pure move (newKey, no content fields) may span every chunk; any
       // content edit still needs a single-chunk row.
       const moveOnly =
@@ -1159,12 +1170,17 @@ export class StorageMemoryStore implements MemoryStore {
     await this.deleteFtsRows(ids);
   }
 
-  async delete(id: string, actorAgentId?: string | null): Promise<boolean> {
+  async delete(
+    id: string,
+    actorAgentId?: string | null,
+    judged?: JudgedMemoryRow,
+  ): Promise<boolean> {
     const storage = getStorage();
     const repo = storage.repos.memory;
     return storage.transaction(async () => {
       const row = await repo.findMemoryById(id);
       if (!row) return false;
+      assertJudgedRow(judged, row);
       // Explicit keys identify a document. Legacy generated keys identify only a row.
       const owner = row.key ? { key: row.key, scope: row.scope, agentId: row.agentId } : null;
       const ids = owner ? await repo.listDocumentIds(owner) : [id];
@@ -1213,7 +1229,13 @@ export class StorageMemoryStore implements MemoryStore {
         const ids = await repo.filterStillExpired(batch);
         if (ids.length === 0) return 0;
         await this.purgeByIds(ids);
-        return repo.deleteMemoriesByIds(ids);
+        const deleted = await repo.deleteMemoriesByIds(ids);
+        // One event per committed batch, ids only: never one per row.
+        if (deleted > 0) {
+          const event = memoryPurgedEvent(ids);
+          storage.afterCommit(() => emitMemoryChanged(event));
+        }
+        return deleted;
       });
     }
 

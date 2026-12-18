@@ -400,6 +400,28 @@ requirements and is not normally invoked by operators.
 agent-swarm codex-hook
 ```
 
+## API behind an identity proxy
+
+When the swarm API sits behind an identity proxy (for example Cloudflare Access, Google IAP, Pomerium or oauth2-proxy), the commands that call it from your machine (`codex-login`, `antigravity-login`, `claude-managed-setup`, `worker-token`, `ui-dev`) can send the headers the proxy needs. Set `AGENT_SWARM_API_HEADERS` to a JSON object of header name to string value.
+
+- The CLI sends the headers only to the `--api-url` origin (scheme, host and port), and does not follow a redirect on those requests.
+- When the variable is not set or blank, requests do not change.
+- When the variable is set, an error answer shows only its HTTP status. The CLI and the `ui-dev` browser proxy never show the response body, because a proxy can echo the header it refused.
+- An invalid value (not JSON, not an object, a non-string value, an invalid header name) stops the command with an error. The error never shows the value.
+- A header the CLI sets itself (`Authorization`, `Content-Type`, `X-Swarm-User-Id`, `Cookie`, `Host`, `Content-Length`) cannot be replaced. The command stops with an error instead.
+
+Example with Cloudflare Access:
+
+1. Log in once: `cloudflared access login https://swarm.example.com`
+2. Run the command with the token in the header map:
+
+```bash
+AGENT_SWARM_API_HEADERS='{"cf-access-token":"'"$(cloudflared access token -app=https://swarm.example.com)"'"}' \
+  agent-swarm codex-login --api-url https://swarm.example.com
+```
+
+Google IAP reads its credential from `Proxy-Authorization: Bearer <id-token>` when the application uses `Authorization` itself, so use `{"Proxy-Authorization":"Bearer <id-token>"}` there.
+
 ## Development Commands
 
 These are available when developing Agent Swarm locally:

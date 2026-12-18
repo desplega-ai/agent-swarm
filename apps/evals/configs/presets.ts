@@ -125,7 +125,7 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
     id: "weekly-matrix",
     label: "Weekly matrix",
     description:
-      "Canary configs + Sonnet 5.5 + Codex 6.2 sol + Codex 6.2 astra + DeepSeek V4.1 Flash 1017 on the whole suite (solo baselines and held-out included), 5 repeats, $32 metered cap.",
+      "Canary configs + Sonnet 5.5 + Codex 6.2 sol + Codex 6.3 astra + DeepSeek V4.1 Flash 1017 on the whole suite (solo baselines and held-out included), 5 repeats, $32 metered cap.",
     // Claude and Codex run on subscription, so the cap is mostly E2B time and the
     // judge. Weekly metered $ per config (mean of the 2026-11-22 and 2026-11-29
     // matrices; 6.2 sol taken as 6.1 sol, astra as sol x 1.04 from the 2026-10-25
@@ -139,7 +139,7 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
       "claude-opus-5.5",
       "claude-sonnet-5.5",
       "codex-6.2-sol",
-      "codex-6.2-astra",
+      "codex-6.3-astra",
       "codex-6-luna",
       "pi-deepseek-v4.1-flash-1017",
     ],

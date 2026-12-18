@@ -50,6 +50,7 @@ import {
   RoutingReasonSchema,
   splitLegacyModelAlias,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
 } from "@/types";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
@@ -222,6 +223,9 @@ export const sendTaskInputSchema = z
       .describe(
         "Optional JSON Schema the assignee's final output must satisfy. store-progress rejects a completion that does not match. Supported keywords: type, required, properties, enum, const, items. When omitted, the child inherits the schema of its parent task (your current task by default). An empty object {} means no schema: the child stores none and inherits none.",
       ),
+    metadata: TaskMetadataSchema.optional().describe(
+      "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }` to run a prepared native agent on supporting harnesses).",
+    ),
   })
   .superRefine((data, ctx) => {
     const hasChannel = !!data.slackChannelId;
@@ -328,6 +332,7 @@ export async function sendTaskHandler(
     requestedByUserId: inputRequestedByUserId,
     followUpConfig,
     outputSchema,
+    metadata,
   }: SendTaskArgs,
 ): Promise<SwarmToolResult> {
   const userLead = ctx.kind === "user" ? await getLeadAgent() : null;
@@ -608,7 +613,9 @@ export async function sendTaskHandler(
     // parent's followUpConfig. A `resume` re-delegation (the reroute-decision
     // template) continues the parent's work, so it keeps it.
     inheritParentFollowUpConfig: taskType === "resume",
+    inheritParentMetadata: taskType === "resume",
     outputSchema,
+    metadata,
     routingReason: effectiveRoutingReason,
     routingSource: effectiveRoutingSource,
     routingNote: effectiveRoutingNote,
@@ -850,18 +857,29 @@ export async function sendTaskHandler(
           assigneeId ? (await getAgentById(assigneeId))?.harnessProvider : null,
         )
       : undefined;
+  // Script and extension calls never reach a model context, so they keep the full row.
+  // A model wrote the task text in the arguments of this call: its echo, twice per
+  // result, was 77% of the result. The slim task keeps the routing outcome. With no
+  // `details`, the registrar renders `data` into the text channel.
+  const origin = ctx.kind === "owner" ? ctx.requestInfo?.callOrigin : undefined;
+  const sent = result.task;
   const data = {
     yourAgentId: creatorAgentId,
-    task: result.task,
+    task:
+      !sent || origin === "script-sdk" || origin === "extension"
+        ? sent
+        : {
+            id: sent.id,
+            agentId: sent.agentId,
+            offeredTo: sent.offeredTo,
+            status: sent.status,
+            parentTaskId: sent.parentTaskId,
+            routingReason: sent.routingReason,
+            ...(sent.metadata ? { metadata: sent.metadata } : {}),
+          },
     ...(modelTierDeprecated ? { modelTierDeprecated } : {}),
   };
-
-  // Text channel must carry the created task too — most harnesses never show
-  // the model structuredContent.
-  const details = result.task ? JSON.stringify(result.task, null, 2) : undefined;
-  return result.success
-    ? toolOk(result.message, { data, details })
-    : toolErr(result.message, { data, details });
+  return result.success ? toolOk(result.message, { data }) : toolErr(result.message, { data });
 }
 
 export const registerSendTaskTool = (server: McpServer) => {

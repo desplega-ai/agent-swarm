@@ -253,7 +253,8 @@ export function applyReasoningEffort(
       return { kind: "dsh-effort", reasoningEffort: level };
     case "amp":
       // The adapter hands this to the per-task plugin agent (`off` -> `none`);
-      // see `src/providers/amp-adapter.ts`. Amp has no effort flag.
+      // see `src/providers/amp-adapter.ts`. Amp's `--effort` needs a concrete
+      // model, so the worker passes effort through the plugin instead.
       return { kind: "amp-effort", reasoningEffort: level };
     case "cursor":
       // Each Cursor model names its effort parameter and values itself

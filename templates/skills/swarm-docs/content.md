@@ -195,6 +195,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Linear](https://docs.agent-swarm.dev/docs/integrations/linear)
 - [Jira Integration](https://docs.agent-swarm.dev/docs/integrations/jira)
 - [Sentry Integration](https://docs.agent-swarm.dev/docs/integrations/sentry)
+- [SigNoz Integration](https://docs.agent-swarm.dev/docs/integrations/signoz)
 - [AgentMail Integration](https://docs.agent-swarm.dev/docs/integrations/agentmail)
 - [Kapso (WhatsApp)](https://docs.agent-swarm.dev/docs/integrations/kapso)
 - [Chat SDK](https://docs.agent-swarm.dev/docs/integrations/chat-sdk)

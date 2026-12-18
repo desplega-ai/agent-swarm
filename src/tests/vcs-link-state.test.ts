@@ -340,6 +340,48 @@ describe("token routing", () => {
     expect(header(calls[0]!.init, "Authorization")).toBe("Bearer gh-test-token");
   });
 
+  test("GitHub: the title and close time stay server-side, out of the HTTP route", async () => {
+    fetchSpy.mockImplementation((async () =>
+      Response.json({
+        state: "closed",
+        merged: true,
+        title: "fix: old thing",
+        merged_at: "2025-12-23T04:17:51Z",
+      })) as unknown as typeof fetch);
+    const ref: VcsLinkRef = { provider: "github", repo: "acme/app", kind: "pull", number: 1 };
+    expect(await getVcsLinkStates([ref])).toEqual([
+      {
+        kind: "pull",
+        state: "merged",
+        ci: "unknown",
+        title: "fix: old thing",
+        closedAt: "2025-12-23T04:17:51Z",
+      },
+    ]);
+    const req = new IncomingMessage(new Socket());
+    req.method = "POST";
+    req.headers["content-type"] = "application/json";
+    req.push(JSON.stringify({ refs: [ref] }));
+    req.push(null);
+    let body = "";
+    const res = {
+      writeHead() {
+        return this;
+      },
+      setHeader() {
+        return this;
+      },
+      end(chunk?: string) {
+        body = chunk ?? "";
+        return this;
+      },
+    } as unknown as ServerResponse;
+    await handleVcsLinkStates(req, res, ["api", "vcs", "link-states"], new URLSearchParams());
+    expect(JSON.parse(body)).toEqual({
+      states: [{ kind: "pull", state: "merged", ci: "unknown" }],
+    });
+  });
+
   test.each(BAD_REPOS)("GitHub: repo %p makes no read", async (repo) => {
     await expectRefused({ provider: "github", repo, kind: "ref", number: 7 });
   });

@@ -104,6 +104,7 @@ describe("Reboot sweep live sessions (TLA+ counterexample)", () => {
       const task = await createTaskExtended("Pinned-model audit", {
         agentId: agent.id,
         model: "claude-fable-5-1",
+        metadata: { nativeAgent: "reviewer" },
       });
       await startTask(task.id);
       await getDbClient().run(
@@ -119,6 +120,7 @@ describe("Reboot sweep live sessions (TLA+ counterexample)", () => {
       const [retry] = await getChildTasks(task.id);
       expect(retry?.tags).toContain("reboot-retry");
       expect(retry?.model).toBe("claude-fable-5-1");
+      expect(retry?.metadata).toEqual({ nativeAgent: "reviewer" });
     } finally {
       gs.__runId = original;
     }

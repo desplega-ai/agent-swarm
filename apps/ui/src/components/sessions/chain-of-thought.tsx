@@ -40,6 +40,7 @@ import {
 } from "@/components/shared/transcript/transcript-rows";
 import { formatRelative } from "@/lib/relative-time";
 import { parseSessionLogs } from "@/logs-parser";
+import { useSessionPaneActive } from "./session-pane-active";
 
 const ACTIVE_STATUSES = new Set<AgentTaskStatus>([
   "pending",
@@ -98,54 +99,87 @@ export function ChainOfThought({
   embedded = false,
   className,
 }: ChainOfThoughtProps) {
+  const paneActive = useSessionPaneActive();
   const isActive = ACTIVE_STATUSES.has(status);
   const [expanded, setExpanded] = useState(embedded);
   // The enabled id depends on the caller's status only: a closed fold over a
-  // known row needs no task fetch (an empty id disables the query).
-  const { data: fetched, refetch: refetchTask } = useTask(
-    known && !isActive && !expanded ? "" : taskId,
-    {
-      // Only a working task polls. A queued one with no caller row polls its
-      // own row to notice the start; with a row, the session poll does that.
-      refetchInterval: (query) =>
-        status === "in_progress" ||
-        query.state.data?.status === "in_progress" ||
-        (isActive && !known)
+  // known row needs no task fetch, and hidden kept-alive panes pause polling.
+  const taskQueryEnabled = paneActive && !(known && !isActive && !expanded);
+  const { data: fetched, refetch: refetchTask } = useTask(taskId, {
+    enabled: taskQueryEnabled,
+    // Only a working task polls. A queued one with no caller row polls its
+    // own row to notice the start; with a row, the session poll does that.
+    refetchInterval: (query) =>
+      !paneActive || !isActive
+        ? false
+        : status === "in_progress" ||
+            query.state.data?.status === "in_progress" ||
+            (isActive && !known)
           ? 4000
           : false,
-    },
-  );
-  const task = fetched ?? known;
-  // Either source may be the fresher one: the caller's session poll or this row.
-  const isLive = status === "in_progress" || fetched?.status === "in_progress";
+  });
+  // A disabled observer (collapsed terminal fold or hidden pane) or a stale
+  // active snapshot after the caller reports a terminal status must not
+  // override `known` metadata (such as `finishedAt`). `fetched?.logs` is read
+  // separately below so live-watched activity stays visible after completion.
+  const freshFetched =
+    fetched && taskQueryEnabled && (isActive || !ACTIVE_STATUSES.has(fetched.status))
+      ? fetched
+      : undefined;
+  const task = known ? (freshFetched ?? known) : fetched;
+  // Either source may be the fresher one while active: the caller's session
+  // poll or an enabled task poll. A terminal caller status is never live.
+  const isLive = isActive && (status === "in_progress" || freshFetched?.status === "in_progress");
 
   // Same gate as everywhere else. Both hooks are react-query-cached globals
   // (`/health` version + `/stats`), so calling them per timeline row costs one
-  // shared subscription rather than one request each.
+  // shared subscription rather than one request each. When `GET /api/sessions/:id`
+  // already batched steering history for a terminal task, skip the per-task GET
+  // and prefer the batched list over any stale disabled query cache.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
-  const { data: steeringMessages, refetch: refetchSteering } = useTaskSteeringMessages(taskId, {
-    enabled: steerGate.supported && steeringEnabled,
-    refetchInterval: isLive ? 5000 : false,
+  const knownSteering = known?.steeringMessages;
+  const skipSteeringFetch = !isActive && knownSteering !== undefined;
+  const { data: fetchedSteering, refetch: refetchSteering } = useTaskSteeringMessages(taskId, {
+    enabled: paneActive && steerGate.supported && steeringEnabled && !skipSteeringFetch,
+    refetchInterval: paneActive && isLive ? 5000 : false,
+    staleTime: !isActive ? Number.POSITIVE_INFINITY : undefined,
   });
+  const steeringMessages = skipSteeringFetch ? knownSteering : (fetchedSteering ?? knownSteering);
   const wasLive = useRef(isLive);
   useEffect(() => {
+    if (!paneActive) return;
     // A queued row read once is stale when the session poll says it started.
     if (!wasLive.current && isLive) void refetchTask();
-    // Read the final acknowledgement once the task stops working and polling.
-    if (wasLive.current && !isLive && steerGate.supported && steeringEnabled) {
+    // Read the final acknowledgement once the task stops working and polling
+    // (only when the server did not already batch terminal steering history).
+    if (
+      wasLive.current &&
+      !isLive &&
+      steerGate.supported &&
+      steeringEnabled &&
+      !skipSteeringFetch
+    ) {
       void refetchSteering();
     }
     wasLive.current = isLive;
-  }, [isLive, steerGate.supported, steeringEnabled, refetchSteering, refetchTask]);
+  }, [
+    paneActive,
+    isLive,
+    steerGate.supported,
+    steeringEnabled,
+    skipSteeringFetch,
+    refetchSteering,
+    refetchTask,
+  ]);
   // Shares the detail sheet's query key, so opening the sheet reuses it. A
   // disabled query still returns the cached transcript, so a turn watched
   // live keeps its steps once it ends. A queued task has no transcript yet:
   // it loads once an agent accepted the task (a paused one keeps its steps).
   const started = isLive || !!task?.acceptedAt;
   const { data: sessionLogs } = useTaskSessionLogs(taskId, {
-    enabled: (isActive && started) || expanded,
-    refetchInterval: isLive ? 5000 : false,
+    enabled: paneActive && ((isActive && started) || expanded),
+    refetchInterval: paneActive && isLive ? 5000 : false,
   });
   const rows = useMemo(
     () =>
@@ -160,9 +194,9 @@ export function ChainOfThought({
 
   if (!isActive && !task) return null;
 
-  // The polled row is fresher than the caller's (a session poll): a queued
-  // task flips to "Working for…" as soon as an agent starts it.
-  const liveStatus = fetched?.status ?? status;
+  // The polled row is fresher than the caller's (a session poll) while active:
+  // a queued task flips to "Working for…" as soon as an agent starts it.
+  const liveStatus = isActive && freshFetched ? freshFetched.status : status;
   const workingSince =
     liveStatus === "in_progress" && task ? (task.acceptedAt ?? task.createdAt) : undefined;
 

@@ -4,7 +4,7 @@ import { type AppValidationIssue, collectScriptReferences } from "../apps/defini
 import { getScriptAppTypes } from "../apps/script-types";
 import { listAppRecords } from "../apps/store";
 import { resolveHttpAuditUserId } from "../be/audit-user";
-import { getAgentById, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
+import { getAgentHeader, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
 import { createEvent } from "../be/events";
 import {
   getScriptApiConnectionDescriptors,
@@ -65,7 +65,7 @@ import {
   ScriptVersionRecordSchema,
 } from "../types";
 import { authUser, getCurrentRunProvenance, getRequestAuth } from "../utils/request-auth-context";
-import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import { refuseAgentTokenWithout } from "./request-principal";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { json, jsonError } from "./utils";
@@ -210,7 +210,7 @@ const scriptApiWithSecretSchema = ScriptApiRecordSchema.extend({
 });
 
 // Mirrors `RunScriptOutput` (scripts-runtime/loader.ts), scrubbed via
-// `scrubObject`, plus the two optional persistence-side-effect markers this
+// `scrubObjectWithSweep`, plus the two optional persistence-side-effect markers this
 // route adds.
 const scriptRunResponseSchema = z.object({
   result: z.unknown().optional(),
@@ -647,7 +647,7 @@ async function requireAgent(res: ServerResponse, agentId: string | undefined) {
     jsonError(res, "X-Agent-ID required for scripts API", 400);
     return null;
   }
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (!agent) {
     jsonError(res, "Agent not found", 404);
     return null;
@@ -1099,13 +1099,13 @@ export async function handleScripts(
         // Scrub args + result before persisting: the stored row is later served
         // raw by GET /api/script-runs/{id} to the dashboard, so it needs the same
         // redaction guarantees as the scrubbed run response below.
-        args: scrubObject(parsed.body.args ?? null),
+        args: scrubObjectWithSweep(parsed.body.args ?? null),
         scriptName: parsed.body.name ?? "(inline source)",
         objectScriptId: isDurable ? namedScript?.id : undefined,
         objectId: parsed.body.object?.id,
         objectMethod: parsed.body.object?.method,
         status: ok ? "completed" : "failed",
-        output: scrubObject(output.result),
+        output: scrubObjectWithSweep(output.result),
         error: runError,
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -1118,7 +1118,7 @@ export async function handleScripts(
     runRoute.respond(
       res,
       200,
-      scrubObject({
+      scrubObjectWithSweep({
         result: output.result,
         object,
         autoSaved,
@@ -1343,7 +1343,7 @@ export async function handleScripts(
     // tool requires, and must name a registered agent to run as.
     const auth = getRequestAuth(req);
     if (auth?.kind === "agent") {
-      const caller = await getAgentById(auth.agentId);
+      const caller = await getAgentHeader(auth.agentId);
       const decision = can({
         principal: { kind: "agent", agentId: auth.agentId, isLead: caller?.isLead === true },
         verb: "script.api.create",
@@ -1353,7 +1353,7 @@ export async function handleScripts(
         jsonError(res, `Forbidden: ${decision.reason}`, 403);
         return true;
       }
-      if (!(await getAgentById(runAsAgentId))) {
+      if (!(await getAgentHeader(runAsAgentId))) {
         jsonError(res, `agentId "${runAsAgentId}" is not a registered agent`, 400);
         return true;
       }

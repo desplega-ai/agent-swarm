@@ -6,6 +6,7 @@ import {
   type TaskBatchIdempotencyEntry,
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
+import { UNUSABLE_DEPENDENCY_STATUSES } from "../be/db/tasks/dependencies";
 import { isLinearTrackerContextKey } from "../be/db/tasks/read";
 import { IdempotencyKeyTakenError } from "../be/db/workflow-idempotency";
 import { getStorage } from "../be/storage";
@@ -20,6 +21,7 @@ import {
   ReasoningEffortSchema,
   RoutingReasonSchema,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
 } from "../types";
 import { findJsonSchemaShapeErrors } from "../workflows/json-schema-validator";
 
@@ -158,6 +160,9 @@ const BASE_PLAN_TASK_ITEM_SHAPE = {
     .record(z.string(), z.unknown())
     .optional()
     .describe("Optional JSON Schema the assignee's final output must satisfy."),
+  metadata: TaskMetadataSchema.optional().describe(
+    "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`).",
+  ),
   assetKey: AssetKeySchema.optional().describe(
     "Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key.",
   ),
@@ -456,8 +461,6 @@ function formatCycleTrace(
     .map(label)
     .join(" -> ");
 }
-
-const UNUSABLE_DEPENDENCY_STATUSES = new Set(["failed", "cancelled", "superseded"]);
 
 /**
  * Validate that every external UUID in `externalDepIds` exists, is not already

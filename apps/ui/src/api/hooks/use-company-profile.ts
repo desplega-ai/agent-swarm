@@ -14,8 +14,10 @@ import {
 import {
   ACQUISITION_SOURCES,
   type AcquisitionSource,
+  type AiAssistant,
   optionValue,
   orgNameFromDomain,
+  SWARM_ORG_ACQUISITION_ASSISTANT,
   SWARM_ORG_ACQUISITION_DETAIL,
   SWARM_ORG_ACQUISITION_SOURCE,
   SWARM_ORG_TEAM_SIZE,
@@ -38,8 +40,10 @@ export interface CompanyProfilePatch {
   teamSize?: TeamSize | null;
   useCase?: UseCase | null;
   acquisitionSource?: AcquisitionSource | null;
-  /** The "Other" text. Empty clears it. Free text: it never goes to telemetry. */
+  /** The "Other" or "What did you ask?" text. Empty clears it. Free text: it never goes to telemetry. */
   acquisitionDetail?: string;
+  /** "Which one?" after "An AI assistant". Null clears it. */
+  acquisitionAssistant?: AiAssistant | null;
 }
 
 /** Write order follows the org-name prompt: name, then website, then the rest. */
@@ -50,6 +54,7 @@ const FIELDS: Array<{ prop: keyof CompanyProfilePatch; key: string; field?: OrgP
   { prop: "useCase", key: SWARM_ORG_USE_CASE, field: "use_case" },
   // The detail goes first: a stored source hides the Home card, so a failed detail write must leave it unset for a retry.
   { prop: "acquisitionDetail", key: SWARM_ORG_ACQUISITION_DETAIL },
+  { prop: "acquisitionAssistant", key: SWARM_ORG_ACQUISITION_ASSISTANT },
   { prop: "acquisitionSource", key: SWARM_ORG_ACQUISITION_SOURCE, field: "acquisition_source" },
 ];
 

@@ -1,9 +1,16 @@
 import { normalizeAssetKey } from "../assets/key";
-import { getLeadAgent, recordInlineScriptRun, updateScriptRunIfRunning } from "../be/db";
+import {
+  getLeadAgent,
+  getTaskOriginChain,
+  recordInlineScriptRun,
+  updateScriptRunIfRunning,
+} from "../be/db";
 import { getScriptById } from "../be/scripts/db";
 import { getSavedScriptOwnerAgentId, runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { resolveTemplate } from "../prompts/resolver";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
+import { ontologyChain } from "../utils/origin-chain";
+import { getCurrentRunProvenance } from "../utils/request-auth-context";
 import { scrubObject } from "../utils/secret-scrubber";
 import type { AppActionCaller } from "./action-caller";
 import type { AppRecord } from "./store";
@@ -36,6 +43,7 @@ export async function runAppAction({
   contextKey,
   caller,
   actor,
+  callerTaskId,
 }: {
   app: AppRecord;
   name: string;
@@ -56,6 +64,8 @@ export async function runAppAction({
   contextKey?: string;
   caller: AppActionCaller;
   actor: string;
+  /** Task-kind actions only: the calling agent's task, whose origin chain the new task extends. */
+  callerTaskId?: string;
 }) {
   const actions = app.definition.actions;
   if (!actions || !Object.hasOwn(actions, name)) {
@@ -196,6 +206,9 @@ export async function runAppAction({
     input_json: JSON.stringify(input),
     caller_json: JSON.stringify(caller),
   });
+  const callerChain = callerTaskId
+    ? await getTaskOriginChain(callerTaskId)
+    : ontologyChain(getCurrentRunProvenance()?.objectChain);
   const task = await createTaskWithSiblingAwareness(
     taskPrompt.text,
     {
@@ -220,7 +233,7 @@ export async function runAppAction({
             : undefined,
       contextKey,
     },
-    { origin: "app" },
+    { origin: "app", originChain: [...callerChain, `action:${app.id}/${name}`] },
   );
   return {
     status: 200 as const,

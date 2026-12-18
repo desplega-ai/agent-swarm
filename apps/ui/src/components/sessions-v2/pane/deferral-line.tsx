@@ -1,4 +1,4 @@
-import { ChevronDown, Clock, GitMerge, ListChecks } from "lucide-react";
+import { ChevronDown, Clock } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import type { AgentTask } from "@/api/types";
 import { useGitHubWebUrl } from "@/app/status-context";
@@ -14,6 +14,7 @@ import {
   shownTry,
   type TurnPart,
 } from "@/lib/session-turns";
+import { WaitMark } from "@/lib/status-marks";
 import { githubOrigin } from "@/lib/swarm-links";
 import { cn } from "@/lib/utils";
 import { SwarmReply } from "./swarm-reply";
@@ -23,20 +24,9 @@ const ROW =
   "hover-linger -mx-1.5 flex w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground pointer-coarse:min-h-11";
 const FOCUS = "focus-visible:ring-2 focus-visible:ring-ring/60";
 
-/** A PR wait's icon: checks for CI, a merge for a merge; it pulses while the wait is live. */
+/** A PR wait's mark (shared with link chips): checks for CI, a merge for a merge; it pulses while live. */
 function EventWaitIcon({ wait, live }: { wait: EventWait; live?: boolean }) {
-  const Icon = wait.kind === "merged" ? GitMerge : ListChecks;
-  return (
-    <Icon
-      aria-hidden
-      data-slot="wait-event-icon"
-      data-kind={wait.kind}
-      className={cn(
-        "size-3.5 shrink-0",
-        live && "text-status-active-strong motion-safe:animate-pulse",
-      )}
-    />
-  );
+  return <WaitMark kind={wait.kind} phase={live ? "live" : "resolved"} />;
 }
 
 /** The PR a wait names, as a link inside its label. */

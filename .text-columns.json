@@ -382,6 +382,10 @@
     "outputSchema": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "metadata": "scrubbed",
+    "originChain": {
+      "exempt": "identifier"
+    },
     "credentialKeySuffix": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
@@ -3495,6 +3499,9 @@
     "verified": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "verifies": {
+      "pending": "unassigned: no batch yet scrubs this writer"
+    },
     "created_at": {
       "exempt": "timestamp"
     },
@@ -3978,6 +3985,9 @@
       "exempt": "identifier"
     },
     "workflowId": {
+      "exempt": "identifier"
+    },
+    "originChain": {
       "exempt": "identifier"
     },
     "status": {

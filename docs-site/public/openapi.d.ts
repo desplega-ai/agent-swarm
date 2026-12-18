@@ -3766,6 +3766,10 @@ export interface paths {
                 query?: {
                     sort?: string;
                     limit?: number;
+                    /** @description Comma-separated ref columns; each row gets `$expand.<column>`. */
+                    expand?: string;
+                    /** @description Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks["<model>.<via>"]` as `{rows, hasMore}`. */
+                    backlinks?: string;
                 };
                 header?: never;
                 path: {
@@ -4073,6 +4077,15 @@ export interface paths {
                             /** @enum {boolean} */
                             ok: true;
                         };
+                    };
+                };
+                /** @description A ref with onDelete restrict still points at the row */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Permission denied */
@@ -5114,6 +5127,61 @@ export interface paths {
                         "application/json": {
                             setupScript: string | null;
                             globalSetupScript: string | null;
+                        };
+                    };
+                };
+                /** @description Agent not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{id}/prompt-cache-ttl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Prompt cache TTL for a Claude session of this agent that starts now */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Task of the starting session; its own row is ignored */
+                    taskId?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ttl is null when CLAUDE_PROMPT_CACHE_TTL_DYNAMIC is off for the agent or an explicit TTL row exists */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string|null} */
+                            ttl: "5m" | "1h" | null;
+                            /** @enum {string} */
+                            reason: "disabled" | "explicit" | "recent-activity" | "live-session" | "cold";
                         };
                     };
                 };
@@ -7797,7 +7865,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex";
+                                source?: "claude" | "codex" | "antigravity";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8165,7 +8233,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex";
+                                        source?: "claude" | "codex" | "antigravity";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;
@@ -13186,6 +13254,21 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description A `pre.memory.write` extension handler blocked the delete (`blockedBy` names it), or the memory changed while the handler ran */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            blockedBy?: {
+                                id: string;
+                                name: string;
+                            };
+                        };
+                    };
+                };
             };
         };
         options?: never;
@@ -17719,6 +17802,10 @@ export interface paths {
                         outputSchema?: {
                             [key: string]: unknown;
                         };
+                        /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                        metadata?: {
+                            [key: string]: unknown;
+                        };
                         contextKey?: string;
                         requestedByUserId?: string;
                         /** @description Concrete model override for this task, interpreted by the assignee's harness/provider. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. */
@@ -17912,6 +17999,10 @@ export interface paths {
                             followUpConfig?: components["schemas"]["FollowUpConfig"] & unknown;
                             /** @description Optional JSON Schema the assignee's final output must satisfy. */
                             outputSchema?: {
+                                [key: string]: unknown;
+                            };
+                            /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                            metadata?: {
                                 [key: string]: unknown;
                             };
                             /** @description Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key. */
@@ -18124,6 +18215,7 @@ export interface paths {
                         providerMeta?: {
                             /** @enum {string} */
                             transport?: "cli" | "sdk";
+                            nativeAgent?: string;
                         };
                         harnessVariant?: string;
                         harnessVariantMeta?: {
@@ -18791,6 +18883,7 @@ export interface paths {
                                 label?: string | null;
                                 quote?: string | null;
                                 general?: boolean;
+                                verifies?: string | null;
                                 resolvedUrl: string | null;
                                 /** @enum {string} */
                                 verified: "true" | "false" | "unchecked";
@@ -23141,6 +23234,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension's pre.schedule.fire hook blocked the run */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -26069,6 +26171,7 @@ export interface paths {
                                     label?: string | null;
                                     quote?: string | null;
                                     general?: boolean;
+                                    verifies?: string | null;
                                     resolvedUrl: string | null;
                                     /** @enum {string} */
                                     verified: "true" | "false" | "unchecked";
@@ -26101,6 +26204,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             };
                             chain: (components["schemas"]["AgentTask"] & {
                                 citations: {
@@ -26111,6 +26216,7 @@ export interface paths {
                                     label?: string | null;
                                     quote?: string | null;
                                     general?: boolean;
+                                    verifies?: string | null;
                                     resolvedUrl: string | null;
                                     /** @enum {string} */
                                     verified: "true" | "false" | "unchecked";
@@ -26143,6 +26249,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             })[];
                             /** @enum {string} */
                             access: "owner" | "write" | "read";
@@ -26158,6 +26266,7 @@ export interface paths {
                             /** @enum {string} */
                             readState?: "unread" | "read" | "later" | "done";
                             lastActivityAt?: string;
+                            shares?: components["schemas"]["SessionShares"];
                         };
                     };
                 };
@@ -28460,6 +28569,23 @@ export interface paths {
                                     lastSuccessAt?: string;
                                 };
                                 scriptRuns?: {
+                                    at: string;
+                                    rowsDeleted: number;
+                                    batches: number;
+                                    durationMs: number;
+                                    dryRun: boolean;
+                                    cumulativeRowsDeleted: number;
+                                    /** @enum {string} */
+                                    outcome: "converged" | "budget_exhausted" | "error";
+                                    drained: boolean;
+                                    backlogRemaining: number;
+                                    batchSize: number;
+                                    slowestStatementMs: number;
+                                    lastError?: string;
+                                    lastErrorAt?: string;
+                                    lastSuccessAt?: string;
+                                };
+                                sessionTokens?: {
                                     at: string;
                                     rowsDeleted: number;
                                     batches: number;
@@ -33263,7 +33389,7 @@ export interface paths {
                             /** @enum {string} */
                             type: "event";
                             /** @enum {string} */
-                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                             /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                             match?: {
                                 /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -33276,6 +33402,16 @@ export interface paths {
                                 assignee?: string;
                                 /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                                 status?: string;
+                                /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                                appId?: string;
+                                /** @description Model name (payload `model`). Compared exactly. */
+                                model?: string;
+                                /** @description Start when any of these columns changed (payload `changed`). */
+                                changed?: string[];
+                                /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                                where?: {
+                                    [key: string]: unknown;
+                                } | string;
                             };
                         })[];
                         cooldown?: {
@@ -33506,7 +33642,7 @@ export interface paths {
                             /** @enum {string} */
                             type: "event";
                             /** @enum {string} */
-                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                             /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                             match?: {
                                 /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -33519,6 +33655,16 @@ export interface paths {
                                 assignee?: string;
                                 /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                                 status?: string;
+                                /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                                appId?: string;
+                                /** @description Model name (payload `model`). Compared exactly. */
+                                model?: string;
+                                /** @description Start when any of these columns changed (payload `changed`). */
+                                changed?: string[];
+                                /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                                where?: {
+                                    [key: string]: unknown;
+                                } | string;
                             };
                         })[];
                         cooldown?: {
@@ -34028,6 +34174,15 @@ export interface paths {
                             steps: components["schemas"]["WorkflowRunStepSlim"][];
                             parent?: components["schemas"]["WorkflowRunParent"];
                         };
+                    };
+                };
+                /** @description A row or task event run whose record the caller may not read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Run not found */
@@ -34909,6 +35064,9 @@ export interface components {
                 [key: string]: unknown;
             };
             followUpConfig?: components["schemas"]["FollowUpConfig"];
+            metadata?: {
+                [key: string]: unknown;
+            };
             /** @default false */
             wasPaused: boolean;
             /** Format: date-time */
@@ -35703,7 +35861,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_verification_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
             agentId?: string;
             taskId?: string;
             oldValue?: string;
@@ -36428,7 +36586,7 @@ export interface components {
                 /** @enum {string} */
                 type: "event";
                 /** @enum {string} */
-                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                 /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                 match?: {
                     /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -36441,6 +36599,16 @@ export interface components {
                     assignee?: string;
                     /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                     status?: string;
+                    /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                    appId?: string;
+                    /** @description Model name (payload `model`). Compared exactly. */
+                    model?: string;
+                    /** @description Start when any of these columns changed (payload `changed`). */
+                    changed?: string[];
+                    /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                    where?: {
+                        [key: string]: unknown;
+                    } | string;
                 };
             })[];
             cooldown?: {
@@ -36722,7 +36890,7 @@ export interface components {
                 /** @enum {string} */
                 type: "event";
                 /** @enum {string} */
-                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                 /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                 match?: {
                     /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -36735,6 +36903,16 @@ export interface components {
                     assignee?: string;
                     /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                     status?: string;
+                    /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                    appId?: string;
+                    /** @description Model name (payload `model`). Compared exactly. */
+                    model?: string;
+                    /** @description Start when any of these columns changed (payload `changed`). */
+                    changed?: string[];
+                    /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                    where?: {
+                        [key: string]: unknown;
+                    } | string;
                 };
             })[];
             cooldown?: {

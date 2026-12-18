@@ -560,6 +560,13 @@ export class PostgresTasksRepository extends BaseTasksRepository {
       UPDATE agent_tasks SET "agentId" = NULL, status = 'unassigned', "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status = 'pending' AND "agentId" = ${agentId} AND pool_wake_at IS NULL
         AND COALESCE(routing_reason, '') != 'human_pinned'`);
+    if (result.changes > 0) {
+      // A plain run, not RETURNING: the runtime-pool-routing test intercepts `run`.
+      this.onTaskTransition(
+        "pending",
+        await this.db.get<TaskRow>(sql`SELECT * FROM agent_tasks WHERE id = ${taskId}`),
+      );
+    }
     return result.changes;
   }
 
@@ -791,13 +798,16 @@ export class PostgresTasksRepository extends BaseTasksRepository {
       throw new Error(`Invalid GitHub host for SQL: ${githubHost}`);
     // Same shape as SQLite: UNION makes rootId unique, so the LEFT JOIN cannot
     // duplicate a root. LIKE folds ASCII case only, as on SQLite (C ctype).
-    const pull = `%${githubHost}/%/pull/%`;
-    const mergeRequest = "%/-/merge_requests/%";
+    // The constant predicates are literals, not parameters: a generic plan of
+    // a prepared statement can only use the partial indexes of migration 434
+    // when the query text repeats their predicates (the host is checked above).
+    const pull = raw(`'%${githubHost}/%/pull/%'`);
+    const mergeRequest = raw("'%/-/merge_requests/%'");
     return this.db.query<AttributionRootRow>(sql`
-      WITH RECURSIVE selected_roots(id, "requestedByUserId", status) AS (
+      WITH RECURSIVE selected_roots(id, "requestedByUserId", status) AS MATERIALIZED (
         SELECT t.id, t."requestedByUserId", t.status
         FROM agent_tasks t
-        ${attributionWhere(window)} AND t."parentTaskId" IS NULL AND t."isHumanFree" = ${false}
+        ${attributionWhere(window)} AND t."parentTaskId" IS NULL AND t."isHumanFree" = false
       ),
       task_tree("rootId", "taskId") AS (
         SELECT id, id FROM selected_roots

@@ -23,7 +23,8 @@ export { snapshotWorkflow } from "./version";
 export { startWaitPoller, stopWaitPoller } from "./wait-poller";
 
 import * as db from "../be/db";
-import { WORKFLOW_EVENT_TRIGGER_NAMES } from "../types";
+import { installTaskTransitionEvents } from "../be/db/tasks/transition-events";
+import { isOntologyEventName, WORKFLOW_EVENT_TRIGGER_NAMES } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { resolveTestModePollIntervalMs } from "../utils/test-mode.ts";
 import { workflowEventBus } from "./event-bus";
@@ -66,6 +67,8 @@ function setupEventTriggerListeners(): void {
   if (eventTriggerListenersInitialized) return;
 
   for (const eventName of EVENT_TRIGGER_NAMES) {
+    // Row and task events skip the bus: `dispatchOntologyEvent` calls `handleEventTrigger` directly.
+    if (isOntologyEventName(eventName)) continue;
     workflowEventBus.on(eventName, (payload) => {
       void handleEventTrigger(eventName, payload, getExecutorRegistry()).catch((err) => {
         console.error(
@@ -92,6 +95,7 @@ export async function initWorkflows(): Promise<void> {
   // 2. Wire up resume listener (task.completed / task.failed / task.cancelled)
   setupWorkflowResumeListener(workflowEventBus, _registry);
   setupEventTriggerListeners();
+  installTaskTransitionEvents();
 
   // 3. Recover incomplete runs (running + waiting) from previous lifecycle
   recoverIncompleteRuns(_registry).catch((err) => {

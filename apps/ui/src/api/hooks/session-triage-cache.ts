@@ -1,30 +1,24 @@
 // The optimistic cache patches of a triage write (`useSessionTriage`): the
-// rows on the cached list pages, the open session details, and the rows
-// that arrive in the sidebar's Later or Done list with that section's count.
+// clicked rows on the cached list pages that already hold them, and the open
+// session details. Section counts and rows arriving in another list come from
+// the server: the refetch after the write settles brings them.
 //
 // Relative imports only: `bun:test` runs this from the repo root.
 
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { sourceOfGroupKey } from "../../lib/session-groups";
-import { getSessionsShow, type SessionsShow } from "../../lib/sessions-show";
-import { sidebarListParams } from "../../lib/sessions-v2";
 import type {
   SessionDetailResponse,
   SessionListItem,
   SessionReadState,
   SessionsListResponse,
-  SessionTreeResponse,
 } from "../types";
 import {
   SESSION_LIST_KEY,
   SESSION_TREE_KEY,
   type SessionListParams,
   sessionDetailKey,
-  sessionListKey,
-  sessionListParams,
   sessionListParamsOf,
-  sessionListView,
-  sessionTreeKey,
 } from "./session-query-keys";
 
 export type TriageAction =
@@ -89,19 +83,9 @@ interface PageChange {
   removed: Array<{ row: SessionListItem; index: number }>;
 }
 
-/** Rows that a write moved into one view's Later or Done list, and the section count it raised. */
-interface Arrival {
-  section: "later" | "done";
-  listKey: QueryKey;
-  treeKey: QueryKey;
-  ids: string[];
-}
-
 export interface TriageContext {
   patch: RowPatch;
   changes: PageChange[];
-  /** One per Mine / All view that the moved rows belong to. */
-  arrivals: Arrival[];
   /** The open session details this write patched, with their read state before it. */
   details: Array<{ key: QueryKey; before: SessionReadState }>;
   /** The list fetches the write cancelled before it patched (`cancelForTriage`). */
@@ -135,33 +119,6 @@ export async function cancelForTriage(
 }
 
 /**
- * Where a row that arrives in Later or Done goes on the page: Later by wake
- * time (the server's order), Done by newest activity. The rows already
- * there keep their order.
- */
-function insertArrived(
-  sessions: SessionListItem[],
-  row: SessionListItem,
-  section: Arrival["section"],
-): SessionListItem[] {
-  const before = (other: SessionListItem) =>
-    section === "later"
-      ? (row.snoozeUntil ?? "") < (other.snoozeUntil ?? "\uffff")
-      : row.lastActivityAt > other.lastActivityAt;
-  const at = sessions.findIndex(before);
-  return at < 0 ? [...sessions, row] : [...sessions.slice(0, at), row, ...sessions.slice(at)];
-}
-
-/**
- * Whether a list page of `pageView` shows only sessions that `view` shows
- * too. Mine is a subset of All, so All takes rows from either view, and
- * Mine only from Mine: an All row may be a workflow run that Mine hides.
- */
-function viewCovers(view: SessionsShow, pageView: SessionsShow | null): boolean {
-  return pageView !== null && (view === "all" || pageView === "mine");
-}
-
-/**
  * Undo one write on one page: a patched row goes back only while it still
  * shows this write's value, and a removed row comes back only while it is
  * still gone. A newer write to the same row (fast keys, the bulk bar) keeps
@@ -187,15 +144,13 @@ function rollBackPage(
 }
 
 /**
- * Patch this user's cached pages, tree, and details for one write. Rows in
- * the cached list pages change at once (a row that leaves a list drops out
- * of it), and so does the read state of a cached session detail (the pane
- * header). A row that moves into Later or Done also lands in the sidebar's
- * list of that section, and that section's count goes up, so the section
- * never flashes its empty state. Each Mine / All view gets only rows from
- * its own pages (see `viewCovers`). The view on screen gets its section
- * list even when that list is not loaded yet (it was empty); the other view
- * only has what it already cached patched.
+ * Patch this user's cached pages and details for one write. The written
+ * rows change at once on every cached list page that already holds them (a
+ * row that leaves a list drops out of it), and so does the read state of a
+ * cached session detail (the pane header). Nothing else is derived here:
+ * section counts and rows arriving in another list are never computed from
+ * other cached pages, which can be stale. `refreshAfterTriage` refetches
+ * them, so the server's totals win.
  */
 export function patchTriageCaches(
   queryClient: QueryClient,
@@ -245,44 +200,7 @@ export function patchTriageCaches(
       total: Math.max(0, page.total - change.removed.length),
     });
   }
-  const arrivals: Arrival[] = [];
-  if (patch.readState === "later" || patch.readState === "done") {
-    const section = patch.readState;
-    const current = getSessionsShow();
-    for (const view of ["mine", "all"] as const) {
-      const moved = new Map<string, SessionListItem>();
-      for (const [key, page] of pages) {
-        if (!viewCovers(view, sessionListView(sessionListParamsOf(key)))) continue;
-        for (const row of page?.sessions ?? []) {
-          if (ids.has(row.root.id) && row.readState !== section && !moved.has(row.root.id)) {
-            moved.set(row.root.id, { ...row, ...patch });
-          }
-        }
-      }
-      if (moved.size === 0) continue;
-      const params = sessionListParams(sidebarListParams(section), view);
-      const listKey = sessionListKey(userId, params);
-      const treeKey = sessionTreeKey(userId, view);
-      queryClient.setQueryData<SessionTreeResponse>(treeKey, (tree) =>
-        tree
-          ? { ...tree, [section]: { ...tree[section], total: tree[section].total + moved.size } }
-          : tree,
-      );
-      queryClient.setQueryData<SessionsListResponse>(listKey, (page) => {
-        if (!page && view !== current) return page;
-        const base = page ?? { sessions: [], total: 0, limit: params.limit, offset: 0 };
-        let sessions = base.sessions;
-        for (const row of moved.values()) {
-          if (!sessions.some((other) => other.root.id === row.root.id)) {
-            sessions = insertArrived(sessions, row, section);
-          }
-        }
-        return { ...base, sessions, total: base.total + sessions.length - base.sessions.length };
-      });
-      arrivals.push({ section, listKey, treeKey, ids: [...moved.keys()] });
-    }
-  }
-  return { patch, changes, details, arrivals, leftLaterOrDone };
+  return { patch, changes, details, leftLaterOrDone };
 }
 
 /** Undo `patchTriageCaches` after a failed write. A newer write to the same row keeps its state. */
@@ -291,30 +209,6 @@ export function rollBackTriageCaches(queryClient: QueryClient, context: TriageCo
   for (const change of context.changes) {
     queryClient.setQueryData<SessionsListResponse>(change.key, (page) =>
       page ? rollBackPage(page, change, patch) : page,
-    );
-  }
-  // The rows that arrived in Later or Done leave again, while they still
-  // show this write's state.
-  for (const { section, listKey, treeKey, ids } of context.arrivals) {
-    const arrived = new Set(ids);
-    queryClient.setQueryData<SessionsListResponse>(listKey, (page) => {
-      if (!page) return page;
-      const sessions = page.sessions.filter(
-        (row) => !(arrived.has(row.root.id) && row.readState === patch.readState),
-      );
-      return {
-        ...page,
-        sessions,
-        total: Math.max(0, page.total - (page.sessions.length - sessions.length)),
-      };
-    });
-    queryClient.setQueryData<SessionTreeResponse>(treeKey, (tree) =>
-      tree
-        ? {
-            ...tree,
-            [section]: { ...tree[section], total: Math.max(0, tree[section].total - ids.length) },
-          }
-        : tree,
     );
   }
   for (const { key, before } of context.details) {
@@ -346,17 +240,19 @@ const pendingRefresh = new WeakMap<QueryClient, PendingRefresh>();
  * the tree (its counts), those lists, and the list fetches it cancelled
  * (opening a session from a link cancels the Inbox's first load). A read
  * that takes a row out of Later or Done, and every other write, refetches
- * every list: a row can arrive in a list that never held it.
+ * every list: a row can arrive in a list that never held it. So does a
+ * failed write, whose rollback may have raced a newer one.
  */
 export function refreshAfterTriage(
   queryClient: QueryClient,
   action: TriageAction,
   context: TriageContext | undefined,
   othersInFlight: boolean,
+  failed = false,
 ) {
   const pending = pendingRefresh.get(queryClient) ?? { all: false, lists: new Map() };
   pendingRefresh.set(queryClient, pending);
-  if (action.kind === "read" && context && !context.leftLaterOrDone) {
+  if (!failed && action.kind === "read" && context && !context.leftLaterOrDone) {
     for (const { key } of context.changes) pending.lists.set(hashKey(key), key);
     for (const key of context.interrupted ?? []) pending.lists.set(hashKey(key), key);
   } else pending.all = true;

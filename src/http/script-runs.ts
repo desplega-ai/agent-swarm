@@ -8,7 +8,7 @@ import {
   createScriptRun,
   createTaskExtended,
   ExtensionAgentAssignmentError,
-  getAgentById,
+  getAgentHeader,
   getLatestScriptRunStepTaskByContextKey,
   getScriptRun,
   getScriptRunByIdempotencyKey,
@@ -396,7 +396,7 @@ const agentTaskRoute = route({
 async function stepParentRefusal(runAgentId: string, parentTaskId: string): Promise<string | null> {
   const parentTask = await getTaskById(parentTaskId);
   if (!parentTask) return null;
-  const runAgent = await getAgentById(runAgentId);
+  const runAgent = await getAgentHeader(runAgentId);
   const decision = can({
     principal: { kind: "agent", agentId: runAgentId, isLead: runAgent?.isLead ?? false },
     verb: "task.parent.attach",
@@ -445,7 +445,7 @@ async function requireAgent(res: ServerResponse, agentId: string | undefined) {
     jsonError(res, "X-Agent-ID required for script runs API", 400);
     return null;
   }
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (!agent) {
     jsonError(res, "Agent not found", 404);
     return null;
@@ -703,7 +703,8 @@ export async function handleScriptRuns(
       // The run gets its own agent-bound token; a run caller's provenance carries over.
       startScriptRunProcess(run, getScriptApiBaseUrl(), getCurrentRunProvenance() ?? {}).catch(
         async (err) => {
-          await updateScriptRun(run.id, {
+          // Running-guarded: a pause or cancel that won during the spawn stays.
+          await updateScriptRunIfRunning(run.id, {
             status: "failed",
             pid: null,
             finishedAt: new Date().toISOString(),
