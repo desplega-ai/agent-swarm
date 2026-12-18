@@ -321,6 +321,17 @@ Deliverable: actions with typed `params` and a `validate` rule checked before ru
 #### Automated QA:
 - [ ] End to end on a local API: app `triage` with model `issues` and action `close_issue` (`params: {issue: {kind:"ref", to:"issues", required:true}, reason: {kind:"string", required:true}}`, `validate: {"input.reason": ...}`; `reason` is declared because unknown keys are refused before `validate` runs); a workflow on `app.row.updated` with `where: {"after.status": "stale"}` runs a script node that calls `ctx.swarm.app_actionRun({appId, action: "close_issue", input})`, whose script patches the same row. Check: one workflow run, one action run, the row closed, and the second-hop event skipped with reason "already in chain".
 
+#### Phase 3 implementation notes (deviations from the plan)
+
+- Tests: Rule 1 of `scripts/unit-test-allowlist.txt` refuses new unit tests that import API code, and every Phase 3 path is reachable over HTTP and MCP, so `app-action-params.test.ts` and `app-builtin-task-actions.test.ts` became the black-box scenario `scripts/e2e/scenarios/app-actions-typed.ts`. The existing script-origin test in `app-action-run-tool.test.ts` now admits scripts and covers an owner without `app.use` (an in-process policy swap). The rollback guard is `src/tests/app-action-rollback-guard.test.ts` (zod only).
+- The origin guard runs in `runAppAction`, so the REST route and the MCP tool share it. It reads the script run token's chain only, not the calling agent's task chain: a Phase 1 test keeps an action task's agent free to call that action again. A refusal is `409 {error: "origin guard: <reason>"}` on REST and a tool error on MCP.
+- A string `validate` is compiled when the app is saved (`parseAppDefinition`), like a trigger's `where`.
+- `swarm:task.cancel` reuses the `cancel-task` handler. For an agent the gate is `task.cancel.any` (lead or creator): `task.cancel.own` passes every agent in `src/rbac`, so it cannot be the gate. `task-action-run` is registered on the agent MCP server only.
+- A tool refusal reaches a script as `{success: false, message}`, not a throw.
+- Typegen emits one `ActionInputs` interface per app namespace (`App_<Name>.ActionInputs["<action>"]`) instead of a named type per action.
+- Automated QA: the workflow matches `changed: ["status"]`, not `where: {"after.status": "stale"}`. The action's own write sets `closed`, which a `stale` filter would never match, so the second hop would stop on the filter and the guard would go untested.
+- `app-action-status` stays out of the SDK: `app_actionRun` takes `waitSeconds`.
+
 #### Manual Verification:
 - [ ] Taras runs one built-in action (`swarm:task.cancel`) from a script against a throwaway task and confirms the result.
 

@@ -327,6 +327,7 @@
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
+        "app-actions-typed",
         "apps-export-import",
         "knowledge-apps",
         "knowledge-apps-action-runs",

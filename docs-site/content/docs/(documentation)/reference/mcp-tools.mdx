@@ -263,6 +263,15 @@ Cancel a task that is pending or in progress. Only the lead or task creator can 
 | `taskId` | uuid | Yes | Task ID |
 | `reason` | string | No | Cancellation reason |
 
+### task-action-run
+
+Run a built-in action on a swarm task: `swarm:task.cancel` (input `{task, reason?}`) or `swarm:task.reopen` (input `{task, agentId?, unassign?}`). Only the lead or the task's creator may. Reopen records the caller's origin chain on the task, so a workflow that reopened it does not start again on its next failure. Input keys the action does not declare are refused. Scripts call it as `ctx.swarm.task_actionRun`; extensions cannot.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `"swarm:task.cancel"` \| `"swarm:task.reopen"` | Yes | Built-in action |
+| `input` | object | Yes | The action's input |
+
 ### submit-improvement
 
 Draft a short product improvement for the agent-swarm team at desplega. The tool stores it as a pending draft and never sends it: a person must approve it from the Improvements button in the dashboard header. Only the text, the install id and the approver's email are sent.
@@ -1020,7 +1029,7 @@ Describe what an app page may contain, from the catalog the server validates aga
 
 ### app-action-run
 
-Run a declared app action as an agent. A script or task action returns `run` with `settled`; `waitSeconds` (up to 25) waits for every run the action's script launched or called. Scripts and extensions cannot invoke this tool.
+Run a declared app action as an agent. Input is checked against the action's `params` and `validate` first. A script or task action returns `run` with `settled`; `waitSeconds` (up to 25) waits for every run the action's script launched or called. Scripts call it as `ctx.swarm.app_actionRun` and run as their owner; an action already in the script run's origin chain is refused. Extensions cannot invoke this tool.
 
 ### app-action-status
 

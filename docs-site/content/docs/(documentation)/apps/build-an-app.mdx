@@ -205,4 +205,16 @@ All writes use the REST validation rules. Source projections and join keys remai
 
 Agents invoke declared actions with `app-action-run({ appId, action, input? })`.
 The result contains the REST action body under `data`. Script actions run as their owner and receive the verified invoking agent as `caller`.
-Scripts and extensions cannot invoke this tool.
+Input is checked against the action's `params` and `validate` first.
+Scripts call the same tool as `ctx.swarm.app_actionRun({ appId, action, input })` and run as the script's owning agent, which needs `app.use`. The generated script types carry each action's input as `App_<Name>.ActionInputs["<action>"]`. An action call that would repeat an action already in the script run's origin chain is refused with `origin guard: already in chain`, so an action that calls itself stops at once. Extensions cannot invoke the tool.
+
+### Built-in task actions
+
+`task-action-run({ action, input })` (`ctx.swarm.task_actionRun` in a script) runs a built-in action on a swarm task. It checks the task verbs, never app permissions: the lead or the task's creator.
+
+| Action | Input | Effect |
+|---|---|---|
+| `swarm:task.cancel` | `{ task, reason? }` | Cancels a pending or running task. |
+| `swarm:task.reopen` | `{ task, agentId?, unassign? }` | Returns a failed task to the queue and records the caller's origin chain on it. |
+
+A workflow on `swarm:task.updated` that reopens a failed task therefore does not start again when the same task fails a second time. There is no retry action: reopen already runs a failed task again in place.

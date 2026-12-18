@@ -1,5 +1,10 @@
 import type { ScriptTypeContext } from "../be/scripts/type-contributors";
-import { type ColumnDef, type ColumnKind, SYSTEM_COLUMN_KINDS } from "./definition";
+import {
+  type AppActionDef,
+  type ColumnDef,
+  type ColumnKind,
+  SYSTEM_COLUMN_KINDS,
+} from "./definition";
 import { type AppRecord, getApp, listAppRecords } from "./store";
 
 /**
@@ -90,6 +95,14 @@ function tsTypeForColumn(column: Pick<ColumnDef, "kind" | "enum">): string {
 
 function tsTypeForKind(kind: ColumnKind): string {
   return tsTypeForColumn({ kind });
+}
+
+function renderActionInput(params: AppActionDef["params"]): string {
+  if (!params) return "Record<string, unknown>";
+  const fields = Object.entries(params).map(
+    ([name, param]) => `${name}${param.required ? "" : "?"}: ${tsTypeForColumn(param)}`,
+  );
+  return fields.length ? `{ ${fields.join("; ")} }` : "Record<string, never>";
 }
 
 function renderModel(
@@ -201,7 +214,12 @@ function renderQuery(
 
 function renderApp(app: AppRecord, namespace: string): string {
   // Reserve action types so model names cannot collide with them.
-  const modelNames = new Set<string>(["ActionName", "ActionArgs", "AppActionCaller"]);
+  const modelNames = new Set<string>([
+    "ActionName",
+    "ActionArgs",
+    "ActionInputs",
+    "AppActionCaller",
+  ]);
   const renderedModels = Object.entries(app.definition.models).map(([modelName, model]) =>
     renderModel(modelName, model, modelNames),
   );
@@ -216,6 +234,9 @@ function renderApp(app: AppRecord, namespace: string): string {
   const queries = Object.entries(app.definition.queries ?? {}).map(([queryName, query]) =>
     renderQuery(app, namespace, queryName, query, modelInterfaces.get(query.model)!),
   );
+  const actionInputs = Object.entries(app.definition.actions ?? {}).map(
+    ([name, action]) => `    ${name}: ${renderActionInput(action.params)};`,
+  );
   const actionType =
     actionNames.length === 0
       ? "never"
@@ -224,8 +245,13 @@ function renderApp(app: AppRecord, namespace: string): string {
 export namespace ${namespace} {
 ${renderedModels.map((model) => model.source).join("\n\n")}
 
-  /** Scripts can write rows. Declared actions are callable through REST or MCP only. */
+  /** Declared actions: REST, MCP, or \`ctx.swarm.app_actionRun\` from a script. */
   export type ActionName = ${actionType};
+
+  /** Each action's \`input\`, from its \`params\`; free-form when it declares none. */
+  export interface ActionInputs {
+${actionInputs.join("\n")}
+  }
 
   /** Script action arguments include server-stamped app and caller context. */
   export interface ActionArgs {
