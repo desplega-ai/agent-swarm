@@ -2207,7 +2207,10 @@ describe("task metadata and native OpenCode agent selection", () => {
     }
   }
 
-  test("the worker factory snapshots the opt-in; only native sessions use it", async () => {
+  // These successful-startup cases need chmod(0555) to deny writes to the worker.
+  const nonRootTest = test.skipIf(process.getuid?.() === 0);
+
+  nonRootTest("only native sessions use the worker factory's opt-in settings", async () => {
     const base = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-config-")));
     const directory = join(base, "bundle");
     const skills = join(base, "skills");
@@ -2338,7 +2341,7 @@ describe("task metadata and native OpenCode agent selection", () => {
     }
   });
 
-  test("native mode defaults to depth two and does not register bundled skills twice", async () => {
+  nonRootTest("native mode defaults to depth two without duplicating skills", async () => {
     const directory = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-skills-")));
     const skills = join(directory, "skills");
     try {
