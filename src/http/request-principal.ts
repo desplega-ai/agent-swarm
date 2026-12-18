@@ -62,8 +62,8 @@ async function resolveAgentPrincipal(
 
 /** The principal of an MCP tool call by `agentId`. Its lead flag is read live. */
 export async function agentPrincipal(agentId: string): Promise<RbacPrincipal> {
-  const agent = await getAgentHeader(agentId);
-  return { kind: "agent", agentId, isLead: agent?.isLead === true };
+  // A non-empty id with no registration requirement always resolves.
+  return (await resolveAgentPrincipal(agentId, null, false))!;
 }
 
 /**
