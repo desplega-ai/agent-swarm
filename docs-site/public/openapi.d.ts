@@ -33387,7 +33387,7 @@ export interface paths {
                             /** @enum {string} */
                             type: "event";
                             /** @enum {string} */
-                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                             /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                             match?: {
                                 /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -33400,6 +33400,16 @@ export interface paths {
                                 assignee?: string;
                                 /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                                 status?: string;
+                                /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                                appId?: string;
+                                /** @description Model name (payload `model`). Compared exactly. */
+                                model?: string;
+                                /** @description Start when any of these columns changed (payload `changed`). */
+                                changed?: string[];
+                                /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                                where?: {
+                                    [key: string]: unknown;
+                                } | string;
                             };
                         })[];
                         cooldown?: {
@@ -33630,7 +33640,7 @@ export interface paths {
                             /** @enum {string} */
                             type: "event";
                             /** @enum {string} */
-                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                            eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                             /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                             match?: {
                                 /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -33643,6 +33653,16 @@ export interface paths {
                                 assignee?: string;
                                 /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                                 status?: string;
+                                /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                                appId?: string;
+                                /** @description Model name (payload `model`). Compared exactly. */
+                                model?: string;
+                                /** @description Start when any of these columns changed (payload `changed`). */
+                                changed?: string[];
+                                /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                                where?: {
+                                    [key: string]: unknown;
+                                } | string;
                             };
                         })[];
                         cooldown?: {
@@ -34152,6 +34172,15 @@ export interface paths {
                             steps: components["schemas"]["WorkflowRunStepSlim"][];
                             parent?: components["schemas"]["WorkflowRunParent"];
                         };
+                    };
+                };
+                /** @description A row or task event run whose record the caller may not read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Run not found */
@@ -36546,7 +36575,7 @@ export interface components {
                 /** @enum {string} */
                 type: "event";
                 /** @enum {string} */
-                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                 /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                 match?: {
                     /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -36559,6 +36588,16 @@ export interface components {
                     assignee?: string;
                     /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                     status?: string;
+                    /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                    appId?: string;
+                    /** @description Model name (payload `model`). Compared exactly. */
+                    model?: string;
+                    /** @description Start when any of these columns changed (payload `changed`). */
+                    changed?: string[];
+                    /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                    where?: {
+                        [key: string]: unknown;
+                    } | string;
                 };
             })[];
             cooldown?: {
@@ -36840,7 +36879,7 @@ export interface components {
                 /** @enum {string} */
                 type: "event";
                 /** @enum {string} */
-                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned";
+                eventName: "slack.message" | "azure-devops.work_item.assigned" | "azure-devops.work_item.commented" | "github.pull_request.opened" | "github.pull_request.ready_for_review" | "github.pull_request.synchronize" | "github.pull_request.closed" | "github.issue.opened" | "github.issue.assigned" | "github.issue.labeled" | "github.issue_comment.created" | "github.check_suite.completed" | "jira.issue.assigned" | "jira.issue.commented" | "jira.issue.transitioned" | "app.row.created" | "app.row.updated" | "app.row.deleted" | "swarm:task.updated";
                 /** @description Start a run only when every given field matches the event payload. A field the payload lacks never matches. */
                 match?: {
                     /** @description GitHub repository `owner/name` (payload `repo`). Compared case-insensitively. */
@@ -36853,6 +36892,16 @@ export interface components {
                     assignee?: string;
                     /** @description Jira status the issue moved to (payload `status`). Compared case-insensitively. */
                     status?: string;
+                    /** @description App id (payload `appId`). Required on `app.row.*`. Compared exactly. */
+                    appId?: string;
+                    /** @description Model name (payload `model`). Compared exactly. */
+                    model?: string;
+                    /** @description Start when any of these columns changed (payload `changed`). */
+                    changed?: string[];
+                    /** @description Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`. */
+                    where?: {
+                        [key: string]: unknown;
+                    } | string;
                 };
             })[];
             cooldown?: {

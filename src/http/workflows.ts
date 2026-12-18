@@ -58,6 +58,11 @@ import { TriggerSchemaError } from "../workflows/engine";
 import { serverRefInputDeniedMessage, serverRefInputKeys } from "../workflows/input";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
 import { workflowModelErrors } from "../workflows/model-validation";
+import {
+  ontologyRunReadError,
+  ontologyTriggerSaveErrors,
+  redactOntologyRun,
+} from "../workflows/ontology-access";
 import { patchWorkflowDefinition } from "../workflows/patch-definition";
 import { workflowSaveWarnings } from "../workflows/readiness";
 import { cancelWorkflowRun, retryFailedRun } from "../workflows/resume";
@@ -71,7 +76,7 @@ import {
   readIdempotencyKey,
   replayAcceptedOperation,
 } from "./idempotency-key";
-import { refuseRestrictedWrite } from "./request-principal";
+import { refuseRestrictedWrite, requestPrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError, parseBody, readWebhookBody, triggerSchemaErrorResponse } from "./utils";
 
@@ -440,6 +445,7 @@ const getWorkflowRunRoute = route({
         }),
       ]),
     },
+    403: { description: "A row or task event run whose record the caller may not read" },
     404: { description: "Run not found" },
   },
 });
@@ -772,6 +778,16 @@ export async function handleWorkflows(
       return true;
     }
 
+    const creator = {
+      createdByAgentId: myAgentId ?? undefined,
+      createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
+    };
+    const triggerErrors = await ontologyTriggerSaveErrors(creator, parsed.body.triggers);
+    if (triggerErrors.length > 0) {
+      jsonError(res, `Invalid triggers: ${triggerErrors.join("; ")}`, 400);
+      return true;
+    }
+
     const refKeys = serverRefInputKeys(parsed.body.input, parsed.body.params);
     if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
       jsonError(res, serverRefInputDeniedMessage(refKeys), 403);
@@ -807,8 +823,7 @@ export async function handleWorkflows(
       dir: parsed.body.dir,
       vcsRepo: parsed.body.vcsRepo,
       enabled: parsed.body.enabled,
-      createdByAgentId: myAgentId ?? undefined,
-      createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
+      ...creator,
     };
     if (!claim) {
       const workflow = await createWorkflow(data, "api");
@@ -1010,6 +1025,13 @@ export async function handleWorkflows(
       }
     }
 
+    // Row and task event triggers: judged against the stored creator, whom the runs act as.
+    const triggerErrors = await ontologyTriggerSaveErrors(existing, body.triggers);
+    if (triggerErrors.length > 0) {
+      jsonError(res, `Invalid triggers: ${triggerErrors.join("; ")}`, 400);
+      return true;
+    }
+
     // New ref input or params, or a new definition over stored ref input,
     // decides where server-resolved values go: all need config.read.secrets.
     const refKeys =
@@ -1203,7 +1225,11 @@ export async function handleWorkflows(
       limit: parsed.query?.limit ?? DEFAULT_WORKFLOW_RUNS_LIMIT,
       offset: parsed.query?.offset ?? 0,
     });
-    listWorkflowRunsRoute.respond(res, 200, page);
+    const principal = await requestPrincipal(req, myAgentId, {
+      unauthenticatedFallback: "operator",
+    });
+    const runs = await Promise.all(page.runs.map((run) => redactOntologyRun(principal, run)));
+    listWorkflowRunsRoute.respond(res, 200, { ...page, runs });
     return true;
   }
 
@@ -1219,6 +1245,15 @@ export async function handleWorkflows(
     if (!run) {
       res.writeHead(404);
       res.end();
+      return true;
+    }
+    // Context, steps and outputs all carry the record, so the whole run is gated.
+    const principal = await requestPrincipal(req, myAgentId, {
+      unauthenticatedFallback: "operator",
+    });
+    const denied = await ontologyRunReadError(principal, run);
+    if (denied) {
+      jsonError(res, `Forbidden: ${denied}`, 403);
       return true;
     }
     const steps = slim
@@ -1245,7 +1280,11 @@ export async function handleWorkflows(
       res.end();
       return true;
     }
-    getWorkflowRunTreeRoute.respond(res, 200, tree);
+    const principal = await requestPrincipal(req, myAgentId, {
+      unauthenticatedFallback: "operator",
+    });
+    const runs = await Promise.all(tree.runs.map((run) => redactOntologyRun(principal, run)));
+    getWorkflowRunTreeRoute.respond(res, 200, { ...tree, runs });
     return true;
   }
 

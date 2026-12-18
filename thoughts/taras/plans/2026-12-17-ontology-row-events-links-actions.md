@@ -2,7 +2,7 @@
 date: 2026-12-17
 author: taras
 topic: "Ontology: row events, links and typed actions (tasks as the first built-in record type)"
-status: draft
+status: in-progress
 autonomy: autopilot
 commit: per-phase
 ---
@@ -139,7 +139,7 @@ The log is not a choke point (Current State, row 4), so the hook goes where stat
 **Changes**: the save check is not enough, since access can be revoked later. For the four names, `handleEventTrigger` re-runs the same read check per matching workflow at dispatch (`app.use` on `appId`; task read on the task) and skips with a logged reason when it fails.
 
 #### 4. Loop guard and rate cap
-**File**: `src/be/migrations/445_workflow_run_origin_chain.sql` and `src/be/migrations/postgres/445_workflow_run_origin_chain.sql` (both new)
+**File**: `src/be/migrations/456_workflow_run_origin_chain.sql` and `src/be/migrations/postgres/456_workflow_run_origin_chain.sql` (both new)
 **Changes**: `ALTER TABLE workflow_runs ADD COLUMN originChain TEXT` and `ALTER TABLE agent_tasks ADD COLUMN originChain TEXT` (JSON arrays, null outside ontology chains). Server-set, never from `triggerData` or task input, the same rule migration 133 applied to `triggerType`.
 
 **File**: `src/workflows/origin-guard.ts` (new)
@@ -164,23 +164,33 @@ Today the chart pins one API replica. With more than one: the event fires on the
 #### Rollout and rollback
 
 - Rollout: the emit is free when no workflow subscribes (one cached read per name). No flag needed; the new trigger names do nothing until someone saves a workflow with them.
-- Rollback: revert the PR. Migration 445 adds two nullable columns and stays. Saved workflows with the new names fail schema parse after a revert, so disable them first (`list-workflows`, filter by `eventName`).
+- Rollback: revert the PR. Migration 455 adds two nullable columns and stays. Saved workflows with the new names fail schema parse after a revert, so disable them first (`list-workflows`, filter by `eventName`).
 
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Row events: `bun test src/tests/app-row-events.test.ts` (new: create, patch, delete emit once each with correct `before`, `after`, `changed`; a no-op patch emits nothing; a rolled-back transaction emits nothing; import and purge emit nothing)
-- [ ] Task events: `bun test src/tests/task-updated-event.test.ts` (new: one `swarm:task.updated` per status change through claim, release, accept, reject, supersede, reopen, terminal writes and the draft sweep; a task set to `failed` and reopened at once delivers `after.status` `failed` then `pending`; a transition whose log write throws still emits)
-- [ ] Status-write guard: `bun test src/tests/task-status-writes-guard.test.ts`
-- [ ] Triggers: `bun test src/tests/workflow-triggers-v2.test.ts` (extend: `appId`, `model`, `changed`, `where` matching; `app.row.*` without `appId` rejected on save; a trigger whose creator lost `app.use` after save does not start)
-- [ ] No bus leak: `bun test src/tests/app-row-events.test.ts` (a pending global `wait` on `app.row.updated`, inserted directly, is not resumed by a row write; saving a `wait` node with that name is refused)
-- [ ] Guard: `bun test src/tests/ontology-origin-guard.test.ts` (new: a workflow that patches its own trigger row runs once and the second hop is skipped as "already in chain"; a chain of 3 distinct workflows stops at the third; 31 events in a minute start 30 runs; two concurrent deliveries at count 29 start one run and record one `rate-cap` skip; a `kind:"task"` action whose agent patches the trigger row is skipped as "already in chain"; a reopen with a chain writes it on the row and a person's reopen clears it to `null`)
-- [ ] Principal unchanged: `bun test src/tests/workflow-script-principal.test.ts`
-- [ ] Postgres parity: `bun run test:storage:postgres`
-- [ ] Gates: `bun run check:local && bun run check:unit-test-allowlist`
+- [x] Row events: `bun test src/tests/app-row-events.test.ts` (new: create, patch, delete emit once each with correct `before`, `after`, `changed`; a no-op patch emits nothing; a rolled-back transaction emits nothing; import and purge emit nothing)
+- [x] Task events: `bun test src/tests/task-updated-event.test.ts` (new: one `swarm:task.updated` per status change through claim, release, accept, reject, supersede, reopen, terminal writes and the draft sweep; a task set to `failed` and reopened at once delivers `after.status` `failed` then `pending`; a transition whose log write throws still emits)
+- [x] Status-write guard: `bun test src/tests/task-status-writes-guard.test.ts`
+- [x] Triggers: `bun test src/tests/workflow-triggers-v2.test.ts` (extend: `appId`, `model`, `changed`, `where` matching; `app.row.*` without `appId` rejected on save; a trigger whose creator lost `app.use` after save does not start)
+- [x] No bus leak: `bun test src/tests/app-row-events.test.ts` (a pending global `wait` on `app.row.updated`, inserted directly, is not resumed by a row write; saving a `wait` node with that name is refused)
+- [x] Guard: `bun test src/tests/ontology-origin-guard.test.ts` (new: a workflow that patches its own trigger row runs once and the second hop is skipped as "already in chain"; a chain of 3 distinct workflows stops at the third; 31 events in a minute start 30 runs; two concurrent deliveries at count 29 start one run and record one `rate-cap` skip; a `kind:"task"` action whose agent patches the trigger row is skipped as "already in chain"; a reopen with a chain writes it on the row and a person's reopen clears it to `null`)
+- [x] Principal unchanged: `bun test src/tests/workflow-script-principal.test.ts`
+- [x] Postgres parity: `bun run test:storage:postgres`
+- [x] Gates: `bun run check:local && bun run check:unit-test-allowlist`
 
 #### Automated QA:
-- [ ] On a local API: create an app with model `issues`, save a workflow on `app.row.updated` with `where: {"after.status": "needs-repro"}`, patch a row through `app-row-patch`, and confirm with `GET /api/workflow-runs?workflowId=<id>` that one run exists with `triggerType: "event"` and the row in its trigger data.
+- [x] On a local API: create an app with model `issues`, save a workflow on `app.row.updated` with `where: {"after.status": "needs-repro"}`, patch a row through `app-row-patch`, and confirm with `GET /api/workflow-runs?workflowId=<id>` that one run exists with `triggerType: "event"` and the row in its trigger data.
+
+#### Phase 1 implementation notes (deviations from the plan)
+
+- Run listing is `GET /api/workflows/<id>/runs`; `GET /api/workflow-runs?workflowId=` does not exist on main. The run row stores `triggerType: "event"`, which the list response does not expose.
+- `swarm:task.updated` save rule, from `src/rbac`: `task.read.own` (requesterOwnsTask) passes every agent and the operator, so no lead-only rule; a person must pin `where["after.requestedByUserId"]` to their own id and hold `task.read.own` in role mode. Dispatch rechecks `task.read.own` (tasks) and `app.use` (rows) per delivery.
+- Save checks live in `src/workflows/ontology-access.ts` (HTTP and MCP create/update). Seeders, extension assets and version restore skip them; the per-delivery check covers those.
+- The `before` status comes from a pre-read where a status write's WHERE does not pin it. `releasePendingPoolTask` keeps its plain `run` (a test intercepts it) and reads the row back.
+- The subscriber cache is cleared after every workflow write commits, besides its 5 s TTL.
+- A new task's chain: explicit (action tasks), else its workflow run's, else the script token's `objectChain`, else its source, dispatching or parent task's. Durable-object ids in `objectChain` are not origin hops and are filtered out.
+- The bus-leak test asserts no `workflowEventBus` listener sees a row event (waits resume only through the bus) instead of inserting a wait row.
 
 #### Manual Verification:
 - [ ] Taras reads the trigger JSON shape in the docs page and confirms it reads as intended.

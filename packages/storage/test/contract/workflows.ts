@@ -157,6 +157,15 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.listRunLineageWorkflowIds("leaf", 32)).toEqual(["w3", "w2", "w1"]);
       expect(await repo.listRunLineageWorkflowIds("leaf", 1)).toEqual(["w3", "w2"]);
       expect(await repo.listRunLineage("missing", 32)).toEqual([]);
+      // A deleted ancestor workflow leaves the top row with a dangling parent link.
+      await repo.deleteStepsOfWorkflow("w1");
+      await repo.deleteRunsOfWorkflow("w1");
+      expect((await repo.listRunLineage("leaf", 32)).at(-1)).toEqual({
+        id: "mid",
+        status: "running",
+        parentStepId: "root-s",
+        depth: 1,
+      });
     });
 
     test("listChildRunIds orders by parent run, step, then attempt", async () => {

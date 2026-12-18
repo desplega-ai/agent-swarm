@@ -1899,7 +1899,7 @@ Get an app by ID, including its models, named queries, actions, and json-render 
 
 **App Rows List**
 
-List app rows with equality filters, sorting, and a limit.
+List app rows with equality filters, sorting, and a limit. `expand` attaches the rows that ref columns point at (`$expand.<column>`); `backlinks` attaches the rows of another model whose ref column `via` points at each row (`$backlinks["<model>.<via>"]` as `{rows, hasMore}`, default 20, max 100 per row).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -2086,7 +2086,7 @@ What an app page may contain, from the catalog the server validates against. No 
 
 **Run an app query**
 
-Run one declared named app query with optional $param values and return its rows.
+Run one declared named app query with optional $param values and return its rows. `expand` and `backlinks` replace the query's own (see app-rows-list).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
