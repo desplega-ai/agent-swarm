@@ -106,6 +106,14 @@ NodesWith(s) == {steps[i].node : i \in {j \in StepIds : steps[j].st = s}}
 \* Retry-pending rows: status failed with nextRetryAt set.
 PendingRetry(i) == steps[i].st = "failed" /\ steps[i].nra
 RetryNodes == {steps[i].node : i \in {j \in StepIds : PendingRetry(j)}}
+\* engine.ts:722-741 settledRunOutcome (#4236): a settled run fails when a row
+\* failed for good and no non-trigger row completed; else it completes (a
+\* partial failure). The walk finalizer (WFinal) and, since #4236, the
+\* poller's completeRunIfSettled (P9) both classify with it.
+SettledOutcome ==
+  IF /\ \E i \in StepIds : steps[i].st = "failed" /\ ~steps[i].nra
+     /\ ~\E i \in StepIds : steps[i].st = "completed" /\ steps[i].node # "T"
+  THEN "failed" ELSE "completed"
 \* F2: a join also waits for a predecessor that was routed to (active
 \* incoming edge) or that has a live / retry-pending step, even though that
 \* predecessor has not produced its own outgoing edge yet.
@@ -538,12 +546,9 @@ WFinal(t) ==
      THEN LET hasW == \E i \in StepIds : steps[i].st = "waiting"
                         \/ (FixPendingRetryGate /\ steps[i].st \in {"running", "pending"})
               hasPR == \E i \in StepIds : PendingRetry(i)
-              failedS == \E i \in StepIds : steps[i].st = "failed" /\ ~steps[i].nra
-              hasC == \E i \in StepIds : steps[i].st = "completed" /\ steps[i].node # "T"
           IN run' = IF hasW THEN "waiting"
                     ELSE IF hasPR THEN "running"
-                    ELSE IF failedS /\ ~hasC THEN "failed"
-                    ELSE "completed"
+                    ELSE SettledOutcome
      ELSE UNCHANGED run
   /\ SetT(t, [thr[t] EXCEPT !.pc = "wRet"])
   /\ UNCHANGED <<steps, active, execLive, okCount, hbLeft, crashes>>
@@ -732,9 +737,11 @@ P6 ==
         ELSE SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p9"]) /\ UNCHANGED active
   /\ UNCHANGED <<execLive, hbLeft, crashes>>
 
-\* P9 retry-poller.ts:196-200 — no successors: run -> completed (blind).
+\* P9 retry-poller.ts:202 / :323 — no successors: run -> completed (blind).
 \* F1: finalize through the guarded finalizeOrWait-shaped transaction.
-\* F11 retry-poller.ts:360: not while some walk holds the run.
+\* F11 retry-poller.ts:437: not while some walk holds the run.
+\* #4236 (retry-poller.ts:421-445): the settled run takes SettledOutcome, like
+\* WFinal, instead of a blind completed (all branches failed -> failed).
 P9 ==
   /\ thr[TPoll].pc = "p9"
   /\ run' = IF FixPollerRunGuard
@@ -742,7 +749,7 @@ P9 ==
                  ELSE IF (\E i \in StepIds : steps[i].st = "waiting" \/ steps[i].st = "running"
                                              \/ PendingRetry(i))
                          \/ (FixSuccessorDebt /\ Owed)
-                      THEN run ELSE "completed"
+                      THEN run ELSE SettledOutcome
             ELSE "completed"
   /\ SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "pRel"])
   /\ UNCHANGED <<steps, active, execLive, okCount, hbLeft, crashes>>

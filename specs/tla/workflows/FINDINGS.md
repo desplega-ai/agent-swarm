@@ -1755,3 +1755,58 @@ Every verdict comes from the cache (the `.tla`, the configs and tla2tools are un
 their verdicts and distinct-state counts from the #4167 table above, including `Workflows.cfg`
 (`JoinWaitsForBranches` violated, CX20, 209,181 distinct states). `Long.cfg` was not re-run, so it
 has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #4236, #4250, #4260 and #4263 (`main` @ `76976aa03`)
+
+#4236 moves the walk finalizer's completed/failed split into `settledRunOutcome` (`engine.ts:722-741`)
+and makes the retry poller's `completeRunIfSettled` (`P9`) write it too. Before, `P9` wrote a blind
+`completed` with no error once the run settled, so when the last branch finished in the poller
+(a leaf that succeeds on its retry), a sibling that had failed for good went unreported, and the
+`failed` outcome the walk finalizer gives a run with no completed non-trigger row was skipped. The `.tla` now defines `SettledOutcome` once and uses it in both `WFinal`
+(unchanged meaning) and `P9` (F1 branch). In the model `P9` always follows the poller completing a
+non-trigger row, so it still writes `completed`; a scratch invariant (`P9` sees a completed
+non-trigger row) held on `Probe-task-skip.cfg`, `Probe-orphan-sweep.cfg` and
+`Probe-successor-debt.cfg`, and every config below keeps its verdict and distinct-state count.
+
+#4260 adds a second in-transaction recheck to the run start (the per-minute event cap, `skipped`
+with `rate-cap`, the same shape as the #2572 cooldown recheck) and stores the run's origin chain as
+one more column of the run INSERT. Both read or write only other runs' rows or a column no guard
+reads, so `IStart` is unchanged (ACTIONS.md, `IStart`). Its task-event dispatch runs after commit and
+starts other runs. #4250 and #4263 only move `db.ts` lines (#4263's Slack session share runs after
+the task INSERT commits). ACTIONS.md re-pins every changed file's lines and corrects four stale bare
+citations.
+
+Re-run with tla2tools 2026.12.06, BFS, `-workers 4 -deadlock` (`-workers 8` for
+`Probe-join-retry-sweep.cfg`); the `.tla` changed, so no verdict comes from the cache (52 configs;
+`Long.cfg` not re-run, no verdict this sync). Every config keeps its verdict from the #4167 table,
+and every holding config keeps its distinct-state count. The same 13 workflow test files: 199 pass /
+0 fail / 0 `test.failing`.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Workflows.cfg` | `JoinWaitsForBranches` violated (CX20) | 209,315 | 27 |
+| `Probe-join-trace-control.cfg` | `JoinWaitsForBranches` violated (CX8) | 34,980 | 23 |
+| `Cal-bf12ab53.cfg` / control | found / holds | 216 / 160 | 11 / - |
+| `Cal-d4753302.cfg` / control | found / found | 4,070 / 2,989 | 32 / 32 |
+| `Fix-CX1` .. `Fix-CX7`, `Fix-CX11`, `Fix-CX13` | all hold | 4,073 / 471,850 / 308,120 / 113,010 / 26,296 / 3,325 / 3,778 / 78,384 / 3,937 | - |
+| `Ctl-CX2` .. `Ctl-CX7`, `Ctl-CX11` | all find their CX | 1,150 / 2,349 / 29,149 / 7,555 / 271 / 1,024 / 992 | 22 / 19 / 28 / 29 / 12 / 27 / 20 |
+| `Probe-cancel-finalize.cfg` | CX13 found | 573 | 17 |
+| `Probe-input-await.cfg` | CX6 found | 303 | 12 |
+| `Probe-join-retry.cfg` / control | holds / found | 2,956,795 / 1,397 | - / 19 |
+| `Probe-join-retry-user.cfg` / control | CX20 window / found | 1,452,258 / 757,200 | 33 / 31 |
+| `Probe-join-retry-sweep.cfg` | holds (CX18 closed) | 156,259,430 | - |
+| `Probe-user-retry-disarm.cfg` / control | holds / found | 88,598 / 13,880 | - / 35 |
+| `Probe-poller-revive.cfg` / control | holds / found | 1,016 / 729 | - / 26 |
+| `Probe-checkpoint-throw.cfg` | holds | 1,552,481 | - |
+| `Probe-checkpoint-throw-sweep.cfg` / control | holds / pre-#3851 `CompletedRunQuiescent` | 7,058,208 / 253,820 | - / 29 |
+| `Probe-child-run.cfg` / control | holds / holds | 6,425,346 / 2,670,014 | - |
+| `Probe-child-run-crash.cfg` / control | holds / #2364 bug | 10,704 / 663 | - / 18 |
+| `Probe-child-run-refusal.cfg` | holds | 16,395 | - |
+| `Probe-child-run-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,412 | 19 |
+| `Probe-replay-unreadable.cfg` / control | CX14 / holds | 1,098 / 17,396 | 18 / - |
+| `Probe-orphan-sweep.cfg` | holds | 8,631 | - |
+| `Probe-successor-debt.cfg` / control | holds / CX16 | 335,124 / 349 | - / 18 |
+| `Probe-task-crash.cfg` / control | holds / found | 4,584 / 837 | - / 18 |
+| `Probe-task-retry.cfg` | holds | 5,862,566 | - |
+| `Probe-task-skip.cfg` | holds | 178,432 | - |
+| `Probe-task-skip-sweep.cfg` | holds | 8,595,582 | - |
