@@ -1422,6 +1422,7 @@ export function AppSurface({
           >
             <FocusRegistryProvider value={focusRegistryRef.current}>
               <AppShell
+                appId={app.id}
                 items={shellItems}
                 activePage={activePageName}
                 onNavigate={(href) => navigate(href)}
