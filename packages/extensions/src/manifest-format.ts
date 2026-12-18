@@ -4,7 +4,7 @@ import { type ExtensionManifest, ExtensionManifestSchema } from "./schemas";
 export const MANIFEST_FILENAMES = ["manifest.yaml", "manifest.yml", "manifest.json"] as const;
 
 /** Parse YAML (`.yaml`/`.yml`) or JSON (`.json`) text into a plain value. */
-function parseStructuredText(filename: string, text: string): unknown {
+export function parseStructuredText(filename: string, text: string): unknown {
   const lower = filename.toLowerCase();
   try {
     if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return Bun.YAML.parse(text);

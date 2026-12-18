@@ -1,3 +1,4 @@
+import { bundleContentHash, canonicalFiles, computeContentHash } from "@desplega/extensions/hashes";
 import type { ExtensionRow } from "@desplega/storage";
 import type {
   Extension,
@@ -6,7 +7,6 @@ import type {
   ExtensionStatus,
   ExtensionVersion,
 } from "../../types";
-import { computeContentHash } from "../db";
 import { getStorage } from "../storage";
 
 const repo = () => getStorage().repos.extensions;
@@ -40,14 +40,6 @@ function rowToExtension(row: ExtensionRow): Extension {
     agentId: row.agentId ?? null,
     createdByAgentId: row.createdByAgentId ?? null,
   } as Extension;
-}
-
-function canonicalFiles(files: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
-}
-
-function bundleContentHash(manifest: ExtensionManifest, files: Record<string, string>): string {
-  return computeContentHash(JSON.stringify({ manifest, files: canonicalFiles(files) }));
 }
 
 export async function installExtension(

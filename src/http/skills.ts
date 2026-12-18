@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import { z } from "zod";
 import { resolveHttpAuditActor, resolveHttpAuditUserId } from "../be/audit-user";
 import {
@@ -19,7 +20,6 @@ import {
   upsertSkillFile,
   upsertSkillFiles,
 } from "../be/db";
-import { parseSkillContent } from "../be/skill-parser";
 import {
   buildSkillsBundle,
   computeAgentSkillsSignature,

@@ -1,7 +1,7 @@
 /**
  * Generate the JSON Schema for extension manifests.
  *
- * Source of truth: `ExtensionManifestSchema` in `src/types.ts`
+ * Source of truth: `ExtensionManifestSchema` in `packages/extensions/src/schemas.ts`
  * Output:          `templates/extensions/manifest.schema.json`
  *
  * Manifests reference it for editor typing: YAML with
@@ -15,8 +15,8 @@
  */
 
 import { join } from "node:path";
+import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
 import { z } from "zod";
-import { ExtensionManifestSchema } from "../src/types";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const OUT_PATH = join(REPO_ROOT, "templates", "extensions", "manifest.schema.json");

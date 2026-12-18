@@ -98,7 +98,7 @@ Deletion requires disabling the extension first; workers may delete their own di
 ### Manifest format
 
 A template directory holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`.
-`src/extensions/manifest-format.ts` parses YAML with `Bun.YAML.parse`.
+`packages/extensions/src/manifest-format.ts` parses YAML with `Bun.YAML.parse`.
 The directory name must equal the manifest `name`.
 Every file the manifest references must exist.
 The generator embeds the directory's `README.md`.
@@ -155,7 +155,7 @@ The skill bundles `files/example-output.json`.
 | File | Source | Build | CI check |
 |---|---|---|---|
 | `src/extensions/catalog.generated.json` | `templates/extensions/*/` | `bun run build:extension-catalog` | `bun run check:extension-catalog` |
-| `templates/extensions/manifest.schema.json` | `ExtensionManifestSchema` in `src/types.ts` | `bun run build:extension-schema` | `bun run check:extension-schema` |
+| `templates/extensions/manifest.schema.json` | `ExtensionManifestSchema` in `packages/extensions/src/schemas.ts` | `bun run build:extension-schema` | `bun run check:extension-schema` |
 
 The Lint and Type Check job runs both checks.
 Never hand-edit either file.

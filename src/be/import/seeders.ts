@@ -10,6 +10,7 @@
  *     adopted under `overwrite`. A row another source owns is always a conflict.
  */
 
+import { hashOf, scriptHash, skillHash } from "@desplega/extensions/hashes";
 import { matchesDefaultIdentityMd } from "../../prompts/defaults";
 import type { Agent } from "../../types";
 import { snapshotAndUpdateWorkflow } from "../../workflows/version";
@@ -26,14 +27,7 @@ import {
   updateSkill,
   upsertSkillFiles,
 } from "../db";
-import {
-  hashOf,
-  liveScriptSpec,
-  liveSkillSpec,
-  liveWorkflowSpec,
-  scriptHash,
-  skillHash,
-} from "../extensions/assets";
+import { liveScriptSpec, liveSkillSpec, liveWorkflowSpec } from "../extensions/assets";
 import { getScript, getScriptById, upsertScriptByName } from "../scripts/db";
 import { getSeedState } from "../seed/state-db";
 import type { Seeder, SeedItem } from "../seed/types";

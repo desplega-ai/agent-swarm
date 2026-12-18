@@ -102,6 +102,7 @@
       "name": "@agent-swarm/evals",
       "version": "0.1.2",
       "dependencies": {
+        "@desplega/extensions": "workspace:*",
         "@desplega/model-catalog": "workspace:*",
         "@libsql/client": "^0.18.0",
         "@openrouter/ai-sdk-provider": "^2.10.0",

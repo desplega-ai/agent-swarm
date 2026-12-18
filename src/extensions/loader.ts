@@ -1,13 +1,13 @@
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isSafeBundlePath } from "@desplega/extensions/bundle-path";
 import type { z } from "zod";
 import { insertExtensionRun, setExtensionState } from "../be/extensions/db";
 import { writeBareImportShim } from "../scripts-runtime/executors/native";
 import type { Extension, ExtensionManifest } from "../types";
 import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { isSafeBundlePath } from "./bundle-path";
 import type { ApiCtx, ExtensionApi, HooksModule, SwarmEventMap } from "./contract";
 
 const EXTENSIONS_TMP_PARENT = `${tmpdir()}/swarm-extensions`;
