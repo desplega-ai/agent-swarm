@@ -416,6 +416,9 @@ async function runHandler(
             error instanceof ExtensionTimeoutError ? "timeout" : "error",
           );
           throw error;
+        } finally {
+          // Operation names only, so traces can count denials before they fail runs.
+          if (denials.size > 0) span.setAttribute("extension.denials", [...denials].join(","));
         }
       },
       {

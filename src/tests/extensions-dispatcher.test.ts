@@ -307,13 +307,13 @@ describe("extension dispatcher", () => {
     const denial = (operations: string) =>
       `The swarm denied the extension ${operations}. This entry records the denial only: the run keeps its result and no failure is counted.`;
 
-    test("a swallowed denial is recorded by operation name, and the run keeps its result", async () => {
+    // The run-log entry is covered black-box by the extension-runtime-grants e2e scenario.
+    // Spans are not, so this checks the trace attribute and that no value reaches it.
+    test("the handler span names the denied operations and no values", async () => {
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal");
-        let seen: unknown;
         loaded.handlers[0]!.handler = async (_event, ctx) => {
-          // The hook ignores the failed envelope and catches the thrown denial.
-          seen = await ctx.swarm.kv_set({
+          await ctx.swarm.kv_set({
             namespace: "durable:secret-ns",
             key: "secret-key",
             value: "secret-value",
@@ -325,19 +325,9 @@ describe("extension dispatcher", () => {
           }
         };
         expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
-        expect(seen).toMatchObject({ success: false, status: 403 });
-        const runs = await listExtensionRuns(loaded.record.id);
-        expect(runs).toMatchObject([
-          { action: "continue", event: "pre.task.create", message: null },
-          {
-            action: "error",
-            event: "pre.task.create",
-            message: denial('operations "kv-set", "script-run"'),
-          },
-        ]);
-        expect(JSON.stringify(runs)).not.toContain("secret");
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 0 });
-        expectHandlerSpan(loaded.record.id, loaded.record.name, "ok");
+        const span = expectHandlerSpan(loaded.record.id, loaded.record.name, "ok");
+        expect(span.attributes["extension.denials"]).toBe("kv-set,script-run");
+        expect(JSON.stringify(span.attributes)).not.toContain("secret");
       });
     });
 
