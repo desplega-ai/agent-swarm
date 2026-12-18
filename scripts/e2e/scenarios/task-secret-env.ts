@@ -5,7 +5,7 @@
 // Every refusal fails closed and leaves an audit row; no row, response or log carries a
 // value. Dummy values only.
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
   cancelQuietly,
@@ -15,6 +15,7 @@ import {
   registerWorker,
   retireAgent,
 } from "./core-helpers";
+import { getLead } from "./script-helpers";
 import {
   callToolErr,
   deleteWorkflowQuietly,
@@ -72,6 +73,7 @@ export const taskSecretEnv: Scenario = {
       return asString(asRecord(minted.json).plaintext, "user token");
     };
     const plainToken = await mint(plain);
+    const readerToken = await mint(reader);
 
     const taskIds: string[] = [];
     const workflowIds: string[] = [];
@@ -92,6 +94,20 @@ export const taskSecretEnv: Scenario = {
       ctx.db.query<{ metadata: string | null }>(
         sql`SELECT metadata FROM agent_log WHERE "taskId" = ${taskId} AND "eventType" = ${eventType}`,
       );
+    type StoredTask = { id: string; secretEnv: string | null; requestedByUserId: string | null };
+    /** Polls the read-only handle for the one task a dispatch created. */
+    const waitForTask = async (
+      query: Parameters<ScenarioContext["db"]["get"]>[0],
+      describeFailure: () => Promise<string>,
+    ): Promise<StoredTask> => {
+      let found: StoredTask | undefined;
+      const seen = await pollUntil(() => {
+        found = ctx.db.get<StoredTask>(query) ?? undefined;
+        return found !== undefined;
+      }, 30_000);
+      expect(seen, await describeFailure());
+      return found as unknown as StoredTask;
+    };
     const createBound = async (extra: Record<string, unknown> = {}): Promise<string> => {
       const created = await create({ requestedByUserId: reader, secretEnv: binding, ...extra });
       expectStatus(created, [201], "create a task that binds a secret");
@@ -315,6 +331,118 @@ export const taskSecretEnv: Scenario = {
       } finally {
         await connection.close();
       }
+
+      // ── Offers and pool tasks: the values are fetched by the assigned worker while the task
+      //    is in_progress, so a task that binds secrets cannot be an offer (an offer is first
+      //    `reviewing`, where the fetch is refused and the runner hands it back) ─────────────
+      const lead = await getLead(ctx);
+      const tasksBeforeOffer = taskCount();
+      const offerOverHttp = await create({
+        requestedByUserId: reader,
+        secretEnv: binding,
+        offeredTo: otherWorker,
+      });
+      expectStatus(offerOverHttp, [400], "an offer that binds secrets over HTTP");
+      expect(
+        asString(asRecord(offerOverHttp.json).error, "error").includes("assigned to an agent"),
+        `the offer refusal does not say why: ${offerOverHttp.text.slice(0, 200)}`,
+      );
+      const leadConnection = await ctx.connectMcp(lead);
+      try {
+        await expectToolError(
+          leadConnection,
+          "send-task",
+          {
+            task: `secret env offer ${nonce}`,
+            agentId: otherWorker,
+            offerMode: true,
+            routingReason: "human_pinned",
+            routingNote: "pinned by the secretEnv scenario",
+            requestedByUserId: reader,
+            secretEnv: binding,
+          },
+          "assigned to an agent",
+        );
+      } finally {
+        await leadConnection.close();
+      }
+      expect(taskCount() === tasksBeforeOffer, "a refused offer was inserted");
+
+      // ── Dispatch that works: the child task stores the references, nothing else ────────
+      // The run acts as the workflow's creator, a lead, and as the requester who triggers it
+      // (an admin): both may read secrets, so the node dispatches.
+      const dispatchFlow = await ctx.api("POST", "/api/workflows", {
+        agentId: lead,
+        body: {
+          name: `secret-env-dispatch-${nonce}`,
+          definition: { nodes: [secretNode] },
+        },
+      });
+      expectStatus(dispatchFlow, [201], "a lead saves a binding");
+      const dispatchFlowId = asString(asRecord(dispatchFlow.json).id, "dispatch workflow id");
+      workflowIds.push(dispatchFlowId);
+      const dispatched = await ctx.api("POST", `/api/workflows/${dispatchFlowId}/trigger`, {
+        apiKey: readerToken,
+        body: {},
+      });
+      expectStatus(dispatched, [201], "an admin triggers the workflow");
+      const dispatchedRunId = asString(asRecord(dispatched.json).runId, "dispatched run id");
+      const nodeTask = await waitForTask(
+        sql`SELECT id, "secretEnv", "requestedByUserId" FROM agent_tasks WHERE "workflowRunId" = ${dispatchedRunId}`,
+        async () =>
+          `the workflow node never created its task: ${JSON.stringify(
+            asRecord((await ctx.api("GET", `/api/workflow-runs/${dispatchedRunId}`)).json).run,
+          ).slice(0, 400)}`,
+      );
+      taskIds.push(nodeTask.id);
+      expect(
+        nodeTask.secretEnv === JSON.stringify(binding) && nodeTask.requestedByUserId === reader,
+        `the node's child task stores ${nodeTask.secretEnv} for ${nodeTask.requestedByUserId}`,
+      );
+      const nodeApi = asRecord((await ctx.api("GET", `/api/tasks/${nodeTask.id}`)).json);
+      expect(
+        JSON.stringify(nodeApi.secretEnv) === JSON.stringify(binding),
+        "the node's child task does not expose the declared references",
+      );
+
+      // The same for a durable script step. `waitForCompletion: false` journals the dispatch.
+      const stepSource = `export default async function (args: any, ctx: any) {
+  return await ctx.step.agentTask("work", {
+    task: "use the secret",
+    agentId: args.workerId,
+    requestedByUserId: args.reader,
+    secretEnv: { GIT_TOKEN: args.key },
+    waitForCompletion: false,
+  });
+}\n`;
+      const stepRun = await ctx.api("POST", "/api/script-runs", {
+        agentId: lead,
+        body: {
+          source: stepSource,
+          args: { workerId: worker, reader, key: gitKey },
+          scriptName: `e2e-secret-env-step-${nonce}`,
+        },
+      });
+      expectStatus(stepRun, [201], "launch a durable run with a binding");
+      const stepRunId = asString(asRecord(stepRun.json).id, "script run id");
+      const stepTask = await waitForTask(
+        sql`SELECT id, "secretEnv", "requestedByUserId" FROM agent_tasks WHERE "contextKey" = ${`script-run:${stepRunId}:work`}`,
+        async () => `the script step never created its task: ${await ctx.sutLog()}`,
+      );
+      taskIds.push(stepTask.id);
+      expect(
+        stepTask.secretEnv === JSON.stringify(binding) && stepTask.requestedByUserId === reader,
+        `the step's task stores ${stepTask.secretEnv} for ${stepTask.requestedByUserId}`,
+      );
+      const stepDetail = JSON.stringify(
+        (await ctx.api("GET", `/api/script-runs/${stepRunId}`)).json,
+      );
+      expect(!stepDetail.includes(gitValue), "the script run journal holds a secret value");
+      for (const id of [nodeTask.id, stepTask.id]) {
+        const rows = JSON.stringify(ctx.db.query(sql`SELECT * FROM agent_tasks WHERE id = ${id}`));
+        expect(!rows.includes(gitValue), "a dispatched task row holds a secret value");
+      }
+      expect(!(await ctx.sutLog()).includes(gitValue), "the API log holds a secret value");
 
       // ── Dispatch: a run with no requester starts no task and injects nothing ────────────
       const tasksBeforeRun = taskCount();
