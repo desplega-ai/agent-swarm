@@ -10,7 +10,7 @@ import { type RequestInfo, toolErr } from "./utils";
  */
 export async function denyUnless(
   requestInfo: RequestInfo,
-  verb: "workflow.write.any" | "schedule.write.any",
+  verb: "workflow.write.any",
   message: string,
 ) {
   if (!workerWritesRestricted()) return null;
