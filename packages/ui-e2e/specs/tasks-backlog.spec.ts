@@ -20,7 +20,10 @@ test("Backlog is a Status filter option and keeps its board column off-page", as
   // `?status=backlog` lists the task and the select shows the active value.
   await page.goto("/tasks?status=backlog");
   await expect(page.getByRole("row", { name: new RegExp(BACKLOG_PROMPT) })).toBeVisible();
-  await page.getByRole("button", { name: /filters/i }).first().click();
+  await page
+    .getByRole("button", { name: /filters/i })
+    .first()
+    .click();
   await expect(page.getByRole("combobox").filter({ hasText: "Backlog" }).first()).toBeVisible();
   if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/filter.png` });
 
