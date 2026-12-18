@@ -4389,7 +4389,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description App definition needs repair */
+                /** @description App definition needs repair, or the origin guard refused the call (the action is already in the caller's origin chain, or the chain is at its hop limit) */
                 409: {
                     headers: {
                         [name: string]: unknown;

@@ -22,6 +22,7 @@ export const SDK_TOOL_NAME_MAP = {
   task_cancel: "cancel-task", // destructive
   task_steer: "steer-task", // destructive
   task_action: "task-action",
+  task_actionRun: "task-action-run", // destructive
 
   // ── kv ──
   kv_get: "kv-get",
@@ -227,6 +228,7 @@ export const SDK_TOOL_NAME_MAP = {
   app_rows_delete: "app-rows-delete",
   app_rollback: "app-rollback",
   app_sync: "app-sync",
+  app_actionRun: "app-action-run",
   app_upsert: "app-upsert",
   page_create: "create_page",
   page_delete: "delete-page", // destructive

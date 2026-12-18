@@ -831,7 +831,10 @@ const runActionRoute = route({
         "Invalid action input, stale script reference, or parentTaskId on a non-task action",
     },
     403: { description: "Permission denied" },
-    409: { description: "App definition needs repair" },
+    409: {
+      description:
+        "App definition needs repair, or the origin guard refused the call (the action is already in the caller's origin chain, or the chain is at its hop limit)",
+    },
     404: { description: "App, action, or parent task not found" },
   },
   rbac: { permission: "app.use" },
