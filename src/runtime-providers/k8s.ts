@@ -14,6 +14,12 @@ import {
 
 const SERVICE_ACCOUNT_DIR = "/var/run/secrets/kubernetes.io/serviceaccount";
 const DNS_LABEL = /^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/;
+const DNS_SUBDOMAIN = /^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$/;
+
+/** Kubernetes accepts a ServiceAccount name only if it is a DNS subdomain. */
+export function isServiceAccountName(name: string): boolean {
+  return name.length <= 253 && DNS_SUBDOMAIN.test(name);
+}
 
 type Pod = {
   metadata: {
@@ -217,6 +223,7 @@ export class KubernetesRuntimeProvider implements RuntimeProvider {
     ephemeralDisk: true,
     supportsPause: false,
     persistentWorkspace: true,
+    workloadIdentity: true,
   };
 
   checkConfig(target: RuntimeTargetConfig): ConfigStatus {
@@ -231,6 +238,8 @@ export class KubernetesRuntimeProvider implements RuntimeProvider {
   async provision(target: RuntimeTargetConfig, req: ProvisionRequest): Promise<RuntimeHandle> {
     try {
       if (req.cache) throw new Error("Kubernetes pools do not support persistent caches.");
+      if (req.identity !== undefined && !isServiceAccountName(req.identity))
+        throw new Error("Pool identity must be a Kubernetes service account name.");
       const labels = {
         ...req.labels,
         [RUNTIME_LABELS.owner]: req.ownerId,
@@ -245,6 +254,7 @@ export class KubernetesRuntimeProvider implements RuntimeProvider {
       // Fail closed: a runtime never starts without its workspace.
       if (req.workspace) await ensureWorkspaceClaim(target, req, req.workspace);
       const name = `swarm-rt-${req.runtimeId}`;
+      const serviceAccountName = req.identity ?? target.K8S_SERVICE_ACCOUNT;
       const pod = await kubernetesApi<Pod>(target, "POST", "", {
         apiVersion: "v1",
         kind: "Pod",
@@ -252,7 +262,7 @@ export class KubernetesRuntimeProvider implements RuntimeProvider {
         spec: {
           restartPolicy: "Never",
           automountServiceAccountToken: false,
-          ...(target.K8S_SERVICE_ACCOUNT ? { serviceAccountName: target.K8S_SERVICE_ACCOUNT } : {}),
+          ...(serviceAccountName ? { serviceAccountName } : {}),
           ...(target.K8S_IMAGE_PULL_SECRETS
             ? {
                 imagePullSecrets: target.K8S_IMAGE_PULL_SECRETS.split(",")
