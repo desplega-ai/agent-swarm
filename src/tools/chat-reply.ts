@@ -26,7 +26,7 @@ export const registerChatReplyTool = (server: McpServer) => {
     "chat-reply",
     {
       title: "Reply in the chat thread of this task",
-      description: `Post a message to the Telegram, Slack, Discord or Teams thread your current task came from. Works only on a task whose contextKey starts with task:chat-sdk:. The task's final output is posted to the thread automatically when the task ends, so use this only for a question to the user, a short progress note on long work, or to send files (attachments). Markdown is supported; long text is split into several messages. When the final output of a task is posted, the files attached to that task go with it. For a structured result (key figures, a table, charts, links), send a \`card\`; it posts after the text as a native card. ${LINK_WRITING_RULE}`,
+      description: `Post a message to the Telegram, Slack, Discord, Teams, Feishu / Lark, or Rocket.Chat thread your current task came from. Works only on a task whose contextKey starts with task:chat-sdk:. The task's final output is posted to the thread automatically when the task ends, so use this only for a question to the user, a short progress note on long work, or to send files (attachments). Markdown is supported; long text is split into several messages. When the final output of a task is posted, the files attached to that task go with it. For a structured result (key figures, a table, charts, links), send a \`card\`; it posts after the text as a native card. ${LINK_WRITING_RULE}`,
       annotations: { openWorldHint: true },
       inputSchema: z.object({
         text: z

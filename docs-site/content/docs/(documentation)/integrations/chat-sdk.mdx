@@ -469,6 +469,7 @@ Platform notes:
 - **Telegram.** A bot can message a user only after the user started a chat with it. A webhook needs a public HTTPS URL on port 443, 80, 88 or 8443.
 - **Slack.** No rich rendering (blocks, cards, streaming edits) in this version.
 - **Teams.** The Teams SDK writes its own logs, which do not go through the swarm secret scrubber. The adapter has no slash commands.
+- **Feishu / Lark.** No typing indicator, no slash commands (a `/...` message becomes a normal task), no outbound file uploads (the thread gets a `Could not send ...` note), and inbound attachments are not downloaded. Direct messages share one conversation thread per chat so follow-ups steer or inherit prior context, while each reply still quotes the message it answers.
 - **Rocket.Chat.** No typing indicator: the REST API has no endpoint for it. No slash commands, no outbound file uploads, and inbound attachments are not downloaded. Cards and buttons post as their fallback text.
 - **Unsubscribed group threads.** In a group thread, the bot subscribes when the first task is created. A reply without a mention inside the first buffer window is not seen.
 

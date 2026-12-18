@@ -117,10 +117,11 @@ async function startAdapter(
     const current = health.get(name);
     if (current) health.set(name, { ...current, lastWarning });
   });
+  let chat: Chat | undefined;
   try {
     await registerAdapterSecrets(name, config);
     const adapter = await loadAdapter(name, config, logger);
-    const chat = new ChatClass({
+    chat = new ChatClass({
       adapters: { [name]: adapter },
       state,
       // Chat requires a userName. The adapter only gets one when the operator
@@ -134,13 +135,20 @@ async function startAdapter(
     registerChatHandlers(chat);
     instances.set(name, chat);
     await chat.initialize();
-    // Shutdown began while this adapter initialized: do not mark it ready or
-    // start the Gateway after `stopChatSdk` already stopped it.
-    if (stopping) {
-      console.log(`[chat-sdk] ${name} initialized during shutdown, not started`);
+    // Shutdown or reload began while this adapter initialized: close the
+    // newly connected adapter so no socket leaks and never overwrite newer state.
+    if (stopping || instances.get(name) !== chat) {
+      console.log(`[chat-sdk] ${name} initialized during shutdown or reload, not started`);
+      await chat.shutdown().catch((error) => {
+        console.error(`[chat-sdk] ${name} late shutdown failed: ${errorMessage(error)}`);
+      });
       return;
     }
-    watchSocketConnection(adapter, logger);
+    const activeChat = chat;
+    watchSocketConnection(adapter, logger, (connected, reason) => {
+      if (stopping || instances.get(name) !== activeChat) return;
+      setHealth(name, connected ? "ok" : "error", connected ? undefined : reason, lastWarning);
+    });
     if (name === "telegram") {
       // The `/` menu in Telegram clients. The commands work without it. In
       // webhook mode this is the first call that checks the token, so a 401
@@ -165,6 +173,7 @@ async function startAdapter(
       startDiscordGateway(adapter);
     }
   } catch (error) {
+    if (stopping || (chat && instances.get(name) !== chat)) return;
     setHealth(name, "error", errorMessage(error), lastWarning);
     console.error(`[chat-sdk] ${name} failed to start: ${errorMessage(error)}`);
   }
