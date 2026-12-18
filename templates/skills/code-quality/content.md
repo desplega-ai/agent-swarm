@@ -15,6 +15,19 @@ The task's `vcsProvider` field or the remote URL tells you the provider.
 | Review | `gh pr review` | `glab mr approve`, `glab mr note` |
 | Comment on an issue | `gh issue comment` | `glab issue note` |
 
+## Design gate (before code)
+
+A swarm-written change in a design area needs a signed-off design before any code. Lead decides at Part 1 triage, and `dispatch-preflight` checks the brief (`DESIGN_GATE_MISSING`). Size alone never triggers it.
+
+| Area | Artifact | Sign-off |
+|---|---|---|
+| Meaningful UI: a new page or screen, a new user flow, changed navigation, a new reusable component | Mockup: a screenshot, an Excalidraw board or a throwaway branch preview | Taras, through a HITL request to his Slack DM |
+| Core schema (a new DB table, a new column on tasks, agents or schedules), a new public API or MCP tool, a new workflow node type or executor, a task or PR lifecycle change, a new runtime dependency or vendor SDK | Design note, 10 lines at most, in the brief or a linked issue | Lead |
+
+The design note answers: the problem; the chosen shape; the existing mechanisms you checked; why a migration (only when there is one); the rollback. Run a time-boxed spike only when the note has an open "will this work" question, then throw the spike away.
+
+A brief in a design area with no design link: stop and ask Lead. Lead may waive the gate with one line, `design waived: <reason>`, in the brief or on the PR; the weekly count lists every waiver. Link the design in the PR body's `## Design` section. `pr-automerge-score` holds a swarm PR that adds a new table, page, MCP tool family or executor without a linked design or waiver.
+
 ## Before you push
 
 1. Run every command in the Repository Guidelines section "PR Checks" of your system prompt, one after the other. Follow each check's own scope: a check the guidelines run once before the PR opens does not rerun on later fix pushes. When no guidelines exist, run the checklist in the repo's CLAUDE.md. When neither exists, ask the lead before you push.
