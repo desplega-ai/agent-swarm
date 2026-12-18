@@ -1624,7 +1624,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED",
         label: "Show Telegram task tag",
         description:
-          "Start every Telegram answer with the task tag: the short task id and the agent name. Off posts the answer without it; a failed or cancelled task keeps its status line.",
+          "Start every Telegram answer with the task tag: the short task id and the agent name. Off posts answers and live drafts without it; a failed or cancelled task keeps its status line.",
         kind: "boolean",
         defaultValue: "true",
         docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,

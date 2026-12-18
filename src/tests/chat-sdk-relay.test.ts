@@ -14,11 +14,13 @@ import {
   closeDb,
   completeTask,
   createAgent,
+  createApprovalRequest,
   createScheduledTask,
   createTaskExtended,
   failTask,
   getDbClient,
   initDb,
+  resolveApprovalRequest,
   startTask,
   supersedeTask,
 } from "../be/db";
@@ -38,6 +40,7 @@ import { chatSdkContextKey } from "../tasks/context-key";
 import { createResumeFollowUp, createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
 import type { Agent, AgentTask } from "../types";
 import type { TaskUiSpecDocument } from "../utils/task-ui-spec";
+import { createApprovalFollowUpTask } from "../workflows/approval-notifications";
 import { startTelegramHarness, type TelegramHarness } from "./chat-sdk-harness";
 
 const TEST_DB_PATH = "./test-chat-sdk-relay.sqlite";
@@ -358,6 +361,43 @@ describe("chat relay watcher", () => {
     expect(texts.some((text) => text.includes("Delegated to a worker."))).toBe(true);
     expect(texts.some((text) => text.includes("Worker result: all green."))).toBe(true);
     expect(await obligation(other.id)).toBeNull();
+  });
+
+  test("an answered request-human-input: the hitl follow-up's reply reaches the DM topic", async () => {
+    const chatId = nextChatId;
+    const asking = await createTaskExtended("ask before running", {
+      agentId: lead.id,
+      source: "chat",
+      contextKey: chatSdkContextKey(`telegram:${chatId}:42`),
+    });
+    const request = await createApprovalRequest({
+      id: crypto.randomUUID(),
+      title: "Run it?",
+      questions: [{ id: "q1", type: "approval", label: "Run it?" }],
+      approvers: { users: [], policy: "any" },
+      sourceTaskId: asking.id,
+    });
+    await completeTask(asking.id, "Waiting for your answer.");
+    const resolved = await resolveApprovalRequest(request.id, {
+      status: "approved",
+      responses: { q1: { approved: true } },
+    });
+    expect(resolved).not.toBeNull();
+    expect(await createApprovalFollowUpTask(resolved!, "hitl.follow_up")).toBe(true);
+    const followUp = (
+      await getDbClient().query<{ id: string }>(
+        "SELECT id FROM agent_tasks WHERE parentTaskId = ? AND taskType = 'hitl-follow-up'",
+        [asking.id],
+      )
+    )[0];
+    await completeTask(followUp!.id, "Got your answer: yes");
+
+    await processPendingChatRelays();
+    const replies = sendsTo(chatId).filter((call) =>
+      sentText(call).includes("Got your answer: yes"),
+    );
+    expect(replies).toHaveLength(1);
+    expect(String(replies[0]?.message_thread_id)).toBe("42");
   });
 
   test("an adapter that is not running skips the row without counting an attempt", async () => {

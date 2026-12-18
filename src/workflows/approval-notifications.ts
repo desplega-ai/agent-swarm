@@ -628,6 +628,8 @@ export async function createApprovalFollowUpTask(
     routingSource: sourceTask.agentId ? "engine_default" : undefined,
     parentTaskId: request.sourceTaskId,
     source: "system",
+    // On a Chat SDK thread the relay posts this task's answer (migration 457), as Slack posts
+    // it in its thread: the card edit only says who clicked, not what the agent did next.
     taskType: "hitl-follow-up",
     tags: ["hitl", "follow-up"],
     // The follow-up continues the source task, which is often still live (it asked and is
