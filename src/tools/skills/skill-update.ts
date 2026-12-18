@@ -1,11 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { getAgentHeader, getSkillById } from "@/be/db";
+import { getSkillById } from "@/be/db";
 import { ResourceForbiddenError, ResourceNotFoundError } from "@/be/resources/errors";
 import { assertCanUpdateSkill, type SkillUpdateData, updateSkillFor } from "@/be/resources/skills";
 import { parseSkillContent } from "@/be/skill-parser";
-import type { RbacPrincipal } from "@/rbac";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillUpdateTool = (server: McpServer) => {
@@ -47,12 +47,7 @@ export const registerSkillUpdateTool = (server: McpServer) => {
           return toolErr("Skill not found.", { data: { yourAgentId: requestInfo.agentId } });
         }
 
-        const agent = await getAgentHeader(requestInfo.agentId);
-        const principal: RbacPrincipal = {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: agent?.isLead === true,
-        };
+        const principal = await agentPrincipal(requestInfo.agentId);
         // The request as sent: a system-default skill refuses a scope even when it is unchanged.
         assertCanUpdateSkill(principal, existing, args, "mcp");
 
