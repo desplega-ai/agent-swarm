@@ -154,6 +154,9 @@ export async function applyPreTaskCreate(
     },
     {
       skipExtensionId: creatingExtensionId,
+      // Changes go through modify() and the allowlist below; an in-place edit of event.options
+      // would otherwise reach the caller unchecked (e.g. an owner on a backlog task).
+      isolatePayload: true,
       transformModify: ({ data, currentPayload, extension }) => {
         const currentOptions = (currentPayload.options ?? {}) as CreateTaskOptions;
         const filtered: Record<string, unknown> = {};

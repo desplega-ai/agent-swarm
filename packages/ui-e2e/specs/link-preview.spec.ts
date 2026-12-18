@@ -13,7 +13,7 @@ async function taskWithPageLink(
   const task = await api.post<{ id: string }>("/api/tasks", {
     task: `Review the [weekly digest](/pages/${pageId}).`,
     source: "ui",
-    status: "draft",
+    draft: true,
   });
   return task.id;
 }

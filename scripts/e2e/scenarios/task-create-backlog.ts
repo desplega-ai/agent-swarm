@@ -107,6 +107,9 @@ export const taskCreateBacklog: Scenario = {
       const ownerTag = `backlog-owner-${ctx.nonce}`;
       const offerTag = `backlog-offer-${ctx.nonce}`;
       const tagsTag = `backlog-tags-${ctx.nonce}`;
+      // In-place edits of event.options with no modify() must not reach the created task.
+      const inPlaceOwnerTag = `backlog-inplace-owner-${ctx.nonce}`;
+      const inPlaceOfferTag = `backlog-inplace-offer-${ctx.nonce}`;
       // An idle target, so a leaked rewrite saves instead of tripping the claimer's capacity.
       targetId = await registerWorker(ctx, "backlog-rewrite-target");
       const flag = await ctx.api("PUT", "/api/config", {
@@ -130,6 +133,13 @@ const extension: SwarmExtension = (api) => {
     }
     if (event.description.includes(${JSON.stringify(tagsTag)})) {
       return modify({ tags: [${JSON.stringify(tagsTag)}] });
+    }
+    const options = event.options as { agentId?: string; offeredTo?: string };
+    if (event.description.includes(${JSON.stringify(inPlaceOwnerTag)})) {
+      options.agentId = ${JSON.stringify(targetId)};
+    }
+    if (event.description.includes(${JSON.stringify(inPlaceOfferTag)})) {
+      options.offeredTo = ${JSON.stringify(targetId)};
     }
   });
 };
@@ -200,6 +210,29 @@ export default extension;
             stored.tags.includes(tagsTag),
           `harmless rewrite lost the backlog: ${JSON.stringify(stored)}`,
         );
+      }
+
+      for (const tag of [inPlaceOwnerTag, inPlaceOfferTag]) {
+        const restInPlace = await ctx.api("POST", "/api/tasks", {
+          body: { task: `rest ${tag}`, status: "backlog", source: "api" },
+        });
+        expectStatus(restInPlace, [201], `REST create with an in-place hook edit (${tag})`);
+        const restCreated = asRecord(restInPlace.json);
+        cleanup.push(String(restCreated.id));
+        const mcpInPlace = await expectToolOk(leadConn, "send-task", {
+          task: `mcp ${tag}`,
+          status: "backlog",
+          allowDuplicate: true,
+        });
+        const mcpCreated = asRecord(mcpInPlace.data.task);
+        cleanup.push(String(mcpCreated.id));
+        for (const created of [restCreated, mcpCreated]) {
+          const stored = await readTask(ctx, String(created.id));
+          expect(
+            stored.status === "backlog" && !stored.agentId && !stored.offeredTo,
+            `in-place hook edit leaked into a backlog task: ${JSON.stringify(stored)}`,
+          );
+        }
       }
     } finally {
       if (extensionId) {
