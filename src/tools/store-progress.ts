@@ -412,9 +412,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
       const agentFsScopes = new Map<object, { orgId: string; driveId: string }>();
       const agentFsPointers: AgentFsPointer[] = [
         ...(attachments ?? []).flatMap((a) =>
-          a.kind === "agent-fs"
-            ? [{ ...a, source: a, what: `attachment "${a.name}"` }]
-            : [],
+          a.kind === "agent-fs" ? [{ ...a, source: a, what: `attachment "${a.name}"` }] : [],
         ),
         ...(citations ?? []).flatMap((c) =>
           c.kind === "agent-fs" && buildCitationUrl(c)
