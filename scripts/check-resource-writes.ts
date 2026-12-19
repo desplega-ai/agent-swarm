@@ -111,6 +111,40 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
     repository: "scripts",
     allowedCallers: {},
   },
+  {
+    resource: "skill",
+    operations: "src/be/resources/skills.ts",
+    mutations: [
+      "createSkill",
+      "updateSkill",
+      "deleteSkill",
+      "upsertSkillFile",
+      "upsertSkillFiles",
+      "deleteSkillFile",
+      "setSkillUpdatedBy",
+      "insertSkill",
+      "bumpSkillVersion",
+      "setUpdatedBy",
+    ],
+    repository: "skills",
+    allowedCallers: {},
+  },
+  {
+    // Skill installs live in the agents repository: `getStorage().repos.agents.installSkill`.
+    resource: "skill install",
+    operations: "src/be/resources/skills.ts",
+    mutations: [
+      "installSkill",
+      "uninstallSkill",
+      "toggleAgentSkill",
+      "installSystemDefaultSkillsForAgent",
+      "setSkillActive",
+      "installSkillIfAbsent",
+      "deleteAgentSkills",
+    ],
+    repository: "agents",
+    allowedCallers: {},
+  },
 ];
 
 /** The repo path of an import specifier without its extension, or null for a package. */
