@@ -709,9 +709,14 @@ export function tasksContract(engine: ContractEngine): void {
       });
       expect(await repo.updateTaskProgress("a", "late")).toMatchObject({ status: "superseded" });
       expect(await repo.startTask("a")).toBeNull();
-      expect(await repo.pauseTask("b")).toMatchObject({ status: "paused", was_paused: 1 });
+      const paused = await repo.pauseTask("b");
+      expect(paused).toMatchObject({ status: "paused", was_paused: 1 });
       expect(await repo.pauseTask("b")).toBeNull();
-      expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+      // Resume is a new claim: a session from before the pause must not write.
+      expect(await repo.resumePausedTask("b")).toMatchObject({
+        status: "in_progress",
+        claimEpoch: (paused!.claimEpoch ?? 0) + 1,
+      });
     });
 
     test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {

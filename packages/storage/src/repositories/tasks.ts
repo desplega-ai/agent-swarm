@@ -2677,6 +2677,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       UPDATE agent_tasks
         SET status = 'in_progress',
             was_paused = ${true},
+            "claimEpoch" = "claimEpoch" + 1,
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'paused'
         RETURNING *`);
