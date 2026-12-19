@@ -314,7 +314,7 @@ Returns a list of tasks in the swarm with various filters. Sorted by priority (d
 | `key` | `unknown` | No | - | Filter by exact logical namespace. |
 | `keyPrefix` | `unknown` | No | - | Filter by namespace subtree. |
 | `includeHeartbeat` | `boolean` | No | - | Include heartbeat/system tasks in results (excluded by default). |
-| `limit` | `number` | No | - | Max tasks to return (default: 25, max: 100). |
+| `limit` | `number` | No | - | Max tasks to return (default: 25, max: 500). |
 | `includeFull` | `boolean` | No | - | Return the full `task` text instead of a ~300-char `taskPreview`. Default false. |
 
 ### get-metrics

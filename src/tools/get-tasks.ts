@@ -81,9 +81,11 @@ export const getTasksInputSchema = z.object({
     .number()
     .int()
     .min(1)
-    .max(100)
+    // 500: the packaged task digest counts up to 500 tasks per status with one call, and an
+    // extension principal calls this tool, not GET /api/tasks (src/scripts-runtime/swarm-sdk.ts).
+    .max(500)
     .optional()
-    .describe("Max tasks to return (default: 25, max: 100)."),
+    .describe("Max tasks to return (default: 25, max: 500)."),
   includeFull: z
     .boolean()
     .optional()

@@ -2382,7 +2382,7 @@
               "legacy",
               "principal"
             ],
-            "description": "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted, and a new install of a package that declares schedules or workflows."
+            "description": "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted."
           },
           "createdAt": {
             "type": "string"
@@ -27806,7 +27806,7 @@
       "post": {
         "operationId": "extensions_install",
         "summary": "Install an extension from the catalog or an inline bundle",
-        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only the runtime operations an admin grants. A new package that declares schedules or workflows installs in legacy mode (`identityMode: legacy`) instead, and a principal-mode installation refuses a version that declares them (400 `extension_validation_failed`). A legacy installation, also one from before the extension principal, keeps acting through its `ext:` agent.",
+        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only the runtime operations an admin grants. An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent.",
         "tags": [
           "Extensions"
         ],

@@ -14,8 +14,7 @@ const ASSET_OWNER_BATCH = 500;
 /**
  * How an installation acts at run time. `legacy`: through its `ext:<name>` agent, as before
  * migration 463. Rows that existed then keep it. `principal`: as the extension itself, with the
- * runtime grants of its active version. New installs start here, except a package that declares
- * schedules or workflows, which installs as `legacy`.
+ * runtime grants of its active version. New installs start here.
  */
 export const EXTENSION_IDENTITY_MODES = ["legacy", "principal"] as const;
 export type ExtensionIdentityMode = (typeof EXTENSION_IDENTITY_MODES)[number];
@@ -86,11 +85,6 @@ export type NewExtension = {
   priority: number;
   configJson: string;
   createdByAgentId: string | null;
-  /**
-   * Default `principal`. The install of a new package with schedules or workflows writes
-   * `legacy`, because this release cannot run them as the extension yet.
-   */
-  identityMode?: ExtensionIdentityMode;
   actor: string | null;
   now: string;
 };
@@ -214,6 +208,20 @@ export type ExtensionPermissionsReplace = {
   now: string;
 };
 
+/**
+ * A run credential of the extension principal: the sha256 of an `aseext_` bearer, bound to one
+ * installation, version and content hash until `expiresAt` (migration 464).
+ */
+export type ExtensionRunCredentialRow = {
+  id: string;
+  tokenHash: string;
+  extensionId: string;
+  version: number;
+  contentHash: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
 export interface ExtensionsRepository {
   findById(id: string): Promise<ExtensionRow | null>;
   findByName(name: string): Promise<ExtensionRow | null>;
@@ -224,8 +232,9 @@ export interface ExtensionsRepository {
    * Same content: only priority, config and the active version change.
    *
    * Every write that sets `activeVersion` (this one, `updateContent`, `activateSnapshot`
-   * and `updateColumns`) also deletes the runtime grants of every other version in the same
-   * transaction, so an upgrade or a rollback never brings an old grant back.
+   * and `updateColumns`) also deletes the runtime grants and the run credentials of every other
+   * version in the same transaction, so an upgrade or a rollback never brings an old grant
+   * back, and a run of the old version stops acting.
    */
   updateMetadata(
     id: string,
@@ -276,6 +285,8 @@ export interface ExtensionsRepository {
 
   /** Asset provenance rows, ordered by kind, then name. */
   listAssets(extensionId: string): Promise<ExtensionAssetRow[]>;
+  /** The provenance row that tracks the live asset `assetId` of `kind`, if any. */
+  findAssetByAssetId(kind: string, assetId: string): Promise<ExtensionAssetRow | null>;
   /** Insert, or update the row with the same extension, kind and name. */
   upsertAsset(asset: ExtensionAssetUpsert): Promise<void>;
   setAssetEnabledBefore(
@@ -320,6 +331,15 @@ export interface ExtensionsRepository {
   replacePermissions(grant: ExtensionPermissionsReplace): Promise<boolean>;
   /** Deletes every runtime grant of the installation. */
   deletePermissions(extensionId: string): Promise<void>;
+
+  insertRunCredential(credential: ExtensionRunCredentialRow): Promise<void>;
+  /** The credential with this token hash that has not expired at `now`, if any. */
+  findRunCredential(tokenHash: string, now: string): Promise<ExtensionRunCredentialRow | null>;
+  deleteRunCredential(id: string): Promise<void>;
+  /** Deletes every run credential of the installation. */
+  deleteRunCredentials(extensionId: string): Promise<void>;
+  /** Deletes the credentials that expired at `now`. Returns how many. */
+  purgeExpiredRunCredentials(now: string): Promise<number>;
 }
 
 /** A nullable 0/1 flag bound as a JS boolean (SQLite stores 1/0, Postgres a boolean). */
@@ -354,7 +374,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       ) VALUES (
         ${e.id}, ${e.name}, ${e.description}, ${e.runtime}, ${jsonText(e.manifestJson)}, ${e.contentHash}, 1,
         1, ${false}, ${e.priority}, ${e.configJson}, 'disabled',
-        0, NULL, NULL, ${e.createdByAgentId}, ${e.identityMode ?? "principal"},
+        0, NULL, NULL, ${e.createdByAgentId}, 'principal',
         ${e.actor}, ${e.actor}, ${e.now}, ${e.now}
       )
       RETURNING *`);
@@ -362,7 +382,8 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   /**
    * Grants bind to the version that was active when an administrator gave them. Run a write
-   * that sets the active version, then drop the grants of every other version, atomically.
+   * that sets the active version, then drop the grants and the run credentials of every other
+   * version, atomically.
    */
   private setActiveVersion(update: SqlQuery): Promise<ExtensionRow | null> {
     return this.db.transaction(async () => {
@@ -370,6 +391,9 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       if (row) {
         await this.db.run(
           sql`DELETE FROM extension_permissions WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
+        );
+        await this.db.run(
+          sql`DELETE FROM extension_run_credentials WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
         );
       }
       return row;
@@ -523,6 +547,12 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     );
   }
 
+  findAssetByAssetId(kind: string, assetId: string): Promise<ExtensionAssetRow | null> {
+    return this.db.get<ExtensionAssetRow>(
+      sql`SELECT * FROM extension_assets WHERE kind = ${kind} AND "assetId" = ${assetId}`,
+    );
+  }
+
   async upsertAsset(a: ExtensionAssetUpsert): Promise<void> {
     await this.db.run(sql`
       INSERT INTO extension_assets (
@@ -634,5 +664,38 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   async deletePermissions(extensionId: string): Promise<void> {
     await this.db.run(sql`DELETE FROM extension_permissions WHERE "extensionId" = ${extensionId}`);
+  }
+
+  async insertRunCredential(c: ExtensionRunCredentialRow): Promise<void> {
+    await this.db.run(sql`
+      INSERT INTO extension_run_credentials (
+        id, "tokenHash", "extensionId", version, "contentHash", "expiresAt", "createdAt"
+      ) VALUES (
+        ${c.id}, ${c.tokenHash}, ${c.extensionId}, ${c.version}, ${c.contentHash}, ${c.expiresAt}, ${c.createdAt}
+      )`);
+  }
+
+  findRunCredential(tokenHash: string, now: string): Promise<ExtensionRunCredentialRow | null> {
+    return this.db.get<ExtensionRunCredentialRow>(sql`
+      SELECT id, "tokenHash", "extensionId", version, "contentHash", "expiresAt", "createdAt"
+      FROM extension_run_credentials
+      WHERE "tokenHash" = ${tokenHash} AND "expiresAt" > ${now}`);
+  }
+
+  async deleteRunCredential(id: string): Promise<void> {
+    await this.db.run(sql`DELETE FROM extension_run_credentials WHERE id = ${id}`);
+  }
+
+  async deleteRunCredentials(extensionId: string): Promise<void> {
+    await this.db.run(
+      sql`DELETE FROM extension_run_credentials WHERE "extensionId" = ${extensionId}`,
+    );
+  }
+
+  async purgeExpiredRunCredentials(now: string): Promise<number> {
+    const { changes } = await this.db.run(
+      sql`DELETE FROM extension_run_credentials WHERE "expiresAt" <= ${now}`,
+    );
+    return changes;
   }
 }

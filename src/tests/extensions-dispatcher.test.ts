@@ -500,14 +500,18 @@ describe("extension dispatcher", () => {
           expect(requests.some((request) => request.headers.has("X-Extension-Token"))).toBe(false);
           const { extensionCredentialBinding } = await import("../extensions/principal");
           const token = bearers[0]!.slice("Bearer ".length);
-          expect(extensionCredentialBinding(token)).toMatchObject({
+          expect(await extensionCredentialBinding(token)).toMatchObject({
             extensionId: loaded.record.id,
             version: 1,
           });
           expect(isExtensionAgentId(loaded.record.agentId)).toBe(false);
-          // Unregistering releases it: it names no extension any more.
+          // Unregistering releases it (in the background): it names no extension any more.
           unregister(loaded.record.id);
-          expect(extensionCredentialBinding(token)).toBeNull();
+          const deadline = Date.now() + 2_000;
+          while ((await extensionCredentialBinding(token)) && Date.now() < deadline) {
+            await Bun.sleep(10);
+          }
+          expect(await extensionCredentialBinding(token)).toBeNull();
         },
       );
     });

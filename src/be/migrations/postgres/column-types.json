@@ -894,6 +894,22 @@
         "evidence": "packages/storage/src/repositories/extensions.ts replacePermissions binds the active extension version number (src/extensions/runtime-grants.ts)"
       }
     },
+    "extension_run_credentials": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/extensions.ts insertRunCredential binds createdAt from src/extensions/principal.ts new Date().toISOString(); no DEFAULT"
+      },
+      "expiresAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/extensions.ts insertRunCredential binds expiresAt from src/extensions/principal.ts new Date(...).toISOString(); never updated"
+      },
+      "version": {
+        "class": "bigint",
+        "evidence": "packages/storage/src/repositories/extensions.ts insertRunCredential binds the extension version number (src/extensions/principal.ts)"
+      }
+    },
     "extension_runs": {
       "createdAt": {
         "class": "timestamptz",

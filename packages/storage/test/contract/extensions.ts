@@ -483,6 +483,78 @@ export function extensionsContract(engine: ContractEngine): void {
       expect((await repo.getVersion("e1", 3))?.identityMode).toBe("legacy");
     });
 
+    test("findAssetByAssetId finds the provenance row of one live asset", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await repo.upsertAsset({
+        id: "as1",
+        extensionId: "e1",
+        kind: "schedule",
+        name: "daily",
+        assetId: "live-1",
+        seededHash: "h1",
+        state: "managed",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      });
+      expect(await repo.findAssetByAssetId("schedule", "live-1")).toMatchObject({
+        id: "as1",
+        extensionId: "e1",
+        state: "managed",
+      });
+      expect(await repo.findAssetByAssetId("workflow", "live-1")).toBeNull();
+      expect(await repo.findAssetByAssetId("schedule", "other")).toBeNull();
+    });
+
+    test("run credentials: found until they expire, and deleted with their run, version or extension", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await repo.insert(newExtension({ id: "e2", name: "other" }));
+      const T1 = "2026-11-21T10:15:00.000Z";
+      const credential = (id: string, extensionId: string, version: number, expiresAt = T1) => ({
+        id,
+        tokenHash: `hash-${id}`,
+        extensionId,
+        version,
+        contentHash: `h${version}`,
+        expiresAt,
+        createdAt: T0,
+      });
+      await repo.insertRunCredential(credential("c1", "e1", 1));
+      await repo.insertRunCredential(credential("c2", "e1", 1));
+      await repo.insertRunCredential(credential("c3", "e2", 1));
+      await repo.insertRunCredential(credential("old", "e1", 1, T0));
+      expect(await repo.findRunCredential("hash-c1", T0)).toEqual(credential("c1", "e1", 1));
+      // Expired at `now`: not found, and the purge removes it.
+      expect(await repo.findRunCredential("hash-old", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c1", T1)).toBeNull();
+      expect(await repo.purgeExpiredRunCredentials(T0)).toBe(1);
+      expect(await repo.findRunCredential("missing", T0)).toBeNull();
+      // One run ends.
+      await repo.deleteRunCredential("c1");
+      expect(await repo.findRunCredential("hash-c1", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c2", T0)).not.toBeNull();
+      // Another version becomes active: the credentials of every other version go.
+      await repo.insertRunCredential(credential("c4", "e1", 2));
+      await repo.activateSnapshot("e1", {
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: "h2",
+        activeVersion: 2,
+        actor: null,
+        now: T0,
+      });
+      expect(await repo.findRunCredential("hash-c2", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c4", T0)).not.toBeNull();
+      // Disable or auto-disable: every credential of the installation goes.
+      await repo.deleteRunCredentials("e1");
+      expect(await repo.findRunCredential("hash-c4", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c3", T0)).not.toBeNull();
+      // Uninstall: the foreign key deletes them.
+      await repo.delete("e2");
+      expect(await repo.findRunCredential("hash-c3", T0)).toBeNull();
+    });
+
     test("statements inside a rolled-back transaction leave no row", async () => {
       await expect(
         storage.transaction(async () => {

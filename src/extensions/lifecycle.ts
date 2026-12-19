@@ -34,6 +34,7 @@ import {
   removeExtensionTmpRoot,
 } from "./loader";
 import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bridge";
+import { revokeExtensionCredentials } from "./principal";
 
 const EXTENSION_RELOAD_INTERVAL_MS = 30_000;
 
@@ -178,6 +179,8 @@ export async function disableExtension(
   await removeRegistered(id);
   attemptedFingerprints.delete(id);
   if (record.identityMode === "legacy") await deactivateExtensionAgent(record.name);
+  // Its scheduled and workflow script runs in flight stop acting as the extension.
+  await revokeExtensionCredentials(id);
   const disabled = await setExtensionState(id, {
     enabled: false,
     status: "disabled",
@@ -270,21 +273,16 @@ export type InstallWithAssetsResult = InstallExtensionResult & {
  * the extension rows, the `ext:<name>` agent of a legacy installation, then every asset
  * (created disabled). Asset checks run first, outside the transaction. Assets are written
  * only when the installed version is the active one; a staged version gets them on activation.
- * A new package with schedules or workflows installs in legacy mode, because this release cannot
- * run them as the extension yet. Every other new install is principal. An existing installation
- * keeps its mode, and a principal-mode one refuses schedules and workflows (`refusePrincipalRuns`).
  */
 export async function installExtensionWithAssets(
   args: InstallExtensionArgs,
 ): Promise<InstallWithAssetsResult> {
   const plan = await planAssets(args.manifest, args.files);
-  const identityMode =
-    plan.schedules.length > 0 || plan.workflows.length > 0 ? "legacy" : "principal";
   return await getStorage().transaction(async () => {
     const previousVersion = (await getExtensionByName(args.manifest.name))?.activeVersion ?? null;
-    const installed = await installExtension({ ...args, identityMode });
+    // A new install is in principal mode. An existing legacy installation stays legacy.
+    const installed = await installExtension(args);
     const extension = installed.extension;
-    refusePrincipalRuns(extension, plan);
     const agentId = await legacyAgentId(extension);
     const assets =
       extension.activeVersion === extension.version
@@ -306,20 +304,6 @@ export async function installExtensionWithAssets(
  */
 async function legacyAgentId(extension: Extension): Promise<string | null> {
   return extension.identityMode === "legacy" ? await ensureExtensionAgent(extension.name) : null;
-}
-
-/**
- * A principal-mode installation cannot run a schedule or a workflow yet: those runs would have
- * no identity of their own (they would fall back to the operator key). Refuse a new version
- * with them until scheduled and workflow script runs can act as the extension (extensions
- * stack, step 6a-B). A legacy installation keeps them, as before.
- */
-function refusePrincipalRuns(extension: Extension, plan: AssetPlan): void {
-  if (extension.identityMode !== "principal") return;
-  if (plan.schedules.length === 0 && plan.workflows.length === 0) return;
-  throw new ExtensionAssetsInvalidError([
-    "This extension runs as itself, and this release cannot run its schedules or workflows under that identity yet. Remove `assets.schedules` and `assets.workflows` from the package to install this version; a later release runs them as the extension.",
-  ]);
 }
 
 /** Uninstall: remove pristine assets, detach edited ones, and delete the extension. */

@@ -7,7 +7,12 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import type { SwarmEventMap, ToolSource } from "./contract";
 import { buildCtx } from "./ctx";
 import type { ExtensionHandler, LoadedExtension } from "./loader";
-import { type ExtensionRunCredential, extensionRunCredential } from "./principal";
+import {
+  type ExtensionRunCredential,
+  extensionRunCredential,
+  principalAssetOwner,
+  revokeExtensionCredentials,
+} from "./principal";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
 type PostEventName = Extract<keyof SwarmEventMap, `post.${string}`>;
@@ -89,6 +94,20 @@ export function resolveBridgeCallOrigin(
 
 export function extensionIdForAgent(agentId: string | null | undefined): string | undefined {
   return agentId && isExtensionAgentId(agentId) ? extensionByAgent.get(agentId) : undefined;
+}
+
+/**
+ * The extension that owns a schedule, so it does not hear its own fire: the legacy `ext:`
+ * agent that created it, else the principal-mode extension whose package manages it.
+ */
+export async function scheduleOwnerExtensionId(schedule: {
+  id: string;
+  createdByAgentId?: string | null;
+}): Promise<string | undefined> {
+  return (
+    extensionIdForAgent(schedule.createdByAgentId) ??
+    (await principalAssetOwner("schedule", schedule.id))?.extensionId
+  );
 }
 
 class ExtensionTimeoutError extends Error {
@@ -418,6 +437,8 @@ async function markFailure(
     loaded.record = next;
     if (next.status === "auto-disabled") {
       unregister(next.id);
+      // Its scheduled and workflow script runs stop acting too, as on a disable.
+      await revokeExtensionCredentials(next.id);
       await loaded.dispose();
       // Same rule as an explicit disable: its assets pause, and enable restores them.
       await setAssetsEnabled(next.id, false);

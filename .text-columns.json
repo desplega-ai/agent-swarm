@@ -1243,6 +1243,26 @@
       "exempt": "timestamp"
     }
   },
+  "extension_run_credentials": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "tokenHash": {
+      "exempt": "hash or digest"
+    },
+    "extensionId": {
+      "exempt": "identifier"
+    },
+    "contentHash": {
+      "exempt": "hash or digest"
+    },
+    "expiresAt": {
+      "exempt": "timestamp"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    }
+  },
   "extension_runs": {
     "id": {
       "exempt": "identifier"

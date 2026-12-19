@@ -54,8 +54,7 @@ name owned by another agent (or by an operator) does not transfer ownership.
 `agentId` is the `ext:<name>` agent of a legacy installation (see [Identity modes](#identity-modes)), not its owner.
 
 A new install has `enabled=false` and `status=disabled`. It has no runtime agent:
-it runs as the extension itself. A new package that declares schedules or workflows is the
-exception: it installs in legacy mode, with its `ext:<name>` agent (see [Identity modes](#identity-modes)). Validation typechecks source without importing it,
+it runs as the extension itself. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.
 Bundled scripts are live from install. Bundled schedules, workflows, and skills stay off until enable; see [Assets](#assets). An agent's subsequent version stays
 inactive until explicitly activated. For enabled extensions, workers cannot PATCH
@@ -240,10 +239,14 @@ Assets record no agent in principal mode. A legacy installation records its `ext
 
 Scripts are global. Scripts have no enabled state.
 They are live and callable from install, and `script-run` does not check extension state. A direct call runs as its caller.
-Schedules use `targetType: script` and run as the `ext:<name>` agent of a legacy installation.
-A principal-mode installation cannot run schedules or workflows yet, because their runs would have no identity of their own. So a new package that declares them installs in legacy mode, as before migration 463, and a principal-mode installation refuses a new version that declares them with 400 `extension_validation_failed`. A later step runs them as the extension.
+Schedules use `targetType: script`. In principal mode a fire runs the script as the extension, with its runtime grants and no agent, credentials or connections (`src/extensions/managed-run.ts`). The schedule and the script must be pristine package content of that installation, else the fire fails. A legacy installation runs it as its `ext:<name>` agent.
 
-Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`) and `createdByAgentId` set to the `ext:<name>` agent of a legacy installation.
+Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`).
+In principal mode a run pins the extension and its active version (`workflow_runs.principal` is `{"ok":"extension",...}`, which an older reader refuses). Each `swarm-script` node runs a pristine global package script as the extension. A disable, another version or lost ownership fails the node. A `sub-workflow` node fails. A row or task event trigger never delivers to it: the extension holds no read grant for rows or tasks.
+
+Package code runs only as its extension. A run of a script that a principal-mode installation manages (asset row `managed`) is refused from every other place: a schedule or workflow that a person made, one that an upgrade detached after a user edit, the heartbeat and follow-up gates, app syncs and actions, task card actions, and script endpoints (`/api/x/script/{id}`). The check is `principalScriptRefusal` in `src/extensions/principal.ts`, before the script starts, so it never runs with an agent, the Lead or the operator key. The error names the script and the extension: detach the script too, or use another script. A detached (`replaced`) script is the user's and runs as before. A direct `script-run`, `POST /api/scripts/run` or `launch-script-run` runs as its caller.
+
+Caller data runs with the extension's grants. A workflow's `params` and `input` and the trigger data of a manual, webhook or event trigger come from the caller, and the package script reads them while it acts as the extension. A caller who can trigger the workflow can steer what the script does with those grants. Grant only what the package needs, and treat each grant as available to anyone who can trigger its workflows.
 A disabled workflow ignores its triggers, and a manual trigger returns 400 `Workflow is disabled`.
 A `swarm-script` node can call the extension's own scripts, because reconcile writes scripts first in the same transaction.
 
@@ -432,12 +435,12 @@ All emitted error text passes through `scrubSecrets`.
 
 `extensions.identityMode` (migration 463) decides how an installation acts at run time.
 
-- `principal`: the installation acts as itself, `{ kind: "extension", extensionId, version }` in `src/rbac/types.ts`, with the runtime grants of its active version. A new install starts here, unless its package declares schedules or workflows.
-- `legacy`: the installation acts through its `ext:<name>` agent with Lead equivalence, as before migration 463. Rows that existed then keep it until a later release converts them. A new install of a package that declares schedules or workflows also starts here, because this release cannot run them as the extension yet.
+- `principal`: the installation acts as itself, `{ kind: "extension", extensionId, version }` in `src/rbac/types.ts`, with the runtime grants of its active version. A new install starts here.
+- `legacy`: the installation acts through its `ext:<name>` agent with Lead equivalence, as before migration 463. Rows that existed then keep it until a later release converts them.
 
 No write changes the mode yet: an upgrade or a rollback of a legacy installation keeps it legacy. A later step converts legacy installations.
 
-In principal mode, every `ctx.swarm` call presents a short-lived credential (`aseext_`, `src/extensions/principal.ts`) bound to the installation and version, with no agent ID. The credential lives in the API process that loaded the hook, and the hook reaches that process on the loopback address. The SDK sends every method to `/api/mcp-bridge`, the only route that accepts it, returns the REST shape for `kv_get`, `kv_getOrNull`, `kv_set`, `kv_incr`, `kv_delete`, `kv_del`, `kv_list`, `config_get` and `db_query` (`{ error }` with 403 or 400 for a tool refusal), and `{ tasks }` with the `get-tasks` rows for `task_list`, whose REST-only filters do nothing, and sends the `ttlSeconds` alias of `kv_set` as `expiresInSec`. Each call checks that the installation is enabled with that version active, then checks the grant (`extension.runtime` in `src/rbac/can.ts`). `ctx.state` calls the same tools in process. A disable, an upgrade or a revoke applies to the next call.
+In principal mode, every `ctx.swarm` call presents a short-lived credential (`aseext_`, `src/extensions/principal.ts`) bound to the installation and version, with no agent ID. Only its sha256 is stored, in `extension_run_credentials` (migration 464), so a scheduled or workflow script can reach any API replica. A credential ends when its run ends, after 15 minutes, or when the installation is disabled, auto-disabled, uninstalled or activates another version. The SDK sends every method to `/api/mcp-bridge`, the only route that accepts it, returns the REST shape for `kv_get`, `kv_getOrNull`, `kv_set`, `kv_incr`, `kv_delete`, `kv_del`, `kv_list`, `config_get` and `db_query` (`{ error }` with 403 or 400 for a tool refusal), and `{ tasks }` with the `get-tasks` rows for `task_list`, whose REST-only filters do nothing, and sends the `ttlSeconds` alias of `kv_set` as `expiresInSec`. Each call checks that the installation is enabled with that version active, then checks the grant (`extension.runtime` in `src/rbac/can.ts`). `ctx.state` calls the same tools in process. A disable, an upgrade or a revoke applies to the next call.
 
 In legacy mode, every `ctx.swarm` call uses the agent ID.
 The server assigns `callOrigin: "extension"` only when the request carries both the registered `ext:<name>` agent ID and the per-process bridge token (`X-Extension-Token`, held only by the in-process SDK). An agent header alone yields the ordinary `script-sdk` origin.
@@ -445,7 +448,7 @@ Extension-originated calls bypass `pre.tool.call` and `post.tool.call`.
 This rule prevents tool-hook recursion.
 
 Task creation also maps the creator agent (legacy) or the extension principal back to its extension.
-The boundary skips that extension during its own task creation.
+The boundary skips that extension during its own task creation. Schedule events skip the extension whose package manages the schedule.
 
 A handler that calls an external API reads its credential from `process.env`, not from `ctx.swarm.config_get`.
 The script SDK scrubs every response, so `config_get` with `includeSecrets` returns `[REDACTED:<name>]`, and a plain `fetch` has no egress substitution.
@@ -457,6 +460,8 @@ Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 #### Image rollback
 
 An image from before migration 463 (main before step 6a) has no identity mode. Its enable, `activate-version` and install call `ensureExtensionAgent` for every installation. So one enable, activation or reinstall on that image gives a principal-mode installation an `ext:<name>` agent, with Lead equivalence. Before you roll the image back past this release, disable or uninstall every principal-mode installation (`identityMode: principal` in `GET /api/extensions`). Or accept the trust model of that image for them.
+
+An image from before migration 464 (migration 463 only, or main) does not run the scripts of a principal-mode installation as the extension. It runs an enabled schedule of the package as `"schedule"`, and a script node of a workflow that an event triggers as `"workflow"`, both with the operator key. Before you roll the image back past this release, disable each principal-mode installation that manages schedules or workflows. A disable turns off its schedules and workflows.
 
 ## Runtime grants
 

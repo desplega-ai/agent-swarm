@@ -26,12 +26,16 @@ import {
 } from "@/be/script-connections";
 import { buildScriptCredentialBindingsWithFailures } from "@/be/script-credential-broker";
 import { getScript } from "@/be/scripts/db";
-import { runScriptWithRunCredential } from "@/be/scripts/run-credential";
+import {
+  runScriptAsExtensionWithRunCredential,
+  runScriptWithRunCredential,
+} from "@/be/scripts/run-credential";
 import { seededWorkflowState } from "@/be/seed/workflows-seeder";
 import { getStorage } from "@/be/storage";
 import { SCHEDULER_INTERVAL_MS_BOUNDS } from "@/be/swarm-config-guard";
 import type { ScheduleFiredEvent, ScheduleFireEvent, ScheduleRef } from "@/extensions/contract";
-import { dispatchPre, extensionIdForAgent, hasHandlers } from "@/extensions/dispatcher";
+import { dispatchPre, hasHandlers, scheduleOwnerExtensionId } from "@/extensions/dispatcher";
+import { extensionActorId, principalScriptRefusal } from "@/extensions/principal";
 import { telemetry } from "@/telemetry";
 import { syncAppForAgent } from "@/tools/app-sync";
 import type { AgentTask, ScheduledTask, Workflow } from "@/types";
@@ -112,7 +116,16 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
     throw new Error(`Script '${schedule.scriptName}' not found`);
   }
 
-  const agentId = schedule.createdByAgentId ?? "schedule";
+  // A schedule that a principal-mode extension's package manages runs as that extension, with
+  // its runtime grants. It never falls back to the operator key (src/extensions/principal.ts).
+  const { scheduledScriptBinding } = await import("@/extensions/managed-run");
+  const extension = await scheduledScriptBinding(schedule);
+  // Any other schedule (made or detached by a person) never runs an extension's script.
+  const refusal = extension ? null : await principalScriptRefusal(script);
+  if (refusal) throw new Error(`Schedule "${schedule.name}" did not run: ${refusal}`);
+  const agentId = extension
+    ? extensionActorId(extension)
+    : (schedule.createdByAgentId ?? "schedule");
   const args = schedule.scriptArgs ?? {};
   const record = {
     // Fixed before the run so rows the script creates can point at it.
@@ -132,7 +145,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
   // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
   // in-process: the sandbox subprocess, credential build and HTTP bridge hop
   // cost ~200 ms per fire on a 1-minute cron. An edited copy keeps the sandbox.
-  if (script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
+  if (!extension && script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
     try {
       const parsed = appSyncRunArgsSchema.safeParse(args);
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
@@ -180,24 +193,38 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
 
   let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
   try {
-    const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
-    output = await runScriptWithRunCredential(
-      {
-        source: script.source,
-        args,
-        fsMode: "none",
-        executor: script.executor,
-        agentId,
-        egressSecrets: credentials.egressSecrets,
-        userConfig: credentials.userConfig,
-        agentFs: credentials.agentFs,
-        apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
-        mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
-        timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
-      },
-      { sourceScriptRunId: record.id },
-      "schedule",
-    );
+    if (extension) {
+      output = await runScriptAsExtensionWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        extension,
+        "schedule",
+      );
+    } else {
+      const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
+      output = await runScriptWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          agentId,
+          egressSecrets: credentials.egressSecrets,
+          userConfig: credentials.userConfig,
+          agentFs: credentials.agentFs,
+          apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
+          mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        { sourceScriptRunId: record.id },
+        "schedule",
+      );
+    }
   } catch (err) {
     await recordScheduleScriptRun({
       ...record,
@@ -478,7 +505,7 @@ async function vetoScheduleFire(row: ScheduledTask, fire: ScheduleFire): Promise
     firedAt: new Date().toISOString(),
   };
   const result = await dispatchPre("pre.schedule.fire", event, {
-    skipExtensionId: extensionIdForAgent(row.createdByAgentId),
+    skipExtensionId: await scheduleOwnerExtensionId(row),
     timeoutMs: SCHEDULE_FIRE_HOOK_TIMEOUT_MS,
     isolatePayload: true,
     validateModify: () => ({

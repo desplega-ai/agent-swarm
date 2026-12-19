@@ -1,10 +1,11 @@
 import { sql } from "../db";
-import { type ApiClient, asRecord, asString, expect, expectStatus } from "../http";
+import { type ApiClient, asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { FixtureSut, Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, createAssignedTask } from "./core-helpers";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool, expectToolError, expectToolOk } from "./knowledge-helpers";
-import { pointLayaAtMock } from "./workflow-helpers";
+import { getLead, upsertScript } from "./script-helpers";
+import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
 /**
  * The extension principal (extensions stack, step 6a), through the running API.
@@ -18,8 +19,9 @@ import { pointLayaAtMock } from "./workflow-helpers";
  * - the denials leave a permission audit row that names the extension and its version.
  * After an admin grants `db-query` to that version, the same call works. Its own KV state
  * needs no grant, each state call writes one audit row, and no other worker can write that
- * namespace. A new package with a schedule or a workflow installs as a legacy installation,
- * because this release cannot run them as the extension yet.
+ * namespace. A package's scheduled script and its workflow script node run as the extension
+ * too: no agent, its own state, and a read only after the grant. A disable ends every run
+ * credential.
  *
  * Through its credential, a hook's REST-routed calls answer the REST shapes (the KV entry, an
  * empty 204 for a delete, null for a missing key, the `kv_list`, `db_query` and `config_get`
@@ -379,51 +381,6 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
     await session.close();
   }
 
-  // ---------------------------------------------------------------- schedules and workflows stay legacy
-  // This release cannot run them as the extension yet: a new package that declares them installs
-  // as a legacy installation, with its `ext:` agent, exactly as before.
-  const scheduled = `${name}-scheduled`;
-  const withSchedule = await installInline(ctx, {
-    manifest: {
-      ...manifest(scheduled, "1.0.0"),
-      assets: {
-        hooks: "hooks.ts",
-        scripts: [
-          { name: `${scheduled}-collect`, file: "scripts/collect.ts", description: "Collect" },
-        ],
-        schedules: [
-          {
-            name: `${scheduled}-daily`,
-            script: `${scheduled}-collect`,
-            cronExpression: "0 3 1 1 *",
-          },
-        ],
-      },
-    },
-    files: {
-      "hooks.ts": hooks(mark, "scheduled"),
-      "scripts/collect.ts":
-        "export default async function collect() {\n  return { ok: true };\n}\n",
-    },
-  });
-  expectStatus(withSchedule, [200], "install a new package with a schedule");
-  const scheduledInstall = asRecord(asRecord(withSchedule.json).extension);
-  const scheduledId = asString(scheduledInstall.id, "scheduled extension id");
-  const owner = ctx.db.get<{ createdByAgentId: string | null; agentName: string | null }>(
-    sql`SELECT s."createdByAgentId", a.name AS "agentName" FROM scheduled_tasks s
-        LEFT JOIN agents a ON a.id = s."createdByAgentId" WHERE s.name = ${`${scheduled}-daily`}`,
-  );
-  expect(
-    scheduledInstall.identityMode === "legacy" &&
-      extAgents(ctx.db, scheduled) === 1 &&
-      owner?.agentName === `ext:${scheduled}`,
-    `a new package with a schedule did not install as legacy: ${JSON.stringify({ scheduledInstall, owner })}`,
-  );
-  expectStatus(
-    await ctx.api("DELETE", `/api/extensions/${scheduledId}`),
-    [200],
-    "uninstall the legacy package",
-  );
   return { id, name, admin };
 }
 
@@ -706,6 +663,354 @@ async function sdkPaths(
   }
 }
 
+const MANAGED_SCRIPT = `import type { ScriptContext } from "swarm-sdk";
+
+export default async function collect(args: { label?: string }, ctx: ScriptContext) {
+  let read = false;
+  try {
+    const result = (await ctx.swarm.db_query({ sql: "SELECT 1 AS one" })) as { success?: boolean };
+    read = result?.success === true;
+  } catch {
+    read = false;
+  }
+  // Its own state: no grant needed.
+  await ctx.swarm.kv_set({ key: "last", value: args.label ?? "none" });
+  return { read, label: args.label ?? "none" };
+}
+`;
+
+/**
+ * A package's scheduled script and workflow script node run as the extension: no agent, an
+ * extension credential, and only the grants of its active version.
+ */
+async function managedRuns(ctx: ScenarioContext, mark: string, admin: { token: string }) {
+  const name = `e2e-managed-${mark}`;
+  const installed = await installInline(ctx, {
+    manifest: {
+      ...manifest(name, "1.0.0"),
+      assets: {
+        hooks: "hooks.ts",
+        scripts: [{ name: `${name}-collect`, file: "scripts/collect.ts", description: "Collect" }],
+        schedules: [
+          {
+            name: `${name}-daily`,
+            script: `${name}-collect`,
+            // Early on 1 January: never due while the suite runs.
+            cronExpression: "0 3 1 1 *",
+            args: { label: "schedule" },
+          },
+        ],
+        workflows: [{ file: "workflows/report.yaml" }],
+      },
+    },
+    files: {
+      "hooks.ts": hooks(mark, "managed"),
+      "scripts/collect.ts": MANAGED_SCRIPT,
+      "workflows/report.yaml": `name: ${name}-report
+description: Collect on demand
+definition:
+  nodes:
+    - id: collect
+      type: swarm-script
+      config:
+        scriptName: ${name}-collect
+        scope: global
+        args:
+          label: workflow
+`,
+    },
+  });
+  expectStatus(installed, [200], "install a package with a schedule and a workflow");
+  const id = asString(asRecord(asRecord(installed.json).extension).id, "managed extension id");
+  const actor = `extension:${id}@1`;
+  expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable it");
+  const scheduleId = asString(
+    ctx.db.get<{ id: string }>(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${name}-daily`}`)
+      ?.id,
+    "managed schedule id",
+  );
+  const workflowId = asString(
+    ctx.db.get<{ id: string }>(sql`SELECT id FROM workflows WHERE name = ${`${name}-report`}`)?.id,
+    "managed workflow id",
+  );
+  const scheduleRuns = () =>
+    ctx.db.query<{ agentId: string; status: string; output: string | null }>(
+      sql`SELECT "agentId", status, output FROM script_runs WHERE "scheduleId" = ${scheduleId} ORDER BY "startedAt"`,
+    );
+  const runNow = async (count: number, label: string) => {
+    expectStatus(
+      await ctx.api("POST", `/api/schedules/${scheduleId}/run`),
+      [200],
+      `run the schedule now (${label})`,
+    );
+    const done = await pollUntil(
+      () => scheduleRuns().filter((row) => row.status !== "running").length >= count,
+      30_000,
+      200,
+    );
+    expect(
+      done,
+      `the scheduled script never finished (${label}): ${JSON.stringify(scheduleRuns())}`,
+    );
+    return scheduleRuns()[count - 1]!;
+  };
+
+  // No grant: the script runs as the extension, and its read is denied.
+  const denied = await runNow(1, "no grant");
+  expect(
+    denied.agentId === actor &&
+      denied.status === "completed" &&
+      JSON.parse(denied.output ?? "{}").read === false,
+    `scheduled run without a grant: ${JSON.stringify(denied)}`,
+  );
+  // Its own state needs no grant.
+  const last = await ctx.api(
+    "GET",
+    `/api/kv/_/${encodeURIComponent(`extension:${id}`)}/${encodeURIComponent("last")}`,
+  );
+  expectStatus(last, [200], "read the state the scheduled script wrote");
+  expect(asRecord(last.json).value === "schedule", `scheduled state: ${JSON.stringify(last.json)}`);
+
+  // With the grant, the same run reads.
+  await grantActiveVersion(ctx.api, admin, id, ["db-query"]);
+  const granted = await runNow(2, "granted");
+  expect(
+    granted.agentId === actor && JSON.parse(granted.output ?? "{}").read === true,
+    `scheduled run with the grant: ${JSON.stringify(granted)}`,
+  );
+
+  // A workflow script node runs as the extension too.
+  const { runId } = await triggerWorkflow(ctx, workflowId);
+  const detail = await waitForRun(ctx, runId, "completed", 30_000, "managed workflow run");
+  expect(
+    JSON.stringify(detail.steps).includes('"read":true') &&
+      JSON.stringify(detail.steps).includes('"label":"workflow"'),
+    `workflow node output: ${JSON.stringify(detail.steps)}`,
+  );
+  const nodeRun = ctx.db.get<{ agentId: string }>(
+    sql`SELECT "agentId" FROM script_runs WHERE "workflowRunId" = ${runId}`,
+  );
+  expect(nodeRun?.agentId === actor, `workflow node run actor: ${JSON.stringify(nodeRun)}`);
+
+  // Every run credential ended with its run, and a disable ends any left.
+  expectStatus(await ctx.api("POST", `/api/extensions/${id}/disable`), [200], "disable it");
+  const credentials = Number(
+    ctx.db.get<{ n: number | string }>(
+      sql`SELECT count(*) AS n FROM extension_run_credentials WHERE "extensionId" = ${id}`,
+    )?.n,
+  );
+  expect(credentials === 0, `run credentials left after disable: ${credentials}`);
+  return { id, scheduleId, workflowId };
+}
+
+/** Uses no grant, so a new version of it activates at once. */
+const UNBOUND_SCRIPT = (version: string) => `import type { ScriptContext } from "swarm-sdk";
+
+export default async function collect(args: { label?: string }, ctx: ScriptContext) {
+  await ctx.swarm.kv_set({ key: "last", value: args.label ?? "none" });
+  return { label: args.label ?? "none", version: "${version}" };
+}
+`;
+
+const NO_HOOKS = `import type { SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = () => {};
+
+export default extension;
+`;
+
+/**
+ * Package code runs only as its extension. A schedule or workflow that a person made, or that
+ * an upgrade detached after a user edit, cannot run a script that the extension still manages:
+ * the run is refused before the script starts, so it never gets the operator key. A schedule
+ * that a person made still runs an operator script as before.
+ */
+async function unboundRuns(ctx: ScenarioContext, mark: string, cleanup: (() => Promise<void>)[]) {
+  const name = `e2e-unbound-${mark}`;
+  const scriptName = `${name}-collect`;
+  const edited = `edited-${mark}`;
+  const bundle = (version: string) => ({
+    manifest: {
+      ...manifest(name, version),
+      assets: {
+        hooks: "hooks.ts",
+        scripts: [{ name: scriptName, file: "scripts/collect.ts", description: "Collect" }],
+        schedules: [
+          {
+            name: `${name}-daily`,
+            script: scriptName,
+            // Early on 1 January: never due while the suite runs.
+            cronExpression: "0 3 1 1 *",
+            args: { label: "schedule" },
+          },
+        ],
+        workflows: [{ file: "workflows/report.yaml" }],
+      },
+    },
+    files: {
+      "hooks.ts": NO_HOOKS,
+      "scripts/collect.ts": UNBOUND_SCRIPT(version),
+      "workflows/report.yaml": `name: ${name}-report
+description: Collect on demand
+definition:
+  nodes:
+    - id: collect
+      type: swarm-script
+      config:
+        scriptName: ${scriptName}
+        scope: global
+        args:
+          label: workflow
+`,
+    },
+  });
+  const installed = await installInline(ctx, bundle("1.0.0"));
+  expectStatus(installed, [200], "install the unbound package");
+  const id = asString(asRecord(asRecord(installed.json).extension).id, "unbound extension id");
+  cleanup.push(async () => {
+    await ctx.api("POST", `/api/extensions/${id}/disable`);
+    await ctx.api("DELETE", `/api/extensions/${id}`);
+  });
+  expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable it");
+  const scheduleId = asString(
+    ctx.db.get<{ id: string }>(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${name}-daily`}`)
+      ?.id,
+    "unbound schedule id",
+  );
+  const workflowId = asString(
+    ctx.db.get<{ id: string }>(sql`SELECT id FROM workflows WHERE name = ${`${name}-report`}`)?.id,
+    "unbound workflow id",
+  );
+  // Uninstall keeps the detached schedule and workflow: they are the user's.
+  cleanup.push(async () => {
+    await ctx.api("DELETE", `/api/schedules/${scheduleId}`);
+    await ctx.api("DELETE", `/api/workflows/${workflowId}`);
+  });
+  const refusal = `script "${scriptName}" belongs to extension "${name}"`;
+  const runsOf = (scheduleRef: string) =>
+    ctx.db.query<{ agentId: string; status: string }>(
+      sql`SELECT "agentId", status FROM script_runs WHERE "scheduleId" = ${scheduleRef}`,
+    );
+  const expectRefused = async (scheduleRef: string, label: string) => {
+    const response = await ctx.api("POST", `/api/schedules/${scheduleRef}/run`);
+    const error = String(asRecord(response.json).error ?? "");
+    expect(
+      response.status === 500 && error.includes(refusal) && error.includes("Detach the script"),
+      `${label}: HTTP ${response.status} ${response.text.slice(0, 400)}`,
+    );
+    // Refused before the script started: no run, so no call with any key.
+    expect(runsOf(scheduleRef).length === 0, `${label}: ${JSON.stringify(runsOf(scheduleRef))}`);
+  };
+
+  // ---------------------------------------------------------------- a user edit, then an upgrade
+  expectStatus(
+    await ctx.api("PUT", `/api/schedules/${scheduleId}`, {
+      body: { scriptArgs: { label: edited } },
+    }),
+    [200],
+    "a user edits the schedule args",
+  );
+  const flow = await ctx.api("GET", `/api/workflows/${workflowId}`);
+  expectStatus(flow, [200], "read the unbound workflow");
+  const definition = asRecord(asRecord(flow.json).definition);
+  const nodes = (definition.nodes as Json[]).map((node) => ({
+    ...node,
+    config: { ...asRecord(node.config), args: { label: edited } },
+  }));
+  expectStatus(
+    await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+      body: { definition: { ...definition, nodes } },
+    }),
+    [200],
+    "a user edits the workflow node args",
+  );
+  const upgraded = await installInline(ctx, bundle("1.0.1"));
+  expectStatus(upgraded, [200], "install version 2 of the unbound package");
+  expect(
+    asRecord(asRecord(upgraded.json).extension).activeVersion === 2,
+    `version 2 is not active: ${JSON.stringify(upgraded.json)}`,
+  );
+  const states = Object.fromEntries(
+    ctx.db
+      .query<{ kind: string; state: string }>(
+        sql`SELECT kind, state FROM extension_assets WHERE "extensionId" = ${id} AND kind <> 'hooks'`,
+      )
+      .map((row) => [row.kind, row.state]),
+  );
+  expect(
+    states.schedule === "replaced" && states.workflow === "replaced" && states.script === "managed",
+    `asset states after the upgrade: ${JSON.stringify(states)}`,
+  );
+
+  // ---------------------------------------------------------------- detached assets are refused
+  await expectRefused(scheduleId, "the detached schedule runs the extension's script");
+  const { runId } = await triggerWorkflow(ctx, workflowId);
+  const detail = await waitForRun(ctx, runId, "failed", 30_000, "detached workflow run");
+  const step = detail.steps.find((row) => row.nodeId === "collect");
+  expect(
+    step?.status === "failed" && String(step.error ?? "").includes(refusal) && !step.output,
+    `detached workflow node: ${JSON.stringify(detail.steps).slice(0, 600)}`,
+  );
+  const nodeRuns = ctx.db.query<{ status: string }>(
+    sql`SELECT status FROM script_runs WHERE "workflowRunId" = ${runId}`,
+  );
+  expect(
+    nodeRuns.every((row) => row.status === "failed"),
+    `detached workflow node runs: ${JSON.stringify(nodeRuns)}`,
+  );
+
+  // ---------------------------------------------------------------- a schedule a person made
+  const personSchedule = async (label: string, target: string) => {
+    const created = await ctx.api("POST", "/api/schedules", {
+      body: {
+        name: `${name}-${label}`,
+        intervalMs: 3_600_000,
+        targetType: "script",
+        scriptName: target,
+      },
+    });
+    expectStatus(created, [201], `a person creates the ${label} schedule`);
+    const scheduleRef = asString(asRecord(created.json).id, `${label} schedule id`);
+    cleanup.push(async () => {
+      await ctx.api("DELETE", `/api/schedules/${scheduleRef}`);
+    });
+    return scheduleRef;
+  };
+  await expectRefused(
+    await personSchedule("person", scriptName),
+    "a person's schedule runs the extension's script",
+  );
+  // An operator script runs as before: as the schedule, with no creator.
+  const operatorScript = `${name}-operator`;
+  const leadId = await getLead(ctx);
+  await upsertScript(ctx, leadId, {
+    name: operatorScript,
+    scope: "global",
+    description: "Operator script",
+    source: "export default async function main() {\n  return { ok: true };\n}\n",
+  });
+  cleanup.push(async () => {
+    await ctx.api("DELETE", `/api/scripts/${operatorScript}?scope=global`, { agentId: leadId });
+  });
+  const operatorSchedule = await personSchedule("operator", operatorScript);
+  expectStatus(
+    await ctx.api("POST", `/api/schedules/${operatorSchedule}/run`),
+    [200],
+    "run the operator schedule now",
+  );
+  expect(
+    await pollUntil(() => runsOf(operatorSchedule).some((row) => row.status !== "running"), 30_000),
+    `the operator schedule never finished: ${JSON.stringify(runsOf(operatorSchedule))}`,
+  );
+  const operatorRuns = runsOf(operatorSchedule);
+  expect(
+    operatorRuns.length === 1 &&
+      operatorRuns[0]?.agentId === "schedule" &&
+      operatorRuns[0]?.status === "completed",
+    `operator schedule run: ${JSON.stringify(operatorRuns)}`,
+  );
+}
+
 async function legacyAsBefore(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
@@ -769,6 +1074,8 @@ export const extensionPrincipal: Scenario = {
     const mark = `principal${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9]/g, "");
     let configId: string | undefined;
     let installed: Awaited<ReturnType<typeof newInstall>> | undefined;
+    let managed: Awaited<ReturnType<typeof managedRuns>> | undefined;
+    const cleanup: (() => Promise<void>)[] = [];
     try {
       const flag = await ctx.api("PUT", "/api/config", {
         body: {
@@ -782,8 +1089,12 @@ export const extensionPrincipal: Scenario = {
       configId = String(asRecord(flag.json).id ?? "");
       installed = await newInstall(ctx, mark);
       await sdkPaths(ctx, mark, installed.admin, installed.id);
+      managed = await managedRuns(ctx, mark, installed.admin);
+      await unboundRuns(ctx, mark, cleanup);
       await legacyAsBefore(ctx, mark);
     } finally {
+      for (const step of cleanup) await step();
+      if (managed) await ctx.api("DELETE", `/api/extensions/${managed.id}`);
       if (installed) {
         await ctx.api("POST", `/api/extensions/${installed.id}/disable`);
         await ctx.api("DELETE", `/api/extensions/${installed.id}`);

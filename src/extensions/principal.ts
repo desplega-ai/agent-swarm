@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { getExtensionById, getExtensionVersion } from "../be/extensions/db";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
 import type { Extension } from "../types";
+import { scrubSecrets } from "../utils/secret-scrubber";
 
 /**
  * The extension principal (extensions stack, step 6a).
@@ -13,22 +15,26 @@ import type { Extension } from "../types";
  * gets operator or Lead rights. A `legacy` installation (installed before migration 463) still
  * acts through its `ext:<name>` agent until step 6b converts it.
  *
- * A hook reaches the swarm through `/api/mcp-bridge` on the loopback address, with a
- * short-lived credential from this module. The credential names one installation and version,
- * and the API refuses it on every other route. Each call checks again that the installation is
- * enabled in principal mode with that version active, and reads its grants, so a disable, an
- * upgrade or a revoke applies to the next call. The hook credentials live in this process only:
- * the loopback request reaches the same process that minted them.
+ * A hook, a scheduled script or a workflow script node reaches the swarm through
+ * `/api/mcp-bridge` with a short-lived credential from this module. The credential names one
+ * installation and version, and the API refuses it on every other route. Only its sha256 is
+ * stored, in `extension_run_credentials` (migration 464), so any API replica accepts it: a
+ * script run can reach another replica than the one that started it. Each call checks again
+ * that the installation is enabled in principal mode with that version active, and reads its
+ * grants, so a disable, an upgrade or a revoke applies to the next call.
+ *
+ * A credential ends when its run ends, when it expires, or when the installation is disabled,
+ * auto-disabled, uninstalled or activates another version (`revokeExtensionCredentials` and the
+ * repository, in the same transaction as the version change).
  */
 
 /** The installation and the version (with its content hash) that one run acts for. */
 export type ExtensionRunBinding = { extensionId: string; version: number; contentHash: string };
 
 const CREDENTIAL_PREFIX = "aseext_";
-/** A backstop: an unregister releases it sooner, and an expired one is minted again. */
+/** Above the longest script run (5 min). A run, a disable or an unregister ends it sooner. */
 const CREDENTIAL_TTL_MS = 15 * 60 * 1000;
 
-const credentials = new Map<string, ExtensionRunBinding & { expiresAt: number }>();
 const requestPrincipals = new WeakMap<IncomingMessage, ExtensionPrincipal>();
 
 /** The actor ID that records a run of this installation and version, for example in `script_runs.agentId`. */
@@ -36,35 +42,65 @@ export function extensionActorId(binding: { extensionId: string; version: number
   return `extension:${binding.extensionId}@${binding.version}`;
 }
 
-function sweepExpired(now: number): void {
-  for (const [token, entry] of credentials) {
-    if (entry.expiresAt <= now) credentials.delete(token);
-  }
+function tokenHash(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
 }
 
-/** A credential for one run. Call `release` when the run ends. */
-export function mintExtensionCredential(binding: ExtensionRunBinding): {
+/** A minted credential. `release` ends it; calling it again does nothing. */
+export type MintedExtensionCredential = {
   token: string;
-  release: () => void;
-} {
+  expiresAt: number;
+  release: () => Promise<void>;
+};
+
+/** A credential for one run. Call `release` when the run ends. */
+export async function mintExtensionCredential(
+  binding: ExtensionRunBinding,
+): Promise<MintedExtensionCredential> {
+  const { extensions } = getStorage().repos;
   const now = Date.now();
-  sweepExpired(now);
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const token = `${CREDENTIAL_PREFIX}${Buffer.from(bytes).toString("hex")}`;
-  credentials.set(token, { ...binding, expiresAt: now + CREDENTIAL_TTL_MS });
-  return { token, release: () => credentials.delete(token) };
+  await extensions.purgeExpiredRunCredentials(new Date(now).toISOString());
+  const token = `${CREDENTIAL_PREFIX}${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")}`;
+  const id = crypto.randomUUID();
+  const expiresAt = now + CREDENTIAL_TTL_MS;
+  await extensions.insertRunCredential({
+    id,
+    tokenHash: tokenHash(token),
+    extensionId: binding.extensionId,
+    version: binding.version,
+    contentHash: binding.contentHash,
+    expiresAt: new Date(expiresAt).toISOString(),
+    createdAt: new Date(now).toISOString(),
+  });
+  let released = false;
+  return {
+    token,
+    expiresAt,
+    release: async () => {
+      if (released) return;
+      released = true;
+      await extensions.deleteRunCredential(id);
+    },
+  };
 }
 
 /** The binding behind a bearer, or null when it is not a live extension credential. */
-export function extensionCredentialBinding(bearer: string | null): ExtensionRunBinding | null {
+export async function extensionCredentialBinding(
+  bearer: string | null,
+): Promise<ExtensionRunBinding | null> {
   if (!bearer?.startsWith(CREDENTIAL_PREFIX)) return null;
-  const entry = credentials.get(bearer);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    credentials.delete(bearer);
-    return null;
-  }
-  return { extensionId: entry.extensionId, version: entry.version, contentHash: entry.contentHash };
+  const row = await getStorage().repos.extensions.findRunCredential(
+    tokenHash(bearer),
+    new Date().toISOString(),
+  );
+  return row
+    ? { extensionId: row.extensionId, version: Number(row.version), contentHash: row.contentHash }
+    : null;
+}
+
+/** Ends every credential of an installation: on disable, auto-disable and uninstall. */
+export async function revokeExtensionCredentials(extensionId: string): Promise<void> {
+  await getStorage().repos.extensions.deleteRunCredentials(extensionId);
 }
 
 /** True for a bearer with the extension credential prefix, live or not. */
@@ -118,8 +154,8 @@ export async function activeRunBinding(
 
 /**
  * The credential of a registered hook installation: minted on the first `ctx.swarm` call, minted
- * again when it expires, and released when the installation unregisters. A released one mints
- * nothing.
+ * again shortly before it expires, and released when the installation unregisters. A released
+ * one mints nothing.
  */
 export type ExtensionRunCredential = {
   binding: () => Promise<ExtensionRunBinding>;
@@ -127,11 +163,14 @@ export type ExtensionRunCredential = {
   release: () => void;
 };
 
+/** Mint again this long before the expiry, so a call in flight never presents an expired one. */
+const RENEW_BEFORE_MS = 60_000;
+
 export function extensionRunCredential(
   extension: Pick<Extension, "id" | "activeVersion">,
 ): ExtensionRunCredential {
   let binding: Promise<ExtensionRunBinding> | undefined;
-  let minted: ReturnType<typeof mintExtensionCredential> | undefined;
+  let minted: Promise<MintedExtensionCredential> | undefined;
   let released = false;
   const getBinding = () => {
     binding ??= activeRunBinding(extension).then((found) => {
@@ -140,19 +179,40 @@ export function extensionRunCredential(
     });
     return binding;
   };
+  const dropMinted = () => {
+    const previous = minted;
+    minted = undefined;
+    previous
+      ?.then((credential) => credential.release())
+      .catch((error: unknown) => {
+        console.error(
+          "[extensions] Failed to release an extension credential:",
+          scrubSecrets(error instanceof Error ? error.message : String(error)),
+        );
+      });
+  };
   return {
     binding: getBinding,
     async token() {
       const found = await getBinding();
       if (released) throw new Error("The extension is no longer registered");
-      if (!minted || !extensionCredentialBinding(minted.token)) {
-        minted = mintExtensionCredential(found);
+      const current = minted ? await minted.catch(() => undefined) : undefined;
+      let next = minted;
+      if (!next || !current || current.expiresAt - RENEW_BEFORE_MS <= Date.now()) {
+        if (current) dropMinted();
+        next = mintExtensionCredential(found);
+        minted = next;
       }
-      return minted.token;
+      const credential = await next;
+      if (released) {
+        dropMinted();
+        throw new Error("The extension is no longer registered");
+      }
+      return credential.token;
     },
     release() {
       released = true;
-      minted?.release();
+      dropMinted();
     },
   };
 }
@@ -167,4 +227,39 @@ export function setExtensionRequestPrincipal(
 
 export function extensionRequestPrincipal(req: IncomingMessage): ExtensionPrincipal | undefined {
   return requestPrincipals.get(req);
+}
+
+export type PrincipalAssetOwner = { extensionId: string; name: string; record: Extension };
+
+/** The principal-mode installation whose package manages this live asset, if any. */
+export async function principalAssetOwner(
+  kind: "schedule" | "workflow" | "script",
+  assetId: string,
+): Promise<PrincipalAssetOwner | null> {
+  const row = await getStorage().repos.extensions.findAssetByAssetId(kind, assetId);
+  if (row?.state !== "managed") return null;
+  const record = await getExtensionById(row.extensionId);
+  if (record?.identityMode !== "principal") return null;
+  return { extensionId: record.id, name: record.name, record };
+}
+
+/**
+ * The refusal for a run of a principal-mode extension's script that no person chose at that
+ * moment, from anywhere but a schedule or workflow of the same installation
+ * (src/extensions/managed-run.ts): a schedule or workflow that a person made or detached, a
+ * gate, an app sync or a script endpoint. Package code runs only as the extension, never as an
+ * agent, the Lead or the operator key. Null when the script is not such a script: a detached
+ * script is the user's content and runs as before.
+ */
+export async function principalScriptRefusal(script: {
+  id: string;
+  name: string;
+}): Promise<string | null> {
+  const owner = await principalAssetOwner("script", script.id);
+  if (!owner) return null;
+  return (
+    `script "${script.name}" belongs to extension "${owner.name}" and runs only as that extension, ` +
+    "from a schedule or workflow of the extension that nobody changed. " +
+    "Detach the script from the extension too, or use another script here."
+  );
 }

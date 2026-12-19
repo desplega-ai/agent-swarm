@@ -315,7 +315,7 @@ A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission`
 An administrator can grant runtime operations to the active version of an installed extension.
 A grant binds to that version and its content hash.
 
-A hook can use only its own `ctx.state` and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
+A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
 Grant what the hooks need before you enable a new install, or their calls are denied.
 
 | Operation | What it allows |
@@ -444,7 +444,10 @@ It writes scripts first, so schedules and workflow `swarm-script` nodes can call
 Assets record no agent (a legacy installation records its `ext:<name>` agent).
 
 - Scripts are global. They have no enabled state: they are callable from install, whether or not the extension is enabled.
-- A new install that declares schedules or workflows installs in legacy mode (`identityMode: legacy`), and they run as its `ext:<name>` agent, as before. A later release runs them as the extension. A principal-mode installation refuses a new version that declares them (400 `extension_validation_failed`).
+- Schedules run their script as the extension, with its grants, while the schedule and the script are unchanged package content.
+- Workflow `swarm-script` nodes run the extension's own scripts as the extension, with the version that was active when the run started.
+- The extension's scripts run only that way. Any other schedule or workflow (one that a person made, or one that an upgrade detached after a user edit) cannot run them: the run fails with an error that names the script and the extension. Detach the script too, or use another script. A direct `script-run` runs as its caller.
+- Caller data runs with the extension's grants: a workflow's `params` and `input` and its trigger data reach the package script while it acts as the extension. Anyone who can trigger the workflow uses those grants through it.
 - Workflows are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 - Skills are created disabled with global scope.
 

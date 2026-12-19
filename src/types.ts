@@ -4469,7 +4469,7 @@ export const ExtensionSchema = z
     identityMode: z
       .enum(["legacy", "principal"])
       .describe(
-        "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted, and a new install of a package that declares schedules or workflows.",
+        "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
       ),
     createdAt: z.string(),
     updatedAt: z.string(),

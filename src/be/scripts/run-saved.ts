@@ -1,3 +1,4 @@
+import { principalScriptRefusal } from "../../extensions/principal";
 import { startSpan, withSpan } from "../../otel";
 import type { RunScriptOutput } from "../../scripts-runtime/loader";
 import type { ScriptRecord } from "../../types";
@@ -31,6 +32,10 @@ export async function runSavedScriptAsAgent(
   },
   deps: { buildCredentials?: typeof buildScriptCredentialBindingsWithFailures } = {},
 ) {
+  // Every caller runs the script as an identity that is not the extension: a gate, an app sync
+  // or action, a card action. An extension's script never runs here.
+  const refusal = await principalScriptRefusal(args.script);
+  if (refusal) throw new Error(refusal);
   // Touch before executing (not just after) so a scratch script that's already
   // stale when a run starts can't be reaped by the retention sweep while the
   // run — which may take up to the runtime's wall-clock ceiling — is in flight.

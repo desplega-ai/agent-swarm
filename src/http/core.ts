@@ -509,7 +509,7 @@ export async function handleCore(
     const bearer = extractBearer(req);
     if (isExtensionBearer(bearer)) {
       setRequestAuth(req, null);
-      const binding = extensionCredentialBinding(bearer);
+      const binding = await extensionCredentialBinding(bearer);
       if (!binding) {
         jsonError(res, "Unauthorized", 401);
         return true;

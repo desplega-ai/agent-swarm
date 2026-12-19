@@ -1,3 +1,4 @@
+import { type ExtensionRunBinding, mintExtensionCredential } from "../../extensions/principal";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
 import { recordScriptRun, type ScriptRunTrigger } from "../../telemetry-activity";
@@ -158,5 +159,51 @@ export async function runScriptAsUserWithRunCredential(
     );
   } finally {
     await revokeUserScriptRunToken(token.tokenId);
+  }
+}
+
+/**
+ * Run a script as a principal-mode extension (src/extensions/principal.ts), for a schedule that
+ * the extension's package manages. Its `ctx.swarm` calls present a credential bound to the
+ * installation and version, which the api accepts only on `/api/mcp-bridge`, where the
+ * extension's runtime grants decide each call. The run gets no agent, no operator key, no
+ * credentials, connections or deployment egress secrets. The credential is released when the
+ * run ends.
+ */
+export async function runScriptAsExtensionWithRunCredential(
+  input: Omit<
+    RunScriptInput,
+    | "apiKey"
+    | "dbDialect"
+    | "agentId"
+    | "egressSecrets"
+    | "failedBindings"
+    | "userConfig"
+    | "apiConnections"
+    | "mcpConnections"
+    | "agentFs"
+  >,
+  binding: ExtensionRunBinding,
+  trigger: ScriptRunTrigger,
+): Promise<RunScriptOutput> {
+  const credential = await mintExtensionCredential(binding);
+  try {
+    return await countedRun(trigger, input.executor, () =>
+      runScript({
+        ...input,
+        apiKey: credential.token,
+        dbDialect: scriptDbDialect(),
+        // Empty: the SDK then sends no X-Agent-ID.
+        agentId: "",
+        // Explicit empties: omitted, the loader falls back to deployment-wide bindings.
+        egressSecrets: [],
+        failedBindings: [],
+        userConfig: {},
+        apiConnections: [],
+        mcpConnections: [],
+      }),
+    );
+  } finally {
+    await credential.release();
   }
 }
