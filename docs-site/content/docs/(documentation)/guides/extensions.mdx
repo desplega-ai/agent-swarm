@@ -282,7 +282,9 @@ Each handler receives a context with these fields:
 The extension runs as itself: the installation and its active version, with no agent behind it.
 Its `ctx.swarm` calls use `callOrigin: "extension"`, authenticated by a short-lived credential that only the in-process SDK holds and that works only on the SDK bridge.
 These calls bypass `pre.tool.call` to prevent recursion.
-An installation from before this identity (`identityMode: legacy`) still runs as its system agent `ext:<name>`, with lead privileges, until a later release converts it.
+An installation from before this identity (`identityMode: legacy`) still runs as its system agent `ext:<name>`, with lead privileges, until a later release converts it, or until you activate a version stored since this identity.
+That activation runs the installation as the extension from then on, with the grants of that version, and copies the state of its system agent into the extension's own state. A rollback never moves it back.
+A rollback of a legacy installation to another version from before this identity keeps it legacy.
 Tasks created by an extension also skip that extension's own handlers.
 
 ## Ordering and failures
@@ -312,7 +314,7 @@ A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission`
 
 ## Runtime grants
 
-An administrator can grant runtime operations to the active version of an installed extension.
+An administrator can grant runtime operations to one stored version of an installed extension: the active version, or another version before you activate it.
 A grant binds to that version and its content hash.
 
 A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
@@ -333,7 +335,8 @@ With RBAC off, the operator key can change them too.
 Agents, leads included, always get 403.
 
 ```bash
-# Read the active version, its content hash, and the current grants.
+# Read the active version, its content hash, and the current grants,
+# and the staged version with the grants prepared for it.
 curl "$API/api/extensions/<id>/runtime-grants" \
   -H "Authorization: Bearer $KEY"
 
@@ -348,10 +351,24 @@ curl -X DELETE "$API/api/extensions/<id>/runtime-grants" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
-A version or content hash that is not active returns 409. An unknown operation returns 400.
-When another version becomes active, by an upgrade or a rollback, the extension loses all its grants.
-An older version never gets its old grants back. Review the new active version and grant again.
+A version that is not stored, or another content hash, returns 409. An unknown operation returns 400.
+When another version becomes active, by an upgrade or a rollback, the extension loses the grants of every other version, and the grants prepared for the new version apply.
+An older version never gets its old grants back. Before a rollback, review that version (`GET /api/extensions/{id}/versions`) and prepare its grants.
 Uninstall deletes the grants.
+
+`GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
+`activate-version` refuses a version that would run with operations it is not granted. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+Grant them to that version first, or send `"force": true` to activate it without them:
+
+```bash
+curl -X POST "$API/api/extensions/<id>/activate-version" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"version":3,"force":true}'
+```
+
+A new version that you install over an enabled extension becomes active at once only when its code uses no operation without a grant.
+Otherwise it stays staged and the current version keeps running: grant the staged version, then activate it.
 
 ## Install and operate
 

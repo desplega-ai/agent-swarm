@@ -139,6 +139,12 @@ export interface KvRepository {
     },
   ): Promise<KvRow[]>;
   countLiveEntries(namespace: string, nowMs: number, range: KvKeyRange): Promise<number>;
+  /**
+   * Copies every entry of `from` that is live at `nowMs` into `to`, with its value, type,
+   * expiry, timestamps and audit columns. A key that already exists in `to` keeps its entry, so
+   * a second copy changes nothing. Returns the number of entries copied.
+   */
+  copyNamespace(from: string, to: string, nowMs: number): Promise<number>;
 }
 
 export abstract class BaseKvRepository implements KvRepository {
@@ -426,6 +432,19 @@ export abstract class BaseKvRepository implements KvRepository {
         AND (expires_at IS NULL OR expires_at > ${f.nowMs})${this.keyRange(f.range)}${this.jsonFieldEquals(f.jsonFieldEquals)}
       ORDER BY key
       LIMIT ${f.limit} OFFSET ${f.offset}`);
+  }
+
+  async copyNamespace(from: string, to: string, nowMs: number): Promise<number> {
+    // The WHERE clause also keeps SQLite from reading ON CONFLICT as part of the SELECT.
+    const { changes } = await this.db.run(sql`
+      INSERT INTO kv_entries (
+        namespace, key, value, value_type, expires_at, created_at, updated_at, created_by, updated_by
+      )
+      SELECT ${to}, key, value, value_type, expires_at, created_at, updated_at, created_by, updated_by
+      FROM kv_entries
+      WHERE namespace = ${from} AND (expires_at IS NULL OR expires_at > ${nowMs})
+      ON CONFLICT(namespace, key) DO NOTHING`);
+    return changes;
   }
 
   async countLiveEntries(namespace: string, nowMs: number, range: KvKeyRange): Promise<number> {

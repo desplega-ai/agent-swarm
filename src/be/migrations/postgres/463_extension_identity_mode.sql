@@ -8,9 +8,12 @@
 -- A constant default changes only the catalog: no table rewrite.
 ALTER TABLE "extensions" ADD COLUMN IF NOT EXISTS "identityMode" text NOT NULL DEFAULT 'legacy';
 
--- The same marker on each stored version: the mode of the installation that stored it.
--- 'legacy' for a version stored before this migration. It is recorded for the later
--- upgrade of a legacy installation to principal mode. Nothing reads it yet.
+-- The same marker on each stored version: the mode of the installation that runs it.
+-- 'legacy' for a version stored before this migration, or stored by a legacy installation
+-- before a legacy installation could move to principal mode. 'principal' for every version
+-- stored from now on. Activating a 'principal' version moves a legacy installation to
+-- principal mode. A rollback to a 'legacy' version keeps a legacy installation legacy
+-- (packages/storage/src/repositories/extensions.ts).
 ALTER TABLE "extension_versions" ADD COLUMN IF NOT EXISTS "identityMode" text NOT NULL DEFAULT 'legacy';
 
 -- An extension principal is an RBAC principal, so its decisions are audited.

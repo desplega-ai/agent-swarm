@@ -346,11 +346,13 @@ export function extensionsContract(engine: ContractEngine): void {
       ]);
       // Another content hash of the same version reads nothing.
       expect(await repo.listPermissions("e1", 1, "other")).toEqual([]);
-      // Only the active version takes grants, and a missing extension takes none.
-      expect(await grant("e1", 2, ["db-query"])).toBe(false);
+      // A missing extension takes none. Another version takes its own, and the active ones stay.
       expect(await grant("missing", 1, ["db-query"])).toBe(false);
-      expect(await operations("e1", 2)).toEqual([]);
+      expect(await grant("e1", 2, ["db-query"])).toBe(true);
+      expect(await operations("e1", 2)).toEqual(["db-query"]);
       expect(await operations("e1", 1)).toEqual(["db-query", "get-config"]);
+      expect(await grant("e1", 2, [])).toBe(true);
+      expect(await operations("e1", 2)).toEqual([]);
 
       // Writes that keep the active version keep its grants: a deduped reinstall, a staged draft.
       await repo.updateMetadata("e1", {
@@ -377,15 +379,24 @@ export function extensionsContract(engine: ContractEngine): void {
       });
       await repo.updateColumns("e1", { priority: 2 }, { actor: null, now: T0 });
       expect(await operations("e1", 1)).toHaveLength(2);
+      // Grants prepared for the staged version stay through writes that keep the active one.
+      expect(await grant("e1", 2, ["get-tasks"])).toBe(true);
+      await repo.updateColumns("e1", { priority: 3 }, { actor: null, now: T0 });
+      expect(await operations("e1", 2)).toEqual(["get-tasks"]);
 
-      // An upgrade drops them.
+      // An upgrade drops the old version's grants and keeps the prepared ones.
       await repo.activateSnapshot("e1", { ...content, activeVersion: 2 });
       expect(await operations("e1", 1)).toEqual([]);
-      // A rollback to the old version does not bring them back.
-      expect(await grant("e1", 2, ["db-query"])).toBe(true);
+      expect(await operations("e1", 2)).toEqual(["get-tasks"]);
+      // A rollback to the old version does not bring its old grants back.
       await repo.activateSnapshot("e1", { ...content, contentHash: "h1", activeVersion: 1 });
       expect(await operations("e1", 2)).toEqual([]);
       expect(await operations("e1", 1)).toEqual([]);
+      // An admin prepares the grants of a version below the active one, then rolls back to it.
+      await repo.updateColumns("e1", { activeVersion: 2 }, { actor: null, now: T0 });
+      expect(await grant("e1", 1, ["db-query"])).toBe(true);
+      await repo.updateColumns("e1", { activeVersion: 1 }, { actor: null, now: T0 });
+      expect(await operations("e1", 1)).toEqual(["db-query"]);
       expect(await grant("e1", 1, ["db-query"])).toBe(true);
       await repo.updateMetadata("e1", {
         priority: 1,
@@ -481,6 +492,115 @@ export function extensionsContract(engine: ContractEngine): void {
           "contentHash", "changedAt")
         VALUES ('v0', 'e1', 3, '{}', '{}', 'h3', ${T0})`);
       expect((await repo.getVersion("e1", 3))?.identityMode).toBe("legacy");
+    });
+
+    test("identity mode: a legacy row moves to principal only when a version stored as principal becomes active", async () => {
+      const legacyRow = (id: string) =>
+        storage.executor.run(sql`
+        INSERT INTO extensions (id, name, description, runtime, "manifestJson", "contentHash", version,
+          "activeVersion", enabled, priority, "configJson", status, "consecutiveFailures",
+          "createdAt", "updatedAt")
+        VALUES (${id}, ${id}, 'd', 'api', '{}', 'h2', 2, 2, ${true}, 100, '{}', 'enabled', 0, ${T0}, ${T0})`);
+      const oldVersion = (extensionId: string, version: number) =>
+        storage.executor.run(sql`
+        INSERT INTO extension_versions (id, "extensionId", version, "manifestJson", "filesJson",
+          "contentHash", "changedAt")
+        VALUES (${`${extensionId}-v${version}`}, ${extensionId}, ${version}, '{}', '{}', ${`h${version}`}, ${T0})`);
+      const content = (version: number) => ({
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: `h${version}`,
+        activeVersion: version,
+        actor: null,
+        now: T0,
+      });
+
+      // Two versions from before migration 463: a rollback between them stays legacy.
+      await legacyRow("old");
+      await oldVersion("old", 1);
+      await oldVersion("old", 2);
+      expect(await repo.activateSnapshot("old", content(1))).toMatchObject({
+        activeVersion: 1,
+        identityMode: "legacy",
+      });
+
+      // A version that a legacy installation stored as legacy, before it could move: no move.
+      await legacyRow("kept");
+      await oldVersion("kept", 1);
+      await oldVersion("kept", 2);
+      await repo.insertVersion({
+        id: "kept-v3",
+        extensionId: "kept",
+        version: 3,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: "h3",
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode: "legacy",
+        actor: null,
+      });
+      expect(await repo.activateSnapshot("kept", content(3))).toMatchObject({
+        activeVersion: 3,
+        identityMode: "legacy",
+      });
+
+      // A version stored now: activating it moves the row, and a rollback never moves it back.
+      await legacyRow("up");
+      await oldVersion("up", 1);
+      await oldVersion("up", 2);
+      await repo.insertVersion({
+        id: "up-v3",
+        extensionId: "up",
+        version: 3,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: "h3",
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode: "principal",
+        actor: null,
+      });
+      // Stored, not active yet: no move.
+      expect((await repo.findById("up"))?.identityMode).toBe("legacy");
+      expect(await repo.activateSnapshot("up", content(3))).toMatchObject({
+        activeVersion: 3,
+        identityMode: "principal",
+      });
+      expect(await repo.activateSnapshot("up", content(1))).toMatchObject({
+        activeVersion: 1,
+        identityMode: "principal",
+      });
+
+      // An install that activates new content: the version row is stored first, then the
+      // content write names it active and moves the row.
+      await legacyRow("inst");
+      await oldVersion("inst", 1);
+      await oldVersion("inst", 2);
+      await repo.insertVersion({
+        id: "inst-v3",
+        extensionId: "inst",
+        version: 3,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: "h3",
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode: "principal",
+        actor: null,
+      });
+      expect(
+        await repo.updateContent("inst", {
+          ...content(3),
+          version: 3,
+          priority: 100,
+          configJson: "{}",
+        }),
+      ).toMatchObject({ version: 3, activeVersion: 3, identityMode: "principal" });
     });
 
     test("findAssetByAssetId finds the provenance row of one live asset", async () => {

@@ -1465,7 +1465,7 @@ Extensions execute inside the API process without host isolation.
 |------|---------------------|----------|
 | `extension-enable` | `id` (UUID) | Load and enable an installed extension |
 | `extension-disable` | `id` (UUID) | Disable an extension and remove its registered hooks |
-| `extension-activate-version` | `id` (UUID), `version` (positive integer) | Activate a stored version, reloading it if enabled |
+| `extension-activate-version` | `id` (UUID), `version` (positive integer), `force` (optional boolean) | Activate a stored version, reloading it if enabled. Refused while the version would run without a grant for operations its code uses, unless `force` is true |
 | `extension-delete` | `id` (UUID) | Delete a disabled extension and its stored history; disable it first |
 
 Get the installed `id` from `extension-list`. The script SDK exposes these tools with

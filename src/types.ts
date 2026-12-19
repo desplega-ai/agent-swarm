@@ -4499,6 +4499,11 @@ export const ExtensionVersionSchema = z
     changedByAgentId: z.string().nullable(),
     changedAt: z.string(),
     changeReason: z.string().nullable(),
+    identityMode: z
+      .enum(["legacy", "principal"])
+      .describe(
+        "`principal` for a version stored since the extension principal: activating it runs the installation as the extension itself. `legacy` for an older version: activating it keeps a legacy installation on its `ext:<name>` agent.",
+      ),
   })
   .openapi("ExtensionVersion");
 export type ExtensionVersion = z.infer<typeof ExtensionVersionSchema>;

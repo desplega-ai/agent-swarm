@@ -438,7 +438,11 @@ All emitted error text passes through `scrubSecrets`.
 - `principal`: the installation acts as itself, `{ kind: "extension", extensionId, version }` in `src/rbac/types.ts`, with the runtime grants of its active version. A new install starts here.
 - `legacy`: the installation acts through its `ext:<name>` agent with Lead equivalence, as before migration 463. Rows that existed then keep it until a later release converts them.
 
-No write changes the mode yet: an upgrade or a rollback of a legacy installation keeps it legacy. A later step converts legacy installations.
+Each stored version has the same marker (`extension_versions.identityMode`): `legacy` for a version stored before migration 463, `principal` for every later one. `GET /api/extensions/{id}/versions` returns it.
+
+A legacy installation moves to principal mode when a `principal` version becomes active: an upgrade with `activate-version`, or an install that activates. It never moves back. The repository changes the mode in the transaction that changes `activeVersion` (`setActiveVersion` in `packages/storage/src/repositories/extensions.ts`). A rollback of a legacy installation to another `legacy` version keeps it legacy. A rollback of a principal installation to a `legacy` version keeps it principal, so that version runs with its own grants.
+
+The move carries the state. A legacy installation keeps its state in its agent's namespace (`task:agent:<agentId>`, from `extensions.agentId`). In the same transaction, `carryLegacyState` in `src/extensions/lifecycle.ts` copies every live entry of that namespace into `extension:<id>` (`copyNamespace` in `packages/storage/src/repositories/kv.ts`), with its expiry. A key that already exists in `extension:<id>` keeps its value, so a retry copies nothing twice. The old namespace and the `ext:<name>` agent stay for a later step, which retires the agent.
 
 In principal mode, every `ctx.swarm` call presents a short-lived credential (`aseext_`, `src/extensions/principal.ts`) bound to the installation and version, with no agent ID. Only its sha256 is stored, in `extension_run_credentials` (migration 464), so a scheduled or workflow script can reach any API replica. A credential ends when its run ends, after 15 minutes, or when the installation is disabled, auto-disabled, uninstalled or activates another version. The SDK sends every method to `/api/mcp-bridge`, the only route that accepts it, returns the REST shape for `kv_get`, `kv_getOrNull`, `kv_set`, `kv_incr`, `kv_delete`, `kv_del`, `kv_list`, `config_get` and `db_query` (`{ error }` with 403 or 400 for a tool refusal), and `{ tasks }` with the `get-tasks` rows for `task_list`, whose REST-only filters do nothing, and sends the `ttlSeconds` alias of `kv_set` as `expiresInSec`. Each call checks that the installation is enabled with that version active, then checks the grant (`extension.runtime` in `src/rbac/can.ts`). `ctx.state` calls the same tools in process. A disable, an upgrade or a revoke applies to the next call.
 
@@ -465,7 +469,7 @@ An image from before migration 464 (migration 463 only, or main) does not run th
 
 ## Runtime grants
 
-An administrator grants runtime operations to the active version of one installation.
+An administrator grants runtime operations to one stored version of an installation: the active one, or another one before it becomes active.
 A grant binds to that version and to the content hash of its stored snapshot.
 The code is `src/extensions/runtime-grants.ts`. The table is `extension_permissions` (migration 460).
 
@@ -512,17 +516,28 @@ curl -X PUT "$API/api/extensions/<id>/runtime-grants" \
 curl -X DELETE "$API/api/extensions/<id>/runtime-grants" -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
-- `GET` returns `activeVersion`, `activeContentHash`, the granted `operations`, `grantedBy` and `grantedAt`.
-- `PUT` replaces the whole list. Send `version` and `contentHash` from `GET`. Another version or hash returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes.
-- `DELETE` revokes every grant of the installation.
-- Each change writes a `lifecycle.runtime-grants.replaced` or `lifecycle.runtime-grants.revoked` run.
+- `GET` returns `activeVersion`, `activeContentHash`, the granted `operations`, `grantedBy` and `grantedAt`, and `staged`: the newest version above the active one, with the grants prepared for it (null without one).
+- `PUT` replaces the whole list of one version. Send `version` and `contentHash` of a stored version: the active one or `staged` from `GET`, or another one from `GET /api/extensions/{id}/versions` before a rollback. A version that is not stored, or another hash, returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes that version's grants.
+- `DELETE` revokes every grant of the installation, for all versions.
+- Each change writes a `lifecycle.runtime-grants.replaced` or `lifecycle.runtime-grants.revoked` run, with the version it changed.
+
+`GET /api/extensions/{id}` returns `runtimeOperations` for the active and the staged version, and the install and `activate-version` responses return it for their version: `used` (grantable operations its hook and script code names, from a scan of the source), `granted`, `ungranted` (used without a grant) and `unsupported` (named, and no grant allows them). The scan is advice for the admin. The grants decide each call at run time.
 
 A grant never outlives its version.
-Each repository write that sets `activeVersion` deletes the grants of every other version in the same transaction: an upgrade, a rollback with `activate-version`, and a reinstall that activates.
-A rollback to an older version therefore starts without grants. Review that version and grant again.
-A staged version keeps the grants of the active version.
+Each repository write that changes `activeVersion` deletes the grants of every other version in the same transaction: an upgrade, a rollback with `activate-version`, and a reinstall that activates. The grants prepared for the newly active version stay and apply.
+An old version therefore never gets its old grants back. Before a rollback, review that version and prepare its grants.
+A staged version keeps the grants of the active version. A write that keeps the active version changes no grant.
 Uninstall deletes the grants through the foreign key. A reinstall gets a new installation ID and no grants.
-`replacePermissions` runs in its own transaction and locks the extension row, so a concurrent activation either waits and then deletes the new grants, or makes the grant request fail with 409.
+`replacePermissions` runs in its own transaction and locks the extension row, so it runs before or after a concurrent activation. An activation that runs after it deletes the grants of every version but the new active one.
+
+### Activation waits for grants
+
+A version that would run as the extension (a principal installation, or a legacy one that activates a `principal` version) gets only its own grants.
+`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while its `ungranted` or `unsupported` list is not empty, and lists those `operations`. Nothing changes: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants` in `src/extensions/runtime-grants.ts`).
+Grant the listed operations to that version first, or send `force: true` to activate it without them. Each call to an ungranted operation is then denied. The `extension-activate-version` MCP tool takes the same `force`.
+An install of new content over an enabled extension (operator key or dashboard user) activates it at once only when its code uses no operation without a grant. Otherwise the new version stays staged, and the response shows `runtimeOperations.ungranted`.
+
+To upgrade a legacy installation: install the new version (it stays staged when it needs grants), grant the staged version, then activate it. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal.
 
 ## Configuration and read safety
 

@@ -53,13 +53,17 @@ export type LegacyExtension = {
   manifest: Record<string, unknown>;
   files: Record<string, string>;
   enabled: boolean;
+  /** Older versions, stored before `manifest` and `files` (versions 1, 2, ...). */
+  previous?: ReadonlyArray<{ manifest: Record<string, unknown>; files: Record<string, string> }>;
 };
 
 /**
  * A copy of the base fixture, migrated, with `extensions` installed as legacy installations:
  * rows written without `identityMode`, so the column default (`legacy`, migration 463) applies,
- * as for every installation that existed before that migration. Version 1 holds the given
- * content with its real content hash, so installing the same bundle again adds its assets.
+ * as for every installation that existed before that migration. The newest version holds the
+ * given content with its real content hash and is active, so installing the same bundle again
+ * adds its assets. `previous` content is stored as the older versions. Every version is written
+ * without `identityMode` too: a version stored before migration 463.
  * An enabled one acts through its `ext:<name>` agent, which the API creates when it loads the
  * installation at boot.
  */
@@ -74,37 +78,53 @@ export async function legacyExtensionsFixture(
     (db) => {
       for (const extension of extensions) {
         // As the install route stores it: the parsed manifest, the files in canonical order.
-        const manifest = ExtensionManifestSchema.parse(extension.manifest);
-        const files = canonicalFiles(extension.files);
-        const manifestJson = JSON.stringify(manifest);
-        const contentHash = bundleContentHash(manifest, files);
+        const stored = (bundle: {
+          manifest: Record<string, unknown>;
+          files: Record<string, string>;
+        }) => {
+          const manifest = ExtensionManifestSchema.parse(bundle.manifest);
+          const files = canonicalFiles(bundle.files);
+          return {
+            manifest,
+            files,
+            manifestJson: JSON.stringify(manifest),
+            contentHash: bundleContentHash(manifest, files),
+          };
+        };
+        const versions = [...(extension.previous ?? []), extension].map(stored);
+        const { manifest, files, manifestJson, contentHash } = versions.at(-1)!;
         db.run(
           `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, createdAt, updatedAt)
-           VALUES (?, ?, ?, 'api', ?, ?, 1, 1, ?, 100, '{}', ?, 0, ?, ?)`,
+           VALUES (?, ?, ?, 'api', ?, ?, ?, ?, ?, 100, '{}', ?, 0, ?, ?)`,
           [
             extension.id,
             extension.name,
             manifest.description,
             manifestJson,
             contentHash,
+            versions.length,
+            versions.length,
             extension.enabled ? 1 : 0,
             extension.enabled ? "enabled" : "disabled",
             now,
             now,
           ],
         );
-        db.run(
-          `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt)
-           VALUES (?, ?, 1, ?, ?, ?, ?)`,
-          [
-            `${extension.id}-v1`,
-            extension.id,
-            manifestJson,
-            JSON.stringify(files),
-            contentHash,
-            now,
-          ],
-        );
+        versions.forEach((version, index) => {
+          db.run(
+            `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+              `${extension.id}-v${index + 1}`,
+              extension.id,
+              index + 1,
+              version.manifestJson,
+              JSON.stringify(version.files),
+              version.contentHash,
+              now,
+            ],
+          );
+        });
         for (const [path, content] of Object.entries(files)) {
           db.run(
             `INSERT INTO extension_files (id, extensionId, path, content, contentHash)

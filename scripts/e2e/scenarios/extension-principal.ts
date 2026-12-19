@@ -33,7 +33,12 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * one.
  *
  * A legacy install (from before migration 463, prepared in a fixture) behaves as before: it
- * acts through its `ext:` agent with Lead equivalence and only records denials.
+ * acts through its `ext:` agent with Lead equivalence and only records denials, also after a
+ * rollback to an older legacy version. A new version waits for its grants: the install stays
+ * staged, and activating it is refused with 409 until an admin grants the staged version. Then
+ * it runs as the extension, with the state of its legacy agent copied into its own namespace,
+ * and no new agent. A rollback to a legacy version keeps it a principal: that version needs its
+ * own grants (prepared before the rollback) or `force`.
  */
 
 type Json = Record<string, unknown>;
@@ -69,6 +74,24 @@ const extension: SwarmExtension = (api) => {
       // Denied for every extension: a reserved namespace.
       await ctx.swarm.kv_set({ namespace: "durable:${mark}", key: "k", value: 1 });
     }
+  });
+};
+
+export default extension;
+`;
+}
+
+/** A hook with state only: it needs no grant, so an install of a new version activates at once. */
+function stateHooks(mark: string, label: string): string {
+  return `
+import { block, type SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.tool.call", async (event, ctx) => {
+    const args = (event.args ?? {}) as { key?: unknown };
+    if (event.tool !== "kv-get" || args.key !== "${mark}-count") return;
+    const count = await ctx.state.incr("count");
+    return block(\`${label}: count \${count}\`);
   });
 };
 
@@ -1011,9 +1034,11 @@ definition:
   );
 }
 
-async function legacyAsBefore(ctx: ScenarioContext, mark: string): Promise<void> {
+async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
+  const stateName = `e2e-legacy-state-${mark}`;
+  const stateId = `legacy-state-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
     fixtureSut = await ctx.startFixtureSut(
@@ -1021,23 +1046,60 @@ async function legacyAsBefore(ctx: ScenarioContext, mark: string): Promise<void>
         {
           id,
           name,
+          // Two versions from before migration 463: version 2 is active.
+          previous: [
+            { manifest: manifest(name, "0.9.0"), files: { "hooks.ts": hooks(mark, "old") } },
+          ],
           manifest: manifest(name, "1.0.0"),
           files: { "hooks.ts": hooks(mark, "legacy") },
+          enabled: true,
+        },
+        {
+          id: stateId,
+          name: stateName,
+          manifest: manifest(stateName, "1.0.0"),
+          files: { "hooks.ts": stateHooks(mark, "legacy-state") },
           enabled: true,
         },
       ]),
       { EXTENSION_ALLOW_INLINE_INSTALL: "true" },
     );
     const { api, connectMcp, db } = fixtureSut;
+    const activate = (version: number, force?: true) =>
+      api("POST", `/api/extensions/${id}/activate-version`, {
+        body: force ? { version, force } : { version },
+      });
+    const checked = (namespace: string) =>
+      db.get<{ value: string }>(
+        sql`SELECT value FROM kv_entries WHERE namespace = ${namespace} AND key = ${`ext:${name}:checked`}`,
+      )?.value;
+    const expectRefused = (
+      response: Awaited<ReturnType<typeof activate>>,
+      version: number,
+      label: string,
+    ) => {
+      expectStatus(response, [409], label);
+      const body = asRecord(response.json);
+      expect(
+        body.error === "runtime_grants_missing" &&
+          body.version === version &&
+          JSON.stringify(body.operations) === JSON.stringify(["db-query"]),
+        `${label}: ${JSON.stringify(body)}`,
+      );
+    };
 
+    // ---------------------------------------------------------------- legacy behaves as before
     const legacy = await extensionRecord(api, id);
     expect(
       legacy.identityMode === "legacy" &&
+        legacy.activeVersion === 2 &&
         legacy.enabled === true &&
         typeof legacy.agentId === "string" &&
         extAgents(db, name) === 1,
       `the fixture install is not a running legacy install: ${JSON.stringify(legacy)}`,
     );
+    const legacyNamespace = `task:agent:${legacy.agentId}`;
+    const ownNamespace = `extension:${id}`;
     const workerId = await registerWorkerOn(api, `e2e-legacy-worker-${mark}`);
     // Its `ext:` agent reads without any grant, as before.
     expectToolError(
@@ -1058,10 +1120,178 @@ async function legacyAsBefore(ctx: ScenarioContext, mark: string): Promise<void>
       `legacy denial: ${JSON.stringify(legacyRuns)}`,
     );
     // Its state stays in its agent's namespace.
-    const state = db.get<{ value: string }>(
-      sql`SELECT value FROM kv_entries WHERE namespace = ${`task:agent:${legacy.agentId}`} AND key = ${`ext:${name}:checked`}`,
+    expect(checked(legacyNamespace) === "1", `legacy state: ${checked(legacyNamespace)}`);
+
+    // ---------------------------------------------------------------- a rollback to a legacy version stays legacy
+    const rolledBack = await activate(1);
+    expectStatus(rolledBack, [200], "roll back to legacy version 1");
+    expect(
+      asRecord(asRecord(rolledBack.json).extension).identityMode === "legacy" &&
+        asRecord(asRecord(rolledBack.json).extension).activeVersion === 1,
+      `the rollback left legacy mode: ${JSON.stringify(rolledBack.json)}`,
     );
-    expect(state?.value === "1", `legacy state: ${JSON.stringify(state)}`);
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-gate`),
+      "legacy version 1 still reads through its agent",
+      "old: checked 1",
+    );
+    expect(checked(legacyNamespace) === "2", `legacy state: ${checked(legacyNamespace)}`);
+
+    // ---------------------------------------------------------------- an upgrade waits for its grants
+    const installV3 = await api("POST", "/api/extensions/install", {
+      body: { manifest: manifest(name, "2.0.0"), files: { "hooks.ts": hooks(mark, "v3") } },
+    });
+    expectStatus(installV3, [200], "install version 3");
+    const staged = asRecord(installV3.json);
+    const stagedExtension = asRecord(staged.extension);
+    const stagedOps = asRecord(staged.runtimeOperations);
+    expect(
+      stagedExtension.activeVersion === 1 &&
+        stagedExtension.version === 3 &&
+        stagedExtension.identityMode === "legacy" &&
+        stagedOps.version === 3 &&
+        JSON.stringify(stagedOps.ungranted) === JSON.stringify(["db-query"]),
+      `version 3 did not wait for its grants: ${JSON.stringify(staged)}`,
+    );
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-gate`),
+      "legacy keeps running while version 3 waits",
+      "old: checked 1",
+    );
+    expect(checked(legacyNamespace) === "3", `legacy state: ${checked(legacyNamespace)}`);
+    // Activating it without the grant is refused, and nothing changes.
+    expectRefused(await activate(3), 3, "activate version 3 without its grant");
+    const unchanged = await extensionRecord(api, id);
+    expect(
+      unchanged.identityMode === "legacy" &&
+        unchanged.activeVersion === 1 &&
+        unchanged.enabled === true,
+      `a refused activation changed the install: ${JSON.stringify(unchanged)}`,
+    );
+
+    // ---------------------------------------------------------------- an admin grants the staged version
+    const admin = await adminToken(api, `Legacy admin ${mark}`);
+    const before = asRecord((await api("GET", `/api/extensions/${id}/runtime-grants`)).json);
+    const stagedGrants = asRecord(before.staged);
+    expect(
+      before.activeVersion === 1 &&
+        stagedGrants.version === 3 &&
+        JSON.stringify(stagedGrants.operations) === "[]",
+      `grants before: ${JSON.stringify(before)}`,
+    );
+    const granted = await api("PUT", `/api/extensions/${id}/runtime-grants`, {
+      apiKey: admin.token,
+      body: { version: 3, contentHash: stagedGrants.contentHash, operations: ["db-query"] },
+    });
+    expectStatus(granted, [200], "admin grants the staged version");
+    expect(
+      JSON.stringify(asRecord(asRecord(granted.json).staged).operations) ===
+        JSON.stringify(["db-query"]),
+      `staged grant: ${JSON.stringify(granted.json)}`,
+    );
+    const detail = await api("GET", `/api/extensions/${id}`);
+    expectStatus(detail, [200], "read the extension detail");
+    const detailOps = asRecord(asRecord(detail.json).runtimeOperations);
+    expect(
+      JSON.stringify(asRecord(detailOps.staged).ungranted) === "[]",
+      `detail of the staged version: ${JSON.stringify(detailOps)}`,
+    );
+
+    // ---------------------------------------------------------------- activation moves it to the principal, state included
+    const activated = await activate(3);
+    expectStatus(activated, [200], "activate version 3");
+    const after = asRecord(activated.json);
+    expect(
+      asRecord(after.extension).identityMode === "principal" &&
+        asRecord(after.extension).activeVersion === 3 &&
+        JSON.stringify(asRecord(after.runtimeOperations).ungranted) === "[]",
+      `activation: ${JSON.stringify(after)}`,
+    );
+    // Its legacy state was copied into its own namespace, and the old namespace stays.
+    expect(checked(ownNamespace) === "3", `copied state: ${checked(ownNamespace)}`);
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-gate`),
+      "version 3 runs as itself with its grant",
+      "v3: checked 1",
+    );
+    expect(
+      checked(ownNamespace) === "4" && checked(legacyNamespace) === "3",
+      `state after the switch: own ${checked(ownNamespace)}, legacy ${checked(legacyNamespace)}`,
+    );
+    await waitForAudit(db, `${id}@3`, "db-query", "allow");
+    // No new `ext:` agent: the legacy one stays as it was for step 6b.
+    expect(extAgents(db, name) === 1, "the upgrade created another extension agent");
+
+    // ---------------------------------------------------------------- an install that activates moves the state too
+    // A hook with state only needs no grant: the new version becomes active at once.
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-count`),
+      "legacy state hook",
+      "legacy-state: count 1",
+    );
+    const stateUpgrade = await api("POST", "/api/extensions/install", {
+      body: {
+        manifest: manifest(stateName, "2.0.0"),
+        files: { "hooks.ts": stateHooks(mark, "state-v2") },
+      },
+    });
+    expectStatus(stateUpgrade, [200], "install version 2 of the state hook");
+    const stateExtension = asRecord(asRecord(stateUpgrade.json).extension);
+    expect(
+      stateExtension.identityMode === "principal" &&
+        stateExtension.activeVersion === 2 &&
+        JSON.stringify(asRecord(asRecord(stateUpgrade.json).runtimeOperations).used) === "[]",
+      `the state hook did not activate as the extension: ${JSON.stringify(stateUpgrade.json)}`,
+    );
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-count`),
+      "the state hook keeps its count as the extension",
+      "state-v2: count 2",
+    );
+
+    // ---------------------------------------------------------------- a rollback never moves it back
+    // Version 1 now runs as the extension too, so it needs its own grant.
+    expectRefused(await activate(1), 1, "roll back to version 1 without its grant");
+    const versions = await api("GET", `/api/extensions/${id}/versions`);
+    expectStatus(versions, [200], "list the versions");
+    const v1 = (asRecord(versions.json).versions as Json[]).find((row) => row.version === 1);
+    expect(v1?.identityMode === "legacy", `version 1 marker: ${JSON.stringify(v1)}`);
+    expectStatus(
+      await api("PUT", `/api/extensions/${id}/runtime-grants`, {
+        apiKey: admin.token,
+        body: { version: 1, contentHash: v1?.contentHash, operations: ["db-query"] },
+      }),
+      [200],
+      "admin prepares the grants of version 1 before the rollback",
+    );
+    const rollback = await activate(1);
+    expectStatus(rollback, [200], "roll back to version 1 with its grant");
+    expect(
+      asRecord(asRecord(rollback.json).extension).identityMode === "principal",
+      `the rollback moved back to legacy: ${JSON.stringify(rollback.json)}`,
+    );
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-gate`),
+      "version 1 runs as itself with its grant",
+      "old: checked 1",
+    );
+    expect(checked(ownNamespace) === "5", `state after the rollback: ${checked(ownNamespace)}`);
+
+    // Version 3 lost its grant when version 1 became active: only force activates it now.
+    expectRefused(await activate(3), 3, "activate version 3 again without its grant");
+    const forced = await activate(3, true);
+    expectStatus(forced, [200], "force version 3 without its grant");
+    expect(
+      asRecord(asRecord(forced.json).extension).activeVersion === 3 &&
+        JSON.stringify(asRecord(asRecord(forced.json).runtimeOperations).ungranted) ===
+          JSON.stringify(["db-query"]),
+      `forced activation: ${JSON.stringify(forced.json)}`,
+    );
+    expectToolError(
+      await probe(connectMcp, workerId, `${mark}-gate`),
+      "forced version 3 is denied its read",
+      "v3: cannot check",
+    );
   } finally {
     await fixtureSut?.stop();
   }
@@ -1091,7 +1321,7 @@ export const extensionPrincipal: Scenario = {
       await sdkPaths(ctx, mark, installed.admin, installed.id);
       managed = await managedRuns(ctx, mark, installed.admin);
       await unboundRuns(ctx, mark, cleanup);
-      await legacyAsBefore(ctx, mark);
+      await legacyUpgrade(ctx, mark);
     } finally {
       for (const step of cleanup) await step();
       if (managed) await ctx.api("DELETE", `/api/extensions/${managed.id}`);

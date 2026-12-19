@@ -10,10 +10,11 @@ import { registerWorker } from "./workflow-helpers";
  *
  * Anyone who reads extensions reads grants. With RBAC on, only an admin user changes them: a
  * viewer, a Lead and the operator key get 403. With RBAC off (a second API), the operator key
- * changes them and a Lead still gets 403. A grant binds to the active version and its content
- * hash: an unknown operation is 400, a stale version or hash is 409. A staged version keeps the
- * grants, activating it drops them, and a rollback to version 1 does not bring them back.
- * Revoke deletes them all.
+ * changes them and a Lead still gets 403. A grant binds to one stored version and its content
+ * hash: an unknown operation is 400, a version that is not stored or a stale hash is 409. A
+ * staged version keeps the active grants, and an admin prepares its own grants before
+ * activating it: activation drops the old version's grants and keeps the prepared ones. A
+ * rollback to version 1 does not bring its old grants back. Revoke deletes them all.
  *
  * Visible denials: an enabled hook that ignores a denied `ctx.swarm` call (a write to the
  * reserved `durable:` KV namespace) leaves an error row that names the operation and holds none
@@ -133,6 +134,7 @@ export const extensionRuntimeGrants: Scenario = {
             operations: [],
             grantedBy: null,
             grantedAt: null,
+            staged: null,
           }),
         `initial grants: ${JSON.stringify(initial.json)}`,
       );
@@ -191,7 +193,7 @@ export const extensionRuntimeGrants: Scenario = {
       expectStatus(
         await ctx.api("PUT", grantsPath(), { ...asAdmin, body: { ...body1, version: 2 } }),
         [409],
-        "a version that is not active",
+        "a version that is not stored",
       );
       const granted = await ctx.api("PUT", grantsPath(), {
         ...asAdmin,
@@ -256,14 +258,29 @@ export const extensionRuntimeGrants: Scenario = {
 
       // ------------------------------------------------------------ upgrade and rollback
       expectStatus(await install("Runtime grants v2"), [200], "stage version 2");
+      const hash2 = contentHash(2);
       const staged = asRecord((await ctx.api("GET", grantsPath(), asAdmin)).json);
       expect(
         staged.activeVersion === 1 &&
           JSON.stringify(staged.operations) ===
-            JSON.stringify(["db-query", "kv-namespace:ext:e2e-shared"]),
+            JSON.stringify(["db-query", "kv-namespace:ext:e2e-shared"]) &&
+          JSON.stringify(staged.staged) ===
+            JSON.stringify({ version: 2, contentHash: hash2, operations: [] }),
         `a staged version changed the grants: ${JSON.stringify(staged)}`,
       );
-      const hash2 = contentHash(2);
+      // The admin prepares the grants of the staged version: the active ones stay.
+      const prepared = await ctx.api("PUT", grantsPath(), {
+        ...asAdmin,
+        body: { version: 2, contentHash: hash2, operations: ["get-config"] },
+      });
+      expectStatus(prepared, [200], "admin prepares the grants of version 2");
+      expect(
+        JSON.stringify(asRecord(prepared.json).operations) ===
+          JSON.stringify(["db-query", "kv-namespace:ext:e2e-shared"]) &&
+          JSON.stringify(asRecord(asRecord(prepared.json).staged).operations) ===
+            JSON.stringify(["get-config"]),
+        `prepared grants: ${JSON.stringify(prepared.json)}`,
+      );
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {
           body: { version: 2 },
@@ -275,17 +292,10 @@ export const extensionRuntimeGrants: Scenario = {
       expect(
         upgraded.activeVersion === 2 &&
           upgraded.activeContentHash === hash2 &&
-          JSON.stringify(upgraded.operations) === "[]" &&
-          storedGrants() === 0,
-        `the upgrade kept grants: ${JSON.stringify(upgraded)}`,
-      );
-      expectStatus(
-        await ctx.api("PUT", grantsPath(), {
-          ...asAdmin,
-          body: { version: 2, contentHash: hash2, operations: ["get-config"] },
-        }),
-        [200],
-        "admin grants version 2",
+          JSON.stringify(upgraded.operations) === JSON.stringify(["get-config"]) &&
+          upgraded.staged === null &&
+          storedGrants() === 1,
+        `the upgrade kept old grants or lost the prepared ones: ${JSON.stringify(upgraded)}`,
       );
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {

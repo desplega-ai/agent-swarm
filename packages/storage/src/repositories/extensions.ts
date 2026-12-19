@@ -14,7 +14,8 @@ const ASSET_OWNER_BATCH = 500;
 /**
  * How an installation acts at run time. `legacy`: through its `ext:<name>` agent, as before
  * migration 463. Rows that existed then keep it. `principal`: as the extension itself, with the
- * runtime grants of its active version. New installs start here.
+ * runtime grants of its active version. New installs start here, and a legacy row moves here
+ * when a version stored from migration 463 on becomes active. It never moves back.
  */
 export const EXTENSION_IDENTITY_MODES = ["legacy", "principal"] as const;
 export type ExtensionIdentityMode = (typeof EXTENSION_IDENTITY_MODES)[number];
@@ -54,8 +55,9 @@ export type ExtensionVersionRow = {
   changedAt: string;
   changeReason: string | null;
   /**
-   * The mode of the installation that stored this version: `principal` or `legacy`. A version
-   * stored before migration 463 is `legacy`.
+   * The mode this version runs in. `legacy` for a version stored before migration 463, or by a
+   * legacy installation before it could move to principal mode. Activating a `principal`
+   * version moves a legacy installation to principal mode.
    */
   identityMode: ExtensionIdentityMode;
   created_by: string | null;
@@ -108,7 +110,7 @@ export type NewExtensionVersion = {
   changedByAgentId: string | null;
   changedAt: string;
   changeReason: string | null;
-  /** The mode of the installation that stores this version (`ExtensionVersionRow.identityMode`). */
+  /** The mode this version runs in (`ExtensionVersionRow.identityMode`). */
   identityMode: ExtensionIdentityMode;
   actor: string | null;
 };
@@ -231,10 +233,16 @@ export interface ExtensionsRepository {
   /**
    * Same content: only priority, config and the active version change.
    *
-   * Every write that sets `activeVersion` (this one, `updateContent`, `activateSnapshot`
-   * and `updateColumns`) also deletes the runtime grants and the run credentials of every other
-   * version in the same transaction, so an upgrade or a rollback never brings an old grant
-   * back, and a run of the old version stops acting.
+   * Every write that changes `activeVersion` (this one, `updateContent`, `activateSnapshot`
+   * and `updateColumns`) also, in the same transaction:
+   * - deletes the runtime grants and the run credentials of every other version, so an upgrade
+   *   or a rollback never brings an old grant back, and a run of the old version stops acting.
+   *   Grants prepared for the version that becomes active stay;
+   * - moves a `legacy` row to `principal` when the version that becomes active was stored from
+   *   migration 463 on (`extension_versions.identityMode`). A rollback to an older version keeps
+   *   a legacy row legacy. Insert the version row first: a version that is not stored yet
+   *   moves nothing.
+   * A write that keeps the active version changes none of these.
    */
   updateMetadata(
     id: string,
@@ -324,9 +332,10 @@ export interface ExtensionsRepository {
     contentHash: string,
   ): Promise<ExtensionPermissionRow[]>;
   /**
-   * Replaces every runtime grant of the installation with `operations` for one version and
-   * content hash, in one transaction. Locks the extension row first, and writes nothing
-   * (returns false) when the extension is missing or `version` is not its active version.
+   * Replaces the runtime grants of one version of the installation with `operations` for that
+   * version and content hash, in one transaction: the active version, or any other stored
+   * version, before it becomes active (an upgrade or a rollback). Locks the extension row first,
+   * and writes nothing (returns false) when the extension is missing.
    */
   replacePermissions(grant: ExtensionPermissionsReplace): Promise<boolean>;
   /** Deletes every runtime grant of the installation. */
@@ -381,22 +390,34 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   }
 
   /**
-   * Grants bind to the version that was active when an administrator gave them. Run a write
-   * that sets the active version, then drop the grants and the run credentials of every other
-   * version, atomically.
+   * Grants bind to the version they name. Run a write that may set the active version. When the
+   * active version changed, drop the grants and the run credentials of every other version, and
+   * move a `legacy` row to `principal` when the newly active version was stored from migration
+   * 463 on, atomically. Grants prepared for the newly active version stay.
    */
-  private setActiveVersion(update: SqlQuery): Promise<ExtensionRow | null> {
+  private setActiveVersion(id: string, update: SqlQuery): Promise<ExtensionRow | null> {
     return this.db.transaction(async () => {
+      const before = await this.db.get<{ activeVersion: number }>(
+        sql`SELECT "activeVersion" FROM extensions WHERE id = ${id}${forUpdate}`,
+      );
       const row = await this.db.get<ExtensionRow>(update);
-      if (row) {
-        await this.db.run(
-          sql`DELETE FROM extension_permissions WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
-        );
-        await this.db.run(
-          sql`DELETE FROM extension_run_credentials WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
-        );
+      if (!row || !before || Number(before.activeVersion) === Number(row.activeVersion)) {
+        return row;
       }
-      return row;
+      await this.db.run(
+        sql`DELETE FROM extension_permissions WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
+      );
+      await this.db.run(
+        sql`DELETE FROM extension_run_credentials WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
+      );
+      if (row.identityMode !== "legacy") return row;
+      const activated = await this.db.get<{ identityMode: ExtensionIdentityMode }>(
+        sql`SELECT "identityMode" FROM extension_versions WHERE "extensionId" = ${row.id} AND version = ${row.activeVersion}`,
+      );
+      if (activated?.identityMode !== "principal") return row;
+      return await this.db.get<ExtensionRow>(
+        sql`UPDATE extensions SET "identityMode" = 'principal' WHERE id = ${row.id} RETURNING *`,
+      );
     });
   }
 
@@ -410,36 +431,45 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       now: string;
     },
   ): Promise<ExtensionRow | null> {
-    return this.setActiveVersion(sql`
+    return this.setActiveVersion(
+      id,
+      sql`
       UPDATE extensions SET
         priority = ${u.priority}, "configJson" = ${u.configJson}, "activeVersion" = ${u.activeVersion},
         updated_by = ${u.actor}, "updatedAt" = ${u.now}
       WHERE id = ${id}
-      RETURNING *`);
+      RETURNING *`,
+    );
   }
 
   updateContent(
     id: string,
     u: ExtensionContentUpdate & { version: number; priority: number; configJson: string },
   ): Promise<ExtensionRow | null> {
-    return this.setActiveVersion(sql`
+    return this.setActiveVersion(
+      id,
+      sql`
       UPDATE extensions SET
         description = ${u.description}, runtime = ${u.runtime}, "manifestJson" = ${jsonText(u.manifestJson)},
         "contentHash" = ${u.contentHash}, version = ${u.version}, "activeVersion" = ${u.activeVersion},
         priority = ${u.priority}, "configJson" = ${u.configJson}, updated_by = ${u.actor},
         "updatedAt" = ${u.now}
       WHERE id = ${id}
-      RETURNING *`);
+      RETURNING *`,
+    );
   }
 
   activateSnapshot(id: string, u: ExtensionContentUpdate): Promise<ExtensionRow | null> {
-    return this.setActiveVersion(sql`
+    return this.setActiveVersion(
+      id,
+      sql`
       UPDATE extensions SET
         description = ${u.description}, runtime = ${u.runtime}, "manifestJson" = ${jsonText(u.manifestJson)},
         "contentHash" = ${u.contentHash}, "activeVersion" = ${u.activeVersion},
         updated_by = ${u.actor}, "updatedAt" = ${u.now}
       WHERE id = ${id}
-      RETURNING *`);
+      RETURNING *`,
+    );
   }
 
   updateColumns(
@@ -469,7 +499,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     const update = sql`UPDATE extensions SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id}${owner} RETURNING *`;
     return u.activeVersion === undefined
       ? this.db.get<ExtensionRow>(update)
-      : this.setActiveVersion(update);
+      : this.setActiveVersion(id, update);
   }
 
   recordFailure(
@@ -644,12 +674,14 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   replacePermissions(g: ExtensionPermissionsReplace): Promise<boolean> {
     return this.db.transaction(async () => {
       // The row lock orders this write against a concurrent activation: either the activation
-      // waits and then drops these grants, or this read sees the new active version.
+      // waits and then drops the grants it must drop, or this write runs after it.
       const locked = await this.db.get<{ activeVersion: number }>(
         sql`SELECT "activeVersion" FROM extensions WHERE id = ${g.extensionId}${forUpdate}`,
       );
-      if (!locked || Number(locked.activeVersion) !== g.version) return false;
-      await this.deletePermissions(g.extensionId);
+      if (!locked) return false;
+      await this.db.run(
+        sql`DELETE FROM extension_permissions WHERE "extensionId" = ${g.extensionId} AND version = ${g.version}`,
+      );
       for (const operation of new Set(g.operations)) {
         await this.db.run(sql`
           INSERT INTO extension_permissions (
