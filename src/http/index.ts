@@ -827,6 +827,14 @@ try {
   if (isRbacEnabled()) throw err;
 }
 
+// Classify every extension asset once (managed or replaced) on package-content hashes,
+// before seeders, imports, extension loading and the first request. A failure is logged
+// and changes nothing; upgrades still read the old format and the next boot tries again.
+{
+  const { upgradeExtensionAssetHashes } = await import("../be/extensions/asset-hash-upgrade");
+  await upgradeExtensionAssetHashes();
+}
+
 // Seed the built-in entity catalog (scripts today; more kinds later) so
 // `script-search` & co. return useful hits from a fresh DB. Idempotent and
 // version-aware: a pristine entity updates when its source changes, a

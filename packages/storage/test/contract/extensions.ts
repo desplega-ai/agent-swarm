@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ExtensionsRepository, NewExtension, Storage } from "../../src";
+import { sql } from "../../src";
 import type { ContractEngine } from "./env";
 
 const T0 = "2026-11-21T10:00:00.000Z";
@@ -155,6 +156,7 @@ export function extensionsContract(engine: ContractEngine): void {
         name: "s1",
         assetId: "a1",
         seededHash: "x",
+        state: "managed" as const,
         enabledBefore: null,
         actor: null,
         now: T0,
@@ -170,6 +172,48 @@ export function extensionsContract(engine: ContractEngine): void {
       await repo.setAssetEnabledBefore("as1", null, "u", T0);
       await repo.deleteAsset("as3");
       expect((await repo.listAssets("e1")).map((row) => row.enabledBefore)).toEqual([null]);
+    });
+
+    test("asset state defaults to managed and an upsert sets it both ways", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      // A row written before the state column existed: the column default applies.
+      await storage.executor.run(sql`
+        INSERT INTO extension_assets (id, "extensionId", kind, "assetId", name, "seededHash", "createdAt", "updatedAt")
+        VALUES ('as0', 'e1', 'schedule', 'a0', 'old', 'legacy', ${T0}, ${T0})`);
+      expect((await repo.listAssets("e1")).map((row) => [row.id, row.state])).toEqual([
+        ["as0", "managed"],
+      ]);
+
+      const asset = {
+        id: "as1",
+        extensionId: "e1",
+        kind: "script",
+        name: "s1",
+        assetId: "a1",
+        seededHash: "h1",
+        state: "replaced" as const,
+        enabledBefore: 1,
+        actor: "u1",
+        now: T0,
+      };
+      await repo.upsertAsset(asset);
+      expect((await repo.listAssets("e1")).find((row) => row.id === "as1")).toMatchObject({
+        state: "replaced",
+        seededHash: "h1",
+        enabledBefore: 1,
+      });
+      // The conflict update writes the state too, in either direction.
+      await repo.upsertAsset({ ...asset, id: "ignored", seededHash: "h2", state: "managed" });
+      expect((await repo.listAssets("e1")).find((row) => row.name === "s1")).toMatchObject({
+        id: "as1",
+        state: "managed",
+        seededHash: "h2",
+      });
+      await repo.upsertAsset({ ...asset, id: "ignored", state: "replaced" });
+      expect((await repo.listAssets("e1")).map((row) => [row.name, row.state])).toEqual([
+        ["old", "managed"],
+        ["s1", "replaced"],
+      ]);
     });
 
     test("runs: newest first, ties in reverse insertion order, prune keeps the newest", async () => {
