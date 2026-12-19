@@ -376,7 +376,12 @@
     },
     "chat-sdk-tools": {
       "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
-      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-card-images", "telegram-answer-settings"]
+      "scenarios": [
+        "platform-chat-sdk",
+        "platform-chat-sdk-rocketchat",
+        "telegram-card-images",
+        "telegram-answer-settings"
+      ]
     },
     "config-roundtrip": {
       "description": "A config write is readable back and masked when secret",
@@ -447,8 +452,12 @@
       "scenarios": ["extension-post-events"]
     },
     "extension-runtime-grants": {
-      "description": "Admin runtime grants: any extension reader reads them; with RBAC on only an admin user grants and revokes (viewer, Lead and operator key get 403), with RBAC off the operator key does and a Lead still gets 403; an unknown operation is 400, a stale version or content hash is 409; a staged version keeps the grants, activating it drops them, a rollback starts with none; a hook that ignores a denied ctx.swarm call leaves an extra error row naming the operation only, while the run continues and counts no failure",
+      "description": "Admin runtime grants: any extension reader reads them; with RBAC on only an admin user grants and revokes (viewer, Lead and operator key get 403), with RBAC off the operator key does and a Lead still gets 403; an unknown operation is 400, a stale version or content hash is 409; a staged version keeps the grants, activating it drops them, a rollback starts with none; a hook that ignores a denied ctx.swarm call leaves an error row naming the operation only, and the run of the new (principal) install fails and counts one failure",
       "scenarios": ["extension-runtime-grants"]
+    },
+    "extension-principal": {
+      "description": "A new install runs as the extension itself with no ext: agent: without a grant its denied db-query is recorded and audited as the extension and version, a gate that blocks or throws after the denial never counts it, and five runs that ignore it auto-disable the install; after an admin grant the call works, its own KV state needs no grant, writes one audit row per call and nobody else writes it; a new install with a schedule is refused. Through its SDK, REST-routed methods answer REST shapes (KV entry, 204 delete, kv_list, db_query, config_get, task_list with createdAfter), kv_list of another extension's namespace is refused, config_get masks secrets, slack_post posts only with its grant under the installation name as the extension, and systemOne_decide charges the assignee and records nothing on a task without one. A legacy install from a fixture still acts through its ext: agent and only records denials",
+      "scenarios": ["extension-principal"]
     },
     "extension-asset-ownership": {
       "description": "Extension asset ownership: operator settings merge three ways on upgrade, empty and cleared workflow input survive uninstall and reinstall, the one-time stored-hash conversion from an older release, managedBy on reads, the managed lock (409 managed_by_extension on package edits and deletes over HTTP and MCP, operator settings still save), the detach action (owner or lead, idempotent, audited; upgrades and enable or disable then skip the asset), import refusal over a managed asset, and no recreation of a renamed managed asset on upgrade",

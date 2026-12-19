@@ -1299,6 +1299,9 @@
     },
     "updated_by": {
       "exempt": "identifier"
+    },
+    "identityMode": {
+      "exempt": "enum or fixed-format value"
     }
   },
   "extensions": {
@@ -1334,6 +1337,9 @@
     },
     "createdByAgentId": {
       "exempt": "identifier"
+    },
+    "identityMode": {
+      "exempt": "enum or fixed-format value"
     },
     "created_by": {
       "exempt": "identifier"

@@ -144,6 +144,7 @@ export function extensionsContract(engine: ContractEngine): void {
           changedByAgentId: null,
           changedAt: T0,
           changeReason: null,
+          identityMode: "principal",
           actor: null,
         });
       }
@@ -428,6 +429,58 @@ export function extensionsContract(engine: ContractEngine): void {
       // Uninstall deletes them through the foreign key.
       await repo.delete("e2");
       expect(await operations("e2", 1)).toEqual([]);
+    });
+
+    test("identity mode: new rows are principal, a row from before migration 463 stays legacy", async () => {
+      expect((await repo.insert(newExtension({ id: "e1" })))?.identityMode).toBe("principal");
+      // A row from before migration 463: the column default applies.
+      await storage.executor.run(sql`
+        INSERT INTO extensions (id, name, description, runtime, "manifestJson", "contentHash", version,
+          "activeVersion", enabled, priority, "configJson", status, "consecutiveFailures",
+          "createdAt", "updatedAt")
+        VALUES ('old', 'old', 'd', 'api', '{}', 'h1', 2, 1, ${true}, 100, '{}', 'enabled', 0, ${T0}, ${T0})`);
+      expect((await repo.findById("old"))?.identityMode).toBe("legacy");
+      // No write changes the mode, an activation of another version included.
+      await repo.updateColumns("old", { priority: 2 }, { actor: null, now: T0 });
+      const activated = await repo.activateSnapshot("old", {
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: "h2",
+        activeVersion: 2,
+        actor: null,
+        now: T0,
+      });
+      expect(activated).toMatchObject({ activeVersion: 2, identityMode: "legacy" });
+      await repo.updateColumns("old", { activeVersion: 1 }, { actor: null, now: T0 });
+      expect((await repo.findById("old"))?.identityMode).toBe("legacy");
+    });
+
+    test("identity mode of a version: the mode it was stored with, legacy from before migration 463", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      const version = (n: number, identityMode: "legacy" | "principal") => ({
+        id: `v${n}`,
+        extensionId: "e1",
+        version: n,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: `h${n}`,
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode,
+        actor: null,
+      });
+      await repo.insertVersion(version(1, "principal"));
+      await repo.insertVersion(version(2, "legacy"));
+      expect((await repo.getVersion("e1", 1))?.identityMode).toBe("principal");
+      expect((await repo.getVersion("e1", 2))?.identityMode).toBe("legacy");
+      // A version row from before migration 463: the column default applies.
+      await storage.executor.run(sql`
+        INSERT INTO extension_versions (id, "extensionId", version, "manifestJson", "filesJson",
+          "contentHash", "changedAt")
+        VALUES ('v0', 'e1', 3, '{}', '{}', 'h3', ${T0})`);
+      expect((await repo.getVersion("e1", 3))?.identityMode).toBe("legacy");
     });
 
     test("statements inside a rolled-back transaction leave no row", async () => {

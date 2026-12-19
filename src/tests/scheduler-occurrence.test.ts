@@ -34,6 +34,7 @@ import {
 import * as scripts from "../scripts-runtime/loader";
 import { workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
+import { markLegacyInstallation } from "./fixtures/extensions/load";
 
 const dbPath = `./test-scheduler-occurrence-${crypto.randomUUID()}.sqlite`;
 const createTask = scheduleTask.createStandaloneScheduleTask;
@@ -604,6 +605,8 @@ export default extension;
     const validation = await validateBundle(bundle);
     if (!validation.ok) throw new Error(validation.diagnostics.join("\n"));
     const installed = await installExtension(bundle);
+    // A legacy installation (from before migration 463): it owns schedules through its agent.
+    await markLegacyInstallation(installed.extension.id);
     const enabled = await enableExtension(installed.extension.id);
     extensionId = enabled.id;
     extensionAgentId = enabled.agentId!;

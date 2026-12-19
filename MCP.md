@@ -305,6 +305,7 @@ Returns a list of tasks in the swarm with various filters. Sorted by priority (d
 | `unassigned` | `boolean` | No | - | Only return unassigned tasks in the pool. |
 | `offeredToMe` | `boolean` | No | - | Only return tasks offered to you (awaiting accept/reject). |
 | `readyOnly` | `boolean` | No | - | Only return tasks whose dependencies are met. |
+| `createdAfter` | `string` | No | - | Only return tasks created at or after this ISO 8601 timestamp. |
 | `taskType` | `string` | No | - | Filter by task type (e.g., 'bug', 'feature'). |
 | `tags` | `array` | No | - | Filter by any matching tag. |
 | `search` | `string` | No | - | Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards. |

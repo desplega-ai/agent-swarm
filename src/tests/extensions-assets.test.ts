@@ -189,6 +189,16 @@ describe("extension assets", () => {
       { kind: "script", name: "digest-collect" },
       { kind: "schedule", name: "digest-daily" },
     ]);
+    // A new package with a schedule installs in legacy mode: this release cannot run its
+    // schedules or workflows as the extension yet (extensions stack, step 6a-A).
+    expect(result.extension.identityMode).toBe("legacy");
+    // Its version row records the same mode, so a later upgrade never reads it as principal.
+    expect(
+      await getDbClient().get<{ identityMode: string }>(
+        'SELECT "identityMode" FROM extension_versions WHERE "extensionId" = ? AND version = 1',
+        [result.extension.id],
+      ),
+    ).toEqual({ identityMode: "legacy" });
     const agentId = await extAgentId();
     expect(agentId).toBeDefined();
 

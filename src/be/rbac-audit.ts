@@ -21,7 +21,7 @@ import { isEnvFlagEnabled } from "../utils/env-flag";
 import { getStorage } from "./storage";
 
 type AuditRow = {
-  principalType: "agent" | "user" | "operator" | "guest";
+  principalType: "agent" | "user" | "operator" | "guest" | "extension";
   principalId: string | null;
   originatorUserId: string | null;
   verb: string;
@@ -60,6 +60,9 @@ function principalIdOf(principal: RbacCheck["principal"]): string | null {
       return principal.agentId;
     case "user":
       return principal.userId;
+    // `<installation id>@<version>`: the installation and the version that ran.
+    case "extension":
+      return `${principal.extensionId}@${principal.version}`;
     case "operator":
     case "guest":
       return null;
@@ -75,6 +78,8 @@ function resourceIdOf(resource: RbacCheck["resource"]): string | null {
       return resource.agentId;
     case "kv-namespace":
       return resource.namespace;
+    case "extension-operation":
+      return resource.operation;
     case "extension":
       return resource.extensionId ?? null;
     case "app":

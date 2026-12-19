@@ -492,9 +492,16 @@ type Actor = string | null;
 type Adapter<P extends Plan> = {
   /** The live row with this name, whoever owns it. */
   find(name: string): Promise<Live | null>;
-  create(plan: P, agentId: string, actor: Actor): Promise<string>;
+  /** `agentId`: the `ext:` agent of a legacy installation; null in principal mode. */
+  create(plan: P, agentId: string | null, actor: Actor): Promise<string>;
   /** Write the new package content and the merged settings that change. */
-  update(plan: P, live: Live, settings: Settings, agentId: string, actor: Actor): Promise<void>;
+  update(
+    plan: P,
+    live: Live,
+    settings: Settings,
+    agentId: string | null,
+    actor: Actor,
+  ): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
   /** Kinds that run on their own; scripts have no enabled state. */
   enabled?: {
@@ -524,7 +531,7 @@ const scriptAdapter: Adapter<ScriptPlan> = {
   },
 };
 
-async function writeScript(plan: ScriptPlan, agentId: string, actor: Actor) {
+async function writeScript(plan: ScriptPlan, agentId: string | null, actor: Actor) {
   const result = await upsertScriptByName({
     name: plan.name,
     scope: "global",
@@ -575,7 +582,7 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
       scriptArgs: plan.spec.scriptArgs,
       enabled: false,
       nextRunAt: undefined,
-      createdByAgentId: agentId,
+      createdByAgentId: agentId ?? undefined,
       createdBy: actor ?? undefined,
     });
     return schedule.id;
@@ -642,7 +649,7 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
       cooldown: plan.spec.cooldown ?? undefined,
       input: plan.spec.input ?? undefined,
       triggerSchema: plan.spec.triggerSchema ?? undefined,
-      createdByAgentId: agentId,
+      createdByAgentId: agentId ?? undefined,
       createdBy: actor ?? undefined,
       enabled: false,
     });
@@ -705,9 +712,10 @@ const skillAdapter: Adapter<SkillPlan> = {
       sourcePath: spec.sourcePath ?? undefined,
       sourceHash: spec.sourceHash ?? undefined,
       type: "personal",
-      ownerAgentId: agentId,
+      // Principal mode: no owner, so the skill stays visible only where it is installed.
+      ownerAgentId: agentId ?? undefined,
       isEnabled: false,
-      createdByAgentId: agentId,
+      createdByAgentId: agentId ?? undefined,
       createdBy: actor,
     });
     await upsertSkillFiles(skill.id, plan.files);
@@ -883,7 +891,8 @@ async function deleteAssetRow(id: string): Promise<void> {
  */
 export async function reconcileAssets(args: {
   extensionId: string;
-  agentId: string;
+  /** The `ext:` agent of a legacy installation. Null in principal mode: assets record no agent. */
+  agentId: string | null;
   plan: AssetPlan;
   /** The version active before this one: it wrote the rows, so it wins as merge base. */
   previousVersion?: number | null;

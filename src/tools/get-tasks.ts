@@ -48,6 +48,11 @@ export const getTasksInputSchema = z.object({
     .optional()
     .describe("Only return tasks offered to you (awaiting accept/reject)."),
   readyOnly: z.boolean().optional().describe("Only return tasks whose dependencies are met."),
+  createdAfter: z
+    .string()
+    .datetime()
+    .optional()
+    .describe("Only return tasks created at or after this ISO 8601 timestamp."),
   taskType: z.string().optional().describe("Filter by task type (e.g., 'bug', 'feature')."),
   tags: z.array(z.string()).optional().describe("Filter by any matching tag."),
   search: z
@@ -140,6 +145,7 @@ export async function getTasksHandler(
   {
     status,
     statusKind,
+    createdAfter,
     mineOnly,
     unassigned,
     offeredToMe,
@@ -163,6 +169,7 @@ export async function getTasksHandler(
   const taskFilters = {
     status,
     statusKind,
+    createdAfter,
     agentId: ctx.kind === "owner" && mineOnly ? (agentId ?? undefined) : undefined,
     unassigned: ctx.kind === "owner" ? unassigned : undefined,
     offeredTo: ctx.kind === "owner" && offeredToMe ? (agentId ?? undefined) : undefined,

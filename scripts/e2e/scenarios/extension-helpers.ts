@@ -1,0 +1,119 @@
+import { bundleContentHash, canonicalFiles, computeContentHash } from "@desplega/extensions/hashes";
+import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
+import { type DbFixture, editDbFixture, loadDbFixture } from "../db";
+import { type ApiClient, asRecord, asString, expectStatus } from "../http";
+
+/**
+ * A new user with the admin role and an MCP token. People cannot be deleted: demote the user
+ * when done (the last admin cannot be demoted).
+ */
+export async function adminToken(api: ApiClient, name: string) {
+  const created = await api("POST", "/api/users", { body: { name } });
+  expectStatus(created, [200], `create ${name}`);
+  const userId = asString(asRecord(asRecord(created.json).user).id, `${name} id`);
+  expectStatus(
+    await api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["admin"] } }),
+    [200],
+    `make ${name} an admin`,
+  );
+  const minted = await api("POST", `/api/users/${userId}/mcp-tokens`, { body: {} });
+  expectStatus(minted, [200], `mint a token for ${name}`);
+  return { userId, token: asString(asRecord(minted.json).plaintext, `${name} token`) };
+}
+
+/**
+ * Grant `operations` to the active version of an extension, as an admin. A new install runs as
+ * the extension itself and gets no runtime operation until an admin grants it.
+ */
+export async function grantActiveVersion(
+  api: ApiClient,
+  admin: { token: string },
+  extensionId: string,
+  operations: readonly string[],
+): Promise<void> {
+  const grants = asRecord((await api("GET", `/api/extensions/${extensionId}/runtime-grants`)).json);
+  expectStatus(
+    await api("PUT", `/api/extensions/${extensionId}/runtime-grants`, {
+      apiKey: admin.token,
+      body: {
+        version: grants.activeVersion,
+        contentHash: grants.activeContentHash,
+        operations,
+      },
+    }),
+    [200],
+    `grant ${operations.join(", ")} to extension ${extensionId}`,
+  );
+}
+
+/** One installation as a release from before the extension principal left it. */
+export type LegacyExtension = {
+  id: string;
+  name: string;
+  manifest: Record<string, unknown>;
+  files: Record<string, string>;
+  enabled: boolean;
+};
+
+/**
+ * A copy of the base fixture, migrated, with `extensions` installed as legacy installations:
+ * rows written without `identityMode`, so the column default (`legacy`, migration 463) applies,
+ * as for every installation that existed before that migration. Version 1 holds the given
+ * content with its real content hash, so installing the same bundle again adds its assets.
+ * An enabled one acts through its `ext:<name>` agent, which the API creates when it loads the
+ * installation at boot.
+ */
+export async function legacyExtensionsFixture(
+  fixtureName: string,
+  extensions: readonly LegacyExtension[],
+): Promise<DbFixture> {
+  const now = "2026-12-18T00:00:00.000Z";
+  return editDbFixture(
+    await loadDbFixture("base-db"),
+    fixtureName,
+    (db) => {
+      for (const extension of extensions) {
+        // As the install route stores it: the parsed manifest, the files in canonical order.
+        const manifest = ExtensionManifestSchema.parse(extension.manifest);
+        const files = canonicalFiles(extension.files);
+        const manifestJson = JSON.stringify(manifest);
+        const contentHash = bundleContentHash(manifest, files);
+        db.run(
+          `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, createdAt, updatedAt)
+           VALUES (?, ?, ?, 'api', ?, ?, 1, 1, ?, 100, '{}', ?, 0, ?, ?)`,
+          [
+            extension.id,
+            extension.name,
+            manifest.description,
+            manifestJson,
+            contentHash,
+            extension.enabled ? 1 : 0,
+            extension.enabled ? "enabled" : "disabled",
+            now,
+            now,
+          ],
+        );
+        db.run(
+          `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt)
+           VALUES (?, ?, 1, ?, ?, ?, ?)`,
+          [
+            `${extension.id}-v1`,
+            extension.id,
+            manifestJson,
+            JSON.stringify(files),
+            contentHash,
+            now,
+          ],
+        );
+        for (const [path, content] of Object.entries(files)) {
+          db.run(
+            `INSERT INTO extension_files (id, extensionId, path, content, contentHash)
+             VALUES (?, ?, ?, ?, ?)`,
+            [`${extension.id}-${path}`, extension.id, path, content, computeContentHash(content)],
+          );
+        }
+      }
+    },
+    { migrate: true },
+  ).fixture;
+}

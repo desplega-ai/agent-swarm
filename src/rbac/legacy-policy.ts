@@ -424,4 +424,10 @@ export const LEGACY_POLICY = {
   // A runtime grant lets extension code act beyond its own state, so no agent (a Lead or an
   // extension's own agent included) may grant one.
   "extension.grant": adminUser,
+  // Decided only for an extension principal, from its grants (src/rbac/can.ts). Nobody else.
+  "extension.runtime": {
+    name: "extension-principal-only",
+    denyReason: "only an extension principal runs extension runtime operations",
+    evaluate: () => false,
+  },
 } as const satisfies Record<PermissionVerb, LegacyRule>;

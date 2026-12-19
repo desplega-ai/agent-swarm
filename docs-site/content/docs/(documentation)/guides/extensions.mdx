@@ -272,16 +272,17 @@ Heartbeat actions are `supersede-resume`, `fail`, and `record`.
 
 Each handler receives a context with these fields:
 
-- `ctx.swarm` exposes the script SDK through loopback HTTP. Calls resolve with `{ success, status, data }` and do not throw on a tool error. `success` is false when the tool refused the call. The `ext:<name>` identity acts with lead privileges while the extension is enabled, so hooks can post to Slack and use other lead-only tools. Method names follow the SDK (`slack_post`, `task_send`, ...). The `script-query-types` tool or `GET /api/scripts/type-defs` returns `swarm-sdk.d.ts` with the full surface.
-- `ctx.state` exposes extension-scoped `get`, `set`, `incr`, and `del` operations.
+- `ctx.swarm` exposes the script SDK through loopback HTTP. Calls resolve with `{ success, status, data }` and do not throw on a tool error. `success` is false when the tool refused the call. The extension can call only the operations an admin granted (see [Runtime grants](#runtime-grants)). Method names follow the SDK (`slack_post`, `task_send`, ...). The `script-query-types` tool or `GET /api/scripts/type-defs` returns `swarm-sdk.d.ts` with the full surface.
+- `ctx.state` exposes extension-scoped `get`, `set`, `incr`, and `del` operations. They need no grant.
 - `ctx.config` contains the validated operator configuration.
 - `ctx.log` writes scrubbed log messages.
 - `ctx.signal` aborts when the handler reaches its time limit.
 - `ctx.event` identifies the event, extension, version, and dispatch time.
 
-The extension runs as the system agent `ext:<name>`.
-Its `ctx.swarm` calls use `callOrigin: "extension"`, authenticated by a per-process token that only the in-process SDK holds.
+The extension runs as itself: the installation and its active version, with no agent behind it.
+Its `ctx.swarm` calls use `callOrigin: "extension"`, authenticated by a short-lived credential that only the in-process SDK holds and that works only on the SDK bridge.
 These calls bypass `pre.tool.call` to prevent recursion.
+An installation from before this identity (`identityMode: legacy`) still runs as its system agent `ext:<name>`, with lead privileges, until a later release converts it.
 Tasks created by an extension also skip that extension's own handlers.
 
 ## Ordering and failures
@@ -304,8 +305,9 @@ A lead, operator, or dashboard user must enable it again, which restores them.
 
 The run log also records denied operations, also when the hook catches the error or ignores `success: false`.
 After the handler finishes, an extra `error` row names the denied operations, without arguments or values.
-For now this is a record only: the handler's result applies as before, and the denial does not count toward auto-disable.
-That changes when extensions run under their own identity: then a denial fails the run.
+A denial fails the run: the handler's result is ignored and the run counts toward auto-disable.
+A `pre` handler is the exception, so a gate never auto-disables itself into letting everything pass: a block or a modify returned after a denial applies and counts no failure, and a handler that throws after a denial fails open for that event and counts no failure.
+For a legacy installation the row is a record only, and the handler's result applies.
 A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission` or `not_exposed`, or a tool refusal that carries `code: "forbidden"`.
 
 ## Runtime grants
@@ -313,10 +315,8 @@ A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission`
 An administrator can grant runtime operations to the active version of an installed extension.
 A grant binds to that version and its content hash.
 
-Grants are not enforced yet: an extension still acts as its `ext:<name>` agent with lead privileges.
-A later release runs each extension under its own identity.
-From then on, a hook can use only its own `ctx.state` and the operations it was granted.
-Grant what your hooks need before that upgrade, or their calls are denied.
+A hook can use only its own `ctx.state` and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
+Grant what the hooks need before you enable a new install, or their calls are denied.
 
 | Operation | What it allows |
 |---|---|
@@ -441,10 +441,10 @@ To keep a human in the loop, also set `EXTENSION_ALLOW_LEAD_ACTIVATION=false`: a
 
 Install writes the assets in the same transaction as the extension, when the installed version is active.
 It writes scripts first, so schedules and workflow `swarm-script` nodes can call them.
-Every asset belongs to the `ext:<name>` agent.
+Assets record no agent (a legacy installation records its `ext:<name>` agent).
 
 - Scripts are global. They have no enabled state: they are callable from install, whether or not the extension is enabled.
-- Schedules run their script as the `ext:<name>` agent.
+- A new install that declares schedules or workflows installs in legacy mode (`identityMode: legacy`), and they run as its `ext:<name>` agent, as before. A later release runs them as the extension. A principal-mode installation refuses a new version that declares them (400 `extension_validation_failed`).
 - Workflows are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 - Skills are created disabled with global scope.
 

@@ -2,7 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { countKv, listKv } from "@/be/db";
 import { scrubReservedRead } from "@/kv-reserved-namespaces";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { KvNamespaceSchema, KvValueTypeSchema } from "@/types";
 import { kvReadAuthError } from "./kv-read-auth";
 import { resolveNamespace } from "./resolve-namespace";
@@ -65,7 +71,10 @@ export const registerKvListTool = (server: McpServer) => {
       if ("error" in resolved) {
         return toolErr(resolved.error, { data: { yourAgentId: requestInfo.agentId } });
       }
-      const authErr = await kvReadAuthError(resolved.namespace, { agentId: requestInfo.agentId });
+      const authErr = await kvReadAuthError(resolved.namespace, {
+        agentId: requestInfo.agentId,
+        extension: requestExtension(requestInfo),
+      });
       if (authErr) {
         return toolErr(authErr, {
           data: {

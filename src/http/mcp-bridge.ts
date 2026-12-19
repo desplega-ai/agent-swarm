@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { EXTENSION_STATE_OPERATIONS } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   type AnySchema,
@@ -14,13 +15,15 @@ import {
   ToolCallInFlightError,
 } from "../be/scripts/tool-call-idempotency";
 import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
+import { extensionRequestPrincipal } from "../extensions/principal";
+import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
 import {
   markExtensionRequestOrigin,
   markScriptSdkRequestOrigin,
   type RequestInfo,
 } from "../tools/utils";
-import { runForBridgedScriptRun } from "../utils/request-auth-context";
+import { runForBridgedScriptRun, runWithoutRequestAuth } from "../utils/request-auth-context";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   IDEMPOTENT_REPLAYED_HEADER,
@@ -89,12 +92,35 @@ export async function invokeToolInProcess(args: {
   auditSourceTaskId?: string;
   runtimeInstanceId?: string;
   callOrigin: Extract<RequestInfo["callOrigin"], "script-sdk" | "extension">;
+  /** A principal-mode extension (src/extensions/principal.ts). Absent for a legacy `ext:` agent. */
+  extension?: ExtensionPrincipal;
 }): Promise<unknown> {
   if (!isMcpToolAllowedForScripts(args.toolName)) {
     throw new InProcessToolInvocationError(
       `Tool '${args.toolName}' is not in the SDK allowlist`,
       403,
     );
+  }
+  // An extension principal runs only the operations its grants allow (src/rbac/can.ts).
+  const { extension } = args;
+  if (extension) {
+    const check: RbacCheck = {
+      principal: extension,
+      verb: "extension.runtime",
+      resource: { kind: "extension-operation", operation: args.toolName },
+      source: "mcp",
+    };
+    // A KV state tool passes here and is decided again per namespace in the tool
+    // (src/tools/kv/kv-write-auth.ts). That check writes the one audit row of the call.
+    const decision = (EXTENSION_STATE_OPERATIONS as readonly string[]).includes(args.toolName)
+      ? decide(check)
+      : can(check);
+    if (!decision.allow) {
+      throw new InProcessToolInvocationError(
+        `Forbidden: ${decision.reason}. An admin grants it with PUT /api/extensions/${extension.extensionId}/runtime-grants.`,
+        403,
+      );
+    }
   }
 
   const tools = await registeredTools();
@@ -113,7 +139,8 @@ export async function invokeToolInProcess(args: {
     sessionId: args.callOrigin === "extension" ? "extension" : "mcp-bridge",
     requestInfo: {
       headers: {
-        "x-agent-id": args.agentId ?? "",
+        // An extension principal has no agent, whatever the caller sent.
+        "x-agent-id": extension ? "" : (args.agentId ?? ""),
         ...(args.sourceTaskId ? { "x-source-task-id": args.sourceTaskId } : {}),
         ...(args.auditSourceTaskId ? { "x-audit-source-task-id": args.auditSourceTaskId } : {}),
         ...(args.runtimeInstanceId ? { "x-runtime-instance-id": args.runtimeInstanceId } : {}),
@@ -122,7 +149,7 @@ export async function invokeToolInProcess(args: {
   };
   const extra =
     args.callOrigin === "extension"
-      ? markExtensionRequestOrigin(baseExtra)
+      ? markExtensionRequestOrigin(baseExtra, extension)
       : markScriptSdkRequestOrigin(baseExtra);
 
   let handlerArgs: unknown = args.args ?? {};
@@ -139,9 +166,13 @@ export async function invokeToolInProcess(args: {
     handlerArgs = parseResult.data;
   }
 
-  return tool.inputSchema
-    ? await Promise.resolve(tool.handler(handlerArgs, extra))
-    : await Promise.resolve(tool.handler(extra));
+  const invoke = () =>
+    tool.inputSchema
+      ? Promise.resolve(tool.handler(handlerArgs, extra))
+      : Promise.resolve(tool.handler(extra));
+  // The call of a hook can run inside the request that fired the event: that caller's user or
+  // operator identity must not reach the extension's call (audit columns, ambient checks).
+  return extension ? await runWithoutRequestAuth(invoke) : await invoke();
 }
 
 const mcpBridgeRoute = route({
@@ -205,11 +236,18 @@ export async function handleMcpBridge(
 
   const { tool: toolName, args, parentScriptRunId } = parsed.body;
 
-  const sourceTaskId = headerValue(req, "x-source-task-id");
+  // Set by handleCore for an extension credential, which reaches only this route.
+  const extension = extensionRequestPrincipal(req);
+  const sourceTaskId = extension ? undefined : headerValue(req, "x-source-task-id");
   // Runtime identity rides the bridge like the agent identity so the
   // work-acquisition gates in bridged tools see the invoking worker process.
-  const runtimeInstanceId = headerValue(req, "x-runtime-instance-id");
-  const idempotency = readIdempotencyKey(req, res, myAgentId);
+  const runtimeInstanceId = extension ? undefined : headerValue(req, "x-runtime-instance-id");
+  const idempotency = readIdempotencyKey(
+    req,
+    res,
+    myAgentId,
+    extension ? `extension:${extension.extensionId}` : undefined,
+  );
   if (idempotency === null) return true;
 
   try {
@@ -220,11 +258,14 @@ export async function handleMcpBridge(
           args,
           agentId: myAgentId,
           sourceTaskId,
-          auditSourceTaskId: headerValue(req, "x-audit-source-task-id"),
+          auditSourceTaskId: extension ? undefined : headerValue(req, "x-audit-source-task-id"),
           runtimeInstanceId,
-          // The agent header is caller-controlled; the extension origin also needs the
+          // The agent header is caller-controlled; the legacy extension origin also needs the
           // per-process token that only the in-process extension SDK holds.
-          callOrigin: resolveBridgeCallOrigin(myAgentId, headerValue(req, "x-extension-token")),
+          callOrigin: extension
+            ? "extension"
+            : resolveBridgeCallOrigin(myAgentId, headerValue(req, "x-extension-token")),
+          extension,
         }),
       );
     let result: unknown;

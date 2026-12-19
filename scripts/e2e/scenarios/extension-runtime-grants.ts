@@ -16,8 +16,10 @@ import { registerWorker } from "./workflow-helpers";
  * Revoke deletes them all.
  *
  * Visible denials: an enabled hook that ignores a denied `ctx.swarm` call (a write to the
- * reserved `durable:` KV namespace, 403 today) leaves an extra error row that names the
- * operation and holds none of its values. The run itself still continues and counts no failure.
+ * reserved `durable:` KV namespace) leaves an error row that names the operation and holds none
+ * of its values. A new install runs as the extension itself (step 6a), so that denial fails the
+ * run and counts toward auto-disable. scripts/e2e/scenarios/extension-principal.ts covers the
+ * record-only denials of a legacy install and the gate that keeps blocking.
  */
 
 type Json = Record<string, unknown>;
@@ -233,17 +235,18 @@ export const extensionRuntimeGrants: Scenario = {
           !String(denial.message).includes(mark),
         `denial run: ${JSON.stringify(toolRuns)}`,
       );
-      // Record only: the run keeps its own result, and no failure is counted.
+      // The run failed: one error row, and one failure toward auto-disable.
       expect(
-        toolRuns.length === 2 && toolRuns.some((row) => row.action === "continue"),
-        `the run outcome changed: ${JSON.stringify(toolRuns)}`,
+        toolRuns.length === 1 &&
+          String(denial?.message).includes("The run failed and counts toward auto-disable"),
+        `the run outcome: ${JSON.stringify(toolRuns)}`,
       );
       const afterDenial = await ctx.api("GET", `/api/extensions/${extensionId}`);
       expectStatus(afterDenial, [200], "read the extension after the denial");
       const record = asRecord(asRecord(afterDenial.json).extension);
       expect(
-        record.consecutiveFailures === 0 && record.status === "enabled",
-        `a denial counted as a failure: ${JSON.stringify(record)}`,
+        record.consecutiveFailures === 1 && record.status === "enabled",
+        `the denial did not count as one failure: ${JSON.stringify(record)}`,
       );
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/disable`),

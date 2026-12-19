@@ -1082,7 +1082,7 @@ describe("Slack ingress with files", () => {
         expect(task!.agentId ?? undefined).toBe(agent?.id);
         if (earlier) expect(task!.parentTaskId).toBe(earlier.id);
         expect(await readStoredBytes(task!.id)).toEqual(withFiles ? [PNG_BYTES] : []);
-        const event = (await getKv(`task:agent:${recorder.agentId}`, "ext:record-task-create:last"))
+        const event = (await getKv(`extension:${recorder.id}`, "ext:record-task-create:last"))
           ?.value;
         expect(event).toMatchObject({
           origin: "slack",
@@ -1127,8 +1127,7 @@ describe("Slack ingress with files", () => {
       );
       expect(row).not.toBeNull();
       expect(await readStoredBytes(row!.id)).toEqual(withFiles ? [PNG_BYTES] : []);
-      const event = (await getKv(`task:agent:${recorder.agentId}`, "ext:record-task-create:last"))
-        ?.value;
+      const event = (await getKv(`extension:${recorder.id}`, "ext:record-task-create:last"))?.value;
       expect(event).toMatchObject({
         origin: "slack",
         slack: {

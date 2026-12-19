@@ -107,7 +107,7 @@ const installRoute = route({
   operationId: "extensions_install",
   summary: "Install an extension from the catalog or an inline bundle",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only the runtime operations an admin grants. A new package that declares schedules or workflows installs in legacy mode (`identityMode: legacy`) instead, and a principal-mode installation refuses a version that declares them (400 `extension_validation_failed`). A legacy installation, also one from before the extension principal, keeps acting through its `ext:` agent.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -388,7 +388,7 @@ const ExtensionRuntimeGrantsSchema = z
   })
   .openapi("ExtensionRuntimeGrants");
 
-const RUNTIME_GRANTS_NOTE = `Supported operations: ${EXTENSION_RUNTIME_OPERATIONS.map((op) => `\`${op}\``).join(", ")}, and \`kv-namespace:ext:<namespace>\` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its \`ext:\` agent.`;
+const RUNTIME_GRANTS_NOTE = `Supported operations: ${EXTENSION_RUNTIME_OPERATIONS.map((op) => `\`${op}\``).join(", ")}, and \`kv-namespace:ext:<namespace>\` for one exact shared KV namespace. An extension in principal mode (\`identityMode: principal\`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its \`ext:\` agent and ignores them.`;
 
 /** Who may change grants (the `extension.grant` rule in src/rbac/legacy-policy.ts). */
 const RUNTIME_GRANTS_WRITERS =

@@ -546,6 +546,11 @@ export const PERMISSIONS = {
       "Grant or revoke the runtime operations of the active version of a swarm extension.",
     namespace: "extension",
   },
+  "extension.runtime": {
+    description:
+      "Run one runtime operation as an installed extension. Only an extension principal with an administrator grant for the operation passes. No user, agent or operator key passes.",
+    namespace: "extension",
+  },
 } as const satisfies Record<string, { description: string; namespace: string }>;
 
 export type PermissionVerb = keyof typeof PERMISSIONS;

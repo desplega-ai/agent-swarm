@@ -11,6 +11,15 @@ const ASSET_OWNER_BATCH = 500;
  * shape on every engine (flags 0/1, JSON as text, timestamps as the text the column stores).
  */
 
+/**
+ * How an installation acts at run time. `legacy`: through its `ext:<name>` agent, as before
+ * migration 463. Rows that existed then keep it. `principal`: as the extension itself, with the
+ * runtime grants of its active version. New installs start here, except a package that declares
+ * schedules or workflows, which installs as `legacy`.
+ */
+export const EXTENSION_IDENTITY_MODES = ["legacy", "principal"] as const;
+export type ExtensionIdentityMode = (typeof EXTENSION_IDENTITY_MODES)[number];
+
 export type ExtensionRow = {
   id: string;
   name: string;
@@ -28,6 +37,7 @@ export type ExtensionRow = {
   lastError: string | null;
   agentId: string | null;
   createdByAgentId: string | null;
+  identityMode: ExtensionIdentityMode;
   created_by: string | null;
   updated_by: string | null;
   createdAt: string;
@@ -44,6 +54,11 @@ export type ExtensionVersionRow = {
   changedByAgentId: string | null;
   changedAt: string;
   changeReason: string | null;
+  /**
+   * The mode of the installation that stored this version: `principal` or `legacy`. A version
+   * stored before migration 463 is `legacy`.
+   */
+  identityMode: ExtensionIdentityMode;
   created_by: string | null;
   updated_by: string | null;
 };
@@ -71,6 +86,11 @@ export type NewExtension = {
   priority: number;
   configJson: string;
   createdByAgentId: string | null;
+  /**
+   * Default `principal`. The install of a new package with schedules or workflows writes
+   * `legacy`, because this release cannot run them as the extension yet.
+   */
+  identityMode?: ExtensionIdentityMode;
   actor: string | null;
   now: string;
 };
@@ -94,6 +114,8 @@ export type NewExtensionVersion = {
   changedByAgentId: string | null;
   changedAt: string;
   changeReason: string | null;
+  /** The mode of the installation that stores this version (`ExtensionVersionRow.identityMode`). */
+  identityMode: ExtensionIdentityMode;
   actor: string | null;
 };
 
@@ -327,12 +349,12 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       INSERT INTO extensions (
         id, name, description, runtime, "manifestJson", "contentHash", version,
         "activeVersion", enabled, priority, "configJson", status,
-        "consecutiveFailures", "lastError", "agentId", "createdByAgentId",
+        "consecutiveFailures", "lastError", "agentId", "createdByAgentId", "identityMode",
         created_by, updated_by, "createdAt", "updatedAt"
       ) VALUES (
         ${e.id}, ${e.name}, ${e.description}, ${e.runtime}, ${jsonText(e.manifestJson)}, ${e.contentHash}, 1,
         1, ${false}, ${e.priority}, ${e.configJson}, 'disabled',
-        0, NULL, NULL, ${e.createdByAgentId},
+        0, NULL, NULL, ${e.createdByAgentId}, ${e.identityMode ?? "principal"},
         ${e.actor}, ${e.actor}, ${e.now}, ${e.now}
       )
       RETURNING *`);
@@ -488,10 +510,10 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     await this.db.run(sql`
       INSERT INTO extension_versions (
         id, "extensionId", version, "manifestJson", "filesJson", "contentHash",
-        "changedByAgentId", "changedAt", "changeReason", created_by, updated_by
+        "changedByAgentId", "changedAt", "changeReason", "identityMode", created_by, updated_by
       ) VALUES (
         ${v.id}, ${v.extensionId}, ${v.version}, ${jsonText(v.manifestJson)}, ${jsonText(v.filesJson)}, ${v.contentHash},
-        ${v.changedByAgentId}, ${v.changedAt}, ${v.changeReason}, ${v.actor}, ${v.actor}
+        ${v.changedByAgentId}, ${v.changedAt}, ${v.changeReason}, ${v.identityMode}, ${v.actor}, ${v.actor}
       )`);
   }
 

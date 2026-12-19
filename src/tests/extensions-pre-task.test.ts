@@ -37,7 +37,7 @@ import { userCtx } from "../tools/task-tool-ctx";
 import { markExtensionRequestOrigin } from "../tools/utils";
 import { workflowEventBus } from "../workflows/event-bus";
 import { AgentTaskExecutor } from "../workflows/executors/agent-task";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-pre-task.sqlite";
 
@@ -49,9 +49,11 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
+/** Installations from before migration 463 here: they act through their `ext:` agent. */
 async function installAndEnable(name: string, config?: Record<string, unknown>) {
   const bundle = await loadBundleFixture(name);
   const installed = await installExtension({ ...bundle, config });
+  await markLegacyInstallation(installed.extension.id);
   return await enableExtension(installed.extension.id);
 }
 
@@ -62,6 +64,7 @@ async function installSource(name: string, hooks: string) {
     files: { "hooks.ts": hooks },
   };
   const installed = await installExtension(bundle);
+  await markLegacyInstallation(installed.extension.id);
   return await enableExtension(installed.extension.id);
 }
 
@@ -348,6 +351,7 @@ export default extension;
         reviewBots: ["review-bot"],
       },
     });
+    await markLegacyInstallation(installed.extension.id);
     await enableExtension(installed.extension.id);
 
     const createFromGitHub = (

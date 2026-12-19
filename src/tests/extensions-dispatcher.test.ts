@@ -36,7 +36,7 @@ import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
 import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
 import { withSpan as realWithSpan } from "../otel-impl";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-dispatcher.sqlite";
 const exporter = new InMemorySpanExporter();
@@ -77,18 +77,30 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
-async function loadAndRegister(bundle: ExtensionInstallBody, priority = 100) {
+/**
+ * Install and register a bundle. `legacy` (the default here) is an installation from before
+ * migration 463, which acts through its `ext:` agent; `principal` acts as the extension itself.
+ */
+async function loadAndRegister(
+  bundle: ExtensionInstallBody,
+  priority = 100,
+  mode: "legacy" | "principal" = "legacy",
+) {
   const installed = await installExtension({ ...bundle, priority });
-  const record = await setExtensionState(installed.extension.id, {
-    agentId: await ensureExtensionAgent(installed.extension.name),
-  });
-  const loaded = await loadExtension({ record: record!, ...bundle });
+  let record = installed.extension;
+  if (mode === "legacy") {
+    await markLegacyInstallation(record.id);
+    record = (await setExtensionState(record.id, {
+      agentId: await ensureExtensionAgent(record.name),
+    }))!;
+  }
+  const loaded = await loadExtension({ record, ...bundle });
   registerLoaded(loaded);
   return loaded;
 }
 
-async function fixture(name: string, priority = 100) {
-  return await loadAndRegister(await loadBundleFixture(name), priority);
+async function fixture(name: string, priority = 100, mode: "legacy" | "principal" = "legacy") {
+  return await loadAndRegister(await loadBundleFixture(name), priority, mode);
 }
 
 function taskPayload(description = "start") {
@@ -456,6 +468,176 @@ describe("extension dispatcher", () => {
           consecutiveFailures: 0,
         });
         expect(listRegistered()).toHaveLength(1);
+      });
+    });
+
+    const failedDenial = (id: string, operations: string) =>
+      `The swarm denied the extension ${operations}. The run failed and counts toward auto-disable. An admin grants a supported operation with PUT /api/extensions/${id}/runtime-grants.`;
+
+    test("principal mode: calls carry the installation's extension credential, not an agent or the key", async () => {
+      const requests: Request[] = [];
+      await withLoopback(
+        (request) => {
+          requests.push(request);
+          return Response.json({ success: true, rows: [] });
+        },
+        async () => {
+          const loaded = await fixture("minimal", 100, "principal");
+          loaded.handlers[0]!.handler = async (_event, ctx) => {
+            await ctx.swarm.db_query({ sql: "SELECT 1" });
+            await ctx.swarm.db_query({ sql: "SELECT 2" });
+          };
+          await dispatchPre("pre.task.create", taskPayload());
+          await dispatchPre("pre.task.create", taskPayload());
+          expect(requests).toHaveLength(4);
+          const bearers = requests.map((request) => request.headers.get("Authorization"));
+          expect(bearers.every((bearer) => bearer?.startsWith("Bearer aseext_"))).toBe(true);
+          // Every call goes to the MCP bridge, the only route that takes the credential.
+          expect(requests.every((request) => request.url.endsWith("/api/mcp-bridge"))).toBe(true);
+          // One credential while the installation stays registered.
+          expect(new Set(bearers).size).toBe(1);
+          expect(requests.some((request) => request.headers.has("X-Agent-ID"))).toBe(false);
+          expect(requests.some((request) => request.headers.has("X-Extension-Token"))).toBe(false);
+          const { extensionCredentialBinding } = await import("../extensions/principal");
+          const token = bearers[0]!.slice("Bearer ".length);
+          expect(extensionCredentialBinding(token)).toMatchObject({
+            extensionId: loaded.record.id,
+            version: 1,
+          });
+          expect(isExtensionAgentId(loaded.record.agentId)).toBe(false);
+          // Unregistering releases it: it names no extension any more.
+          unregister(loaded.record.id);
+          expect(extensionCredentialBinding(token)).toBeNull();
+        },
+      );
+    });
+
+    test("principal mode: a denial fails the run and counts toward auto-disable", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal", 100, "principal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          try {
+            await ctx.swarm.db_query({ sql: "SELECT 1" });
+          } catch {
+            // Swallowed: the run still fails.
+          }
+        };
+        for (let attempt = 0; attempt < 4; attempt++) {
+          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
+            action: "continue",
+          });
+        }
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 4 });
+        expect((await listExtensionRuns(loaded.record.id))[0]).toMatchObject({
+          action: "error",
+          message: failedDenial(loaded.record.id, 'operation "db-query"'),
+        });
+        const span = expectHandlerSpan(loaded.record.id, loaded.record.name, "error");
+        expect(span.attributes["extension.denials"]).toBe("db-query");
+        await dispatchPre("pre.task.create", taskPayload());
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({
+          status: "auto-disabled",
+          consecutiveFailures: 5,
+        });
+        expect(listRegistered()).toHaveLength(0);
+      });
+    });
+
+    test("principal mode: a modify after a denial is kept and never counts", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal", 100, "principal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          // A redaction gate that cannot check still redacts.
+          await ctx.swarm.db_query({ sql: "SELECT 1" });
+          return { action: "modify", data: { description: "redacted" } } as never;
+        };
+        for (let attempt = 0; attempt < 7; attempt++) {
+          expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
+            action: "modify",
+            data: { description: "redacted" },
+          });
+        }
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({
+          status: "disabled",
+          consecutiveFailures: 0,
+        });
+        expect(listRegistered()).toHaveLength(1);
+        expect((await listExtensionRuns(loaded.record.id)).slice(0, 2)).toMatchObject([
+          { action: "modify" },
+          { action: "error", message: denial('operation "db-query"') },
+        ]);
+      });
+    });
+
+    test("principal mode: a pre handler that throws after a denial fails open and never counts", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal", 100, "principal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          const result = await ctx.swarm.db_query({ sql: "SELECT 1" });
+          if (!result.success) throw new Error("cannot check");
+        };
+        for (let attempt = 0; attempt < 7; attempt++) {
+          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
+            action: "continue",
+          });
+        }
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({
+          status: "disabled",
+          consecutiveFailures: 0,
+          lastError: null,
+        });
+        expect(listRegistered()).toHaveLength(1);
+        const [failure, recorded] = await listExtensionRuns(loaded.record.id);
+        expect(failure).toMatchObject({ action: "error" });
+        expect(failure?.message).toStartWith(
+          "cannot check This failure counts toward no auto-disable",
+        );
+        expect(recorded).toMatchObject({
+          action: "error",
+          message: denial('operation "db-query"'),
+        });
+      });
+    });
+
+    test("legacy mode: a pre handler that throws after a denial still counts, as before", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          const result = await ctx.swarm.db_query({ sql: "SELECT 1" });
+          if (!result.success) throw new Error("cannot check");
+        };
+        await dispatchPre("pre.task.create", taskPayload());
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 1 });
+      });
+    });
+
+    test("principal mode: a gate that blocks after a denial keeps its block and never auto-disables", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal", 100, "principal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          try {
+            await ctx.swarm.db_query({ sql: "SELECT 1" });
+          } catch {
+            // The gate cannot check, so it refuses.
+          }
+          return { action: "block", reason: "gate refused" } as never;
+        };
+        // Past the limit of five: the gate keeps blocking and stays registered.
+        for (let attempt = 0; attempt < 7; attempt++) {
+          expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
+            action: "block",
+            reason: "gate refused",
+          });
+        }
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({
+          status: "disabled",
+          consecutiveFailures: 0,
+        });
+        expect(listRegistered()).toHaveLength(1);
+        expect((await listExtensionRuns(loaded.record.id)).slice(0, 2)).toMatchObject([
+          { action: "block", message: "gate refused" },
+          { action: "error", message: denial('operation "db-query"') },
+        ]);
       });
     });
   });

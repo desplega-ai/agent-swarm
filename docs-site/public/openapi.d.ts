@@ -9661,7 +9661,7 @@ export interface paths {
         put?: never;
         /**
          * Install an extension from the catalog or an inline bundle
-         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only.
+         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only the runtime operations an admin grants. A new package that declares schedules or workflows installs in legacy mode (`identityMode: legacy`) instead, and a principal-mode installation refuses a version that declares them (400 `extension_validation_failed`). A legacy installation, also one from before the extension principal, keeps acting through its `ext:` agent.
          */
         post: operations["extensions_install"];
         delete?: never;
@@ -9849,12 +9849,12 @@ export interface paths {
         };
         /**
          * List the runtime grants of an extension
-         * @description Returns the operations granted to the active version and its content hash. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its `ext:` agent.
+         * @description Returns the operations granted to the active version and its content hash. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them.
          */
         get: operations["extensions_runtime_grants_get"];
         /**
          * Replace the runtime grants of an extension
-         * @description Replaces every grant of the installation with `operations` (at most 64). An empty list revokes every grant. Send `version` and `contentHash` from `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`: the grants bind to that version and content. When another version becomes active (an upgrade or a rollback), every grant is deleted. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its `ext:` agent.
+         * @description Replaces every grant of the installation with `operations` (at most 64). An empty list revokes every grant. Send `version` and `contentHash` from `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`: the grants bind to that version and content. When another version becomes active (an upgrade or a rollback), every grant is deleted. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them.
          */
         put: operations["extensions_runtime_grants_replace"];
         post?: never;
@@ -35664,6 +35664,11 @@ export interface components {
             lastError: string | null;
             agentId: string | null;
             createdByAgentId: string | null;
+            /**
+             * @description How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted, and a new install of a package that declares schedules or workflows.
+             * @enum {string}
+             */
+            identityMode: "legacy" | "principal";
             createdAt: string;
             updatedAt: string;
         };

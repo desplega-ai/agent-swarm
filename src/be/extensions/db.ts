@@ -1,5 +1,5 @@
 import { bundleContentHash, canonicalFiles, computeContentHash } from "@desplega/extensions/hashes";
-import type { ExtensionRow } from "@desplega/storage";
+import type { ExtensionIdentityMode, ExtensionRow } from "@desplega/storage";
 import type {
   Extension,
   ExtensionManifest,
@@ -22,6 +22,8 @@ export type InstallExtensionArgs = {
   changeReason?: string | null;
   /** HTTP worker upserts must not claim another creator's name. */
   ownerOnly?: string;
+  /** The mode of a new installation (default `principal`). An existing one keeps its mode. */
+  identityMode?: ExtensionIdentityMode;
 };
 
 export class ExtensionOwnershipError extends Error {}
@@ -96,6 +98,7 @@ export async function installExtension(
         priority: args.priority ?? 100,
         configJson: JSON.stringify(args.config ?? {}),
         createdByAgentId: args.agentId ?? null,
+        identityMode: args.identityMode,
         actor,
         now,
       });
@@ -112,6 +115,7 @@ export async function installExtension(
         changedByAgentId: args.agentId ?? null,
         changedAt: now,
         changeReason: args.changeReason ?? "Initial installation",
+        identityMode: row.identityMode,
         actor,
       });
 
@@ -157,6 +161,8 @@ export async function installExtension(
       changedByAgentId: args.agentId ?? null,
       changedAt: now,
       changeReason: args.changeReason ?? null,
+      // An installation keeps its mode on an upgrade.
+      identityMode: existing.identityMode,
       actor,
     });
 

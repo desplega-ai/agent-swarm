@@ -48,6 +48,19 @@ describe("scrubSecrets — edge cases", () => {
       expect(scrubObject({ output: input })).toEqual({ output });
     }
   });
+
+  test("redacts extension run credentials and leaves other aseext_ text alone", () => {
+    const token = `aseext_${"0a9f".repeat(16)}`;
+    for (const prefix of ["Bearer ", "\\n", '"', "token="]) {
+      expect(scrubSecrets(`${prefix}${token} tail`)).toBe(
+        `${prefix}[REDACTED:extension_run_credential] tail`,
+      );
+    }
+    // Not the credential shape: too short, or not lowercase hex.
+    for (const text of [`aseext_${"0a".repeat(10)}`, `aseext_${"ZZ".repeat(32)}`]) {
+      expect(scrubSecrets(text)).toBe(text);
+    }
+  });
 });
 
 describe("scrubSecrets — env-based replacement", () => {
@@ -87,7 +100,7 @@ describe("scrubSecrets — env-based replacement", () => {
       version: SCRUBBER_RULES_VERSION,
       keyVars: [...openAICompatibleKeyVars()].sort(),
     }).toEqual({
-      version: 17,
+      version: 18,
       keyVars: [
         "AI_GATEWAY_API_KEY",
         "HELMCODE_API_KEY",

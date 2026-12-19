@@ -12,10 +12,9 @@ import type { Extension } from "../types";
  * A grant lets the active version of one installation, with exactly the content hash of its
  * stored snapshot, use one runtime operation from `@desplega/extensions/runtime-operations`.
  *
- * Nothing enforces grants yet: an extension still acts through its `ext:` agent with Lead
- * equivalence (`src/extensions/dispatcher.ts` `registerLoaded`). PR 6a replaces that agent with
- * an extension principal and reads `activeRuntimeGrants` when it resolves the principal for a
- * hook or scheduled script, so a missing grant becomes a denial at that point.
+ * A principal-mode installation (src/extensions/principal.ts) gets exactly these operations,
+ * plus its own KV state: a missing grant is a denial. A legacy installation still acts through
+ * its `ext:` agent with Lead equivalence and does not read them until step 6b converts it.
  */
 
 /** A refused grant change. `status` is the HTTP answer. */
