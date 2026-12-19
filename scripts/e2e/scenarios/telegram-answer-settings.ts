@@ -21,7 +21,8 @@ const sentText = (body: Record<string, unknown>) =>
  * `STEERED`, `ACCEPTED` and `BUFFERED` emoji show a steering message and the
  * first and later messages of one batch each read their own key. A cited
  * answer and `chat-reply` turn `[citation:N]` markers into links and drop a
- * marker with no entry, before the answer folds; a live draft drops them.
+ * marker with no entry, before the answer folds; a live draft drops them. A
+ * marker-only `chat-reply` posts just its card, and errors with no card.
  */
 export const telegramAnswerSettings: Scenario = {
   name: "telegram-answer-settings",
@@ -381,6 +382,33 @@ export const telegramAnswerSettings: Scenario = {
           replied.includes(`Reply ${ctx.nonce} [[1]](https://openrouter.ai/deepseek) and done.`) &&
             !replied.includes("[citation:"),
           `the chat-reply links citation 1 and drops marker 3: ${replied}`,
+        );
+        // Text that is only a dropped marker: the card still posts, once.
+        const cardTitle = `Marker card ${ctx.nonce}`;
+        const sends = () => calls.filter((call) => /^send(Rich)?Message$/.test(call.method));
+        const before = sends().length;
+        await expectToolOk(conn, "chat-reply", {
+          text: "[citation:3]",
+          card: {
+            root: "card",
+            elements: { card: { type: "Card", props: { title: cardTitle }, children: [] } },
+          },
+        });
+        const markerSends = sends()
+          .slice(before)
+          .map((call) => sentText(call.body));
+        expect(
+          markerSends.length === 1 &&
+            markerSends[0]?.includes(cardTitle) &&
+            !markerSends[0]?.includes("[citation:"),
+          `a marker-only reply posts exactly its card: ${JSON.stringify(markerSends)}`,
+        );
+        // The same reply with no card has nothing to send: an error and no post.
+        const empty = await callTool(conn, "chat-reply", { text: "[citation:3]" });
+        expect(empty.isError, `a marker-only reply with no card errors: ${empty.text}`);
+        expect(
+          sends().length === before + 1,
+          `a marker-only reply with no card posts nothing: ${JSON.stringify(sends().slice(before + 1))}`,
         );
         const completion = {
           taskId: cited.taskId,
