@@ -73,7 +73,8 @@ describe("task_attachments provider-agnostic metadata", () => {
       kind: "shared-fs",
       path: "/legacy/shared.txt",
     });
-    expect(inserted.providerId).toBe("agent-fs");
+    // A worker-volume path is not an agent-fs object.
+    expect(inserted.providerId).toBe("shared-fs");
     expect(inserted.providerKey).toBe("/legacy/shared.txt");
   });
 

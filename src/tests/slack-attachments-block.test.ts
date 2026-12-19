@@ -189,7 +189,35 @@ describe("formatAttachmentsBlockForSlack", () => {
     }
   });
 
-  test("shared-fs displays a swarm raw download URL", () => {
+  test.each([
+    ["legacy row (providerId agent-fs)", "agent-fs"],
+    ["new row", "shared-fs"],
+  ])("worker-volume shared-fs %s shows its path, no link", (_name, providerId) => {
+    const keys = ["APP_URL", "AGENT_FS_DEFAULT_ORG_ID", "AGENT_FS_DEFAULT_DRIVE_ID"] as const;
+    const saved = keys.map((key) => process.env[key]);
+    process.env.APP_URL = "https://app.example.test";
+    process.env.AGENT_FS_DEFAULT_ORG_ID = "org";
+    process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive";
+    try {
+      const out = formatAttachmentsBlockForSlack([
+        mkAttachment({
+          kind: "shared-fs",
+          name: "Lib.antt",
+          path: "/workspace/shared/rattle-eval/Lib.antt",
+          providerId,
+        }),
+      ]);
+      expect(out).toContain("shared-fs:/workspace/shared/rattle-eval/Lib.antt");
+      expect(out).not.toContain("https://");
+    } finally {
+      keys.forEach((key, i) => {
+        if (saved[i] === undefined) delete process.env[key];
+        else process.env[key] = saved[i];
+      });
+    }
+  });
+
+  test("local-fs upload displays a swarm raw download URL", () => {
     const origAppUrl = process.env.APP_URL;
     process.env.APP_URL = "https://app.example.test";
     try {
