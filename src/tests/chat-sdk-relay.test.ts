@@ -27,6 +27,7 @@ import { upsertTaskUiSpec } from "../be/task-ui-spec";
 import { listRegistered, unregister } from "../extensions/dispatcher";
 import { cleanExtensionTmpRoot } from "../extensions/loader";
 import { teardownExtensionPostBridge } from "../extensions/post-bridge";
+import { type CardSpecInput, renderCardFor } from "../integrations/cards";
 import { splitChatMessage } from "../integrations/chat-sdk/limits";
 import * as outbound from "../integrations/chat-sdk/outbound";
 import {
@@ -206,6 +207,31 @@ describe("chat relay citations", () => {
     expect(text).toContain("PR merged [✓](https://github.com/desplega-ai/agent-swarm/issues/1).");
     expect(text).toContain("Gone.");
     expect(text).toContain("Sources: [[1]](https://openrouter.ai/deepseek) OpenRouter");
+  });
+
+  test("telegram: a reply whose text is only a dropped marker still sends its card", async () => {
+    const chatId = nextChatId;
+    const task = await createChatTask(chatId);
+    const rendered = await renderCardFor("telegram", {
+      root: "card",
+      elements: { card: { type: "Card", props: { title: "Deploy report" }, children: [] } },
+    } as unknown as CardSpecInput);
+    if ("issues" in rendered) throw new Error(rendered.issues.join("; "));
+    const target = { adapter: "telegram", threadId: `telegram:${chatId}`, taskId: task.id };
+    const sent = await outbound.postChatMessage({
+      ...target,
+      text: ["[citation:2]"],
+      card: rendered.card,
+    });
+    expect(sent.messageIds).toHaveLength(1);
+    const sends = sendsTo(chatId);
+    expect(sends).toHaveLength(1);
+    expect(sentText(sends[0] ?? {})).toContain("Deploy report");
+    // Nothing left to send is an error before any call.
+    await expect(outbound.postChatMessage({ ...target, text: "[citation:2]" })).rejects.toThrow(
+      "Nothing to send",
+    );
+    expect(sendsTo(chatId)).toHaveLength(1);
   });
 });
 

@@ -21,7 +21,7 @@ const sentText = (body: Record<string, unknown>) =>
  * `STEERED`, `ACCEPTED` and `BUFFERED` emoji show a steering message and the
  * first and later messages of one batch each read their own key. A cited
  * answer and `chat-reply` turn `[citation:N]` markers into links and drop a
- * marker with no entry, before the answer folds.
+ * marker with no entry, before the answer folds; a live draft drops them.
  */
 export const telegramAnswerSettings: Scenario = {
   name: "telegram-answer-settings",
@@ -330,6 +330,9 @@ export const telegramAnswerSettings: Scenario = {
       }
 
       // ── citation markers render as links, before the fold ─────────────────
+      // Drafts on: a progress line with a marker shows as a draft without it.
+      await setKey("TELEGRAM_NATIVE_STREAMING_ENABLED", "true");
+      await reloadConfig(ctx);
       const cited = await ask(`citations ${ctx.nonce}`);
       await claimTask(ctx, worker, cited.taskId);
       const citations = [
@@ -340,7 +343,45 @@ export const telegramAnswerSettings: Scenario = {
       const citedLead = `Cited ${ctx.nonce} via OpenRouter [citation:1]. PR [citation:2]. Gone [citation:3].`;
       const citedOutput = `${citedLead}\n\n${"z ".repeat(600).trim()}`;
       await withMcp(ctx, worker, async (conn) => {
-        await expectToolOk(conn, "chat-reply", { text: `Reply ${ctx.nonce} [citation:3] done.` });
+        // Citation 1 is stored with the progress, so the chat-reply below can link it.
+        await expectToolOk(conn, "store-progress", {
+          taskId: cited.taskId,
+          status: "in_progress",
+          progress: `Drafting ${ctx.nonce} [citation:1] now.`,
+          citations: [citations[0]],
+        });
+        let draft = "";
+        expect(
+          await pollUntil(() => {
+            draft = String(
+              calls.findLast(
+                (call) =>
+                  call.method === "sendMessageDraft" &&
+                  String(call.body.text).includes(`Drafting ${ctx.nonce}`),
+              )?.body.text ?? "",
+            );
+            return draft !== "";
+          }, 10_000),
+          `the progress shows as a draft: ${JSON.stringify(calls.slice(-3)).slice(-800)}`,
+        );
+        expect(
+          draft.includes(`Drafting ${ctx.nonce} now.`) && !draft.includes("[citation:"),
+          `the draft keeps the prose without the marker: ${draft}`,
+        );
+        await expectToolOk(conn, "chat-reply", {
+          text: `Reply ${ctx.nonce} [citation:1] and [citation:3] done.`,
+        });
+        const reply = calls.findLast(
+          (call) =>
+            /^send(Rich)?Message$/.test(call.method) &&
+            sentText(call.body).includes(`Reply ${ctx.nonce}`),
+        );
+        const replied = reply ? sentText(reply.body) : "";
+        expect(
+          replied.includes(`Reply ${ctx.nonce} [[1]](https://openrouter.ai/deepseek) and done.`) &&
+            !replied.includes("[citation:"),
+          `the chat-reply links citation 1 and drops marker 3: ${replied}`,
+        );
         const completion = {
           taskId: cited.taskId,
           status: "completed",
@@ -365,7 +406,6 @@ export const telegramAnswerSettings: Scenario = {
       );
       const citedText = citedSends.join("\n");
       for (const fragment of [
-        `Reply ${ctx.nonce} done.`,
         "OpenRouter [[1]](https://openrouter.ai/deepseek).",
         "PR [[2]](https://github.com/desplega-ai/agent-swarm/issues/1).",
         "Gone.",

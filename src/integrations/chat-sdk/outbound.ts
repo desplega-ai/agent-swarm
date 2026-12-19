@@ -480,13 +480,19 @@ export async function postChatMessage(args: {
       ? await getTaskCitations(args.taskId)
       : [];
   const drawn = new Map<string, string>();
-  const parts = raw.map((part) =>
-    scrubSecrets(
-      part.includes("[citation:")
-        ? renderTaskCitations(part, citations, "slack-markdown", false, true, drawn)
-        : part,
-    ),
-  );
+  const parts = raw
+    .map((part) =>
+      scrubSecrets(
+        part.includes("[citation:")
+          ? renderTaskCitations(part, citations, "slack-markdown", false, true, drawn)
+          : part,
+      ),
+    )
+    // A part left blank (only a dropped marker) would fail the send ("Message text cannot be empty").
+    .filter((part) => part.trim());
+  if (parts.length === 0 && !args.card && !args.files?.length) {
+    throw new Error("Nothing to send: the message text is empty and there is no card or file");
+  }
   let card = args.card && scrubCard(args.card);
   // shortcut: a card-only message reports its title as the event text; add a
   // plain-text rendering of the card if an event consumer needs the body.
