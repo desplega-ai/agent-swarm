@@ -46,7 +46,13 @@ export async function createProviderAdapter(provider: string): Promise<ProviderA
     }
     case "opencode": {
       const { OpencodeAdapter } = await import("./opencode-adapter");
-      return new OpencodeAdapter();
+      // Capture the worker's own settings. The runner's task-resolved env never
+      // selects an SDK configuration directory or changes its nesting limit.
+      return new OpencodeAdapter({
+        directory: process.env.OPENCODE_NATIVE_CONFIG_DIR,
+        skills: process.env.OPENCODE_NATIVE_SKILLS_DIR,
+        depth: process.env.OPENCODE_NATIVE_SUBAGENT_DEPTH,
+      });
     }
     case "dsh": {
       const { DshAdapter } = await import("./dsh-adapter");

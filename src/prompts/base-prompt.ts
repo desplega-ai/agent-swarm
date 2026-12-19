@@ -197,6 +197,8 @@ export type TaskContextPromptArgs = Pick<
   "role" | "traits" | "provider" | "scriptsOnly" | "serverCapabilities"
 > & {
   repoContext?: RepoContext;
+  /** The harness uses worker-owned instructions for this task. */
+  skipRepositoryInstructions?: boolean;
   /** Slack context from the current task, if present */
   slackContext?: SlackTaskContext;
   /** The task's `taskType`; the repository's review guidance prints for review types only. */
@@ -565,6 +567,7 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
         hasMcp,
         hasLocalEnv,
         provider,
+        skipRepositoryInstructions: args.skipRepositoryInstructions,
         taskType: args.taskType,
       }),
     );
@@ -663,7 +666,13 @@ const REVIEW_TASK_TYPES: ReadonlySet<string> = new Set([
  */
 async function renderRepositoryVars(
   repo: RepoContext,
-  ctx: { hasMcp: boolean; hasLocalEnv: boolean; provider: string; taskType?: string },
+  ctx: {
+    hasMcp: boolean;
+    hasLocalEnv: boolean;
+    provider: string;
+    skipRepositoryInstructions?: boolean;
+    taskType?: string;
+  },
 ): Promise<Record<string, string>> {
   const vars: Record<string, string> = {
     clone_note: "",
@@ -675,15 +684,19 @@ async function renderRepositoryVars(
   };
 
   if (ctx.hasLocalEnv) {
-    vars.clone_note =
-      "This task's repository is cloned locally. `get-repos` returns the path. Its `CLAUDE.md` applies inside that directory.\n";
+    vars.clone_note = `This task's repository is cloned locally. \`get-repos\` returns the path.${ctx.skipRepositoryInstructions ? "" : " Its `CLAUDE.md` applies inside that directory."}\n`;
   }
 
   if (repo.warning) {
     vars.warning = `\nWARNING: ${repo.warning}\n`;
   }
 
-  if (ctx.hasLocalEnv && repo.claudeMd && REPO_CLAUDE_MD_INLINE_PROVIDERS.has(ctx.provider)) {
+  if (
+    ctx.hasLocalEnv &&
+    !ctx.skipRepositoryInstructions &&
+    repo.claudeMd &&
+    REPO_CLAUDE_MD_INLINE_PROVIDERS.has(ctx.provider)
+  ) {
     // opencode does not load the repo CLAUDE.md natively (unverified), so it
     // is inlined there, capped so it cannot blow the bootstrap budget on its
     // own (Picateclas argv-E2BIG saga, 2026-05-28).

@@ -367,6 +367,8 @@ export interface ProviderAdapter {
   readonly name: string;
   readonly traits: ProviderTraits;
   createSession(config: ProviderSessionConfig): Promise<ProviderSession>;
+  /** Whether runner prompt preparation should skip checkout-supplied instructions for this task. */
+  skipsRepositoryInstructions?(metadata: ProviderSessionConfig["taskMetadata"]): boolean;
   /**
    * Optional. Validate or interpret `task.metadata` before `createSession`.
    * Adapters that omit this method ignore task metadata; the runner logs an

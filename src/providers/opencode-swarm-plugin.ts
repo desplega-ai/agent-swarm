@@ -60,6 +60,8 @@ export interface OpencodeSwarmPluginOptions {
   mcpServers?: readonly string[];
   /** Shared profile mirrors superseded by the runner's private copies. */
   ignoredInstructionPaths?: readonly string[];
+  /** Suppress SDK-generated instructions discovered as a side effect of read. */
+  omitReadInstructions?: boolean;
   /** Read paths for every session on this task's host, including native children. */
   instructionFiles?: SessionInstructionFiles;
 }
@@ -188,6 +190,14 @@ export function createOpencodeSwarmPlugin(
     // Native children do not inherit the primary swarm agent's prompt.
     // Give them the pinned read paths before removing discovered shared mirrors.
     if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
+    if (options.omitReadInstructions) {
+      // SDK 2.6.3 emits these synthetic user messages even with project
+      // discovery off. The metadata distinguishes them from explicit reads
+      // and ordinary prompts without looking at their text.
+      event.messages = event.messages.filter(
+        (message) => message.role !== "user" || !message.metadata?.instruction,
+      );
+    }
     if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
   };
   /** Built-in calls in flight, so the post report carries a real duration. */
