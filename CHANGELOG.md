@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.21.0] - 2026-12-19
+
+### Added
+- Tasks: `send-task` and `POST /api/tasks` accept `status: "backlog"` to create an ownerless task straight into the backlog (#4267).
+- Apps: typed action params with a validate filter, `app_actionRun` and `task_actionRun` from scripts, and the built-in `swarm:task.cancel` and `swarm:task.reopen` actions via `task-action-run` (#4268); the app shell sidebar collapses from a header toggle (#4287).
+- Extensions: the `@desplega/extensions` contract package (#4269); admin runtime grants and visible permission denials (#4288); extension asset ownership state and merged operator settings (#4298).
+- Runtime pools: a pool can select its Kubernetes ServiceAccount (#4156).
+- Chat SDK: card Charts and Tables are sent as PNG photos on Telegram (#4234).
+- Dreaming: the six audit scripts are seeded and run as workflow nodes before gather (#4282).
+
+### Changed
+- Resources: schedule (#4270), workflow (#4283) and script (#4285) writes go through one resource operation each; `src/` uses `@desplega/extensions` instead of local copies (#4284).
+- Docs site: search runs in the browser instead of a serverless function (#4293).
+- Worker image: claude-code, codex, opencode, cursor, gemini, qwen, goose, kiro, amp and antigravity (#4279); opencode and amp (#4295).
+- Skills: vendored ai-toolbox skills synced to v3.3.1 (#4281); code-quality adds a design gate before code (#4277).
+- Docs: TLA+ specs synced with main (#4280).
+
+### Fixed
+- Tasks: a resumed paused task bumps its `claimEpoch`, so a pre-pause session can no longer write to it (#4299).
+- UI: the tasks Status filter lists Backlog and the board keeps its column (#4294).
+- Messaging: `read-messages` keeps messages that arrive during the read unread (#4276) and returns the newest mentions when a limit applies (#4274).
+- Chat SDK: `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED=false` also hides the tag on Telegram drafts, and hitl follow-up answers are relayed (#4289).
+- Tests: deflaked the memory.rated hook test (#4297) and the app-update UI e2e nav click (#4278).
+
 ## [2.20.0] - 2026-12-18
 
 ### Added
