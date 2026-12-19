@@ -304,6 +304,10 @@
       "description": "Task uploads through the agent-fs provider: the version message header for plain names, names beyond Latin-1 and names with a percent sign",
       "scenarios": ["platformb-fs-agentfs-upload"]
     },
+    "agentfs-task-pointers": {
+      "description": "store-progress agent-fs pointers: a citation found in the drive is accepted, a missing one is refused with the upload hint and the task row unchanged, a shared-fs attachment is stored with a warning and renders no drive link in the Slack outcome",
+      "scenarios": ["store-progress-agentfs-pointers"]
+    },
     "agentfs-boot-race": {
       "description": "agent-fs down at API boot: uploads refuse with 503 instead of recording local-fs rows, the next fs request after agent-fs answers provisions it without a restart, and a half-hydrated env falls back to local-fs",
       "scenarios": ["platformb-fs-agentfs-boot-race"]
