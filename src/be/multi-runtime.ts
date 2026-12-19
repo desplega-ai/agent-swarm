@@ -143,6 +143,7 @@ function rowToRuntimeInstance(row: RuntimeInstanceRow): RuntimeInstance {
     externalHandle: row.external_handle ? JSON.parse(row.external_handle) : null,
     provisionAttempts: row.provision_attempts ?? 0,
     provisionError: row.provision_error ?? null,
+    terminateError: row.terminate_error ?? null,
     provisionRequestedAt: row.provision_requested_at ?? null,
     draining: row.draining === 1,
     idleSince: row.idle_since ?? null,

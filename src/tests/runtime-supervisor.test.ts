@@ -872,6 +872,8 @@ test("terminate and status failures do not prevent sibling cleanup", async () =>
   fake.statusFailures.add(handles[2]!.handle.externalId);
   await reconcileOnce();
   expect((await getRuntimeInstanceById(first.runtime.id))?.status).toBe("offline");
+  // The terminate threw, but the provider reports the runtime exited: the stop is confirmed.
+  expect((await getRuntimeInstanceById(first.runtime.id))?.terminateError).toBeNull();
   expect((await getRuntimeInstanceById(second.runtime.id))?.status).toBe("offline");
   expect((await getRuntimeInstanceById(third.runtime.id))?.status).toBe("provisioning");
   expect(await resolveBySessionToken(firstHandle.env.API_KEY!)).toBeNull();
@@ -889,7 +891,10 @@ test("stale active runtime is terminated and releases the pool cap", async () =>
   fake.statusFailures.add(handle.externalId);
   fake.terminateFailures.set(handle.externalId, "delete failed");
   await reconcileOnce();
-  expect((await getRuntimeInstanceById(runtime.id))?.status).toBe("offline");
+  const fenced = await getRuntimeInstanceById(runtime.id);
+  expect(fenced?.status).toBe("offline");
+  // The provider never confirmed the stop, so the row must not read as stopped.
+  expect(fenced?.terminateError).toContain("delete failed");
   expect(fake.requests).toHaveLength(2);
   expect(await resolveBySessionToken(fake.requests[0]!.env.API_KEY!)).toBeNull();
 });

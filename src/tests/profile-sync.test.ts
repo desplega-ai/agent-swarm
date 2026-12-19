@@ -334,20 +334,20 @@ describe("syncProfileFilesToServer (orchestration is non-fatal)", () => {
     const errSpy = spyOn(console, "error").mockImplementation(() => {});
     const fetchImpl = (async () => new Response("nope", { status: 503 })) as typeof fetch;
     try {
-      await expect(
-        syncProfileFilesToServer({
-          agentId: "agent-1",
-          apiUrl: "https://api.example.test",
-          apiKey: "example-secret-key",
-          changeSource: "session_sync",
-          io: {
-            readFile: async (path) => (path === TOOLS_MD_PATH ? "edited tools" : undefined),
-            writeFile: async () => {},
-          },
-          claudeMdLock: { path: join(tmpdir(), `claude-md-${crypto.randomUUID()}.lock`) },
-          fetchImpl,
-        }),
-      ).resolves.toBeUndefined();
+      const result = await syncProfileFilesToServer({
+        agentId: "agent-1",
+        apiUrl: "https://api.example.test",
+        apiKey: "example-secret-key",
+        changeSource: "session_sync",
+        io: {
+          readFile: async (path) => (path === TOOLS_MD_PATH ? "edited tools" : undefined),
+          writeFile: async () => {},
+        },
+        claudeMdLock: { path: join(tmpdir(), `claude-md-${crypto.randomUUID()}.lock`) },
+        fetchImpl,
+      });
+      expect(result.fieldDigests).toEqual({});
+      expect(result.errors).toHaveLength(1);
     } finally {
       warnSpy.mockRestore();
       errSpy.mockRestore();
