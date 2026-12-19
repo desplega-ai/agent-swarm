@@ -1,6 +1,9 @@
 import { forUpdate, jsonText } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { type SqlQuery, sql, sqlJoin } from "../sql";
+import { type SqlQuery, sql, sqlJoin, sqlList } from "../sql";
+
+/** Asset IDs per `listAssetOwners` statement: under the bind limit of both engines. */
+const ASSET_OWNER_BATCH = 500;
 
 /**
  * Domain: extensions (`extensions`, `extension_files`, `extension_versions`,
@@ -140,6 +143,9 @@ export type ExtensionAssetRow = {
   updatedAt: string;
 };
 
+/** A tracking row with the name of its extension. */
+export type ExtensionAssetOwnerRow = ExtensionAssetRow & { extensionName: string };
+
 export type ExtensionAssetUpsert = {
   id: string;
   extensionId: string;
@@ -257,6 +263,20 @@ export interface ExtensionsRepository {
     now: string,
   ): Promise<void>;
   deleteAsset(id: string): Promise<void>;
+  /**
+   * The tracking row of a live asset: kind, asset ID and name all match, so a row whose asset
+   * was renamed does not match. A `managed` row wins over a `replaced` one.
+   */
+  findAssetOwner(
+    kind: ExtensionAssetRow["kind"],
+    assetId: string,
+    name: string,
+  ): Promise<ExtensionAssetOwnerRow | null>;
+  /** The tracking rows of assets of one kind, by asset ID only. The caller matches the names. */
+  listAssetOwners(
+    kind: ExtensionAssetRow["kind"],
+    assetIds: readonly string[],
+  ): Promise<ExtensionAssetOwnerRow[]>;
 
   insertRun(run: NewExtensionRun): Promise<ExtensionRunRow | null>;
   /** Keeps the newest `keep` runs of the extension. */
@@ -509,6 +529,37 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   async deleteAsset(id: string): Promise<void> {
     await this.db.run(sql`DELETE FROM extension_assets WHERE id = ${id}`);
+  }
+
+  findAssetOwner(
+    kind: ExtensionAssetRow["kind"],
+    assetId: string,
+    name: string,
+  ): Promise<ExtensionAssetOwnerRow | null> {
+    return this.db.get<ExtensionAssetOwnerRow>(sql`
+      SELECT a.*, e.name AS "extensionName"
+      FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
+      WHERE a.kind = ${kind} AND a."assetId" = ${assetId} AND a.name = ${name}
+      ORDER BY CASE WHEN a.state = 'managed' THEN 0 ELSE 1 END, a.id
+      LIMIT 1`);
+  }
+
+  async listAssetOwners(
+    kind: ExtensionAssetRow["kind"],
+    assetIds: readonly string[],
+  ): Promise<ExtensionAssetOwnerRow[]> {
+    const ids = [...new Set(assetIds)];
+    const rows: ExtensionAssetOwnerRow[] = [];
+    for (let start = 0; start < ids.length; start += ASSET_OWNER_BATCH) {
+      rows.push(
+        ...(await this.db.query<ExtensionAssetOwnerRow>(sql`
+          SELECT a.*, e.name AS "extensionName"
+          FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
+          WHERE a.kind = ${kind} AND a."assetId" IN (${sqlList(ids.slice(start, start + ASSET_OWNER_BATCH))})
+          ORDER BY CASE WHEN a.state = 'managed' THEN 0 ELSE 1 END, a.id`)),
+      );
+    }
+    return rows;
   }
 
   insertRun(r: NewExtensionRun): Promise<ExtensionRunRow | null> {

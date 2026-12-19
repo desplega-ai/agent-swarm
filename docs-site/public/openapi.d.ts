@@ -6243,6 +6243,26 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/assets/{kind}/{id}/detach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Detach an asset from its extension
+         * @description Takes a script, schedule, workflow or skill out of the extension that manages it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
+         */
+        post: operations["assets_detach_from_extension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/budgets": {
         parameters: {
             query?: never;
@@ -22915,6 +22935,7 @@ export interface paths {
                                 updatedBy?: string;
                                 favorite: boolean;
                                 taskTemplatePreview: string;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[] | {
                                 /** Format: uuid */
                                 id: string;
@@ -22983,6 +23004,7 @@ export interface paths {
                                 createdBy?: string;
                                 updatedBy?: string;
                                 favorite: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[];
                             count: number;
                         };
@@ -23128,7 +23150,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name */
+                /** @description Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23375,6 +23397,7 @@ export interface paths {
                             createdBy?: string;
                             updatedBy?: string;
                             favorite?: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -23513,6 +23536,7 @@ export interface paths {
                             createdBy?: string;
                             updatedBy?: string;
                             favorite?: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         } | null;
                     };
                 };
@@ -23543,7 +23567,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name */
+                /** @description Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23581,6 +23605,15 @@ export interface paths {
                 };
                 /** @description Schedule not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -23719,6 +23752,7 @@ export interface paths {
                             createdBy?: string;
                             updatedBy?: string;
                             favorite?: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         } | null;
                     };
                 };
@@ -23749,7 +23783,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name */
+                /** @description Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -26522,7 +26556,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            skills: components["schemas"]["Skill"][];
+                            skills: (components["schemas"]["Skill"] & {
+                                managedBy?: components["schemas"]["ManagedBy"];
+                            })[];
                             total: number;
                         };
                     };
@@ -26802,7 +26838,9 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Skill"];
+                        "application/json": components["schemas"]["Skill"] & {
+                            managedBy?: components["schemas"]["ManagedBy"];
+                        };
                     };
                 };
                 /** @description Skill not found */
@@ -26841,7 +26879,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            skill: components["schemas"]["Skill"];
+                            skill: components["schemas"]["Skill"] & {
+                                managedBy?: components["schemas"]["ManagedBy"];
+                            };
                         };
                     };
                 };
@@ -26856,6 +26896,15 @@ export interface paths {
                 };
                 /** @description Skill not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -26901,6 +26950,15 @@ export interface paths {
                 };
                 /** @description Skill not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -27025,6 +27083,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -27127,6 +27194,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -27158,6 +27234,15 @@ export interface paths {
                 };
                 /** @description Skill or file not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -28820,6 +28905,7 @@ export interface paths {
                                 updatedBy?: string;
                                 favorite: boolean;
                                 taskTemplatePreview: string;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[];
                         };
                     };
@@ -33306,7 +33392,10 @@ export interface paths {
                             updatedBy?: string;
                             favorite: boolean;
                             nodeCount: number;
-                        }[] | (components["schemas"]["Workflow"] & Record<string, never>)[];
+                            managedBy?: components["schemas"]["ManagedBy"];
+                        }[] | (components["schemas"]["Workflow"] & {
+                            managedBy?: components["schemas"]["ManagedBy"];
+                        })[];
                     };
                 };
             };
@@ -33478,6 +33567,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33551,6 +33641,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             edges: components["schemas"]["WorkflowEdge"][];
                         };
                     };
@@ -33731,6 +33822,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33754,6 +33846,15 @@ export interface paths {
                 };
                 /** @description Workflow not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -33792,6 +33893,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         options?: never;
@@ -33823,6 +33933,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33846,6 +33957,15 @@ export interface paths {
                 };
                 /** @description Workflow not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -33922,6 +34042,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33945,6 +34066,15 @@ export interface paths {
                 };
                 /** @description Workflow or node not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -35405,6 +35535,12 @@ export interface components {
             updatedAt: string;
             createdBy?: string;
             updatedBy?: string;
+        };
+        ManagedBy: {
+            extensionId: string;
+            extensionName: string;
+            /** @enum {string} */
+            state: "managed" | "replaced";
         };
         Budget: {
             /** @enum {string} */
@@ -37094,6 +37230,54 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    assets_detach_from_extension: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "script" | "schedule" | "workflow" | "skill";
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The asset is detached */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        kind: "script" | "schedule" | "workflow" | "skill";
+                        id: string;
+                        name: string;
+                        detached: boolean;
+                        managedBy: components["schemas"]["ManagedBy"];
+                    };
+                };
+            };
+            /** @description Not the extension's owner, a lead, the operator or a user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Asset not found, or no extension manages it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     extensions_install: {
         parameters: {
             query?: never;
@@ -40381,6 +40565,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     scripts_run: {
@@ -40611,7 +40804,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Script is referenced by an app definition */
+            /** @description Script is referenced by an app definition. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -40723,6 +40916,7 @@ export interface operations {
                             updatedAt: string;
                             /** @enum {string} */
                             kind: "function" | "durable";
+                            managedBy?: components["schemas"]["ManagedBy"];
                         }[];
                     };
                 };
@@ -40828,6 +41022,7 @@ export interface operations {
                             } | null;
                             created_by?: string | null;
                             updated_by?: string | null;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };

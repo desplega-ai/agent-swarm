@@ -96,6 +96,8 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "proxies to the extensions HTTP route enforcing extension.activate",
   "src/tools/extension-disable.ts":
     "proxies to the extensions HTTP route enforcing extension.activate",
+  "src/tools/extension-asset-detach.ts":
+    "proxies to the assets HTTP route enforcing extension.asset.detach",
   "src/tools/extension-activate-version.ts":
     "proxies to the extensions HTTP route enforcing extension.activate",
   "src/tools/extension-catalog.ts":

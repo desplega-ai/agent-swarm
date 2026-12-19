@@ -28,6 +28,7 @@ import {
   WORKFLOW_RUN_TREE_MAX_DEPTH,
   WorkflowRunTreeError,
 } from "../be/db/workflow-runs";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
 import { ResourceNotFoundError } from "../be/resources/errors";
 import {
   assertCanWriteWorkflow,
@@ -42,6 +43,7 @@ import {
   AutomationIntegrationIdSchema,
   CooldownConfigSchema,
   InputValueSchema,
+  ManagedBySchema,
   TriggerConfigSchema,
   type Workflow,
   type WorkflowDefinition,
@@ -85,6 +87,7 @@ import { requestPrincipal, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import {
   jsonError,
+  MANAGED_ASSET_CONFLICT,
   parseBody,
   readWebhookBody,
   respondResourceError,
@@ -94,7 +97,10 @@ import {
 // ─── Response Schemas ────────────────────────────────────────────────────────
 
 /** `Workflow` decorated with the caller-scoped favorite flag (always set once `withFavoriteFlags` runs). */
-const WorkflowWithFavoriteSchema = WorkflowSchema.extend({ favorite: z.boolean() });
+const WorkflowWithFavoriteSchema = WorkflowSchema.extend({
+  favorite: z.boolean(),
+  managedBy: ManagedBySchema.optional(),
+});
 
 /**
  * `Workflow` returned by a save (create / update / patch). `warnings` is present only when the
@@ -102,6 +108,7 @@ const WorkflowWithFavoriteSchema = WorkflowSchema.extend({ favorite: z.boolean()
  */
 const WorkflowSaveResponseSchema = WorkflowSchema.extend({
   warnings: z.array(z.string()).optional(),
+  managedBy: ManagedBySchema.optional(),
 });
 
 /** `/api/workflows` slim list item — mirrors `WorkflowSummary` in src/types.ts (no exported schema there). */
@@ -113,7 +120,7 @@ const WorkflowSummarySchema = WorkflowSchema.omit({
   triggerSchema: true,
 })
   .extend({ nodeCount: z.number().int() })
-  .extend({ favorite: z.boolean() });
+  .extend({ favorite: z.boolean(), managedBy: ManagedBySchema.optional() });
 
 /** Mirrors `ExecutorTypeInfo` in src/workflows/executors/registry.ts. */
 const ExecutorTypeInfoSchema = z.object({
@@ -251,6 +258,7 @@ const getWorkflowRoute = route({
       // `withFavoriteFlags` ever returns an empty array for a truthy input.
       schema: WorkflowSchema.extend({
         favorite: z.boolean().optional(),
+        managedBy: ManagedBySchema.optional(),
         edges: z.array(WorkflowEdgeSchema),
       }),
     },
@@ -289,6 +297,7 @@ const updateWorkflowRoute = route({
     400: { description: "Invalid definition" },
     403: { description: "Env var or secret input requires config.read.secrets" },
     404: { description: "Workflow not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -312,6 +321,7 @@ const patchWorkflowRoute = route({
     400: { description: "Invalid patch or resulting definition" },
     403: { description: "Stored env var or secret input requires config.read.secrets" },
     404: { description: "Workflow not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -335,6 +345,7 @@ const patchWorkflowNodeRoute = route({
     400: { description: "Invalid patch or resulting definition" },
     403: { description: "Stored env var or secret input requires config.read.secrets" },
     404: { description: "Workflow or node not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -352,6 +363,7 @@ const deleteWorkflowRoute = route({
   responses: {
     204: { description: "Workflow deleted" },
     404: { description: "Workflow not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -749,19 +761,25 @@ export async function handleWorkflows(
       listWorkflowsRoute.respond(
         res,
         200,
-        await withFavoriteFlags(await listWorkflows(filters), {
-          favoriteScope,
-          itemType: "workflow",
-        }),
+        await withManagedBy(
+          "workflow",
+          await withFavoriteFlags(await listWorkflows(filters), {
+            favoriteScope,
+            itemType: "workflow",
+          }),
+        ),
       );
     } else {
       listWorkflowsRoute.respond(
         res,
         200,
-        await withFavoriteFlags(await listWorkflows(filters, { slim: true }), {
-          favoriteScope,
-          itemType: "workflow",
-        }),
+        await withManagedBy(
+          "workflow",
+          await withFavoriteFlags(await listWorkflows(filters, { slim: true }), {
+            favoriteScope,
+            itemType: "workflow",
+          }),
+        ),
       );
     }
     return true;
@@ -905,7 +923,10 @@ export async function handleWorkflows(
       favoriteScope,
       itemType: "workflow",
     });
-    getWorkflowRoute.respond(res, 200, { ...(decorated ?? workflow), edges });
+    getWorkflowRoute.respond(res, 200, {
+      ...(await oneWithManagedBy("workflow", decorated ?? workflow)),
+      edges,
+    });
     return true;
   }
 
@@ -956,7 +977,11 @@ export async function handleWorkflows(
       jsonError(res, `Invalid definition: ${result.errors.join("; ")}`, 400);
       return true;
     }
-    patchWorkflowNodeRoute.respond(res, 200, await withSaveWarnings(result.workflow));
+    patchWorkflowNodeRoute.respond(
+      res,
+      200,
+      await withSaveWarnings(await oneWithManagedBy("workflow", result.workflow)),
+    );
     return true;
   }
 
@@ -1030,7 +1055,11 @@ export async function handleWorkflows(
       );
       return true;
     }
-    patchWorkflowRoute.respond(res, 200, await withSaveWarnings(result.workflow));
+    patchWorkflowRoute.respond(
+      res,
+      200,
+      await withSaveWarnings(await oneWithManagedBy("workflow", result.workflow)),
+    );
     return true;
   }
 
@@ -1145,7 +1174,11 @@ export async function handleWorkflows(
       if (respondWorkflowError(res, error)) return true;
       throw error;
     }
-    updateWorkflowRoute.respond(res, 200, await withSaveWarnings(workflow));
+    updateWorkflowRoute.respond(
+      res,
+      200,
+      await withSaveWarnings(await oneWithManagedBy("workflow", workflow)),
+    );
     return true;
   }
 

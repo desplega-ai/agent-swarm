@@ -20,7 +20,12 @@ import type {
 import * as z from "zod";
 import { upsertKv } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
-import { ResourceForbiddenError, ResourceNotFoundError } from "../be/resources/errors";
+import {
+  DETACH_TOOL,
+  ResourceForbiddenError,
+  ResourceManagedError,
+  ResourceNotFoundError,
+} from "../be/resources/errors";
 import { getStorage } from "../be/storage";
 import { MCP_OVERFLOW_NAMESPACE, mcpOverflowNamespace } from "../kv-overflow";
 import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "../kv-view";
@@ -256,18 +261,39 @@ export const toolErr = <TData extends SwarmToolData = SwarmToolData>(
 /**
  * The tool error of a refused resource operation (src/be/resources), or null
  * when `error` is not one of its refusals. A RESTRICT_WORKER_WRITES refusal
- * carries `data` and `reason: "worker_write_restricted"`.
+ * carries `data` and `reason: "worker_write_restricted"`. A managed-lock refusal
+ * carries `data` and `reason: "managed_by_extension"`.
  */
 export function resourceErrorToToolErr(
   error: unknown,
   data: SwarmToolData = {},
 ): SwarmToolResult | null {
+  if (error instanceof ResourceManagedError) return managedToolErr(error, data);
   if (error instanceof ResourceNotFoundError) return toolErr(error.toolMessage);
   if (!(error instanceof ResourceForbiddenError)) return null;
   return toolErr(
     error.toolMessage,
     error.restricted ? { data: { ...data, reason: "worker_write_restricted" } } : undefined,
   );
+}
+
+/** The tool error of a managed-lock refusal: the message names the detach tool. */
+export function managedToolErr(
+  error: ResourceManagedError,
+  data: SwarmToolData = {},
+): SwarmToolResult {
+  return toolErr(error.message, {
+    data: {
+      ...data,
+      reason: error.code,
+      kind: error.kind,
+      id: error.asset.id,
+      extensionId: error.extension.id,
+      extensionName: error.extension.name,
+      fields: [...error.fields],
+      detachTool: DETACH_TOOL,
+    },
+  });
 }
 
 /**

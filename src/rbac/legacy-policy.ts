@@ -417,6 +417,9 @@ export const LEGACY_POLICY = {
   "user.role.manage": operatorOrUser,
   "extension.write": extensionWrite,
   "extension.activate": extensionActivation,
+  // The extension's owner or an elevated writer, like extension.write: a detach takes an asset
+  // out of the package.
+  "extension.asset.detach": extensionWrite,
   "extension.install.inline": leadOrOperatorOrUser,
   // A runtime grant lets extension code act beyond its own state, so no agent (a Lead or an
   // extension's own agent included) may grant one.

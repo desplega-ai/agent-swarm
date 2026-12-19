@@ -16,6 +16,11 @@
  * the commit, or its refusal after the rollback, so a Postgres retry or
  * `--tx-replay` does not add rows.
  *
+ * After the RBAC check, the managed lock (gates.ts) refuses a change to the
+ * package fields of a skill that an extension manages, its delete, and a write of
+ * its bundled files. A remote sync never reaches one: extension skills have no
+ * `sourceRepo`, and the lock keeps it that way.
+ *
  * Internal writers (the seeders, import, the extension asset adapters) call the
  * raw db functions. scripts/check-resource-writes.ts keeps src/http/ and
  * src/tools/ off them. The operations end in `For` because the raw functions
@@ -40,7 +45,7 @@ import {
 import { getStorage } from "../storage";
 import { workerWritesRestricted } from "../worker-write-restriction";
 import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
-import { authorize, type Gate, precheck } from "./gates";
+import { authorize, type Gate, lockManagedAsset, lockPackageFields, precheck } from "./gates";
 
 type Source = "http" | "mcp";
 
@@ -373,7 +378,7 @@ export async function updateSkillFor(
     if (!existing) throw notFound();
     authorize(updateGates(principal, existing, changes, source));
     assertNotLocked(existing, changes);
-    const updated = await updateSkill(id, changes);
+    const updated = await updateSkill(id, await lockPackageFields("skill", existing, changes));
     if (!updated) throw notFound();
     return updated;
   });
@@ -390,6 +395,7 @@ export async function deleteSkillFor(
     if (!existing) throw notFound();
     authorize(ownerGates(principal, existing, "skill.delete.any", source));
     if (existing.systemDefault) throw locked("skill.delete.any");
+    await lockManagedAsset("skill", existing, "delete");
     if (!(await deleteSkill(id))) throw notFound();
     return existing;
   });
@@ -411,6 +417,7 @@ async function writeSkillFiles<T>(
     if (!existing) throw notFound();
     authorize(ownerGates(principal, existing, "skill.update.any", source));
     if (existing.systemDefault) throw locked("skill.update.any");
+    await lockManagedAsset("skill", existing, "files");
     const result = await write();
     await setSkillUpdatedBy(skillId, actor);
     return { result, skill: await getSkillById(skillId) };

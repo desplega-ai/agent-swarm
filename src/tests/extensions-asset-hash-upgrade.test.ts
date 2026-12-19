@@ -328,7 +328,7 @@ for (const engine of [sqlite(), postgres()])
       );
     });
 
-    test("a schedule args edit becomes replaced, and enable and disable still reach it", async () => {
+    test("a schedule args edit becomes replaced, and enable and disable leave it alone", async () => {
       const { extension } = await install();
       await enableExtension(extension.id);
       await plantLegacyHashes();
@@ -337,9 +337,10 @@ for (const engine of [sqlite(), postgres()])
       await upgradeExtensionAssetHashes();
       expect((await states()).schedule).toBe("replaced");
       await disableExtension(extension.id);
-      expect((await schedule()).enabled).toBe(false);
-      await enableExtension(extension.id);
       expect((await schedule()).enabled).toBe(true);
+      await updateScheduledTask((await schedule()).id, { enabled: false });
+      await enableExtension(extension.id);
+      expect((await schedule()).enabled).toBe(false);
     });
 
     test("a newer version proves the baseline after a rollback", async () => {

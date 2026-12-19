@@ -1,7 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzip } from "node:zlib";
 import { getActiveTaskCount } from "../be/db";
-import { ResourceForbiddenError, ResourceNotFoundError } from "../be/resources/errors";
+import {
+  ResourceForbiddenError,
+  ResourceManagedError,
+  ResourceNotFoundError,
+} from "../be/resources/errors";
 import type { SwarmSpan } from "../otel";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { getNodeEnv } from "../utils/node-env";
@@ -616,13 +620,32 @@ export function jsonError(res: ServerResponse, error: string, status = 400) {
 
 /**
  * Answer a refused resource operation (src/be/resources): 404 or 403 with the
- * operation's message. False when `error` is not one of its refusals.
+ * operation's message, or 409 with `code: "managed_by_extension"` from the managed
+ * lock. False when `error` is not one of its refusals.
  */
 export function respondResourceError(res: ServerResponse, error: unknown): boolean {
   if (error instanceof ResourceNotFoundError) jsonError(res, error.message, 404);
   else if (error instanceof ResourceForbiddenError) jsonError(res, error.message, 403);
+  else if (error instanceof ResourceManagedError) json(res, managedErrorBody(error), 409);
   else return false;
   return true;
+}
+
+/** The 409 of a write that the managed lock refuses, for route `responses`. */
+export const MANAGED_ASSET_CONFLICT =
+  "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach";
+
+/** The 409 body of the managed lock. `fields` is empty for a delete. */
+function managedErrorBody(error: ResourceManagedError) {
+  return {
+    error: scrubSecrets(error.message),
+    code: error.code,
+    kind: error.kind,
+    id: error.asset.id,
+    extensionId: error.extension.id,
+    extensionName: error.extension.name,
+    fields: [...error.fields],
+  };
 }
 
 /**

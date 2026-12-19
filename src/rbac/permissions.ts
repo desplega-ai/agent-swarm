@@ -531,6 +531,11 @@ export const PERMISSIONS = {
     description: "Enable, disable, or activate a version of a swarm extension.",
     namespace: "extension",
   },
+  "extension.asset.detach": {
+    description:
+      "Detach an asset from the swarm extension that manages it: the asset becomes editable, and extension upgrades skip it.",
+    namespace: "extension",
+  },
   "extension.install.inline": {
     description:
       "Install a swarm extension from an inline manifest and files instead of the catalog.",

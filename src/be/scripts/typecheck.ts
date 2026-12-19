@@ -709,6 +709,7 @@ export interface SwarmSdk {
   extension_enable(args: { id: string }): Promise<unknown>;
   extension_disable(args: { id: string }): Promise<unknown>;
   extension_activate_version(args: { id: string; version: number }): Promise<unknown>;
+  extension_asset_detach(args: { kind: "script" | "schedule" | "workflow" | "skill"; id: string }): Promise<unknown>;
 
   // --- runtime pools ---
   runtime_pool_list(args?: Record<string, never>): Promise<unknown>;

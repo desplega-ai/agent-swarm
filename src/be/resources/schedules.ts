@@ -11,6 +11,9 @@
  * the commit, or its refusal after the rollback, so a Postgres retry or
  * `--tx-replay` does not add rows.
  *
+ * After the RBAC check, the managed lock (gates.ts) refuses a change to the
+ * package fields of a schedule that an extension manages, and its delete.
+ *
  * Internal writers (the scheduler, the seeders, the extension asset adapters,
  * defer-task) call the raw db functions. scripts/check-resource-writes.ts keeps
  * src/http/ and src/tools/ off them.
@@ -29,7 +32,7 @@ import { changesScheduleTarget } from "../schedules/validate";
 import { getStorage } from "../storage";
 import { scheduleWriteCheck, workerWritesRestricted } from "../worker-write-restriction";
 import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
-import { authorize, type Gate, precheck } from "./gates";
+import { authorize, type Gate, lockManagedAsset, lockPackageFields, precheck } from "./gates";
 
 type Source = "http" | "mcp";
 
@@ -150,7 +153,10 @@ export async function updateSchedule(
     const existing = await getScheduledTaskById(id);
     if (!existing) throw notFound();
     authorize(updateGates(principal, existing, changes, source));
-    const updated = await updateScheduledTask(id, changes);
+    const updated = await updateScheduledTask(
+      id,
+      await lockPackageFields("schedule", existing, changes),
+    );
     if (!updated) throw notFound();
     return updated;
   });
@@ -166,6 +172,7 @@ export async function deleteSchedule(
     const existing = await getScheduledTaskById(id);
     if (!existing) throw notFound();
     authorize(deleteGates(principal, existing, source));
+    await lockManagedAsset("schedule", existing, "delete");
     if (!(await deleteScheduledTask(id))) throw notFound();
     return existing;
   });

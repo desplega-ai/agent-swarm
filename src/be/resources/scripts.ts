@@ -12,6 +12,9 @@
  * the commit, or its refusal after the rollback, so a Postgres retry or
  * `--tx-replay` does not add rows.
  *
+ * After the RBAC check, the managed lock (gates.ts) refuses a change to the
+ * package fields of a script that an extension manages, and its delete.
+ *
  * The MCP script tools call these HTTP routes, so every check has source
  * "http". Internal writers (the apps bundle, the seed scripts, the import
  * seeders, the extension asset adapters) call the raw db functions.
@@ -23,7 +26,7 @@
 import { type AppValidationIssue, collectScriptReferences } from "../../apps/definition";
 import { listAppRecords } from "../../apps/store";
 import type { RbacPrincipal } from "../../rbac";
-import type { ScriptApiRecord, ScriptApiWithSecret, ScriptScope } from "../../types";
+import type { ScriptApiRecord, ScriptApiWithSecret, ScriptRecord, ScriptScope } from "../../types";
 import {
   createScriptApi,
   deleteScript,
@@ -41,7 +44,7 @@ import {
 } from "../scripts/db";
 import { getStorage } from "../storage";
 import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
-import { authorize, type Gate, precheck } from "./gates";
+import { authorize, type Gate, lockManagedAsset, lockPackageFields, precheck } from "./gates";
 
 /** The verb a global-scope script write or delete needs. An agent-scope script needs none. */
 export type GlobalScriptVerb = "script.global.write" | "script.global.delete";
@@ -134,6 +137,19 @@ async function appScriptReferenceIssues(scriptId: string): Promise<AppValidation
   return issues;
 }
 
+/** The stored values of the fields that the managed lock checks on a script. */
+function storedPackageFields(script: ScriptRecord) {
+  return {
+    source: script.source,
+    description: script.description,
+    intent: script.intent,
+    signatureJson: script.signatureJson,
+    argsJsonSchema: script.argsJsonSchema,
+    fsMode: script.fsMode,
+    executor: script.executor,
+  };
+}
+
 /** Upsert a script and its version in one transaction, then embed it after the commit. */
 export async function upsertScriptFor(
   principal: RbacPrincipal,
@@ -141,7 +157,13 @@ export async function upsertScriptFor(
 ): Promise<UpsertScriptResult> {
   const written = await getStorage().transaction(async () => {
     authorize(globalScopeGates(principal, data.scope, "script.global.write"));
-    return upsertScriptRow(data);
+    const existing = await getScript(data);
+    if (!existing) return upsertScriptRow(data);
+    // On a managed script the lock drops the locked fields that keep their value ("" for
+    // null too). A script write needs them, so they take the stored values. On any other
+    // script `kept` holds every field of `data`, and `data` wins.
+    const kept = await lockPackageFields("script", existing, data);
+    return upsertScriptRow({ ...data, ...storedPackageFields(existing), ...kept });
   });
   return embedUpsertedScript(data, written);
 }
@@ -160,6 +182,7 @@ export async function deleteScriptFor(
     authorize(globalScopeGates(principal, identity.scope, "script.global.delete"));
     const existing = await getScript(identity);
     if (existing) {
+      await lockManagedAsset("script", existing, "delete");
       // An app that wires this script as a source or a script action would be
       // left with a dangling reference: its definition stops parsing and every
       // write 409s "needs repair". Refuse the delete instead. Updates stay
