@@ -12,6 +12,7 @@ export const CHAT_SDK_ADAPTER_NAMES = [
   "discord",
   "teams",
   "rocketchat",
+  "lark",
 ] as const;
 export type ChatSdkAdapterName = (typeof CHAT_SDK_ADAPTER_NAMES)[number];
 
@@ -173,6 +174,14 @@ const ROCKETCHAT_SHAPE = {
 
 export const RocketchatAdapterSchema = adapterSchema(ROCKETCHAT_SHAPE);
 
+// The SDK also accepts arbitrary API URLs. Only send credentials to the two official regions.
+const LARK_SHAPE = {
+  appId: Str,
+  appSecret: Str,
+  domain: z.enum(["feishu", "lark"]).default("feishu"),
+};
+export const LarkAdapterSchema = z.strictObject({ ...COMMON_SHAPE, ...LARK_SHAPE });
+
 // Strict: a typo'd adapter name must fail loudly, not silently disable it.
 export const ChatSdkAdaptersSchema = z
   .strictObject({
@@ -181,6 +190,7 @@ export const ChatSdkAdaptersSchema = z
     discord: DiscordAdapterSchema,
     teams: TeamsAdapterSchema,
     rocketchat: RocketchatAdapterSchema,
+    lark: LarkAdapterSchema,
   })
   .partial();
 
@@ -193,6 +203,7 @@ export const CHAT_SDK_ADAPTER_SCHEMAS: Record<ChatSdkAdapterName, z.ZodType> = {
   discord: DiscordAdapterSchema,
   teams: TeamsAdapterSchema,
   rocketchat: RocketchatAdapterSchema,
+  lark: LarkAdapterSchema,
 };
 
 /**
@@ -208,6 +219,7 @@ export const ChatSdkAdaptersDraftSchema = z
     discord: adapterSchema(draftShape(DISCORD_SHAPE)).superRefine(discordPublicKeyIssue),
     teams: adapterSchema(draftShape(TEAMS_SHAPE)),
     rocketchat: adapterSchema(draftShape(ROCKETCHAT_SHAPE)),
+    lark: z.strictObject({ ...COMMON_SHAPE, ...draftShape(LARK_SHAPE) }),
   })
   .partial();
 
@@ -249,6 +261,7 @@ export const CHAT_SDK_ADAPTER_FIELDS: Record<ChatSdkAdapterName, readonly string
   discord: formFields(DiscordAdapterSchema.shape),
   teams: formFields(TeamsAdapterSchema.shape),
   rocketchat: formFields(RocketchatAdapterSchema.shape),
+  lark: formFields(LarkAdapterSchema.shape),
 };
 
 /** `enabled` is the panel switch on the card, not a form field. */

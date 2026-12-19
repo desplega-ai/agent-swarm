@@ -8,6 +8,7 @@ import { type CardImage, splitCardImages } from "./card-images";
 import {
   CHAT_FILES_PER_MESSAGE,
   chatMessageLimit,
+  chatSupportsFileUploads,
   chatUploadLimit,
   splitChatMessage,
   TELEGRAM_PHOTO_LIMIT,
@@ -236,6 +237,13 @@ async function postFiles(
   target: PostTarget,
   files: OutboundChatFile[],
 ): Promise<{ messageIds: string[]; unsent: UnsentChatFile[] }> {
+  if (!chatSupportsFileUploads(adapter)) {
+    const reason = `${platformName(adapter)} does not support file uploads yet`;
+    return {
+      messageIds: [],
+      unsent: files.map((file) => ({ name: file.name, reason })),
+    };
+  }
   const limit = chatUploadLimit(adapter);
   const tooLarge = (size: number) =>
     `${formatFileSize(size)}, over the ${formatFileSize(limit)} upload limit of ${platformName(adapter)}`;

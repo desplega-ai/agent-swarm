@@ -1,9 +1,9 @@
 ---
 title: Chat SDK
-description: One channel for Telegram, Slack, Discord, Microsoft Teams and Rocket.Chat through Vercel's Chat SDK. Mentions and DMs become tasks, and results post back to the thread.
+description: One channel for Telegram, Slack, Discord, Microsoft Teams, Feishu / Lark and Rocket.Chat through Vercel's Chat SDK. Mentions and DMs become tasks, and results post back to the thread.
 ---
 
-Agent Swarm can use [Chat SDK](https://chat-sdk.dev) as an input and output channel. One API process runs one Chat SDK instance for each configured adapter: Telegram, Slack, Discord, Microsoft Teams and Rocket.Chat. The bespoke [Slack](/docs/integrations/slack), [AgentMail](/docs/integrations/agentmail) and [Kapso](/docs/integrations/kapso) integrations do not change.
+Agent Swarm can use [Chat SDK](https://chat-sdk.dev) as an input and output channel. One API process runs one Chat SDK instance for each configured adapter: Telegram, Slack, Discord, Microsoft Teams, Feishu / Lark and Rocket.Chat. The bespoke [Slack](/docs/integrations/slack), [AgentMail](/docs/integrations/agentmail) and [Kapso](/docs/integrations/kapso) integrations do not change.
 
 <Callout type="info">
 The channel is off by default. A configuration change saved on the dashboard applies within a few seconds: the API restarts the adapters, with no API restart. Only a change to a boot-time environment value needs an API restart.
@@ -22,7 +22,7 @@ The channel is off by default. A configuration change saved on the dashboard app
 Each adapter has its own state. When one adapter fails to start, the other adapters keep running.
 
 <Callout type="warn">
-Telegram and Discord ran against real bots. **Slack, Microsoft Teams and Rocket.Chat are experimental:** they ran only against fixtures. The setup steps below may differ from what the platform shows. [Issue #2149](https://github.com/desplega-ai/agent-swarm/issues/2149) tracks the real-app verification for Slack and Teams, [#2973](https://github.com/desplega-ai/agent-swarm/issues/2973) for Rocket.Chat.
+Telegram and Discord ran against real bots. **Slack, Microsoft Teams, Feishu / Lark and Rocket.Chat are experimental:** they ran only against fixtures. The setup steps below may differ from what the platform shows. [Issue #2149](https://github.com/desplega-ai/agent-swarm/issues/2149) tracks the real-app verification for Slack and Teams, [#2973](https://github.com/desplega-ai/agent-swarm/issues/2973) for Rocket.Chat.
 </Callout>
 
 ## Configuration
@@ -34,7 +34,7 @@ The channel reads these keys from the environment or from global swarm config:
 | Key | Value |
 |---|---|
 | `CHAT_SDK_ENABLED` | `true` to start the channel. Default `false`. A saved change applies within a few seconds. |
-| `CHAT_SDK_ADAPTERS` | JSON object. Each key is an adapter name (`telegram`, `slack`, `discord`, `teams`, `rocketchat`), each value is the adapter config. A saved change applies within a few seconds. |
+| `CHAT_SDK_ADAPTERS` | JSON object. Each key is an adapter name (`telegram`, `slack`, `discord`, `teams`, `rocketchat`, `lark`), each value is the adapter config. A saved change applies within a few seconds. |
 | `CHAT_SDK_BUFFER_MS` | How long a thread collects messages before it creates one task. Default `10000` (10 s), 1 to 600000. No restart needed. |
 | `CHAT_SDK_OWNER_WINDOW_MIN` | How long after a task ends a Telegram group keeps the same owner. DMs and other adapters' threads keep theirs. Default `15`, 0 to 1440. `0` keeps the owner only while the task is open. No restart needed. |
 | `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` | Start every Telegram answer with the task tag. Default `true`. See [Telegram answer settings](#telegram-answer-settings). |
@@ -42,7 +42,7 @@ The channel reads these keys from the environment or from global swarm config:
 | `CHAT_SDK_TELEGRAM_FOLD_CHARS` | Collapse a Telegram answer longer than this many characters. Default `1000`, 0 to 100000. `0` never folds. |
 | `CHAT_SDK_TELEGRAM_REACTION_*` | The Telegram reaction for each lifecycle event. See [Telegram reactions](#telegram-reactions). |
 | `TELEGRAM_NATIVE_STREAMING_ENABLED` | `true` to show a running task's progress as a live Telegram draft in private chats (Bot API `sendMessageDraft`). Default `false`. See [Live drafts](#live-drafts-telegram). No restart needed. |
-| `CHAT_SDK_API_URL_OVERRIDES` | Environment only. JSON of platform API base URLs by adapter name, for example `{"telegram":"http://127.0.0.1:8081"}`. For the hosted platforms this is for development and tests only. For self-hosted [Rocket.Chat](#rocketchat) it is how the instance URL is set in production. |
+| `CHAT_SDK_API_URL_OVERRIDES` | Environment only. JSON of platform API base URLs by adapter name, for example `{"telegram":"http://127.0.0.1:8081"}`. Feishu / Lark ignores URL overrides. For other hosted platforms this is for development and tests only. For self-hosted [Rocket.Chat](#rocketchat) it is how the instance URL is set in production. |
 
 ### Secrets by reference
 
@@ -78,7 +78,7 @@ The API refuses `apiUrl`, `apiBaseUrl`, `baseUrl`, `webhookVerifier` and `allowU
 
 ### Webhook URLs
 
-Each adapter has its own public URL:
+Adapters that receive webhooks have a public URL. Feishu and Lark use an outbound WebSocket instead.
 
 ```
 {PUBLIC_MCP_BASE_URL}/api/integrations/chat/{adapter}/webhook
@@ -263,6 +263,22 @@ Experimental. The Teams adapter has not run against a real tenant yet ([#2149](h
 
 A Teams thread id contains the service URL of the conversation, and the adapter sends the bot token to that URL. The swarm sends only to Bot Framework service hosts: `smba.trafficmanager.net`, `smba.infra.gcc.teams.microsoft.com`, `smba.infra.gov.teams.microsoft.us`, `smba.infra.dod.teams.microsoft.us` and `msteams.botframework.azure.cn`, over HTTPS. The webhook refuses an activity with a different `serviceUrl` (HTTP 403). `chat-post`, `chat-reply`, `chat-read-thread`, `chat-open-dm` and the result relay refuse such an id and send nothing. In tests, the origin of the `teams` entry in `CHAT_SDK_API_URL_OVERRIDES` is also allowed.
 
+### Feishu and Lark
+
+Experimental. Only simulated messages have been tested. The API opens an outbound WebSocket through [the Lark Chat SDK adapter](https://www.npmjs.com/package/@larksuite/vercel-chat-adapter). You can keep the dashboard private. No public callback URL is needed.
+
+1. Create a custom app in [Feishu](https://open.feishu.cn/app) or [Lark](https://open.larksuite.com/app) and enable its bot. Limit app availability to the people who should be able to create tasks.
+2. Grant `im:message.p2p_msg:readonly` for direct messages, `im:message.group_at_msg:readonly` for group mentions and `im:message:send_as_bot` for replies.
+3. Open **Channels → Feishu / Lark**. Choose `feishu` (default) or `lark` to match the developer console. Enter the App ID and App Secret, enable the adapter and save. The API must be running before the console can verify the connection.
+4. In **Events & callbacks**, choose [long connection](https://open.feishu.cn/document/ukTMukTMukTM/uYDNxYjL2QTM24iN0EjN/event-subscription-configure-) and subscribe to `im.message.receive_v1`. Publish the app version.
+5. Send the bot a direct message or add it to a group and mention it. Check **Tasks** for the request and the original conversation for the result.
+
+The dashboard saves the secret in a global secret row named `CHAT_SDK_LARK_APP_SECRET`. The corresponding `CHAT_SDK_ADAPTERS` entry looks like this.
+
+```json
+{ "lark": { "domain": "feishu", "appId": "cli_example", "appSecret": { "$config": "CHAT_SDK_LARK_APP_SECRET" } } }
+```
+
 ### Rocket.Chat
 
 <Callout type="warn">
@@ -442,6 +458,7 @@ Payloads and examples: [Extensions guide](/docs/guides/extensions).
 | Slack | 4000 characters | Platform history. |
 | Discord | 2000 characters | Platform history. |
 | Teams | 20000 characters | Microsoft Graph, needs the `Chat.Read.*` permission. |
+| Feishu / Lark | 2000 characters | Swarm thread cache only. The bot needs no permission to read full group history. |
 | Rocket.Chat | 5000 characters (the `Message_MaxAllowedSize` default) | Platform history (`rooms.history`, `chat.getThreadMessages`). |
 
 Outbound files are capped per file: Telegram 50 MB (an image over 10 MB goes as a document), Discord 10 MB, Slack and Teams 50 MB (the swarm reads a file into memory before it sends it). A file over the cap, a file that cannot be read, or a file the platform refuses is not sent. The thread then gets a `Could not send ...` note that names the file and the reason, and the tool result lists it in `unsentFiles`.
@@ -452,6 +469,7 @@ Platform notes:
 - **Telegram.** A bot can message a user only after the user started a chat with it. A webhook needs a public HTTPS URL on port 443, 80, 88 or 8443.
 - **Slack.** No rich rendering (blocks, cards, streaming edits) in this version.
 - **Teams.** The Teams SDK writes its own logs, which do not go through the swarm secret scrubber. The adapter has no slash commands.
+- **Feishu / Lark.** No typing indicator, no slash commands (a `/...` message becomes a normal task), no outbound file uploads (the thread gets a `Could not send ...` note), and inbound attachments are not downloaded. Direct messages share one conversation thread per chat so follow-ups steer or inherit prior context, while each reply still quotes the message it answers.
 - **Rocket.Chat.** No typing indicator: the REST API has no endpoint for it. No slash commands, no outbound file uploads, and inbound attachments are not downloaded. Cards and buttons post as their fallback text.
 - **Unsubscribed group threads.** In a group thread, the bot subscribes when the first task is created. A reply without a mention inside the first buffer window is not seen.
 

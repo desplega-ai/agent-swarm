@@ -40,6 +40,8 @@ export interface ChatAdapterHealth {
   since: string;
   /** Discord only: the supervised Gateway listener loop. */
   gateway?: DiscordGatewayHealth;
+  /** Long-lived WebSocket adapters (Feishu / Lark): false while reconnecting. */
+  socketConnected?: boolean;
 }
 
 /**
@@ -71,6 +73,7 @@ const SECRET_FIELDS = [
   "signingSecret",
   "appToken",
   "appPassword",
+  "appSecret",
   "token",
   "webhookToken",
 ];
@@ -116,10 +119,29 @@ async function startAdapter(
     const current = health.get(name);
     if (current) health.set(name, { ...current, lastWarning });
   });
+  let chat: Chat | undefined;
+  let socketConnected: boolean | undefined;
   try {
     await registerAdapterSecrets(name, config);
-    const adapter = await loadAdapter(name, config, logger);
-    const chat = new ChatClass({
+    const adapter = await loadAdapter(name, config, logger, {
+      isStopping: () => stopping || (chat !== undefined && instances.get(name) !== chat),
+      onConnectionChange: (connected, reason) => {
+        socketConnected = connected;
+        if (stopping || !chat || instances.get(name) !== chat) return;
+        const current = health.get(name);
+        if (!current) return;
+        health.set(name, {
+          ...current,
+          socketConnected: connected,
+          lastWarning: connected ? undefined : (reason ?? current.lastWarning),
+        });
+      },
+    });
+    if (stopping) {
+      console.log(`[chat-sdk] ${name} loaded during shutdown, not started`);
+      return;
+    }
+    chat = new ChatClass({
       adapters: { [name]: adapter },
       state,
       // Chat requires a userName. The adapter only gets one when the operator
@@ -133,10 +155,13 @@ async function startAdapter(
     registerChatHandlers(chat);
     instances.set(name, chat);
     await chat.initialize();
-    // Shutdown began while this adapter initialized: do not mark it ready or
-    // start the Gateway after `stopChatSdk` already stopped it.
-    if (stopping) {
-      console.log(`[chat-sdk] ${name} initialized during shutdown, not started`);
+    // Shutdown or reload began while this adapter initialized: close the
+    // newly connected adapter so no socket leaks and never overwrite newer state.
+    if (stopping || instances.get(name) !== chat) {
+      console.log(`[chat-sdk] ${name} initialized during shutdown or reload, not started`);
+      await chat.shutdown().catch((error) => {
+        console.error(`[chat-sdk] ${name} late shutdown failed: ${errorMessage(error)}`);
+      });
       return;
     }
     watchSocketConnection(adapter, logger);
@@ -154,6 +179,10 @@ async function startAdapter(
       }
     }
     setHealth(name, "ok", undefined, lastWarning);
+    if (socketConnected === false) {
+      const current = health.get(name);
+      if (current) health.set(name, { ...current, socketConnected: false });
+    }
     console.log(`[chat-sdk] ${name} ready`);
     // Discord messages arrive only over the Gateway, never the webhook.
     if (
@@ -164,6 +193,7 @@ async function startAdapter(
       startDiscordGateway(adapter);
     }
   } catch (error) {
+    if (stopping || (chat && instances.get(name) !== chat)) return;
     setHealth(name, "error", errorMessage(error), lastWarning);
     console.error(`[chat-sdk] ${name} failed to start: ${errorMessage(error)}`);
   }

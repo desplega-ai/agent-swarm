@@ -11609,7 +11609,7 @@ export interface paths {
                             error?: string;
                             adapters: {
                                 /** @enum {string} */
-                                name: "telegram" | "slack" | "discord" | "teams" | "rocketchat";
+                                name: "telegram" | "slack" | "discord" | "teams" | "rocketchat" | "lark";
                                 configured: boolean;
                                 enabled: boolean;
                                 /** @enum {string} */

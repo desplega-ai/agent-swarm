@@ -5,7 +5,7 @@
 // This plain list mirrors those schemas. `src/tests/chat-sdk-fields-sync.test.ts`
 // fails when a field name or an enum option drifts from the API side.
 
-export type ChatSdkAdapterName = "telegram" | "slack" | "discord" | "teams" | "rocketchat";
+export type ChatSdkAdapterName = "telegram" | "slack" | "discord" | "teams" | "rocketchat" | "lark";
 
 /**
  * - `secret`: stored as its own secret `swarm_config` row; the JSON carries a
@@ -176,6 +176,23 @@ export const CHAT_SDK_ADAPTER_DEFS: ChatSdkAdapterDef[] = [
         kind: "select",
         options: ["MultiTenant", "SingleTenant"],
       },
+      USER_NAME,
+    ],
+  },
+  {
+    name: "lark",
+    label: "Feishu / Lark",
+    experimental: "Tested with fixtures only.",
+    fields: [
+      {
+        key: "domain",
+        label: "App region",
+        kind: "select",
+        options: ["feishu", "lark"],
+        optionHints: { feishu: "Feishu (open.feishu.cn)", lark: "Lark (open.larksuite.com)" },
+      },
+      { key: "appId", label: "App ID", kind: "text", required: true },
+      { key: "appSecret", label: "App secret", kind: "secret", required: true },
       USER_NAME,
     ],
   },

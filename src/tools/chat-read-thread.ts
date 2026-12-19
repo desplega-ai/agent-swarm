@@ -16,7 +16,7 @@ export const registerChatReadThreadTool = (server: McpServer) => {
     {
       title: "Read recent messages of a chat thread",
       description:
-        "Read the most recent messages of a Chat SDK thread, oldest first. Every agent can read the thread of its current task. Other threads are lead only. Limits per platform: Telegram has no history API, so you get the history the SDK stored in the swarm database, capped at 100 messages and 7 days. Teams needs the Chat.Read.* Graph permission. Slack and Discord return platform history.",
+        "Read the most recent messages of a Chat SDK thread, oldest first. Every agent can read the thread of its current task. Other threads are lead only. Limits per platform: Telegram and Feishu / Lark return only the per-thread history the SDK stored in the swarm database, capped at 100 messages and 7 days. Teams needs the Chat.Read.* Graph permission. Slack and Discord return platform history.",
       annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: z.object({
         threadId: z

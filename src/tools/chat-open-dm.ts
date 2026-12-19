@@ -13,7 +13,7 @@ export const registerChatOpenDmTool = (server: McpServer) => {
     {
       title: "Open a direct message on a chat platform",
       description:
-        "Lead only. Open (or find) the direct-message thread with a user on a Chat SDK adapter and return its threadId. Post to it with chat-post. The userId is the platform user id from a chat message (Telegram numeric id, Slack U..., Discord snowflake, Teams 29:...). Telegram bots can message only users who started a chat with the bot.",
+        "Lead only. Open (or find) the direct-message thread with a user on a Chat SDK adapter and return its threadId. Post to it with chat-post. The userId is the platform user id from a chat message (Telegram numeric id, Slack U..., Discord snowflake, Teams 29:..., Feishu / Lark open_id ou_...). Telegram bots can message only users who started a chat with the bot.",
       annotations: { openWorldHint: true },
       inputSchema: z.object({
         adapter: z.enum(CHAT_SDK_ADAPTER_NAMES).describe("Chat SDK adapter name."),

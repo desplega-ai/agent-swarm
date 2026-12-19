@@ -31274,7 +31274,8 @@
                               "slack",
                               "discord",
                               "teams",
-                              "rocketchat"
+                              "rocketchat",
+                              "lark"
                             ]
                           },
                           "configured": {
