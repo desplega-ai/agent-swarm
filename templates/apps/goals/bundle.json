@@ -1,0 +1,2301 @@
+{
+  "format": "swarm-app-bundle/v1",
+  "app": {
+    "id": "b5fc52e0-6ac0-4b05-837f-44a91b43ec49",
+    "name": "Goals",
+    "description": "Swarm goals: objective + checkable done-condition + independent check + budget. The goal-tick driver (cron workflow goal-driver, every 10 min) checks due goals, dispatches work, applies cooldowns and raises HITL when iterations, budget, deadline or a repeated reason run out. Pause, resume and cooldown are row flips.",
+    "definition": {
+      "models": {
+        "goal": {
+          "columns": {
+            "gaps": {
+              "kind": "json"
+            },
+            "title": {
+              "kind": "string",
+              "required": true
+            },
+            "status": {
+              "kind": "enum",
+              "enum": [
+                "active",
+                "paused",
+                "cooldown",
+                "waiting_human",
+                "blocked",
+                "budget_limited",
+                "holding",
+                "met",
+                "cancelled"
+              ],
+              "default": "paused"
+            },
+            "askLine": {
+              "kind": "string"
+            },
+            "episode": {
+              "kind": "number",
+              "default": 1
+            },
+            "forever": {
+              "kind": "boolean",
+              "default": false
+            },
+            "iterCap": {
+              "kind": "string"
+            },
+            "refunds": {
+              "kind": "number"
+            },
+            "routing": {
+              "kind": "json"
+            },
+            "checkPin": {
+              "kind": "json"
+            },
+            "coverage": {
+              "kind": "string"
+            },
+            "deadline": {
+              "kind": "date"
+            },
+            "needsKey": {
+              "kind": "string"
+            },
+            "needsYou": {
+              "kind": "string"
+            },
+            "spentUsd": {
+              "kind": "number",
+              "default": 0
+            },
+            "workMode": {
+              "kind": "enum",
+              "enum": ["task", "rpi", "workflow", "none"],
+              "default": "task"
+            },
+            "budgetUsd": {
+              "kind": "number",
+              "default": 5
+            },
+            "checkKind": {
+              "kind": "enum",
+              "enum": ["sql", "script", "pr", "jev", "subgoals", "manual"],
+              "default": "manual"
+            },
+            "checkSpec": {
+              "kind": "json"
+            },
+            "heldSince": {
+              "kind": "date"
+            },
+            "lastScore": {
+              "kind": "number"
+            },
+            "modelTier": {
+              "kind": "enum",
+              "enum": ["smol", "regular", "smart", "ultra"],
+              "default": "regular"
+            },
+            "nativeAsk": {
+              "kind": "json"
+            },
+            "objective": {
+              "kind": "string"
+            },
+            "oracleRef": {
+              "kind": "json"
+            },
+            "requester": {
+              "kind": "string"
+            },
+            "waitState": {
+              "kind": "json"
+            },
+            "acceptance": {
+              "kind": "string"
+            },
+            "holdMisses": {
+              "kind": "number",
+              "default": 0
+            },
+            "iterations": {
+              "kind": "number",
+              "default": 0
+            },
+            "lastOutput": {
+              "kind": "string"
+            },
+            "lastReason": {
+              "kind": "string"
+            },
+            "reopenedAt": {
+              "kind": "json"
+            },
+            "workflowId": {
+              "kind": "string"
+            },
+            "holdMinutes": {
+              "kind": "number",
+              "default": 0
+            },
+            "lastVerdict": {
+              "kind": "string"
+            },
+            "nextCheckAt": {
+              "kind": "date"
+            },
+            "slackTaskId": {
+              "kind": "string"
+            },
+            "checkVersion": {
+              "kind": "string"
+            },
+            "ownerAgentId": {
+              "kind": "string"
+            },
+            "parentGoalId": {
+              "kind": "string",
+              "index": true
+            },
+            "briefTemplate": {
+              "kind": "string"
+            },
+            "inflightRunId": {
+              "kind": "string"
+            },
+            "lastCheckedAt": {
+              "kind": "date"
+            },
+            "maxIterations": {
+              "kind": "number",
+              "default": 3
+            },
+            "slackThreadTs": {
+              "kind": "string"
+            },
+            "totalSpentUsd": {
+              "kind": "number",
+              "default": 0
+            },
+            "slackChannelId": {
+              "kind": "string"
+            },
+            "approvedActions": {
+              "kind": "string"
+            },
+            "cooldownMinutes": {
+              "kind": "number",
+              "default": 0
+            },
+            "inflightTaskIds": {
+              "kind": "json"
+            },
+            "weeklyBudgetUsd": {
+              "kind": "number"
+            },
+            "sameReasonStreak": {
+              "kind": "number",
+              "default": 0
+            }
+          }
+        },
+        "hitl": {
+          "columns": {
+            "kind": {
+              "kind": "enum",
+              "enum": [
+                "exhausted",
+                "stuck",
+                "gate",
+                "manual",
+                "error",
+                "unstable",
+                "oracle-change",
+                "policy",
+                "accept",
+                "wait"
+              ]
+            },
+            "needs": {
+              "kind": "json"
+            },
+            "answer": {
+              "kind": "string"
+            },
+            "goalId": {
+              "kind": "string",
+              "required": true,
+              "index": true
+            },
+            "status": {
+              "kind": "enum",
+              "enum": ["open", "answered"],
+              "default": "open"
+            },
+            "options": {
+              "kind": "json"
+            },
+            "decision": {
+              "kind": "string"
+            },
+            "question": {
+              "kind": "string"
+            },
+            "goalTitle": {
+              "kind": "string"
+            },
+            "answeredAt": {
+              "kind": "date"
+            },
+            "answeredBy": {
+              "kind": "string"
+            }
+          }
+        },
+        "goal_event": {
+          "columns": {
+            "kind": {
+              "kind": "enum",
+              "enum": [
+                "created",
+                "check",
+                "dispatch",
+                "settled",
+                "cooldown",
+                "hitl",
+                "answer",
+                "pause",
+                "resume",
+                "met",
+                "stop",
+                "error",
+                "hold",
+                "reopen",
+                "backoff",
+                "edit",
+                "notified",
+                "wait",
+                "gaps",
+                "oracle",
+                "reroute",
+                "control",
+                "check-changed"
+              ]
+            },
+            "actor": {
+              "kind": "string"
+            },
+            "runId": {
+              "kind": "string"
+            },
+            "score": {
+              "kind": "number"
+            },
+            "goalId": {
+              "kind": "string",
+              "required": true,
+              "index": true
+            },
+            "reason": {
+              "kind": "string"
+            },
+            "taskId": {
+              "kind": "string"
+            },
+            "costUsd": {
+              "kind": "number"
+            },
+            "verdict": {
+              "kind": "string"
+            },
+            "goalTitle": {
+              "kind": "string"
+            },
+            "checkVersion": {
+              "kind": "string"
+            }
+          }
+        }
+      },
+      "queries": {
+        "allGoals": {
+          "model": "goal",
+          "sort": {
+            "column": "createdAt",
+            "dir": "desc"
+          },
+          "limit": 500
+        },
+        "allHitls": {
+          "model": "hitl",
+          "sort": {
+            "column": "createdAt",
+            "dir": "desc"
+          },
+          "limit": 300
+        },
+        "goalHitls": {
+          "model": "hitl",
+          "filter": {
+            "goalId": {
+              "$param": "goalId"
+            }
+          },
+          "sort": {
+            "column": "createdAt",
+            "dir": "desc"
+          }
+        },
+        "openHitls": {
+          "model": "hitl",
+          "filter": {
+            "status": "open"
+          },
+          "sort": {
+            "column": "createdAt",
+            "dir": "desc"
+          }
+        },
+        "childGoals": {
+          "model": "goal",
+          "filter": {
+            "parentGoalId": {
+              "$param": "goalId"
+            }
+          },
+          "sort": {
+            "column": "createdAt",
+            "dir": "asc"
+          }
+        },
+        "goalDetail": {
+          "model": "goal",
+          "filter": {
+            "id": {
+              "$param": "goalId"
+            }
+          },
+          "limit": 1
+        },
+        "goalEvents": {
+          "model": "goal_event",
+          "filter": {
+            "goalId": {
+              "$param": "goalId"
+            }
+          },
+          "sort": {
+            "column": "createdAt",
+            "dir": "desc"
+          },
+          "limit": 300
+        },
+        "goalOpenHitl": {
+          "model": "hitl",
+          "filter": {
+            "goalId": {
+              "$param": "goalId"
+            },
+            "status": "open"
+          },
+          "limit": 1
+        },
+        "recentEvents": {
+          "model": "goal_event",
+          "sort": {
+            "column": "createdAt",
+            "dir": "desc"
+          },
+          "limit": 300
+        }
+      },
+      "actions": {
+        "tickAll": {
+          "kind": "script",
+          "scriptId": "goal-tick",
+          "args": {}
+        },
+        "checkNow": {
+          "kind": "script",
+          "scriptId": "goal-tick",
+          "args": {
+            "force": true
+          }
+        },
+        "pauseGoal": {
+          "kind": "script",
+          "scriptId": "goal-actions",
+          "args": {
+            "op": "pause"
+          }
+        },
+        "answerHitl": {
+          "kind": "script",
+          "scriptId": "goal-actions",
+          "args": {
+            "op": "answer"
+          }
+        },
+        "cancelGoal": {
+          "kind": "script",
+          "scriptId": "goal-actions",
+          "args": {
+            "op": "cancel"
+          }
+        },
+        "createGoal": {
+          "kind": "script",
+          "scriptId": "goal-actions",
+          "args": {
+            "op": "create"
+          }
+        },
+        "resumeGoal": {
+          "kind": "script",
+          "scriptId": "goal-actions",
+          "args": {
+            "op": "resume"
+          }
+        },
+        "updateGoal": {
+          "kind": "script",
+          "scriptId": "goal-actions",
+          "args": {
+            "op": "update"
+          }
+        }
+      },
+      "pages": {
+        "main": {
+          "root": "root",
+          "elements": {
+            "root": {
+              "type": "Stack",
+              "props": {
+                "gap": "lg",
+                "padding": "md"
+              },
+              "children": ["header", "tabs"]
+            },
+            "tabs": {
+              "type": "Tabs",
+              "props": {
+                "id": "mainTabs",
+                "tabs": [
+                  {
+                    "key": "goals",
+                    "icon": "flag",
+                    "label": "Goals"
+                  },
+                  {
+                    "key": "board",
+                    "icon": "activity",
+                    "label": "Board"
+                  },
+                  {
+                    "key": "hitl",
+                    "icon": "users",
+                    "label": "Needs a human"
+                  },
+                  {
+                    "key": "timeline",
+                    "icon": "clock",
+                    "label": "Timeline"
+                  },
+                  {
+                    "key": "new",
+                    "icon": "plus",
+                    "label": "New goal"
+                  },
+                  {
+                    "key": "help",
+                    "icon": "info",
+                    "label": "How it works"
+                  }
+                ]
+              },
+              "children": [
+                "goalsPane",
+                "boardPane",
+                "hitlPane",
+                "timelinePane",
+                "newPane",
+                "helpPane"
+              ]
+            },
+            "title": {
+              "type": "Heading",
+              "props": {
+                "text": "Goals",
+                "level": "h1"
+              }
+            },
+            "header": {
+              "type": "Stack",
+              "props": {
+                "align": "center",
+                "justify": "between",
+                "direction": "row",
+                "collapseBelow": "sm"
+              },
+              "children": ["titleBlock", "tickBtn"]
+            },
+            "specMd": {
+              "type": "Markdown",
+              "props": {
+                "content": "**sql** read-only count vs threshold (needs the goal-driver `sqlChecks` input on)\n```json\n{\"sql\": \"SELECT count(*) FROM agent_tasks WHERE status='failed' AND createdAt > datetime('now','-1 day')\", \"op\": \"<=\", \"threshold\": 5}\n```\n**script** a `goal-check-*` script, or one listed in the goal-driver `checkScripts` input, returning `{met, reason, score?}`\n```json\n{\"scriptName\": \"my-check\", \"scope\": \"global\", \"args\": {}}\n```\n**pr** merged, or approved at head with CI green. Omit `number` to read the PR URL from the last work output.\n```json\n{\"repo\": \"owner/repo\", \"number\": 123, \"require\": \"approved_green\"}\n```\n**jev** Jev noul score of the objective + last output vs threshold\n```json\n{\"question\": \"Does the output show the bug fixed with evidence?\", \"threshold\": 0.7}\n```\n**subgoals** met when every non-cancelled child is met. `{}`\n\n**manual** asks a person in Needs a human. `{}`"
+              }
+            },
+            "newCard": {
+              "type": "Card",
+              "props": {
+                "title": "New goal",
+                "description": "Starts paused unless you tick Start now."
+              },
+              "children": ["newForm"]
+            },
+            "newForm": {
+              "type": "Form",
+              "props": {
+                "id": "newGoal",
+                "fields": [
+                  {
+                    "name": "title",
+                    "label": "Title",
+                    "required": true
+                  },
+                  {
+                    "kind": "text",
+                    "name": "objective",
+                    "label": "Objective"
+                  },
+                  {
+                    "kind": "enum",
+                    "name": "checkKind",
+                    "label": "Check kind",
+                    "options": ["sql", "script", "pr", "jev", "subgoals", "manual"],
+                    "required": true
+                  },
+                  {
+                    "kind": "text",
+                    "name": "checkSpec",
+                    "label": "Check spec (JSON, see right)",
+                    "placeholder": "{\"sql\": \"SELECT count(*) FROM ...\", \"op\": \">=\", \"threshold\": 1}"
+                  },
+                  {
+                    "kind": "enum",
+                    "name": "workMode",
+                    "label": "Work mode",
+                    "options": ["task", "rpi", "workflow", "none"],
+                    "required": true
+                  },
+                  {
+                    "name": "ownerAgentId",
+                    "label": "Owner agent id (empty = pool)"
+                  },
+                  {
+                    "kind": "enum",
+                    "name": "modelTier",
+                    "label": "Model tier",
+                    "options": ["smol", "regular", "smart", "ultra"]
+                  },
+                  {
+                    "kind": "text",
+                    "name": "briefTemplate",
+                    "label": "Brief template ({{goalId}} {{objective}} {{lastReason}} {{iteration}} {{lastOutput}})"
+                  },
+                  {
+                    "kind": "text",
+                    "name": "approvedActions",
+                    "label": "Approved actions (the worker does these without asking, e.g. filing public issues the objective needs; merges, payments and customer posts stay gated)"
+                  },
+                  {
+                    "name": "workflowId",
+                    "label": "Workflow id (work mode workflow)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "cooldownMinutes",
+                    "label": "Cooldown after work settles (min)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "holdMinutes",
+                    "label": "Hold re-check interval (min, 0 = met is final)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "weeklyBudgetUsd",
+                    "label": "Weekly spend cap USD (holding goals, default = budget)"
+                  },
+                  {
+                    "kind": "boolean",
+                    "name": "forever",
+                    "label": "Forever (standing goal: runs every cooldown, no iteration/budget stop, only GATED asks a person)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "maxIterations",
+                    "label": "Max iterations"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "budgetUsd",
+                    "label": "Budget USD"
+                  },
+                  {
+                    "kind": "date",
+                    "name": "deadline",
+                    "label": "Deadline"
+                  },
+                  {
+                    "name": "parentGoalId",
+                    "label": "Parent goal id (makes it a sub-goal)"
+                  },
+                  {
+                    "kind": "boolean",
+                    "name": "start",
+                    "label": "Start now"
+                  }
+                ],
+                "onSubmit": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "createGoal",
+                      "input": {
+                        "values": {
+                          "$form": ""
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "ui.toast",
+                    "params": {
+                      "tone": "success",
+                      "message": "Goal created"
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ],
+                "submitLabel": "Create goal"
+              }
+            },
+            "newPane": {
+              "type": "Split",
+              "props": {
+                "gap": "lg",
+                "ratio": "2-1",
+                "collapseBelow": "lg"
+              },
+              "children": ["newCard", "specHelp"]
+            },
+            "tickBtn": {
+              "on": {
+                "press": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "tickAll"
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ]
+              },
+              "type": "Button",
+              "props": {
+                "icon": "refresh-cw",
+                "label": "Run tick now",
+                "variant": "outline",
+                "busyWith": "tickAll",
+                "successLabel": "Ticked"
+              }
+            },
+            "helpPane": {
+              "type": "Markdown",
+              "props": {
+                "content": "### The loop\nEvery 10 minutes the `goal-driver` workflow runs `goal-tick` over active, cooling-down and holding goals. No agent turn per tick.\n\n1. **Work in flight** (task, RPI chain or workflow run) → skip.\n2. **Work settled** → add its cost from `session_costs` to Spend, then cool down for `cooldownMinutes` from the settle time.\n3. **Due** → run the check. **Met** → goal met (or **holding** when it has a hold interval), parent re-checked.\n4. **Not met** and iterations, budget or deadline used up, or the same reason 3 checks running → **Needs a human**.\n5. Else dispatch the next iteration with the goal id and last reason in the brief. Iteration tasks never wake Lead (`followUpConfig.disabled`).\n\n### Holding (standing goals)\nA goal with `holdMinutes` > 0 goes to **holding** on met instead of met. No agent work runs while holding; the check re-runs every hold interval. A miss reopens it as **active**, a new episode with fresh iterations and budget. A weekly spend cap (`weeklyBudgetUsd`, default the per-episode budget) spans episodes, and 3 reopens in 7 days open a HITL (`unstable`). Goals without a hold interval keep met as final.\n\n### Forever (runs every cooldown, never asks)\nA goal with `forever` on has no lifetime iteration or budget stop: it runs every `cooldownMinutes` (1440 = daily) and shows N/∞. Its only cost limit is the 7-day spend cap (`weeklyBudgetUsd`, default the budget): over it the goal cools down until spend in the window drops back under, with an event, no HITL. A stuck, unstable or erroring check writes a `backoff` event and waits one cooldown period. A deadline pauses it. Only a GATED step opens a HITL.\n\n### Work modes\n- **task**: one task to the owner (or pool) per iteration.\n- **rpi**: research → planning → implementing chain (dependsOn). Multi-PR goals = a parent with `subgoals` check whose children each own one PR (`pr` check, rpi work).\n- **workflow**: triggers `workflowId` with `{goalId, objective, lastReason, brief}`.\n- **none**: only checks, every `cooldownMinutes` (min 10).\n\n### Gates\nWorkers never merge, post publicly or pay. They end with `GATED: <what>` and the goal waits for a person. A step the objective forbids is skipped, never gated.\n\n### Approved actions\n`approvedActions` lists actions this goal may take without asking, because a person approved the objective (e.g. filing public issues). The brief then reads \"Approved for this goal, do it without asking: ...\"; merges, payments, customer posts and any other public action stay GATED. Edit it on the goal page (`-` clears it).\n\nFull doc: the Goals playbook in the docs."
+              }
+            },
+            "hitlHelp": {
+              "type": "Text",
+              "props": {
+                "tone": "muted",
+                "content": "Goals stop here when iterations, budget or the deadline run out, the same reason repeats 3 checks running, a step is gated (merge, public post, payment, unless listed in the goal's approved actions) or the check is manual. Forever goals only stop here for a gated step. Open the goal for a custom answer."
+              }
+            },
+            "hitlPane": {
+              "type": "Stack",
+              "props": {
+                "gap": "md"
+              },
+              "children": ["hitlHelp", "hitlTable"]
+            },
+            "specHelp": {
+              "type": "Card",
+              "props": {
+                "title": "Check spec examples"
+              },
+              "children": ["specMd"]
+            },
+            "subtitle": {
+              "type": "Text",
+              "props": {
+                "tone": "muted",
+                "content": "Objective + checkable done-condition + budget. Workers do the turns, the check decides. The goal-driver workflow ticks every 10 min."
+              }
+            },
+            "boardPane": {
+              "type": "Kanban",
+              "props": {
+                "data": {
+                  "$state": "/queries/allGoals/data"
+                },
+                "columns": [
+                  {
+                    "id": "active",
+                    "label": "Active"
+                  },
+                  {
+                    "id": "cooldown",
+                    "label": "Cooling down"
+                  },
+                  {
+                    "id": "waiting_human",
+                    "label": "Needs a human"
+                  },
+                  {
+                    "id": "paused",
+                    "label": "Paused"
+                  },
+                  {
+                    "id": "holding",
+                    "label": "Holding"
+                  },
+                  {
+                    "id": "met",
+                    "label": "Met"
+                  }
+                ],
+                "loading": {
+                  "$state": "/queries/allGoals/loading"
+                },
+                "cardFields": [
+                  {
+                    "key": "checkKind",
+                    "kind": "badge",
+                    "label": "Check"
+                  },
+                  {
+                    "key": "lastReason",
+                    "label": "Last check"
+                  },
+                  {
+                    "key": "nextCheckAt",
+                    "kind": "relative",
+                    "label": "Next"
+                  }
+                ],
+                "titleField": "title",
+                "columnField": "status",
+                "onCardClick": [
+                  {
+                    "action": "app.navigate",
+                    "params": {
+                      "page": "detail",
+                      "params": {
+                        "goalId": {
+                          "$row": "id"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "goalsPane": {
+              "type": "Stack",
+              "props": {
+                "gap": "md"
+              },
+              "children": ["goalFilters", "goalsTable"]
+            },
+            "hitlTable": {
+              "type": "Table",
+              "props": {
+                "data": {
+                  "$state": "/queries/openHitls/data"
+                },
+                "mobile": "scroll",
+                "columns": [
+                  {
+                    "key": "goalTitle",
+                    "label": "Goal",
+                    "width": 220
+                  },
+                  {
+                    "key": "kind",
+                    "kind": "badge",
+                    "label": "Why",
+                    "tones": {
+                      "gate": "info",
+                      "error": "error",
+                      "stuck": "error",
+                      "manual": "pending",
+                      "exhausted": "warning"
+                    }
+                  },
+                  {
+                    "key": "question",
+                    "label": "Question",
+                    "width": 420
+                  },
+                  {
+                    "key": "createdAt",
+                    "kind": "relative",
+                    "label": "Asked"
+                  }
+                ],
+                "loading": {
+                  "$state": "/queries/openHitls/loading"
+                },
+                "emptyState": {
+                  "icon": "circle-check",
+                  "title": "Nothing waiting on you"
+                },
+                "rowActions": [
+                  {
+                    "icon": "rocket",
+                    "label": "+1 iteration",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "answerHitl",
+                          "input": {
+                            "hitlId": {
+                              "$row": "id"
+                            },
+                            "decision": "continue",
+                            "addIterations": 1
+                          }
+                        }
+                      },
+                      {
+                        "action": "ui.toast",
+                        "params": {
+                          "tone": "success",
+                          "message": "Resumed with +1 iteration"
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ]
+                  },
+                  {
+                    "icon": "dollar-sign",
+                    "label": "+$1 budget",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "answerHitl",
+                          "input": {
+                            "hitlId": {
+                              "$row": "id"
+                            },
+                            "decision": "continue",
+                            "addBudgetUsd": 1
+                          }
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ],
+                    "placement": "menu"
+                  },
+                  {
+                    "icon": "check",
+                    "label": "Mark met",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "answerHitl",
+                          "input": {
+                            "hitlId": {
+                              "$row": "id"
+                            },
+                            "decision": "met"
+                          }
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ],
+                    "placement": "menu"
+                  },
+                  {
+                    "icon": "eye",
+                    "label": "Open goal",
+                    "actions": [
+                      {
+                        "action": "app.navigate",
+                        "params": {
+                          "page": "detail",
+                          "params": {
+                            "goalId": {
+                              "$row": "goalId"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "placement": "menu"
+                  },
+                  {
+                    "icon": "x",
+                    "label": "Stop goal",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "answerHitl",
+                          "input": {
+                            "hitlId": {
+                              "$row": "id"
+                            },
+                            "decision": "stop"
+                          }
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ],
+                    "confirm": "Stop this goal?",
+                    "variant": "destructive-outline",
+                    "placement": "menu"
+                  }
+                ]
+              }
+            },
+            "goalSearch": {
+              "type": "SearchInput",
+              "props": {
+                "id": "goalSearch",
+                "shortcut": "/",
+                "placeholder": "Search goals"
+              }
+            },
+            "goalsTable": {
+              "type": "Table",
+              "props": {
+                "data": {
+                  "$state": "/queries/allGoals/data"
+                },
+                "error": {
+                  "$state": "/queries/allGoals/error"
+                },
+                "search": {
+                  "$state": "/ui/goalSearch/value"
+                },
+                "columns": [
+                  {
+                    "key": "title",
+                    "label": "Goal",
+                    "width": 250
+                  },
+                  {
+                    "key": "status",
+                    "kind": "badge",
+                    "label": "Status",
+                    "tones": {
+                      "met": "success",
+                      "active": "active",
+                      "paused": "paused",
+                      "blocked": "error",
+                      "holding": "success",
+                      "cooldown": "info",
+                      "cancelled": "neutral",
+                      "waiting_human": "warning",
+                      "budget_limited": "warning"
+                    }
+                  },
+                  {
+                    "key": "checkKind",
+                    "kind": "badge",
+                    "label": "Check",
+                    "tones": {
+                      "pr": "info",
+                      "jev": "pending",
+                      "sql": "neutral",
+                      "manual": "warning",
+                      "script": "neutral",
+                      "subgoals": "active"
+                    }
+                  },
+                  {
+                    "key": "iterations",
+                    "label": "Iter",
+                    "format": "{{iterations}}/{{iterCap}} {{workMode}}"
+                  },
+                  {
+                    "key": "coverage",
+                    "label": "Coverage"
+                  },
+                  {
+                    "key": "spentUsd",
+                    "label": "Spend",
+                    "format": "${{spentUsd}} / ${{budgetUsd}}"
+                  },
+                  {
+                    "key": "lastReason",
+                    "label": "Last check",
+                    "width": 300,
+                    "truncate": "end"
+                  },
+                  {
+                    "key": "nextCheckAt",
+                    "kind": "relative",
+                    "label": "Next check"
+                  }
+                ],
+                "filters": {
+                  "status": {
+                    "$state": "/ui/statusChips/value"
+                  }
+                },
+                "loading": {
+                  "$state": "/queries/allGoals/loading"
+                },
+                "emptyState": {
+                  "body": "Create one in the New goal tab.",
+                  "icon": "flag",
+                  "title": "No goals yet"
+                },
+                "onRowClick": [
+                  {
+                    "action": "app.navigate",
+                    "params": {
+                      "page": "detail",
+                      "params": {
+                        "goalId": {
+                          "$row": "id"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "icon": "zap",
+                    "label": "Check now",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "checkNow",
+                          "input": {
+                            "goalId": {
+                              "$row": "id"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "action": "ui.toast",
+                        "params": {
+                          "tone": "success",
+                          "message": "Checked"
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ]
+                  },
+                  {
+                    "icon": "rocket",
+                    "label": "Resume",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "resumeGoal",
+                          "input": {
+                            "goalId": {
+                              "$row": "id"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ],
+                    "placement": "menu"
+                  },
+                  {
+                    "icon": "clock",
+                    "label": "Pause",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "pauseGoal",
+                          "input": {
+                            "goalId": {
+                              "$row": "id"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ],
+                    "placement": "menu"
+                  },
+                  {
+                    "icon": "x",
+                    "label": "Cancel goal",
+                    "actions": [
+                      {
+                        "action": "app.action",
+                        "params": {
+                          "name": "cancelGoal",
+                          "input": {
+                            "goalId": {
+                              "$row": "id"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "action": "app.refresh",
+                        "params": {}
+                      }
+                    ],
+                    "confirm": "Cancel this goal and its in-flight tasks?",
+                    "variant": "destructive-outline",
+                    "placement": "menu"
+                  }
+                ],
+                "mobileFields": {
+                  "title": "title",
+                  "status": "status",
+                  "subtitle": "lastReason"
+                }
+              }
+            },
+            "titleBlock": {
+              "type": "Stack",
+              "props": {
+                "gap": "xs"
+              },
+              "children": ["title", "subtitle"]
+            },
+            "goalFilters": {
+              "type": "Stack",
+              "props": {
+                "gap": "sm",
+                "align": "center",
+                "direction": "row",
+                "collapseBelow": "md"
+              },
+              "children": ["goalSearch", "statusChips"]
+            },
+            "statusChips": {
+              "type": "Chips",
+              "props": {
+                "id": "statusChips",
+                "label": "Status",
+                "options": [
+                  "active",
+                  "cooldown",
+                  "holding",
+                  "waiting_human",
+                  "paused",
+                  "met",
+                  "cancelled"
+                ],
+                "multiple": true
+              }
+            },
+            "timelinePane": {
+              "type": "Table",
+              "props": {
+                "data": {
+                  "$state": "/queries/recentEvents/data"
+                },
+                "columns": [
+                  {
+                    "key": "createdAt",
+                    "kind": "relative",
+                    "label": "When"
+                  },
+                  {
+                    "key": "goalTitle",
+                    "label": "Goal",
+                    "width": 200
+                  },
+                  {
+                    "key": "kind",
+                    "kind": "badge",
+                    "label": "Event",
+                    "tones": {
+                      "met": "success",
+                      "edit": "neutral",
+                      "hitl": "warning",
+                      "hold": "success",
+                      "stop": "error",
+                      "check": "neutral",
+                      "error": "error",
+                      "pause": "paused",
+                      "answer": "pending",
+                      "reopen": "warning",
+                      "resume": "active",
+                      "backoff": "info",
+                      "created": "neutral",
+                      "settled": "info",
+                      "cooldown": "info",
+                      "dispatch": "active",
+                      "check-changed": "warning"
+                    }
+                  },
+                  {
+                    "key": "verdict",
+                    "kind": "badge",
+                    "label": "Verdict",
+                    "tones": {
+                      "met": "success",
+                      "error": "error",
+                      "not_met": "warning",
+                      "pending": "pending"
+                    }
+                  },
+                  {
+                    "key": "reason",
+                    "label": "Detail",
+                    "width": 420
+                  },
+                  {
+                    "key": "costUsd",
+                    "label": "Cost $"
+                  },
+                  {
+                    "key": "taskId",
+                    "kind": "copy",
+                    "label": "Task",
+                    "truncate": "middle"
+                  }
+                ],
+                "density": "compact",
+                "loading": {
+                  "$state": "/queries/recentEvents/loading"
+                },
+                "onRowClick": [
+                  {
+                    "action": "app.navigate",
+                    "params": {
+                      "page": "detail",
+                      "params": {
+                        "goalId": {
+                          "$row": "goalId"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "title": "Goals"
+        },
+        "detail": {
+          "root": "droot",
+          "elements": {
+            "askMd": {
+              "type": "Markdown",
+              "props": {
+                "content": {
+                  "$state": "/queries/goalDetail/data/0/askLine"
+                }
+              },
+              "visible": {
+                "$state": "/queries/goalDetail/data/0/askLine"
+              }
+            },
+            "dCard": {
+              "type": "Card",
+              "props": {
+                "title": "Goal"
+              },
+              "children": ["dList"]
+            },
+            "dHead": {
+              "type": "Stack",
+              "props": {
+                "align": "center",
+                "justify": "between",
+                "direction": "row",
+                "collapseBelow": "md"
+              },
+              "children": ["dTitle", "dButtons"]
+            },
+            "dLeft": {
+              "type": "Stack",
+              "props": {
+                "gap": "md"
+              },
+              "children": ["dCard", "editCard", "outCard"]
+            },
+            "dList": {
+              "type": "DetailList",
+              "props": {
+                "data": {
+                  "$state": "/queries/goalDetail/data/0"
+                },
+                "fields": [
+                  {
+                    "key": "status",
+                    "kind": "badge",
+                    "label": "Status",
+                    "tones": {
+                      "met": "success",
+                      "active": "active",
+                      "paused": "paused",
+                      "holding": "success",
+                      "cooldown": "info",
+                      "cancelled": "neutral",
+                      "waiting_human": "warning"
+                    }
+                  },
+                  {
+                    "key": "objective",
+                    "label": "Objective"
+                  },
+                  {
+                    "key": "approvedActions",
+                    "label": "Approved actions"
+                  },
+                  {
+                    "key": "checkKind",
+                    "label": "Check"
+                  },
+                  {
+                    "key": "checkSpec",
+                    "kind": "json",
+                    "label": "Check spec"
+                  },
+                  {
+                    "key": "acceptance",
+                    "label": "Acceptance (check contract)"
+                  },
+                  {
+                    "key": "coverage",
+                    "label": "Coverage"
+                  },
+                  {
+                    "key": "gaps",
+                    "kind": "json",
+                    "label": "Gaps"
+                  },
+                  {
+                    "key": "oracleRef",
+                    "kind": "json",
+                    "label": "Oracle"
+                  },
+                  {
+                    "key": "checkPin",
+                    "kind": "json",
+                    "label": "Judge pin"
+                  },
+                  {
+                    "key": "lastVerdict",
+                    "kind": "badge",
+                    "label": "Last verdict",
+                    "tones": {
+                      "met": "success",
+                      "error": "error",
+                      "not_met": "warning",
+                      "pending": "pending"
+                    }
+                  },
+                  {
+                    "key": "lastReason",
+                    "label": "Last reason"
+                  },
+                  {
+                    "key": "lastScore",
+                    "kind": "number",
+                    "label": "Last score"
+                  },
+                  {
+                    "key": "lastCheckedAt",
+                    "kind": "relative",
+                    "label": "Last checked"
+                  },
+                  {
+                    "key": "nextCheckAt",
+                    "kind": "relative",
+                    "label": "Next check"
+                  },
+                  {
+                    "key": "workMode",
+                    "label": "Work mode"
+                  },
+                  {
+                    "key": "ownerAgentId",
+                    "kind": "copy",
+                    "label": "Owner"
+                  },
+                  {
+                    "key": "modelTier",
+                    "label": "Model tier"
+                  },
+                  {
+                    "key": "forever",
+                    "kind": "boolean",
+                    "label": "Forever"
+                  },
+                  {
+                    "key": "iterations",
+                    "kind": "number",
+                    "label": "Iterations"
+                  },
+                  {
+                    "key": "iterCap",
+                    "label": "Max iterations"
+                  },
+                  {
+                    "key": "spentUsd",
+                    "kind": "number",
+                    "label": "Spent USD"
+                  },
+                  {
+                    "key": "budgetUsd",
+                    "kind": "number",
+                    "label": "Budget USD"
+                  },
+                  {
+                    "key": "cooldownMinutes",
+                    "kind": "number",
+                    "label": "Cooldown min"
+                  },
+                  {
+                    "key": "holdMinutes",
+                    "kind": "number",
+                    "label": "Hold min"
+                  },
+                  {
+                    "key": "episode",
+                    "kind": "number",
+                    "label": "Episode"
+                  },
+                  {
+                    "key": "totalSpentUsd",
+                    "kind": "number",
+                    "label": "Lifetime spend USD"
+                  },
+                  {
+                    "key": "heldSince",
+                    "kind": "date",
+                    "label": "Holding since"
+                  },
+                  {
+                    "key": "sameReasonStreak",
+                    "kind": "number",
+                    "label": "Same-reason streak"
+                  },
+                  {
+                    "key": "deadline",
+                    "kind": "date",
+                    "label": "Deadline"
+                  },
+                  {
+                    "key": "inflightTaskIds",
+                    "kind": "json",
+                    "label": "In flight"
+                  },
+                  {
+                    "key": "inflightRunId",
+                    "kind": "copy",
+                    "label": "In-flight run"
+                  },
+                  {
+                    "key": "parentGoalId",
+                    "kind": "copy",
+                    "label": "Parent goal"
+                  },
+                  {
+                    "key": "requester",
+                    "label": "Requester"
+                  },
+                  {
+                    "key": "id",
+                    "kind": "copy",
+                    "label": "Goal id"
+                  },
+                  {
+                    "key": "checkVersion",
+                    "label": "Check version"
+                  }
+                ],
+                "loading": {
+                  "$state": "/queries/goalDetail/loading"
+                }
+              }
+            },
+            "droot": {
+              "type": "Stack",
+              "props": {
+                "gap": "lg",
+                "padding": "md"
+              },
+              "children": ["dHead", "needsAlert", "askMd", "hitlAlert", "answerCard", "dSplit"]
+            },
+            "bCheck": {
+              "on": {
+                "press": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "checkNow",
+                      "input": {
+                        "goalId": {
+                          "$state": "/route/params/goalId"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ]
+              },
+              "type": "Button",
+              "props": {
+                "icon": "zap",
+                "label": "Check now",
+                "busyWith": "checkNow",
+                "successLabel": "Checked"
+              }
+            },
+            "bPause": {
+              "on": {
+                "press": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "pauseGoal",
+                      "input": {
+                        "goalId": {
+                          "$state": "/route/params/goalId"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ]
+              },
+              "type": "Button",
+              "props": {
+                "icon": "clock",
+                "label": "Pause",
+                "variant": "outline",
+                "busyWith": "pauseGoal"
+              }
+            },
+            "dRight": {
+              "type": "Stack",
+              "props": {
+                "gap": "md"
+              },
+              "children": ["eventsCard", "subCard", "hitlHistCard", "addSubCard"]
+            },
+            "dSplit": {
+              "type": "Split",
+              "props": {
+                "gap": "lg",
+                "ratio": "1-2",
+                "collapseBelow": "lg"
+              },
+              "children": ["dLeft", "dRight"]
+            },
+            "dTitle": {
+              "type": "Heading",
+              "props": {
+                "text": {
+                  "$state": "/queries/goalDetail/data/0/title"
+                },
+                "level": "h2"
+              }
+            },
+            "bCancel": {
+              "on": {
+                "press": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "cancelGoal",
+                      "input": {
+                        "goalId": {
+                          "$state": "/route/params/goalId"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ]
+              },
+              "type": "Button",
+              "props": {
+                "icon": "x",
+                "label": "Cancel",
+                "variant": "destructive-outline"
+              }
+            },
+            "bResume": {
+              "on": {
+                "press": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "resumeGoal",
+                      "input": {
+                        "goalId": {
+                          "$state": "/route/params/goalId"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ]
+              },
+              "type": "Button",
+              "props": {
+                "icon": "rocket",
+                "label": "Resume",
+                "variant": "secondary",
+                "busyWith": "resumeGoal"
+              }
+            },
+            "outCard": {
+              "type": "Section",
+              "props": {
+                "title": "Last work output",
+                "collapsible": true,
+                "defaultOpen": false
+              },
+              "children": ["outList"]
+            },
+            "outList": {
+              "type": "DetailList",
+              "props": {
+                "data": {
+                  "$state": "/queries/goalDetail/data/0"
+                },
+                "fields": [
+                  {
+                    "key": "lastOutput",
+                    "kind": "code",
+                    "label": "Output"
+                  },
+                  {
+                    "key": "briefTemplate",
+                    "kind": "code",
+                    "label": "Brief template"
+                  }
+                ]
+              }
+            },
+            "subCard": {
+              "type": "Card",
+              "props": {
+                "title": "Sub-goals"
+              },
+              "visible": {
+                "$state": "/queries/childGoals/data/0/id"
+              },
+              "children": ["subTable"]
+            },
+            "subForm": {
+              "type": "Form",
+              "props": {
+                "id": "subGoal",
+                "fields": [
+                  {
+                    "name": "title",
+                    "label": "Title",
+                    "required": true
+                  },
+                  {
+                    "kind": "text",
+                    "name": "objective",
+                    "label": "Objective"
+                  },
+                  {
+                    "kind": "enum",
+                    "name": "checkKind",
+                    "label": "Check kind",
+                    "options": ["sql", "script", "pr", "jev", "subgoals", "manual"],
+                    "required": true
+                  },
+                  {
+                    "kind": "text",
+                    "name": "checkSpec",
+                    "label": "Check spec (JSON)"
+                  },
+                  {
+                    "kind": "enum",
+                    "name": "workMode",
+                    "label": "Work mode",
+                    "options": ["task", "rpi", "workflow", "none"],
+                    "required": true
+                  },
+                  {
+                    "name": "ownerAgentId",
+                    "label": "Owner agent id (empty = pool)"
+                  },
+                  {
+                    "kind": "enum",
+                    "name": "modelTier",
+                    "label": "Model tier",
+                    "options": ["smol", "regular", "smart", "ultra"]
+                  },
+                  {
+                    "kind": "text",
+                    "name": "approvedActions",
+                    "label": "Approved actions (the worker does these without asking, e.g. filing public issues the objective needs; merges, payments and customer posts stay gated)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "cooldownMinutes",
+                    "label": "Cooldown (min)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "holdMinutes",
+                    "label": "Hold re-check interval (min, 0 = met is final)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "weeklyBudgetUsd",
+                    "label": "Weekly spend cap USD (holding goals, default = budget)"
+                  },
+                  {
+                    "kind": "boolean",
+                    "name": "forever",
+                    "label": "Forever (standing goal: runs every cooldown, no iteration/budget stop, only GATED asks a person)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "maxIterations",
+                    "label": "Max iterations"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "budgetUsd",
+                    "label": "Budget USD"
+                  },
+                  {
+                    "kind": "boolean",
+                    "name": "start",
+                    "label": "Start now"
+                  }
+                ],
+                "onSubmit": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "createGoal",
+                      "input": {
+                        "goalId": {
+                          "$state": "/route/params/goalId"
+                        },
+                        "values": {
+                          "$form": ""
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "ui.toast",
+                    "params": {
+                      "tone": "success",
+                      "message": "Sub-goal added"
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ],
+                "submitLabel": "Add sub-goal"
+              }
+            },
+            "dButtons": {
+              "type": "Stack",
+              "props": {
+                "gap": "sm",
+                "wrap": true,
+                "direction": "row"
+              },
+              "children": ["bCheck", "bResume", "bPause", "bCancel"]
+            },
+            "editCard": {
+              "type": "Section",
+              "props": {
+                "title": "Edit goal",
+                "collapsible": true,
+                "defaultOpen": false
+              },
+              "children": ["editForm"]
+            },
+            "editForm": {
+              "type": "Form",
+              "props": {
+                "id": "editGoal",
+                "fields": [
+                  {
+                    "kind": "enum",
+                    "name": "forever",
+                    "label": "Forever (on = standing goal, no iteration/budget stop; blank = keep)",
+                    "options": ["on", "off"]
+                  },
+                  {
+                    "kind": "number",
+                    "name": "cooldownMinutes",
+                    "label": "Cooldown after work settles (min, 1440 = daily)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "maxIterations",
+                    "label": "Max iterations (ignored when forever)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "budgetUsd",
+                    "label": "Budget USD (ignored when forever)"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "weeklyBudgetUsd",
+                    "label": "Weekly spend cap USD"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "holdMinutes",
+                    "label": "Hold re-check interval (min)"
+                  },
+                  {
+                    "kind": "text",
+                    "name": "briefTemplate",
+                    "label": "Brief template"
+                  },
+                  {
+                    "kind": "text",
+                    "name": "approvedActions",
+                    "label": "Approved actions (done without asking; blank = keep, - = clear)"
+                  },
+                  {
+                    "name": "ownerAgentId",
+                    "label": "Owner agent id"
+                  },
+                  {
+                    "kind": "date",
+                    "name": "deadline",
+                    "label": "Deadline"
+                  }
+                ],
+                "onSubmit": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "updateGoal",
+                      "input": {
+                        "goalId": {
+                          "$state": "/route/params/goalId"
+                        },
+                        "values": {
+                          "$form": ""
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "ui.toast",
+                    "params": {
+                      "tone": "success",
+                      "message": "Goal updated"
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ],
+                "submitLabel": "Save changes"
+              }
+            },
+            "hitlHist": {
+              "type": "Table",
+              "props": {
+                "data": {
+                  "$state": "/queries/goalHitls/data"
+                },
+                "columns": [
+                  {
+                    "key": "createdAt",
+                    "kind": "relative",
+                    "label": "Asked"
+                  },
+                  {
+                    "key": "kind",
+                    "kind": "badge",
+                    "label": "Why"
+                  },
+                  {
+                    "key": "question",
+                    "label": "Question",
+                    "width": 320
+                  },
+                  {
+                    "key": "status",
+                    "kind": "badge",
+                    "label": "Status",
+                    "tones": {
+                      "open": "warning",
+                      "answered": "success"
+                    }
+                  },
+                  {
+                    "key": "answer",
+                    "label": "Answer"
+                  },
+                  {
+                    "key": "answeredBy",
+                    "label": "By"
+                  }
+                ],
+                "density": "compact",
+                "emptyMessage": "No HITL yet"
+              }
+            },
+            "subTable": {
+              "type": "Table",
+              "props": {
+                "data": {
+                  "$state": "/queries/childGoals/data"
+                },
+                "columns": [
+                  {
+                    "key": "title",
+                    "label": "Sub-goal"
+                  },
+                  {
+                    "key": "status",
+                    "kind": "badge",
+                    "label": "Status",
+                    "tones": {
+                      "met": "success",
+                      "active": "active",
+                      "paused": "paused",
+                      "holding": "success",
+                      "cooldown": "info",
+                      "cancelled": "neutral",
+                      "waiting_human": "warning"
+                    }
+                  },
+                  {
+                    "key": "checkKind",
+                    "label": "Check"
+                  },
+                  {
+                    "key": "iterations",
+                    "label": "Iter",
+                    "format": "{{iterations}}/{{iterCap}}"
+                  },
+                  {
+                    "key": "lastReason",
+                    "label": "Last check"
+                  }
+                ],
+                "onRowClick": [
+                  {
+                    "action": "app.navigate",
+                    "params": {
+                      "page": "detail",
+                      "params": {
+                        "goalId": {
+                          "$row": "id"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "emptyMessage": "No sub-goals"
+              }
+            },
+            "hitlAlert": {
+              "type": "Alert",
+              "props": {
+                "tone": "info",
+                "title": "Technical detail",
+                "message": {
+                  "$state": "/queries/goalOpenHitl/data/0/question"
+                }
+              },
+              "visible": {
+                "$state": "/queries/goalOpenHitl/data/0/id"
+              }
+            },
+            "addSubCard": {
+              "type": "Section",
+              "props": {
+                "title": "Add sub-goal",
+                "collapsible": true,
+                "defaultOpen": false
+              },
+              "children": ["subForm"]
+            },
+            "answerCard": {
+              "type": "Card",
+              "props": {
+                "title": "Answer",
+                "description": "continue = keep going (add tries, budget or days below if it needs more room). met = accept it as done. stop = archive the goal."
+              },
+              "visible": {
+                "$state": "/queries/goalOpenHitl/data/0/id"
+              },
+              "children": ["answerForm"]
+            },
+            "answerForm": {
+              "type": "Form",
+              "props": {
+                "id": "answer",
+                "fields": [
+                  {
+                    "kind": "enum",
+                    "name": "decision",
+                    "label": "Decision",
+                    "options": ["continue", "stop", "met"],
+                    "required": true
+                  },
+                  {
+                    "kind": "number",
+                    "name": "addIterations",
+                    "label": "+ iterations"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "addBudgetUsd",
+                    "label": "+ budget USD"
+                  },
+                  {
+                    "kind": "number",
+                    "name": "addDays",
+                    "label": "+ days to deadline"
+                  },
+                  {
+                    "kind": "text",
+                    "name": "answer",
+                    "label": "Note"
+                  }
+                ],
+                "onSubmit": [
+                  {
+                    "action": "app.action",
+                    "params": {
+                      "name": "answerHitl",
+                      "input": {
+                        "answer": {
+                          "$form": "answer"
+                        },
+                        "hitlId": {
+                          "$state": "/queries/goalOpenHitl/data/0/id"
+                        },
+                        "addDays": {
+                          "$form": "addDays"
+                        },
+                        "decision": {
+                          "$form": "decision"
+                        },
+                        "addBudgetUsd": {
+                          "$form": "addBudgetUsd"
+                        },
+                        "addIterations": {
+                          "$form": "addIterations"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "action": "ui.toast",
+                    "params": {
+                      "tone": "success",
+                      "message": "Answer sent"
+                    }
+                  },
+                  {
+                    "action": "app.refresh",
+                    "params": {}
+                  }
+                ],
+                "submitLabel": "Send answer"
+              }
+            },
+            "eventsCard": {
+              "type": "Card",
+              "props": {
+                "title": "Progress"
+              },
+              "children": ["eventsTable"]
+            },
+            "needsAlert": {
+              "type": "Alert",
+              "props": {
+                "tone": "warning",
+                "title": "What's needed from you",
+                "message": {
+                  "$state": "/queries/goalDetail/data/0/needsYou"
+                }
+              },
+              "visible": {
+                "$state": "/queries/goalDetail/data/0/needsYou"
+              }
+            },
+            "eventsTable": {
+              "type": "Table",
+              "props": {
+                "data": {
+                  "$state": "/queries/goalEvents/data"
+                },
+                "columns": [
+                  {
+                    "key": "createdAt",
+                    "kind": "relative",
+                    "label": "When"
+                  },
+                  {
+                    "key": "kind",
+                    "kind": "badge",
+                    "label": "Event",
+                    "tones": {
+                      "met": "success",
+                      "edit": "neutral",
+                      "hitl": "warning",
+                      "hold": "success",
+                      "stop": "error",
+                      "check": "neutral",
+                      "error": "error",
+                      "pause": "paused",
+                      "answer": "pending",
+                      "reopen": "warning",
+                      "resume": "active",
+                      "backoff": "info",
+                      "created": "neutral",
+                      "settled": "info",
+                      "cooldown": "info",
+                      "dispatch": "active",
+                      "check-changed": "warning"
+                    }
+                  },
+                  {
+                    "key": "verdict",
+                    "kind": "badge",
+                    "label": "Verdict",
+                    "tones": {
+                      "met": "success",
+                      "error": "error",
+                      "not_met": "warning",
+                      "pending": "pending"
+                    }
+                  },
+                  {
+                    "key": "reason",
+                    "label": "Detail",
+                    "width": 380
+                  },
+                  {
+                    "key": "costUsd",
+                    "label": "Cost $"
+                  },
+                  {
+                    "key": "taskId",
+                    "kind": "copy",
+                    "label": "Task",
+                    "truncate": "middle"
+                  },
+                  {
+                    "key": "actor",
+                    "label": "By"
+                  }
+                ],
+                "density": "compact",
+                "loading": {
+                  "$state": "/queries/goalEvents/loading"
+                },
+                "emptyMessage": "No events yet"
+              }
+            },
+            "hitlHistCard": {
+              "type": "Section",
+              "props": {
+                "title": "HITL history",
+                "collapsible": true,
+                "defaultOpen": true
+              },
+              "children": ["hitlHist"]
+            }
+          },
+          "title": "Goal",
+          "params": {
+            "goalId": {
+              "kind": "string",
+              "required": true
+            }
+          }
+        }
+      },
+      "defaultPage": "main",
+      "icon": {
+        "type": "lucide",
+        "icon": "target",
+        "color": "#EF4444"
+      }
+    }
+  },
+  "rows": {},
+  "scripts": []
+}

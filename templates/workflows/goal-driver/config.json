@@ -1,0 +1,14 @@
+{
+  "kind": "workflow",
+  "name": "goal-driver",
+  "displayName": "Goals",
+  "slug": "goal-driver",
+  "title": "Goal Driver",
+  "description": "Goals lane: every 10 minutes, check each due goal in the Goals app, settle finished work, dispatch the next iteration, and ask a person when a goal stops. Seeded off.",
+  "version": "1.0.0",
+  "category": "workflows",
+  "placeholders": [],
+  "requires": [],
+  "runAllSeedersCandidate": true,
+  "tags": ["goals", "self-driving", "automation"]
+}
