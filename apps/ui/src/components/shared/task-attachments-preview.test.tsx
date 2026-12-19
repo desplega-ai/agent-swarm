@@ -133,3 +133,22 @@ describe("PDF attachment preview", () => {
     expect(framed[0]?.type).toBe("application/pdf");
   });
 });
+
+describe("worker-volume shared-fs attachment", () => {
+  test.each([
+    ["legacy row (providerId agent-fs)", "agent-fs", false],
+    ["local-fs upload", "local-fs", true],
+  ])("%s: preview and download only when the raw route has bytes", async (_name, providerId, hasBytes) => {
+    const row = { ...attachment("Lib.txt"), providerId, mimeType: "text/plain" } as TaskAttachment;
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <TaskAttachmentsSection taskId="task-1" attachments={[row]} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(host.querySelector('button[aria-label="Show Lib.txt preview"]') !== null).toBe(hasBytes);
+    expect(host.querySelector('button[aria-label="Download Lib.txt"]') !== null).toBe(hasBytes);
+    expect(host.querySelector('a[href*="/file/~/"]')).toBeNull();
+  });
+});

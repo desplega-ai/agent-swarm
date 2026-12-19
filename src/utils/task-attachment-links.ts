@@ -53,7 +53,8 @@ export function steeringAttachmentsSection(
  * The link a human (Slack, prompts, citations) sees for an attachment. An
  * agent-fs file links to the base from `resolveAgentFsLinkBase` (the dashboard
  * when Comb is on and `APP_URL` is set, else the agent-fs live UI), else to
- * the raw `agent-fs:<path>`. `comb: false` always links to the live UI.
+ * the raw `agent-fs:<path>`. `comb: false` always links to the live UI. A
+ * worker-volume `shared-fs` path is a plain `shared-fs:<path>` label.
  */
 export function taskAttachmentDisplayUrl(
   attachment: TaskAttachment,
@@ -62,6 +63,12 @@ export function taskAttachmentDisplayUrl(
   if (attachment.kind === "url") return attachment.url ?? "";
   if (attachment.kind === "page") {
     return attachment.pageId ? `${getAppUrl()}/pages/${attachment.pageId}` : "page:";
+  }
+
+  // A worker-volume path (legacy rows carry providerId "agent-fs") has no
+  // provider object behind it: show the path, never a link that cannot open.
+  if (attachment.kind === "shared-fs" && attachment.providerId !== "local-fs") {
+    return `shared-fs:${attachment.path ?? ""}`;
   }
 
   if (attachment.providerId === "agent-fs" || attachment.kind === "agent-fs") {
@@ -73,7 +80,7 @@ export function taskAttachmentDisplayUrl(
     return route ? `${linkBase}/file/~/${route}${agentFsFileLinkQuery(linkBase)}` : fallback;
   }
 
-  if (attachment.providerId === "local-fs" || attachment.kind === "shared-fs") {
+  if (attachment.providerId === "local-fs") {
     return `${getAppUrl()}/api/fs/tasks/${attachment.taskId}/files/${attachment.id}/raw`;
   }
 

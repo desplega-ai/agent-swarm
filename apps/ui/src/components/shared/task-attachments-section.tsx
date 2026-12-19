@@ -268,7 +268,10 @@ function AttachmentRow({
     [linkOrigins, liveUrl],
   );
   const previewClick = useLinkPreviewClick(href, origins);
-  const previewKind = getPreviewKind(attachment);
+  // A worker-volume shared-fs path has no bytes behind the raw route: show
+  // the path only, with no preview or download that would 404.
+  const workerVolume = attachment.kind === "shared-fs" && attachment.providerId !== "local-fs";
+  const previewKind = workerVolume ? null : getPreviewKind(attachment);
   const [expanded, setExpanded] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ kind: "idle" });
@@ -278,6 +281,7 @@ function AttachmentRow({
   // Only drive files have bytes to download (the raw route 404s for `url`
   // and `page`), and a path to copy. For `page` and `url` the name is the link.
   const isFile = attachment.kind === "agent-fs" || attachment.kind === "shared-fs";
+  const canDownload = isFile && !workerVolume;
   const pathDisplay = isFile ? `${attachment.kind}:${attachment.path ?? ""}` : null;
 
   useEffect(() => {
@@ -362,7 +366,7 @@ function AttachmentRow({
   if (variant === "prompt") {
     const openPreview = () => {
       if (!previewKind) {
-        onDownload(attachment);
+        if (canDownload) onDownload(attachment);
         return;
       }
       setExpanded(true);
@@ -492,7 +496,7 @@ function AttachmentRow({
             </Button>
           )}
           {/* A page has no bytes: the raw route serves only drive files. */}
-          {isFile ? (
+          {canDownload ? (
             <Button
               type="button"
               variant="ghost"
@@ -646,7 +650,7 @@ function AttachmentRow({
                 title="Copy path"
               />
             ) : null}
-            {isFile ? (
+            {canDownload ? (
               <Button
                 type="button"
                 size="icon-xs"
