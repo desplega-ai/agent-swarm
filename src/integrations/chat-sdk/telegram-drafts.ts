@@ -2,6 +2,7 @@ import { getAgentById, getTaskById } from "@/be/db";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
 import { TERMINAL_TASK_STATUSES } from "@/types";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
+import { stripInvalidTaskCitations } from "@/utils/task-citations";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { trackBackground } from "./background";
 import { errorMessage } from "./logger";
@@ -246,7 +247,11 @@ export async function streamTaskProgressDraft(data: unknown): Promise<void> {
 
   // The same setting that drops the tag from the final answer drops it here.
   const tag = telegramTaskTagEnabled() ? `${formatChatTaskTag(task, agentName)}\n` : "";
-  const text = `${tag}${progress.trim()}`.slice(0, TELEGRAM_TEXT_LIMIT);
+  // A draft is a passing preview: drop `[citation:N]` markers, the final answer links them.
+  const text = `${tag}${stripInvalidTaskCitations(progress.trim(), [])}`.slice(
+    0,
+    TELEGRAM_TEXT_LIMIT,
+  );
   const now = Date.now();
   const previous = drafts.get(target.threadId);
   let draft: ThreadDraft;

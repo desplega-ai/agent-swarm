@@ -1,7 +1,9 @@
 import { cardToFallbackText } from "@chat-adapter/shared";
 import { TelegramFormatConverter } from "@chat-adapter/telegram";
 import type { Attachment, CardChild, CardElement, FileUpload } from "chat";
+import { getTaskCitations } from "@/be/task-citations";
 import { scrubSecrets } from "@/utils/secret-scrubber";
+import { renderTaskCitations } from "@/utils/task-citations";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { formatFileSize } from "./attachments";
 import { type CardImage, splitCardImages } from "./card-images";
@@ -414,7 +416,8 @@ function scrubCard(card: CardElement): CardElement {
 }
 
 /**
- * Post markdown to a Chat SDK thread or channel. Scrubs the text, splits it by
+ * Post markdown to a Chat SDK thread or channel. Renders the `taskId`'s
+ * `[citation:N]` markers as links, scrubs the text, splits it by
  * the adapter limit, and emits one `chat.message.sent` for the whole message
  * once every chunk was accepted. `files` go out after the text; a file that
  * does not reach the thread is named in a note there and in `unsentFiles`,
@@ -469,7 +472,21 @@ export async function postChatMessage(args: {
   assertTrustedChatTarget(threadId ?? args.channelId ?? "");
   const chat = getChatInstance(args.adapter);
   if (!chat) throw new ChatAdapterUnavailableError(args.adapter);
-  const parts = (typeof args.text === "string" ? [args.text] : args.text).map(scrubSecrets);
+  const raw = typeof args.text === "string" ? [args.text] : args.text;
+  // A `[citation:N]` marker becomes a link to the task's citation N (a ✓ for a
+  // verified claim), or goes away; chat apps would show it verbatim.
+  const citations =
+    args.taskId && raw.some((part) => part.includes("[citation:"))
+      ? await getTaskCitations(args.taskId)
+      : [];
+  const drawn = new Map<string, string>();
+  const parts = raw.map((part) =>
+    scrubSecrets(
+      part.includes("[citation:")
+        ? renderTaskCitations(part, citations, "slack-markdown", false, true, drawn)
+        : part,
+    ),
+  );
   let card = args.card && scrubCard(args.card);
   // shortcut: a card-only message reports its title as the event text; add a
   // plain-text rendering of the card if an event consumer needs the body.
