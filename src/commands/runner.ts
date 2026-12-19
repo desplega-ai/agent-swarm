@@ -2954,8 +2954,11 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
   }
 }
 
-/** Resume a task via API (marks as in_progress) */
-async function resumeTaskViaAPI(config: ApiConfig, taskId: string): Promise<boolean> {
+/** Resume a task via API (marks as in_progress). Returns the resumed row's claim epoch, or null on failure. */
+async function resumeTaskViaAPI(
+  config: ApiConfig,
+  taskId: string,
+): Promise<{ claimEpoch?: number } | null> {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
     "Content-Type": "application/json",
@@ -2969,10 +2972,11 @@ async function resumeTaskViaAPI(config: ApiConfig, taskId: string): Promise<bool
       method: "POST",
       headers,
     });
-
-    return response.ok;
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => ({}))) as { task?: { claimEpoch?: number } };
+    return { claimEpoch: data.task?.claimEpoch };
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -8544,6 +8548,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           console.warn(`[${role}] Failed to resume task ${task.id.slice(0, 8)} via API, skipping`);
           continue;
         }
+        // Resume bumps the claim epoch; writes carrying the pre-pause epoch get 409.
+        task.claimEpoch = resumed.claimEpoch ?? task.claimEpoch;
 
         // Build prompt with resume context + memory injection
         let resumeMemoryChars = 0;

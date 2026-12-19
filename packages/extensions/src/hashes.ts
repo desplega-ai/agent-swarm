@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { type PackageField, packageContent } from "./operator-fields";
 import type { ExtensionManifest } from "./schemas";
-import type { ScriptSpec, SkillFileSpec, SkillSpec } from "./specs";
+import type { ScheduleSpec, ScriptSpec, SkillFileSpec, SkillSpec } from "./specs";
 
 function sortJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortJson);
@@ -45,6 +46,19 @@ export function scriptHash(spec: ScriptSpec): string {
     argsJsonSchema: spec.argsJsonSchema,
     fsMode: spec.fsMode,
   });
+}
+
+/**
+ * The stored seed hash of a schedule: package content only. The format before operator
+ * fields was `hashOf(spec)` over every spec field. Rows written then still hold it.
+ */
+export function scheduleHash(spec: ScheduleSpec): string {
+  return hashOf(packageContent("schedule", spec));
+}
+
+/** The stored seed hash of a workflow: package content only. The older format is `hashOf(spec)`. */
+export function workflowHash(spec: Record<PackageField<"workflow">, unknown>): string {
+  return hashOf(packageContent("workflow", spec));
 }
 
 export function skillHash(spec: SkillSpec, files: SkillFileSpec[]): string {

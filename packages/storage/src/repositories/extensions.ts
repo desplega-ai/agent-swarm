@@ -117,6 +117,14 @@ export type ExtensionColumnUpdate = {
   lastError?: string | null;
 };
 
+/**
+ * `managed`: the live asset differs from its package only in operator settings, so a
+ * package update may write it. `replaced`: a user edited its package content. The package
+ * never writes or deletes it again.
+ */
+export const EXTENSION_ASSET_STATES = ["managed", "replaced"] as const;
+export type ExtensionAssetState = (typeof EXTENSION_ASSET_STATES)[number];
+
 export type ExtensionAssetRow = {
   id: string;
   extensionId: string;
@@ -124,6 +132,7 @@ export type ExtensionAssetRow = {
   assetId: string;
   name: string;
   seededHash: string;
+  state: ExtensionAssetState;
   enabledBefore: number | null;
   created_by: string | null;
   updated_by: string | null;
@@ -138,6 +147,7 @@ export type ExtensionAssetUpsert = {
   assetId: string;
   name: string;
   seededHash: string;
+  state: ExtensionAssetState;
   enabledBefore: number | null;
   actor: string | null;
   now: string;
@@ -474,14 +484,14 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   async upsertAsset(a: ExtensionAssetUpsert): Promise<void> {
     await this.db.run(sql`
       INSERT INTO extension_assets (
-        id, "extensionId", kind, "assetId", name, "seededHash", "enabledBefore",
+        id, "extensionId", kind, "assetId", name, "seededHash", state, "enabledBefore",
         created_by, updated_by, "createdAt", "updatedAt"
       ) VALUES (
-        ${a.id}, ${a.extensionId}, ${a.kind}, ${a.assetId}, ${a.name}, ${a.seededHash}, ${flag(a.enabledBefore)},
+        ${a.id}, ${a.extensionId}, ${a.kind}, ${a.assetId}, ${a.name}, ${a.seededHash}, ${a.state}, ${flag(a.enabledBefore)},
         ${a.actor}, ${a.actor}, ${a.now}, ${a.now}
       )
       ON CONFLICT ("extensionId", kind, name) DO UPDATE SET
-        "assetId" = excluded."assetId", "seededHash" = excluded."seededHash",
+        "assetId" = excluded."assetId", "seededHash" = excluded."seededHash", state = excluded.state,
         "enabledBefore" = excluded."enabledBefore", updated_by = excluded.updated_by,
         "updatedAt" = excluded."updatedAt"`);
   }
