@@ -183,7 +183,7 @@ test("the header toggle collapses the desktop sidebar and remembers it per app",
     host.querySelector<HTMLButtonElement>('[data-testid="app-shell-sidebar-toggle"]');
   // Default expanded.
   expect(sidebar()?.classList.contains("md:grid")).toBe(true);
-  expect(toggle()?.getAttribute("aria-label")).toBe("Collapse sidebar");
+  expect(toggle()?.getAttribute("aria-label")).toBe("Collapse app sidebar");
 
   await act(async () => toggle()?.click());
   expect(sidebar()?.classList.contains("md:grid")).toBe(false);
@@ -196,7 +196,7 @@ test("the header toggle collapses the desktop sidebar and remembers it per app",
   const toggleAgain = again.querySelector<HTMLButtonElement>(
     '[data-testid="app-shell-sidebar-toggle"]',
   );
-  expect(toggleAgain?.getAttribute("aria-label")).toBe("Expand sidebar");
+  expect(toggleAgain?.getAttribute("aria-label")).toBe("Expand app sidebar");
   await act(async () => toggleAgain?.click());
   expect(
     again.querySelector('[data-testid="app-shell-sidebar"]')?.classList.contains("md:grid"),
