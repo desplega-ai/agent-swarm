@@ -513,6 +513,28 @@ function AttachmentRow({
       );
     }
 
+    if (workerVolume) {
+      // No bytes to preview or download: a plain chip that shows the path.
+      return (
+        <span
+          className="inline-flex max-w-[15rem] items-center gap-2 rounded-xl border border-border bg-background px-2.5 py-2 text-xs shadow-sm sm:max-w-[18rem]"
+          title={pathDisplay ?? attachment.name}
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <PreviewIcon kind={null} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <MiddleTruncation className="font-medium text-foreground">
+              {attachment.name}
+            </MiddleTruncation>
+            <MiddleTruncation className="font-mono text-[10px] text-muted-foreground">
+              {pathDisplay ?? ""}
+            </MiddleTruncation>
+          </span>
+        </span>
+      );
+    }
+
     return (
       <>
         <button

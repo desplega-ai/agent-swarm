@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import type { TaskAttachment } from "../../api/types";
 
 GlobalRegistrator.register();
@@ -52,13 +52,18 @@ mock.module("@/components/shared/task-attachment-link", () => require("./task-at
 mock.module("@/components/ui/badge", () => require("../ui/badge"));
 mock.module("@/components/ui/button", () => require("../ui/button"));
 mock.module("@/components/ui/dialog", () => require("../ui/dialog"));
-mock.module("@/components/ui/middle-truncation", () => require("../ui/middle-truncation"));
+// happy-dom has no canvas for the real component's text measurement.
+mock.module("@/components/ui/middle-truncation", () => ({
+  MiddleTruncation: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+}));
 mock.module("@/lib/format-bytes", () => require("../../lib/format-bytes"));
 mock.module("@/lib/scrub-secrets", () => require("../../lib/scrub-secrets"));
 mock.module("@/lib/swarm-links", () => require("../../lib/swarm-links"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 
-const { TaskAttachmentsSection } = await import("./task-attachments-section");
+const { TaskAttachmentsSection, TaskPromptAttachments } = await import(
+  "./task-attachments-section"
+);
 
 const realCreateObjectURL = URL.createObjectURL;
 const realRevokeObjectURL = URL.revokeObjectURL;
@@ -150,5 +155,25 @@ describe("worker-volume shared-fs attachment", () => {
     expect(host.querySelector('button[aria-label="Show Lib.txt preview"]') !== null).toBe(hasBytes);
     expect(host.querySelector('button[aria-label="Download Lib.txt"]') !== null).toBe(hasBytes);
     expect(host.querySelector('a[href*="/file/~/"]')).toBeNull();
+  });
+
+  test.each([
+    ["legacy row (providerId agent-fs)", "agent-fs", false],
+    ["local-fs upload", "local-fs", true],
+  ])("%s in a session reply: a path chip, not a dead download button", async (_name, providerId, hasBytes) => {
+    const row = {
+      ...attachment("Lib.bin"),
+      providerId,
+      mimeType: "application/octet-stream",
+    } as TaskAttachment;
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <TaskPromptAttachments taskId="task-1" attachments={[row]} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(host.querySelector('button[aria-label="Download Lib.bin"]') !== null).toBe(hasBytes);
+    expect(host.querySelector("button") !== null).toBe(hasBytes);
   });
 });
