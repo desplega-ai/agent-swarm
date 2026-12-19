@@ -9,6 +9,7 @@ import { deleteSkillFor } from "@/be/resources/skills";
 import { agentPrincipal } from "@/http/request-principal";
 import {
   createToolRegistrar,
+  managedRefusal,
   managedToolErr,
   swarmToolOutputSchema,
   toolErr,
@@ -43,7 +44,7 @@ export const registerSkillDeleteTool = (server: McpServer) => {
         });
       } catch (error) {
         if (error instanceof ResourceManagedError) {
-          return managedToolErr(error, { yourAgentId: requestInfo.agentId });
+          return managedToolErr(managedRefusal(error), { yourAgentId: requestInfo.agentId });
         }
         // Mapped here: resourceErrorToToolErr drops the data.yourAgentId and details main returned.
         if (error instanceof ResourceNotFoundError || error instanceof ResourceForbiddenError) {

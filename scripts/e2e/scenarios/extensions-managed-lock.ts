@@ -468,6 +468,15 @@ export const extensionsManagedLock: Scenario = {
         [],
         "MCP script-delete",
       );
+      expectToolLocked(
+        expectToolError(
+          await callTool(leadConn, "skill-delete", { skillId }),
+          "extension-asset-detach",
+          "MCP skill-delete",
+        ).data,
+        [],
+        "MCP skill-delete",
+      );
       expectStates(
         { schedule: "managed", script: "managed", skill: "managed", workflow: "managed" },
         "after the refused edits",
@@ -675,8 +684,8 @@ export const extensionsManagedLock: Scenario = {
         "after version 2",
       );
       expect(
-        ctx.db.query(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${name}-daily`}`)
-          .length === 1,
+        ctx.db.query(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${name}-daily`}`).length ===
+          1,
         "version 2 recreated the detached schedule",
       );
 

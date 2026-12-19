@@ -63,12 +63,12 @@ export function authorize(gates: Gate[]): void {
  * the stored seed hashes cover, so the hashes of installed assets keep matching. A schedule's
  * `tags` stay an editable operator setting.
  */
-const LOCK_ONLY_FIELDS: Record<ExtensionAssetKind, readonly string[]> = {
+export const LOCK_ONLY_FIELDS = {
   script: ["executor"],
   schedule: ["taskType", "scheduleType", "requires", "requiredParams"],
   workflow: ["requires", "requiredParams"],
   skill: ["type", "ownerAgentId"],
-};
+} as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /** The full live row of each kind: the lock compares every locked field against it. */
 type AssetRow = { script: ScriptRecord; schedule: ScheduledTask; workflow: Workflow; skill: Skill };

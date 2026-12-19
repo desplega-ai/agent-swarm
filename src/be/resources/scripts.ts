@@ -23,6 +23,7 @@
  * The operations end in `For` (`deleteScriptFor`) because the raw db functions
  * already own the plain names (`deleteScript`), and the guard matches by name.
  */
+import { PACKAGE_FIELDS } from "@desplega/extensions/operator-fields";
 import { type AppValidationIssue, collectScriptReferences } from "../../apps/definition";
 import { listAppRecords } from "../../apps/store";
 import type { RbacPrincipal } from "../../rbac";
@@ -44,7 +45,14 @@ import {
 } from "../scripts/db";
 import { getStorage } from "../storage";
 import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
-import { authorize, type Gate, lockManagedAsset, lockPackageFields, precheck } from "./gates";
+import {
+  authorize,
+  type Gate,
+  LOCK_ONLY_FIELDS,
+  lockManagedAsset,
+  lockPackageFields,
+  precheck,
+} from "./gates";
 
 /** The verb a global-scope script write or delete needs. An agent-scope script needs none. */
 export type GlobalScriptVerb = "script.global.write" | "script.global.delete";
@@ -137,17 +145,15 @@ async function appScriptReferenceIssues(scriptId: string): Promise<AppValidation
   return issues;
 }
 
+/** The fields that the managed lock checks on a script. */
+const SCRIPT_LOCKED_FIELDS = [...PACKAGE_FIELDS.script, ...LOCK_ONLY_FIELDS.script];
+
 /** The stored values of the fields that the managed lock checks on a script. */
 function storedPackageFields(script: ScriptRecord) {
-  return {
-    source: script.source,
-    description: script.description,
-    intent: script.intent,
-    signatureJson: script.signatureJson,
-    argsJsonSchema: script.argsJsonSchema,
-    fsMode: script.fsMode,
-    executor: script.executor,
-  };
+  return Object.fromEntries(SCRIPT_LOCKED_FIELDS.map((field) => [field, script[field]])) as Pick<
+    ScriptRecord,
+    (typeof SCRIPT_LOCKED_FIELDS)[number]
+  >;
 }
 
 /** Upsert a script and its version in one transaction, then embed it after the commit. */

@@ -268,7 +268,7 @@ export function resourceErrorToToolErr(
   error: unknown,
   data: SwarmToolData = {},
 ): SwarmToolResult | null {
-  if (error instanceof ResourceManagedError) return managedToolErr(error, data);
+  if (error instanceof ResourceManagedError) return managedToolErr(managedRefusal(error), data);
   if (error instanceof ResourceNotFoundError) return toolErr(error.toolMessage);
   if (!(error instanceof ResourceForbiddenError)) return null;
   return toolErr(
@@ -277,20 +277,42 @@ export function resourceErrorToToolErr(
   );
 }
 
+/** A managed-lock refusal: a ResourceManagedError, or the 409 body of the HTTP API. */
+export type ManagedRefusal = {
+  message: string;
+  code: string;
+  kind: string;
+  id: string;
+  extensionId: string;
+  extensionName: string;
+  fields: readonly string[];
+};
+
+/** The refusal record of an in-process ResourceManagedError. */
+export function managedRefusal(error: ResourceManagedError): ManagedRefusal {
+  return {
+    message: error.message,
+    code: error.code,
+    kind: error.kind,
+    id: error.asset.id,
+    extensionId: error.extension.id,
+    extensionName: error.extension.name,
+    fields: error.fields,
+  };
+}
+
 /** The tool error of a managed-lock refusal: the message names the detach tool. */
-export function managedToolErr(
-  error: ResourceManagedError,
-  data: SwarmToolData = {},
-): SwarmToolResult {
-  return toolErr(error.message, {
+export function managedToolErr(refusal: ManagedRefusal, data: SwarmToolData = {}): SwarmToolResult {
+  return toolErr(refusal.message, {
     data: {
       ...data,
-      reason: error.code,
-      kind: error.kind,
-      id: error.asset.id,
-      extensionId: error.extension.id,
-      extensionName: error.extension.name,
-      fields: [...error.fields],
+      reason: refusal.code,
+      kind: refusal.kind,
+      id: refusal.id,
+      extensionId: refusal.extensionId,
+      extensionName: refusal.extensionName,
+      // A copy: the result serializer prints a second reference to one array as "[Circular]".
+      fields: [...refusal.fields],
       detachTool: DETACH_TOOL,
     },
   });
