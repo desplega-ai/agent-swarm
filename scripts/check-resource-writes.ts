@@ -145,6 +145,15 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
     repository: "agents",
     allowedCallers: {},
   },
+  {
+    // The extension installer (src/be/extensions/assets.ts) is the only writer of a profile.
+    // No HTTP or MCP route writes one: they read through the operations module.
+    resource: "agent profile",
+    operations: "src/be/resources/agent-profiles.ts",
+    mutations: ["insertProfile", "updateProfileContent", "deleteProfile"],
+    repository: "agentProfiles",
+    allowedCallers: {},
+  },
 ];
 
 /** The repo path of an import specifier without its extension, or null for a package. */

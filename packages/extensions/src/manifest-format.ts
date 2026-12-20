@@ -42,3 +42,8 @@ export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
 export function skillDirs(manifest: ExtensionManifest): string[] {
   return (manifest.assets.skills ?? []).map((skill) => skill.dir);
 }
+
+/** Agent profile directories: each holds `config.json` plus the files that it declares. */
+export function agentProfileDirs(manifest: ExtensionManifest): string[] {
+  return (manifest.assets.agentProfiles ?? []).map((profile) => profile.dir);
+}

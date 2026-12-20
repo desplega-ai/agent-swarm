@@ -1,5 +1,7 @@
+import type { AgentProfilePayload } from "@desplega/extensions/schemas";
 import type { RuntimeControllerRow, RuntimePoolRow } from "@desplega/storage";
 import type { z } from "zod";
+import type { RbacPrincipal } from "../../rbac";
 import {
   type ConfigStatus,
   createRuntimeProvider,
@@ -15,10 +17,25 @@ import {
   RuntimePoolCreateSchema,
   RuntimePoolUpdateSchema,
 } from "../../types";
+import { HeartbeatExpiryError } from "../../utils/heartbeat-expiry";
+import { IdentityFieldBudgetError } from "../../utils/identity-field-budget";
 import { registerVolatileSecret, scrubSecrets } from "../../utils/secret-scrubber";
+import { interpolate } from "../../utils/template";
 import { decryptSecret, encryptSecret, getEncryptionKey } from "../crypto";
-import { createAgent, getAgentById, getAllAgents, upsertSwarmConfig } from "../db";
+import {
+  createAgent,
+  getAgentById,
+  getAllAgents,
+  updateAgentProfile,
+  upsertSwarmConfig,
+} from "../db";
 import { type AgentRow, rowToAgent } from "../db/agents";
+import {
+  AgentProfileSelectionError,
+  assertCanSelectAgentProfile,
+  selectAgentProfile,
+} from "../resources/agent-profiles";
+import { ResourceForbiddenError } from "../resources/errors";
 import { registerStoredSecret } from "../secret-registry";
 import { getStorage } from "../storage";
 import { getPoolCache, queuePoolCacheRelease } from "./cache-cleanup";
@@ -465,27 +482,64 @@ export function resolvePoolDelivery(
 ): DeliveryMode {
   return pool.delivery ?? (env.RUNTIME_DEFAULT_DELIVERY === "push" ? "push" : "poll");
 }
+/**
+ * Create an offline agent bound to a pool. With `agentProfile`, the new worker copies the
+ * selected profile revision once (src/be/resources/agent-profiles.ts): role, description,
+ * capabilities, maxTasks (unless `maxTasks` is given), the instruction files rendered for
+ * this worker, and the setup script only on request. `caller` is required with a profile:
+ * it is authorized before the request is checked, and again in the create transaction.
+ */
 export async function createPoolAgent(
   poolId: string,
   input: z.input<typeof RuntimePoolCreateAgentSchema>,
   actor: string | null = null,
+  caller?: RbacPrincipal,
 ): Promise<Agent> {
+  const selection = input.agentProfile;
+  if (selection) {
+    if (!caller) throw new RuntimePoolError("An agent profile needs an authenticated caller", 403);
+    await profileStep(() => assertCanSelectAgentProfile(caller, selection, "http"));
+  }
   const data = parseInput(RuntimePoolCreateAgentSchema, input);
+  if (data.agentProfile && data.templateId)
+    throw new RuntimePoolError("Choose agentProfile or templateId, not both", 400);
+  if (data.agentProfile && data.isLead)
+    throw new RuntimePoolError(
+      "An agent profile creates a worker. Omit isLead or set it to false",
+      400,
+    );
   return await getStorage().transaction(async () => {
+    const profile =
+      data.agentProfile && caller
+        ? await profileStep(() => selectAgentProfile(caller, data.agentProfile!, "http"))
+        : null;
     if (!(await getRuntimePool(poolId))) throw new RuntimePoolError("Pool not found", 404);
     const agents = await getAllAgents({ includeExtensions: true });
     if (agents.some((agent) => agent.name === data.name))
       throw new RuntimePoolError("Agent name already exists", 409);
     if (data.isLead && agents.some((agent) => agent.isLead))
       throw new RuntimePoolError("Only one lead agent is allowed", 409);
+    const agentId = crypto.randomUUID();
+    if (profile) await refusePendingInstructions(agentId, data.name);
     const agent = await createAgent({
+      id: agentId,
       name: data.name,
       isLead: data.isLead ?? false,
       status: "offline",
-      capabilities: [],
-      maxTasks: data.maxTasks,
+      description: profile?.description || undefined,
+      role: profile?.agentDefaults.role,
+      capabilities: profile?.agentDefaults.capabilities ?? [],
+      maxTasks: data.maxTasks ?? profile?.agentDefaults.maxTasks,
       harnessProvider: data.harnessProvider,
     });
+    if (profile && data.agentProfile) {
+      await copyProfileFiles(agent, profile, data.agentProfile);
+      await getStorage().repos.agents.setWorkerSource(
+        agent.id,
+        data.agentProfile.id,
+        data.agentProfile.revision,
+      );
+    }
     if (data.templateId)
       await upsertSwarmConfig({
         scope: "agent",
@@ -496,6 +550,83 @@ export async function createPoolAgent(
     await repo().setAgentCreatedBy(agent.id, actor);
     return await bindAgentToPool(agent.id, poolId, actor);
   });
+}
+
+/** Run a profile step, and map its refusals to the pool route's errors. */
+async function profileStep<T>(step: () => T | Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (error instanceof ResourceForbiddenError) throw new RuntimePoolError(error.message, 403);
+    if (error instanceof AgentProfileSelectionError)
+      throw new RuntimePoolError(error.message, error.status);
+    throw error;
+  }
+}
+
+/**
+ * A pending file import can carry instructions for an agent of this name, and registration
+ * applies them. The profile copy would then replace them, or keeping them would change the
+ * reviewed copy. Refuse before registration consumes the pending import.
+ */
+async function refusePendingInstructions(agentId: string, name: string): Promise<void> {
+  const pending = await getStorage().repos.assets.listPendingAssignmentsForAgent(agentId, name);
+  const sources = [
+    ...new Set(
+      pending
+        .filter((row) => row.instructions !== null && row.instructionsHash !== null)
+        .map((row) => row.sourceId),
+    ),
+  ];
+  if (sources.length > 0) {
+    throw new RuntimePoolError(
+      `A pending import (${sources.join(", ")}) holds instructions for an agent named "${name}". Create this worker without an agent profile, or choose another name.`,
+      409,
+    );
+  }
+}
+
+/**
+ * Write the profile files into the new worker, rendered for it as the runner renders a
+ * template (`{{agent.name}}` and the other agent fields). An empty file stays unset. The
+ * setup script only on request. A failure rolls back the whole creation.
+ */
+async function copyProfileFiles(
+  agent: Agent,
+  profile: AgentProfilePayload,
+  selection: { id: string; revision: number; includeSetupScript?: boolean },
+): Promise<void> {
+  const context = {
+    agent: {
+      id: agent.id,
+      name: agent.name,
+      role: agent.role ?? "worker",
+      description: agent.description ?? "",
+      capabilities: (agent.capabilities ?? []).join(", "),
+      maxTasks: agent.maxTasks,
+    },
+  };
+  const render = (text: string) => (text ? interpolate(text, context).result : undefined);
+  const { setupScript, ...instructions } = profile.files;
+  const files = {
+    claudeMd: render(instructions.claudeMd),
+    soulMd: render(instructions.soulMd),
+    identityMd: render(instructions.identityMd),
+    toolsMd: render(instructions.toolsMd),
+    heartbeatMd: render(instructions.heartbeatMd),
+    setupScript: selection.includeSetupScript ? render(setupScript) : undefined,
+  };
+  if (Object.values(files).every((value) => value === undefined)) return;
+  try {
+    await updateAgentProfile(agent.id, files, {
+      changeSource: "api",
+      changeReason: `Created from agent profile ${selection.id} revision ${selection.revision}`,
+    });
+  } catch (error) {
+    if (error instanceof HeartbeatExpiryError || error instanceof IdentityFieldBudgetError)
+      throw new RuntimePoolError(error.message, 400);
+    throw error;
+  }
 }
 
 export async function loadRuntimeControllerSecrets(): Promise<{ count: number; failed: number }> {

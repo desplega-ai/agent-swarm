@@ -1,5 +1,5 @@
 /**
- * Assets an extension ships: scripts, schedules, workflows and skills.
+ * Assets an extension ships: scripts, schedules, workflows, skills and agent profiles.
  *
  * Two stages, because script checks spawn processes and must not hold the write lock:
  * `preflightAssets` runs outside any transaction and returns a write plan;
@@ -14,9 +14,14 @@
  *
  * Each kind is a small adapter (find, create, update, delete, and for the kinds that
  * run on their own, get/set enabled). Scripts have no enabled state: they run only
- * when called.
+ * when called. An agent profile has none either: it is inert text that a person copies into a
+ * new worker, and it is available while its extension is enabled
+ * (src/be/resources/agent-profiles.ts). Installing, updating or removing a profile never
+ * creates, changes or deletes an agent.
  */
+import { parseAgentProfile } from "@desplega/extensions/agent-profiles";
 import {
+  agentProfileHash,
   hashOf,
   scheduleHash,
   scriptHash,
@@ -33,6 +38,7 @@ import {
 } from "@desplega/extensions/operator-fields";
 import { type ParsedSkill, parseSkillContent } from "@desplega/extensions/skill-parser";
 import {
+  type AgentProfileSpec,
   type ExtensionAssetKind,
   type ScheduleSpec,
   type ScriptSpec,
@@ -41,6 +47,7 @@ import {
   skillSpecOf,
 } from "@desplega/extensions/specs";
 import {
+  type AgentProfileRow,
   EXTENSION_ASSET_STATES,
   type ExtensionAssetState,
   type ExtensionAssetRow as StoredExtensionAssetRow,
@@ -111,13 +118,21 @@ type SkillPlan = {
   hash: string;
 };
 
-type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan;
+type AgentProfilePlan = {
+  kind: "agent-profile";
+  name: string;
+  spec: AgentProfileSpec;
+  hash: string;
+};
+
+type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan | AgentProfilePlan;
 
 export type AssetPlan = {
   scripts: ScriptPlan[];
   schedules: SchedulePlan[];
   workflows: WorkflowPlan[];
   skills: SkillPlan[];
+  agentProfiles: AgentProfilePlan[];
 };
 
 export type PreflightResult = { ok: true; plan: AssetPlan } | { ok: false; diagnostics: string[] };
@@ -209,6 +224,24 @@ export function liveSkillSpec(skill: Skill): SkillSpec {
     sourceBranch: skill.sourceBranch,
     sourceHash: skill.sourceHash,
     isComplex: skill.isComplex,
+  };
+}
+
+/**
+ * A stored profile as a spec. Payload text that is not JSON stays a string: its hash then
+ * differs from every package hash, so the row reads as edited, never as pristine.
+ */
+export function liveAgentProfileSpec(profile: AgentProfileRow): AgentProfileSpec {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(profile.payload);
+  } catch {
+    payload = profile.payload;
+  }
+  return {
+    name: profile.name,
+    description: profile.description,
+    payload: payload as AgentProfileSpec["payload"],
   };
 }
 
@@ -322,6 +355,17 @@ export async function preflightAssets(
     });
   }
 
+  const agentProfiles: AgentProfilePlan[] = [];
+  for (const { name, dir } of manifest.assets.agentProfiles ?? []) {
+    try {
+      const { payload } = parseAgentProfile(dir, files);
+      const spec: AgentProfileSpec = { name, description: payload.description, payload };
+      agentProfiles.push({ kind: "agent-profile", name, spec, hash: agentProfileHash(spec) });
+    } catch (error) {
+      diagnostics.push(`agent-profile ${name}: ${errorText(error)}`);
+    }
+  }
+
   const seen = new Set<string>();
   for (const item of [...workflows, ...skills]) {
     const key = `${item.kind}:${item.name}`;
@@ -331,7 +375,7 @@ export async function preflightAssets(
 
   return diagnostics.length > 0
     ? { ok: false, diagnostics }
-    : { ok: true, plan: { scripts, schedules, workflows, skills } };
+    : { ok: true, plan: { scripts, schedules, workflows, skills, agentProfiles } };
 }
 
 function scheduleSpecOf(
@@ -768,19 +812,72 @@ const skillAdapter: Adapter<SkillPlan> = {
   },
 };
 
+/**
+ * The installer is the only writer of a managed profile (no HTTP or MCP route edits one).
+ * A future profile edit route goes through src/be/resources/ and calls the managed lock
+ * (`lockPackageFields` in src/be/resources/gates.ts), as the other kinds do. A profile has no
+ * operator field, so every field is locked. Detach refuses this kind
+ * (src/be/resources/asset-detach.ts).
+ */
+const agentProfileAdapter: Adapter<AgentProfilePlan> = {
+  async find(name) {
+    const profile = await getStorage().repos.agentProfiles.findByName(name);
+    if (!profile) return null;
+    const hash = agentProfileHash(liveAgentProfileSpec(profile));
+    return { id: profile.id, hash, legacyHash: hash, settings: {}, enabled: null };
+  },
+  async create(plan, _agentId, actor) {
+    const id = crypto.randomUUID();
+    const row = await getStorage().repos.agentProfiles.insertProfile(id, {
+      ...profileContent(plan),
+      actor,
+      now: new Date().toISOString(),
+    });
+    if (!row) throw new Error(`Failed to store agent profile "${plan.name}"`);
+    return id;
+  },
+  async update(plan, live, _settings, _agentId, actor) {
+    // A new revision only when the content changes. Workers made from the old revision keep it.
+    await getStorage().repos.agentProfiles.updateProfileContent(live.id, {
+      ...profileContent(plan),
+      actor,
+      now: new Date().toISOString(),
+    });
+  },
+  async remove(row) {
+    // Workers made from the profile keep their copy and their source fields.
+    await getStorage().repos.agentProfiles.deleteProfile(row.assetId);
+  },
+};
+
+function profileContent(plan: AgentProfilePlan) {
+  return {
+    name: plan.spec.name,
+    description: plan.spec.description,
+    payload: JSON.stringify(plan.spec.payload),
+  };
+}
+
 const ADAPTERS: { [K in ExtensionAssetKind]: Adapter<Extract<Plan, { kind: K }>> } = {
   script: scriptAdapter,
   schedule: scheduleAdapter,
   workflow: workflowAdapter,
   skill: skillAdapter,
+  "agent-profile": agentProfileAdapter,
 };
 
 function adapterFor(kind: ExtensionAssetKind): Adapter<Plan> {
   return ADAPTERS[kind] as Adapter<Plan>;
 }
 
-/** Scripts first (schedules and swarm-script nodes call them), skills last. */
-const KIND_ORDER: ExtensionAssetKind[] = ["script", "schedule", "workflow", "skill"];
+/** Scripts first (schedules and swarm-script nodes call them), then skills and profiles. */
+const KIND_ORDER: ExtensionAssetKind[] = [
+  "script",
+  "schedule",
+  "workflow",
+  "skill",
+  "agent-profile",
+];
 
 // ─── Provenance ─────────────────────────────────────────────────────────────
 
@@ -906,6 +1003,7 @@ const BY_ID: Record<
   schedule: getScheduledTaskById,
   workflow: getWorkflow,
   skill: getSkillById,
+  "agent-profile": (id) => getStorage().repos.agentProfiles.findById(id),
 };
 
 /** The live asset with this ID, under any name. */
@@ -970,6 +1068,7 @@ export async function reconcileAssets(args: {
     ...args.plan.schedules,
     ...args.plan.workflows,
     ...args.plan.skills,
+    ...args.plan.agentProfiles,
   ];
   const conflicts: string[] = [];
   for (const item of desired) {

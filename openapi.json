@@ -854,6 +854,19 @@
               "null"
             ]
           },
+          "sourceAgentProfileId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceAgentProfileRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
           "description": {
             "type": "string"
           },
@@ -1588,6 +1601,157 @@
           }
         ]
       },
+      "AgentProfileSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "hasSetupScript": {
+            "type": "boolean"
+          },
+          "managedBy": {
+            "$ref": "#/components/schemas/ManagedBy"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "revision",
+          "available",
+          "hasSetupScript",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ManagedBy": {
+        "type": "object",
+        "properties": {
+          "extensionId": {
+            "type": "string"
+          },
+          "extensionName": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "replaced"
+            ]
+          }
+        },
+        "required": [
+          "extensionId",
+          "extensionName",
+          "state"
+        ]
+      },
+      "AgentProfile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AgentProfileSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sourceTemplateName": {
+                "type": "string"
+              },
+              "agentDefaults": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "maxTasks": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "role",
+                  "capabilities",
+                  "maxTasks"
+                ],
+                "additionalProperties": false
+              },
+              "files": {
+                "type": "object",
+                "properties": {
+                  "claudeMd": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "soulMd": {
+                    "type": "string",
+                    "maxLength": 10000
+                  },
+                  "identityMd": {
+                    "type": "string",
+                    "maxLength": 10000
+                  },
+                  "toolsMd": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "heartbeatMd": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "setupScript": {
+                    "type": "string",
+                    "maxLength": 262144
+                  }
+                },
+                "required": [
+                  "claudeMd",
+                  "soulMd",
+                  "identityMd",
+                  "toolsMd",
+                  "heartbeatMd",
+                  "setupScript"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "sourceTemplateName",
+              "agentDefaults",
+              "files"
+            ]
+          }
+        ]
+      },
       "SwarmConfig": {
         "type": "object",
         "properties": {
@@ -1847,29 +2011,6 @@
           "key",
           "createdAt",
           "updatedAt"
-        ]
-      },
-      "ManagedBy": {
-        "type": "object",
-        "properties": {
-          "extensionId": {
-            "type": "string"
-          },
-          "extensionName": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "managed",
-              "replaced"
-            ]
-          }
-        },
-        "required": [
-          "extensionId",
-          "extensionName",
-          "state"
         ]
       },
       "Budget": {
@@ -2557,6 +2698,31 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "agentProfiles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name."
+                    },
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "dir"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Reusable worker profiles. Installing one creates no agent and runs no setup script."
               }
             },
             "required": [
@@ -9134,6 +9300,128 @@
           },
           "403": {
             "description": "Operator or user credentials required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent-profiles": {
+      "get": {
+        "operationId": "agentProfiles_list",
+        "summary": "List installed agent profiles",
+        "description": "Reusable worker profiles that extensions install. No file text: read one profile for its defaults and files. `available` is false while the managing extension is disabled.",
+        "tags": [
+          "Agent profiles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "agent_profile.read"
+        },
+        "responses": {
+          "200": {
+            "description": "Installed agent profiles, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profiles": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentProfileSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "profiles"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent-profiles/{id}": {
+      "get": {
+        "operationId": "agentProfiles_get",
+        "summary": "Preview an agent profile",
+        "description": "The exact defaults and file text of the current revision: what a worker created from it with this revision gets. The setup script is copied only when the creator asks for it.",
+        "tags": [
+          "Agent profiles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "agent_profile.read"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current revision of the profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfile"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent profile not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The stored profile content is invalid",
             "content": {
               "application/json": {
                 "schema": {
@@ -20982,7 +21270,7 @@
       "post": {
         "operationId": "assets_detach_from_extension",
         "summary": "Detach an asset from its extension",
-        "description": "Takes a script, schedule, workflow or skill out of the extension that manages it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
+        "description": "Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
         "tags": [
           "Assets"
         ],
@@ -21002,7 +21290,8 @@
                 "script",
                 "schedule",
                 "workflow",
-                "skill"
+                "skill",
+                "agent-profile"
               ]
             },
             "required": true,
@@ -21033,7 +21322,8 @@
                         "script",
                         "schedule",
                         "workflow",
-                        "skill"
+                        "skill",
+                        "agent-profile"
                       ]
                     },
                     "id": {
@@ -21056,6 +21346,16 @@
                     "detached",
                     "managedBy"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The kind is agent-profile, which cannot be detached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -27948,7 +28248,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -27972,7 +28273,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -27996,7 +28298,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -28020,7 +28323,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -28044,7 +28348,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -28460,7 +28765,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -28484,7 +28790,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -86153,6 +86460,7 @@
       "post": {
         "operationId": "runtime_createAgent",
         "summary": "Create an offline agent in a pool",
+        "description": "With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.",
         "tags": [
           "Runtime pools"
         ],
@@ -86209,11 +86517,36 @@
                   "maxTasks": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 100
+                    "maximum": 100,
+                    "description": "With `agentProfile`, this value replaces the profile's maxTasks."
                   },
                   "templateId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "agentProfile": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "description": "The revision you previewed with GET /api/agent-profiles/{id}. A different current revision answers 409."
+                      },
+                      "includeSetupScript": {
+                        "type": "boolean",
+                        "description": "Copy the profile's setup script too. Default false. Needs the same right as writing a setup script."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Create a worker from an installed agent profile: copy its role, description, capabilities, maxTasks and instruction files once. Later profile changes never change this worker. Not with templateId or isLead: true."
                   }
                 },
                 "required": [
@@ -86275,6 +86608,16 @@
           },
           "409": {
             "description": "Entity is in use or already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The stored agent profile content is invalid",
             "content": {
               "application/json": {
                 "schema": {

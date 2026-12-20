@@ -468,6 +468,10 @@
         "upgrade-extension-renamed-asset"
       ]
     },
+    "extension-agent-profiles": {
+      "description": "An extension installs an agent profile (the official Coder template) as inert text: install, enable, upgrade, a staged draft, disable and uninstall create, change or delete no agent; the profile keeps its ID, its revision grows only when its content changes, and a disabled extension makes it unavailable; a viewer and a worker agent cannot read profiles; a worker created in a runtime pool from a profile copies the selected revision once, rendered for it, with no setup script unless a caller with the setup-script right asks, and never gets a TEMPLATE_ID; a stale revision, a profile with a template or Lead status, an invalid or colliding package change nothing; an upgrade and the uninstall leave earlier workers as they were",
+      "scenarios": ["extension-agent-profiles"]
+    },
     "claude-dynamic-prompt-cache-ttl": {
       "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
       "scenarios": ["core-prompt-cache-ttl"]

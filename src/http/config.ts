@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
   deleteSwarmConfig,
+  getAgentById,
   getResolvedConfig,
   getSwarmConfigById,
   getSwarmConfigLookupById,
@@ -492,9 +493,19 @@ export async function handleConfig(
     );
     // Filter by key before masking and before any secret is registered, so a
     // caller asking for one key never receives the rest (matches get-config).
-    const configs = stripApiOnlyKeys(
+    const resolved = stripApiOnlyKeys(
       await getResolvedConfig(resolvedScope.agentId, resolvedScope.repoId, { includeRepoSecrets }),
     ).filter((c) => !key || c.key === key);
+    // A worker created from an agent profile holds its own copy. A template (a global or agent
+    // TEMPLATE_ID) would fill the files the copy leaves empty on purpose, so this worker never
+    // gets one. That includes an agent-scope TEMPLATE_ID that someone sets on the worker later:
+    // the row is stored, but this response and the supervisor (provisionRuntime) ignore it.
+    // The stored setting stays as it is for every other agent.
+    const fromProfile =
+      resolvedScope.agentId && resolved.some((c) => c.key === "TEMPLATE_ID")
+        ? Boolean((await getAgentById(resolvedScope.agentId))?.sourceAgentProfileId)
+        : false;
+    const configs = fromProfile ? resolved.filter((c) => c.key !== "TEMPLATE_ID") : resolved;
     const result = effectiveIncludeSecrets ? configs : maskSecrets(configs);
     if (effectiveIncludeSecrets) {
       for (const c of result) {

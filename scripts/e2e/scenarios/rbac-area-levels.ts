@@ -27,6 +27,7 @@ const viewVerbs: Record<string, string[]> = {
   pages: ["page.launch"],
   apps: ["app.read", "app.use"],
   scripts: ["script.search"],
+  "agents-runtime": ["agent_profile.read"],
 };
 const baselineVerbs = ["favorite.write.own", "checklist.write.own"];
 
