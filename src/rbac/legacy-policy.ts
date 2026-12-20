@@ -408,6 +408,8 @@ export const LEGACY_POLICY = {
   // may make them. The lead may only place agents into operator-made pools.
   "runtime_pool.write": operatorOrUser,
   "runtime_pool.bind": leadOrOperatorOrUser,
+  // Profiles are read to create workers, so the same callers as runtime_pool.bind.
+  "agent_profile.read": leadOrOperatorOrUser,
   "runtime_controller.write": operatorOrUser,
   // A worker token stands in for the swarm API key on a worker, so only humans mint it.
   "agent.token.manage": operatorOrUser,

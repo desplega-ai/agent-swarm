@@ -228,9 +228,11 @@ export async function provisionRuntime(
     });
     signal?.throwIfAborted();
     registerVolatileSecret(token, `runtime:${runtimeId}`);
-    const templateId = (await getResolvedConfig(agent.id)).find(
-      (c) => c.key === "TEMPLATE_ID",
-    )?.value;
+    // A worker created from an agent profile already holds its copy: a template would fill
+    // the files it leaves empty on purpose (src/http/config.ts withholds it the same way).
+    const templateId = agent.sourceAgentProfileId
+      ? undefined
+      : (await getResolvedConfig(agent.id)).find((c) => c.key === "TEMPLATE_ID")?.value;
     signal?.throwIfAborted();
     const env: Record<string, string> = {
       ...pool.env,

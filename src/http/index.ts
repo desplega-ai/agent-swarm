@@ -96,6 +96,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { initWorkflows } from "../workflows";
 import { handleActiveSessions } from "./active-sessions";
 import { handleAgentLifecycle } from "./agent-lifecycle";
+import { handleAgentProfiles } from "./agent-profiles";
 import { handleAgentFsProxy } from "./agentfs-proxy";
 import { handleAgentRegister, handleAgentsRest } from "./agents";
 import { handleAntigravityOAuthAccounts } from "./antigravity-oauth-accounts";
@@ -480,6 +481,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleHeartbeat(req, res, pathSegments),
         () => handleEvents(req, res, pathSegments, queryParams, myAgentId),
         () => handleRuntimePools(req, res, pathSegments, queryParams, myAgentId),
+        () => handleAgentProfiles(req, res, pathSegments, queryParams, myAgentId),
         () => handleExtensions(req, res, pathSegments, queryParams, myAgentId),
         () => handleToolHooks(req, res, pathSegments, queryParams, myAgentId),
         () => handleChecklist(req, res, pathSegments, queryParams, myAgentId),

@@ -1048,6 +1048,7 @@ declare module "swarm-sdk" {
       harnessProvider?: string;
       maxTasks?: number;
       templateId?: string;
+      agentProfile?: { id: string; revision: number; includeSetupScript?: boolean };
     }): Promise<unknown>;
     runtime_controller_list(args?: Record<string, never>): Promise<unknown>;
 

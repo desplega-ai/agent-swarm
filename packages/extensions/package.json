@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agent-profiles": "./src/agent-profiles.ts",
     "./bundle-path": "./src/bundle-path.ts",
     "./hashes": "./src/hashes.ts",
     "./manifest-format": "./src/manifest-format.ts",
