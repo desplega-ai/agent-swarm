@@ -18,6 +18,26 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
 /** Prefix of a grant for one exact shared KV namespace. */
 export const SHARED_STATE_GRANT_PREFIX = "kv-namespace:";
 
+/**
+ * The KV operations behind `ctx.state` and `ctx.swarm.kv_*` (`kv_list` included). An extension
+ * that runs as itself needs no grant for them, because each call is limited to one namespace:
+ * its own private state namespace (`extensionStateNamespace`) needs nothing, and a shared `ext:`
+ * namespace needs a `kv-namespace:` grant. Every other namespace is refused. Each KV tool asks
+ * this per call (src/tools/kv/kv-read-auth.ts, src/tools/kv/kv-write-auth.ts).
+ */
+export const EXTENSION_STATE_OPERATIONS = [
+  "kv-get",
+  "kv-set",
+  "kv-incr",
+  "kv-delete",
+  "kv-list",
+] as const;
+
+/** The private KV namespace of one installation. The API refuses writes from every other caller. */
+export function extensionStateNamespace(extensionId: string): string {
+  return `extension:${extensionId}`;
+}
+
 /** The most grants one installation can hold. */
 export const MAX_RUNTIME_GRANTS = 64;
 

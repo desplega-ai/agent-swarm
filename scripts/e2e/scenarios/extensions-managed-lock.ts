@@ -607,6 +607,15 @@ export const extensionsManagedLock: Scenario = {
         { schedule: "replaced", script: "managed", skill: "managed", workflow: "managed" },
         "after the detach",
       );
+      // The extension wrote the schedule with no creator. The lead took it over, so it runs as
+      // the lead from now on, never with the operator key.
+      const creator = ctx.db.get<{ createdByAgentId: string | null }>(
+        sql`SELECT "createdByAgentId" FROM scheduled_tasks WHERE id = ${scheduleId}`,
+      );
+      expect(
+        creator?.createdByAgentId === leadId,
+        `the detached schedule's creator is ${json(creator)}`,
+      );
       const runs = ctx.db.query<{ agentId: string | null }>(
         sql`SELECT "agentId" FROM extension_runs WHERE "extensionId" = ${extensionId}
           AND event = 'asset.detach' AND subject = ${`schedule:${name}-daily`}`,
@@ -743,6 +752,33 @@ export const extensionsManagedLock: Scenario = {
           `[import:${sourceId}] conflict workflow report: extension "${name}" manages the workflow "${name}-report", so the import skips it.`,
         ),
         "the import logged no diagnostic for the managed workflow",
+      );
+
+      // ── An agent that uninstalls takes over each workflow the uninstall keeps ──
+      // The extension wrote the workflow with no creator. A changed setting keeps it at the
+      // uninstall, and the lead uninstalls, so it runs as the lead, never with the operator key.
+      expectStatus(
+        await ctx.api("PUT", `/api/workflows/${workflowId}`, { body: { cooldown: { hours: 3 } } }),
+        [200],
+        "change a workflow setting before the uninstall",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extensionId}/disable`),
+        [200],
+        "disable before the uninstall",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/extensions/${extensionId}`, { agentId: leadId }),
+        [200],
+        "the lead uninstalls",
+      );
+      extensionId = undefined;
+      const keptFlow = ctx.db.get<{ createdByAgentId: string | null }>(
+        sql`SELECT "createdByAgentId" FROM workflows WHERE id = ${workflowId}`,
+      );
+      expect(
+        keptFlow?.createdByAgentId === leadId,
+        `the kept workflow's creator is ${json(keptFlow)}`,
       );
     });
   },

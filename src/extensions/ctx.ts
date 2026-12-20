@@ -1,3 +1,4 @@
+import { extensionStateNamespace } from "@desplega/extensions/runtime-operations";
 import type { SwarmSdk } from "swarm-sdk";
 import { insertExtensionRun } from "../be/extensions/db";
 import { InProcessToolInvocationError, invokeToolInProcess } from "../http/mcp-bridge";
@@ -16,6 +17,11 @@ import {
 } from "./dispatcher";
 import { getExtensionLoopbackBaseUrl } from "./lifecycle";
 import type { LoadedExtension } from "./loader";
+import {
+  type ExtensionRunCredential,
+  isPrincipalMode,
+  resolveExtensionPrincipal,
+} from "./principal";
 
 type WireToolResult = {
   structuredContent?: Record<string, unknown>;
@@ -30,18 +36,20 @@ function wireResult(value: unknown): WireToolResult {
 /*
  * Denials. A hook can catch a denied call, or ignore a `ctx.swarm` result whose `success` is
  * false, and then return normally. The run log must still show the denial, so the ctx reports
- * each denied operation to the dispatcher, which records it in its own run row. Recording only:
- * the run keeps its result and no failure is counted until PR 6a. Only the operation name is
- * reported, never arguments or values. A denial is a structured signal, never message text:
+ * each denied operation to the dispatcher. For a legacy installation the dispatcher only records
+ * it. For a principal-mode one it fails the run and counts toward auto-disable, unless a `pre`
+ * handler still blocks or modifies (src/extensions/dispatcher.ts). Only the operation name is reported,
+ * never arguments or values. A denial is a structured signal, never message text:
  * - a `ctx.swarm` result with HTTP status 401 or 403 (most SDK methods return the status and
  *   do not throw), or a `SwarmToolError` with code `permission` or `not_exposed` (the methods
  *   that throw, and the SDK allowlist);
  * - a `ctx.swarm` or `ctx.state` tool refusal with `code: "forbidden"`: the KV auth checks and
  *   the tools that refuse every extension set it;
  * - a 401 or 403 from the in-process bridge.
- * Today the `ext:` agent has Lead equivalence, so these come from operator-only routes, reserved
- * or private KV namespaces, the SDK allowlist and the tools that refuse extensions. PR 6a adds
- * the grant check, which answers 403 and reaches this path unchanged.
+ * A legacy `ext:` agent has Lead equivalence, so its denials come from operator-only routes,
+ * reserved or private KV namespaces, the SDK allowlist and the tools that refuse extensions. A
+ * principal-mode extension also gets the grant check (src/http/mcp-bridge.ts) and the KV
+ * namespace check, which answer 403 or `forbidden` and reach this path unchanged.
  */
 function isDeniedStatus(status: unknown): boolean {
   return status === 401 || status === 403;
@@ -66,14 +74,36 @@ function sdkOperation(method: string): string {
   return (SDK_TOOL_NAME_MAP as Record<string, string>)[method] ?? method;
 }
 
+/** A principal-mode ctx with no registered credential: every call is refused. */
+function unregisteredRun(): ExtensionRunCredential {
+  const refuse = async (): Promise<never> => {
+    throw new Error("The extension is not registered, so it cannot act as itself");
+  };
+  return { binding: refuse, token: refuse, release: () => {} };
+}
+
 async function callExtensionTool(
   loaded: LoadedExtension,
   toolName: string,
   args: unknown,
   onDenial: ExtensionDenialRecorder | undefined,
+  run: ExtensionRunCredential | undefined,
 ): Promise<WireToolResult> {
-  if (!loaded.record.agentId) throw new Error("Extension agent identity is missing");
   try {
+    if (run) {
+      // Principal mode: the grants of the active version decide (src/http/mcp-bridge.ts).
+      const extension = await resolveExtensionPrincipal(await run.binding());
+      if (!extension) {
+        throw new InProcessToolInvocationError(
+          "Forbidden: this extension version is no longer the enabled, active version",
+          403,
+        );
+      }
+      return wireResult(
+        await invokeToolInProcess({ toolName, args, callOrigin: "extension", extension }),
+      );
+    }
+    if (!loaded.record.agentId) throw new Error("Extension agent identity is missing");
     return wireResult(
       await invokeToolInProcess({
         toolName,
@@ -95,9 +125,19 @@ function prefixedStateKey(loaded: LoadedExtension, key: string): string {
 function createExtensionState(
   loaded: LoadedExtension,
   onDenial: ExtensionDenialRecorder | undefined,
+  run: ExtensionRunCredential | undefined,
 ): ExtensionState {
+  // A legacy installation keeps its state in its `ext:` agent's namespace (the default). A
+  // principal-mode one keeps it in its own reserved namespace, which needs no grant.
+  const namespace = run ? { namespace: extensionStateNamespace(loaded.record.id) } : {};
   const invoke = async (toolName: string, args: Record<string, unknown>) => {
-    const result = await callExtensionTool(loaded, toolName, args, onDenial);
+    const result = await callExtensionTool(
+      loaded,
+      toolName,
+      { ...namespace, ...args },
+      onDenial,
+      run,
+    );
     const data = result.structuredContent ?? {};
     if (result.isError && data.code === "forbidden") onDenial?.({ operation: toolName });
     if (result.isError) throw new Error(String(data.message ?? `${toolName} failed`));
@@ -174,12 +214,19 @@ function createExtensionLogger(
   };
 }
 
+/**
+ * `run`: the credential of the registered installation, which the dispatcher releases when it
+ * unregisters. Used only in principal mode: there, a ctx without it refuses every `ctx.swarm`
+ * and `ctx.state` call, because only a registered installation acts as the extension.
+ */
 export function buildCtx(
   loaded: LoadedExtension,
   eventName: keyof SwarmEventMap,
   signal: AbortSignal,
   onDenial?: ExtensionDenialRecorder,
+  run?: ExtensionRunCredential,
 ): ApiCtx {
+  const principalRun = isPrincipalMode(loaded) ? (run ?? unregisteredRun()) : undefined;
   const assertActive = () => {
     if (signal.aborted || !isRegistered(loaded.record.id)) throw new ExtensionAbortedError();
   };
@@ -195,21 +242,49 @@ export function buildCtx(
       },
     });
 
-  // Defer SDK construction until a call, because boot precedes the HTTP listener.
-  let sdk: ReturnType<typeof createSwarmSdk> | undefined;
-  const getSdk = () => {
+  // Defer SDK construction until a call, because boot precedes the HTTP listener. Wrapped in
+  // an object: the SDK proxy answers every property as a tool, `then` included, so the SDK
+  // itself must never be awaited.
+  let sdk: { client: ReturnType<typeof createSwarmSdk>; token?: string } | undefined;
+  const getSdk = async () => {
+    if (principalRun) {
+      // Principal mode: a credential that names this installation and version, and no agent.
+      // The API accepts it only on /api/mcp-bridge, where the runtime grants decide each call.
+      // Read on each call: a renewal replaces the credential, and work that a hook finishes
+      // after it returned must present the live one, not the one of its first call.
+      const apiKey = await principalRun.token();
+      if (sdk?.token !== apiKey) {
+        sdk = {
+          token: apiKey,
+          client: createSwarmSdk(
+            new SwarmConfig({
+              system: {
+                apiKey: { value: apiKey, isSecret: true },
+                agentId: { value: "", isSecret: false },
+                mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
+              },
+              user: {},
+            }),
+          ),
+        };
+      }
+      return sdk;
+    }
+    if (sdk) return sdk;
     if (!loaded.record.agentId) throw new Error("Extension agent identity is missing");
-    sdk ??= createSwarmSdk(
-      new SwarmConfig({
-        system: {
-          apiKey: { value: getApiKey(), isSecret: true },
-          agentId: { value: loaded.record.agentId, isSecret: false },
-          mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
-          extensionToken: { value: getExtensionBridgeToken(), isSecret: true },
-        },
-        user: {},
-      }),
-    );
+    sdk = {
+      client: createSwarmSdk(
+        new SwarmConfig({
+          system: {
+            apiKey: { value: getApiKey(), isSecret: true },
+            agentId: { value: loaded.record.agentId, isSecret: false },
+            mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
+            extensionToken: { value: getExtensionBridgeToken(), isSecret: true },
+          },
+          user: {},
+        }),
+      ),
+    };
     return sdk;
   };
   const swarmProxy = (room = false): object =>
@@ -222,8 +297,10 @@ export function buildCtx(
           const operation = sdkOperation(room ? `room_${property}` : property);
           return async (...args: unknown[]) => {
             assertActive();
-            const target = room ? getSdk().room : getSdk();
             try {
+              const { client } = await getSdk();
+              assertActive();
+              const target = room ? client.room : client;
               const result = await Reflect.apply(Reflect.get(target, property), target, args);
               if (isDeniedResult(result)) onDenial?.({ operation });
               return result;
@@ -237,7 +314,7 @@ export function buildCtx(
     );
   return {
     swarm: swarmProxy() as SwarmSdk,
-    state: guard(createExtensionState(loaded, onDenial)),
+    state: guard(createExtensionState(loaded, onDenial, principalRun)),
     config: loaded.config,
     log: guard(createExtensionLogger(loaded, eventName)),
     signal,

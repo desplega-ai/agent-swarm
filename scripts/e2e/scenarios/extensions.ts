@@ -1,6 +1,7 @@
 import { asRecord, expect, expectStatus } from "../http";
 import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
+import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { ask, registerLead, registerWorker } from "./slack-helpers";
 
 /**
@@ -61,6 +62,64 @@ function extensionId(extension: Record<string, unknown>, label: string): string 
   return id;
 }
 
+/**
+ * On a second API whose database holds a legacy installation (from before migration 463) of
+ * `github-sender-allowlist`, disabled, so its `ext:` agent was never created. A worker renames
+ * itself to that agent name. Installing the template over the legacy installation needs the
+ * `ext:` agent, finds the worker instead, and answers 409. The worker keeps its role.
+ */
+async function legacyClaimRefused(ctx: ScenarioContext): Promise<void> {
+  const name = "github-sender-allowlist";
+  const sut = await ctx.startFixtureSut(
+    await legacyExtensionsFixture(`extensions-legacy-claim-${ctx.nonce}`, [
+      {
+        id: `legacy-claim-${ctx.nonce}`,
+        name,
+        manifest: {
+          name,
+          description: "Legacy install",
+          version: "0.9.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: {
+          "hooks.ts":
+            'import type { SwarmExtension } from "swarm-extension";\nconst extension: SwarmExtension = () => {};\nexport default extension;\n',
+        },
+        enabled: false,
+      },
+    ]),
+  );
+  try {
+    const registered = await sut.api("POST", "/api/agents", {
+      body: { name: `e2e-legacy-claim-${ctx.nonce}`, role: "worker", status: "online" },
+    });
+    expectStatus(registered, [201], "register the claiming worker");
+    const workerId = String(asRecord(registered.json).id);
+    expectStatus(
+      await sut.api("PUT", `/api/agents/${workerId}/name`, {
+        agentId: workerId,
+        body: { name: `ext:${name}` },
+      }),
+      [200],
+      "worker renames itself to the legacy extension identity name",
+    );
+    expectStatus(
+      await sut.api("POST", "/api/extensions/install", { body: { template: name } }),
+      [409],
+      "refuse install over a worker-held ext name",
+    );
+    const worker = await sut.api("GET", `/api/agents/${workerId}`);
+    expectStatus(worker, [200], "read the renamed worker");
+    expect(
+      asRecord(worker.json).role !== "extension" && asRecord(worker.json).maxTasks !== 0,
+      "Install adopted a worker row as the extension identity",
+    );
+  } finally {
+    await sut.stop();
+  }
+}
+
 export const extensions: Scenario = {
   name: "extensions",
   order: 170,
@@ -69,6 +128,7 @@ export const extensions: Scenario = {
     const leftoverTaskIds: string[] = [];
     let leadConnection: McpConnection | undefined;
     let workerConnection: McpConnection | undefined;
+    let adminId: string | undefined;
 
     try {
       const leadId = await registerLead(ctx, `e2e-extension-lead-${ctx.nonce}`);
@@ -144,8 +204,8 @@ export const extensions: Scenario = {
         "MCP install did not store a disabled draft",
       );
 
-      // The ext:<name> identity is never bound by name alone: a worker that renamed
-      // itself to it keeps its own role, and the install is refused.
+      // A new install creates no ext:<name> identity, so a worker that renamed itself to
+      // that name keeps its own role, and the install goes through without it.
       const claimTemplate = "github-sender-allowlist";
       const claimWorkerId = await registerWorker(ctx, `e2e-extension-claim-${ctx.nonce}`);
       expectStatus(
@@ -163,7 +223,12 @@ export const extensions: Scenario = {
       if (claimed.status === 200) {
         installedIds.add(extensionId(asRecord(asRecord(claimed.json).extension), claimTemplate));
       }
-      expectStatus(claimed, [409], "refuse install over a worker-held ext name");
+      expectStatus(claimed, [200], "install next to a worker-held ext name");
+      expect(
+        asRecord(asRecord(claimed.json).extension).identityMode === "principal" &&
+          asRecord(asRecord(claimed.json).extension).agentId === null,
+        `the install took an agent identity: ${JSON.stringify(claimed.json)}`,
+      );
       const claimWorker = await ctx.api("GET", `/api/agents/${claimWorkerId}`);
       expectStatus(claimWorker, [200], "read the renamed worker");
       expect(
@@ -179,6 +244,9 @@ export const extensions: Scenario = {
         [200],
         "restore the renamed worker's name",
       );
+      // A legacy installation still binds its ext:<name> identity, never by name alone: a
+      // worker that holds that name keeps its own role, and the install is refused.
+      await legacyClaimRefused(ctx);
 
       const ticketInstall = await install(ctx, "require-ticket-ref", { origins: ["rest"] });
       const ticket = asRecord(ticketInstall.extension);
@@ -256,6 +324,10 @@ export const extensions: Scenario = {
       });
       const notifyId = extensionId(asRecord(notifyInstall.extension), "notify-on-complete");
       installedIds.add(notifyId);
+      // It runs as the extension itself: an admin grants its Slack post.
+      const admin = await adminToken(ctx.api, `Extensions admin ${ctx.nonce}`);
+      adminId = admin.userId;
+      await grantActiveVersion(ctx.api, admin, notifyId, ["slack-post"]);
       await enable(ctx, notifyId);
       await enable(ctx, verificationId);
 
@@ -324,6 +396,10 @@ export const extensions: Scenario = {
       await cleanupExtensions(ctx, installedIds);
       for (const taskId of leftoverTaskIds) {
         await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+      }
+      // People cannot be deleted: leave the extra admin without admin rights.
+      if (adminId) {
+        await ctx.api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["viewer"] } });
       }
     }
   },

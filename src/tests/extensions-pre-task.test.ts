@@ -22,6 +22,7 @@ import {
 import * as dbClient from "../be/db-client";
 import type { InstallExtensionArgs as ExtensionInstallBody } from "../be/extensions/db";
 import { installExtension, listExtensionRuns } from "../be/extensions/db";
+import { applyPreTaskCreate } from "../extensions/apply-task-create";
 import { getCatalogEntry } from "../extensions/catalog";
 import type { TaskBlockedEvent, TaskCreateEvent } from "../extensions/contract";
 import { disableExtension, enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
@@ -34,10 +35,10 @@ import { createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
 import { registerSendTaskTool, sendTaskHandler } from "../tools/send-task";
 import { registerTaskActionTool } from "../tools/task-action";
 import { userCtx } from "../tools/task-tool-ctx";
-import { markExtensionRequestOrigin } from "../tools/utils";
+import { getRequestInfo, markExtensionRequestOrigin } from "../tools/utils";
 import { workflowEventBus } from "../workflows/event-bus";
 import { AgentTaskExecutor } from "../workflows/executors/agent-task";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-pre-task.sqlite";
 
@@ -49,9 +50,11 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
+/** Installations from before migration 463 here: they act through their `ext:` agent. */
 async function installAndEnable(name: string, config?: Record<string, unknown>) {
   const bundle = await loadBundleFixture(name);
   const installed = await installExtension({ ...bundle, config });
+  await markLegacyInstallation(installed.extension.id);
   return await enableExtension(installed.extension.id);
 }
 
@@ -62,6 +65,7 @@ async function installSource(name: string, hooks: string) {
     files: { "hooks.ts": hooks },
   };
   const installed = await installExtension(bundle);
+  await markLegacyInstallation(installed.extension.id);
   return await enableExtension(installed.extension.id);
 }
 
@@ -348,6 +352,7 @@ export default extension;
         reviewBots: ["review-bot"],
       },
     });
+    await markLegacyInstallation(installed.extension.id);
     await enableExtension(installed.extension.id);
 
     const createFromGitHub = (
@@ -770,6 +775,43 @@ export default extension;
       "Task source extension:rewrite-task-priority is blocked",
     );
     expect(await listExtensionRuns(creator.id)).toEqual([]);
+
+    // A principal-mode creator has no agent: the request names the extension itself. No
+    // grantable runtime operation creates a task today, and the task tools need an agent, so
+    // no route reaches this branch yet: the boundary gets the request directly.
+    await stopExtensionRuntime();
+    await getDbClient().run("DELETE FROM extensions");
+    await getDbClient().run("DELETE FROM agents");
+    const installed = await installExtension(await loadBundleFixture("rewrite-task-priority"));
+    const principal = await enableExtension(installed.extension.id);
+    expect(principal.identityMode).toBe("principal");
+    expect(principal.agentId ?? null).toBeNull();
+    await installAndEnable("block-tasks-from-source", {
+      source: "extension:rewrite-task-priority",
+    });
+    const principalRequest = getRequestInfo(
+      markExtensionRequestOrigin(
+        { sessionId: "extension", requestInfo: { headers: { "x-agent-id": "" } } },
+        {
+          kind: "extension",
+          extensionId: principal.id,
+          version: principal.activeVersion,
+          name: principal.name,
+          operations: [],
+        },
+      ),
+    );
+    const principalResult = await applyPreTaskCreate({
+      description: "principal-created task",
+      options: { source: "mcp" },
+      origin: "mcp",
+      requestInfo: principalRequest,
+    });
+    expect(principalResult).toMatchObject({
+      kind: "blocked",
+      reason: "Task source extension:rewrite-task-priority is blocked",
+    });
+    expect(await listExtensionRuns(principal.id)).toEqual([]);
   });
 
   test("follow-up hooks suppress Slack tasks and preserve normal follow-up creation", async () => {

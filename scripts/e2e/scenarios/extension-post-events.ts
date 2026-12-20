@@ -49,7 +49,7 @@ type Json = Record<string, unknown>;
 async function installObserver(
   ctx: ScenarioContext,
   hooks: string,
-): Promise<{ id: string; agentId: string }> {
+): Promise<{ id: string; stateNamespace: string }> {
   const install = () =>
     ctx.api("POST", "/api/extensions/install", {
       body: {
@@ -73,10 +73,8 @@ async function installObserver(
   expectStatus(installed, [200], "install post observer");
   const id = asString(asRecord(asRecord(installed.json).extension).id, "observer id");
   expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable observer");
-  const row = ctx.db.get<{ agentId: string | null }>(
-    sql`SELECT "agentId" FROM extensions WHERE id = ${id}`,
-  );
-  return { id, agentId: asString(row?.agentId, "observer agent id") };
+  // A new install acts as the extension itself: its ctx.state lives in its own namespace.
+  return { id, stateNamespace: `extension:${id}` };
 }
 
 export const extensionPostEvents: Scenario = {
@@ -107,7 +105,7 @@ export const extensionPostEvents: Scenario = {
 
       const state = <T = Json>(key: string): T | undefined => {
         const row = ctx.db.get<{ value: string }>(
-          sql`SELECT value FROM kv_entries WHERE namespace = ${`task:agent:${observer.agentId}`} AND key = ${`ext:${NAME}:${key}`}`,
+          sql`SELECT value FROM kv_entries WHERE namespace = ${observer.stateNamespace} AND key = ${`ext:${NAME}:${key}`}`,
         );
         return row ? (JSON.parse(row.value) as T) : undefined;
       };

@@ -16,6 +16,7 @@ import {
 import {
   createToolRegistrar,
   MCP_RESULT_WIRE_LIMIT_BYTES,
+  requestExtension,
   type SwarmToolResult,
   swarmToolOutputSchema,
   swarmToolResultBytes,
@@ -313,7 +314,10 @@ export const registerKvGetTool = (server: McpServer) => {
       if ("error" in resolved) {
         return toolErr(resolved.error, { data: { yourAgentId: requestInfo.agentId } });
       }
-      const authErr = await kvReadAuthError(resolved.namespace, { agentId: requestInfo.agentId });
+      const authErr = await kvReadAuthError(resolved.namespace, {
+        agentId: requestInfo.agentId,
+        extension: requestExtension(requestInfo),
+      });
       if (authErr) {
         return toolErr(authErr, {
           data: {

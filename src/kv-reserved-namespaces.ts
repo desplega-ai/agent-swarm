@@ -88,12 +88,20 @@ const LEAD_READABLE_FAMILIES = new Map([
 ]);
 
 /**
- * Families only the Lead may write. `usecase:<key>` holds the Slack or chat
- * thread a use case reports to; the Lead posts run summaries there, so a
- * worker must not be able to point it at another thread. `workflow-suggest`
- * is the Lead's suggestion ledger; a worker write could fake a decline.
+ * Families only the Lead may write (and, for `extension:<id>`, that extension).
+ * `usecase:<key>` holds the Slack or chat thread a use case reports to; the
+ * Lead posts run summaries there, so a worker must not be able to point it at
+ * another thread. `workflow-suggest` is the Lead's suggestion ledger; a worker
+ * write could fake a decline.
  */
-const LEAD_ONLY_FAMILIES = new Set(["usecase", "workflow-suggest"]);
+const LEAD_ONLY_FAMILIES = new Set([
+  "usecase",
+  "workflow-suggest",
+  // The private state of one extension installation (`extension:<id>`): the extension writes it
+  // through ctx.state (src/tools/kv/kv-write-auth.ts), and from outside only the Lead does, as
+  // for an agent's own namespace. No other worker can forge it.
+  "extension",
+]);
 
 /** True when writes to `namespace` need a Lead agent (`kv.write.any`). */
 export function requiresLeadToWrite(namespace: string): boolean {

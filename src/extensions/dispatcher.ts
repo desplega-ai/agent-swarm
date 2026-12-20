@@ -7,6 +7,13 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import type { SwarmEventMap, ToolSource } from "./contract";
 import { buildCtx } from "./ctx";
 import type { ExtensionHandler, LoadedExtension } from "./loader";
+import {
+  type ExtensionRunCredential,
+  extensionRunCredential,
+  isPrincipalMode,
+  principalAssetOwner,
+  revokeExtensionCredentials,
+} from "./principal";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
 type PostEventName = Extract<keyof SwarmEventMap, `post.${string}`>;
@@ -43,6 +50,12 @@ export type PreDispatchResult<E extends PreEventName> =
     };
 
 const registry = new Map<string, LoadedExtension>();
+/**
+ * The credential of each registered principal-mode installation: minted on its first
+ * `ctx.swarm` call, released when it unregisters (disable, version change, auto-disable,
+ * uninstall). Not per run: a hook may finish work it started after it returned.
+ */
+const runCredentials = new Map<string, ExtensionRunCredential>();
 const extensionAgentIds = new Set<string>();
 const extensionByAgent = new Map<string, string>();
 
@@ -82,6 +95,20 @@ export function resolveBridgeCallOrigin(
 
 export function extensionIdForAgent(agentId: string | null | undefined): string | undefined {
   return agentId && isExtensionAgentId(agentId) ? extensionByAgent.get(agentId) : undefined;
+}
+
+/**
+ * The extension that owns a schedule, so it does not hear its own fire: the legacy `ext:`
+ * agent that created it, else the principal-mode extension whose package manages it.
+ */
+export async function scheduleOwnerExtensionId(schedule: {
+  id: string;
+  createdByAgentId?: string | null;
+}): Promise<string | undefined> {
+  return (
+    extensionIdForAgent(schedule.createdByAgentId) ??
+    (await principalAssetOwner("schedule", schedule.id))?.extensionId
+  );
 }
 
 class ExtensionTimeoutError extends Error {
@@ -280,11 +307,59 @@ async function writeRun(
   }
 }
 
+function deniedNames(operations: ReadonlySet<string>): string {
+  const names = [...operations].map((op) => JSON.stringify(op)).join(", ");
+  return `${operations.size === 1 ? "operation" : "operations"} ${names}`;
+}
+
+/**
+ * A run of a principal-mode extension that the swarm denied an operation. It fails like a thrown
+ * error: its result is ignored and it counts toward auto-disable.
+ */
+class ExtensionDeniedError extends Error {
+  constructor(extensionId: string, operations: ReadonlySet<string>) {
+    super(
+      `The swarm denied the extension ${deniedNames(operations)}. The run failed and counts toward auto-disable. An admin grants a supported operation with PUT /api/extensions/${extensionId}/runtime-grants.`,
+    );
+    this.name = "ExtensionDeniedError";
+  }
+}
+
+/**
+ * Whether a denial fails the run. A legacy installation (its `ext:` agent) only records it, as
+ * before step 6a. A principal-mode one fails the run, except a `pre` handler that still blocks
+ * or modifies: a gate that refuses or redacts after a denial keeps its result and counts no
+ * failure, so it can never auto-disable itself into letting everything pass.
+ */
+function denialFailsRun(loaded: LoadedExtension, event: string, result: unknown): boolean {
+  return isPrincipalMode(loaded) && !isKeptPreResult(event, result);
+}
+
+function isBlockResult(event: string, result: unknown): boolean {
+  return (
+    event.startsWith("pre.") &&
+    typeof result === "object" &&
+    result !== null &&
+    "action" in result &&
+    result.action === "block" &&
+    "reason" in result &&
+    typeof result.reason === "string"
+  );
+}
+
+/** A `pre` result that a denial never discards: a block, or a modify (a redaction). */
+function isKeptPreResult(event: string, result: unknown): boolean {
+  return (
+    isBlockResult(event, result) ||
+    (event.startsWith("pre.") && (result as { action?: unknown } | null)?.action === "modify")
+  );
+}
+
 /**
  * One `error` row that names the operations the swarm denied during a handler run, also when
  * the hook caught the denial or ignored the failed result. Record only: the run keeps its own
- * outcome and row, and the failure count does not change. PR 6a makes a denial fail the run
- * and count toward auto-disable.
+ * outcome and row, and the failure count does not change. Used for a legacy installation, for a
+ * block or a modify that a principal-mode gate keeps, and next to a handler's own thrown error.
  */
 async function recordDenials(
   loaded: LoadedExtension,
@@ -294,13 +369,12 @@ async function recordDenials(
   payload: unknown,
 ): Promise<void> {
   if (operations.size === 0) return;
-  const names = [...operations].map((op) => JSON.stringify(op)).join(", ");
   await writeRun(
     loaded,
     event,
     "error",
     durationMs,
-    `The swarm denied the extension ${operations.size === 1 ? "operation" : "operations"} ${names}. This entry records the denial only: the run keeps its result and no failure is counted.`,
+    `The swarm denied the extension ${deniedNames(operations)}. This entry records the denial only: the run keeps its result and no failure is counted.`,
     runContext(event, payload),
   );
 }
@@ -321,12 +395,17 @@ async function markSuccess(loaded: LoadedExtension): Promise<void> {
   }
 }
 
+/**
+ * Record a failed run. `counted: false` writes the run row only: the failure count and the
+ * auto-disable stay as they are.
+ */
 async function markFailure(
   loaded: LoadedExtension,
   event: keyof SwarmEventMap,
   error: unknown,
   durationMs: number,
   payload?: unknown,
+  counted = true,
 ): Promise<void> {
   const timedOut = error instanceof ExtensionTimeoutError;
   const message = scrubSecrets(error instanceof Error ? error.message : String(error));
@@ -335,9 +414,12 @@ async function markFailure(
     event,
     timedOut ? "timeout" : "error",
     durationMs,
-    message,
+    counted
+      ? message
+      : `${message} This failure counts toward no auto-disable: the handler of a gate was denied an operation, and disabling the gate would let every event pass.`,
     runContext(event, payload),
   );
+  if (!counted) return;
   try {
     const next = await recordExtensionFailure(
       loaded.record.id,
@@ -348,6 +430,8 @@ async function markFailure(
     loaded.record = next;
     if (next.status === "auto-disabled") {
       unregister(next.id);
+      // Its scheduled and workflow script runs stop acting too, as on a disable.
+      await revokeExtensionCredentials(next.id);
       await loaded.dispose();
       // Same rule as an explicit disable: its assets pause, and enable restores them.
       await setAssetsEnabled(next.id, false);
@@ -376,6 +460,7 @@ async function runHandler(
   const recordDenial: ExtensionDenialRecorder = ({ operation }) => {
     if (recording && denials.size < MAX_RECORDED_DENIALS) denials.add(operation);
   };
+  const run = runCredentials.get(loaded.record.id);
   try {
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeout = setTimeout(
@@ -395,20 +480,15 @@ async function runHandler(
             Promise.resolve().then(() =>
               handler.handler(
                 payload as never,
-                buildCtx(loaded, event, controller.signal, recordDenial),
+                buildCtx(loaded, event, controller.signal, recordDenial, run),
               ),
             ),
             timeoutPromise,
           ]);
-          const blocked =
-            event.startsWith("pre.") &&
-            typeof result === "object" &&
-            result !== null &&
-            "action" in result &&
-            result.action === "block" &&
-            "reason" in result &&
-            typeof result.reason === "string";
-          span.setAttribute("extension.outcome", blocked ? "blocked" : "ok");
+          if (denials.size > 0 && denialFailsRun(loaded, event, result)) {
+            throw new ExtensionDeniedError(loaded.record.id, denials);
+          }
+          span.setAttribute("extension.outcome", isBlockResult(event, result) ? "blocked" : "ok");
           return result;
         } catch (error) {
           span.setAttribute(
@@ -417,7 +497,7 @@ async function runHandler(
           );
           throw error;
         } finally {
-          // Operation names only, so traces can count denials before they fail runs.
+          // Operation names only, so traces can count denials.
           if (denials.size > 0) span.setAttribute("extension.denials", [...denials].join(","));
         }
       },
@@ -433,8 +513,19 @@ async function runHandler(
     return { ok: true, result, durationMs };
   } catch (error) {
     recording = false;
-    await recordDenials(loaded, event, denials, Date.now() - startedAt, payload);
-    await markFailure(loaded, event, error, Date.now() - startedAt, payload);
+    // A denial that failed the run is named in its failure row: no record-only row.
+    if (!(error instanceof ExtensionDeniedError)) {
+      await recordDenials(loaded, event, denials, Date.now() - startedAt, payload);
+    }
+    // A `pre` handler of a principal-mode extension that failed after a denial is a gate that
+    // could not check. Its failure must not auto-disable it: then every event would pass.
+    const counted = !(
+      isPrincipalMode(loaded) &&
+      event.startsWith("pre.") &&
+      denials.size > 0 &&
+      !(error instanceof ExtensionDeniedError)
+    );
+    await markFailure(loaded, event, error, Date.now() - startedAt, payload, counted);
     return { ok: false };
   } finally {
     if (timeout) clearTimeout(timeout);
@@ -476,9 +567,14 @@ function mergePayload(
 export function registerLoaded(loaded: LoadedExtension): void {
   unregister(loaded.record.id);
   registry.set(loaded.record.id, loaded);
-  // Runtime grants (src/extensions/runtime-grants.ts) are not read here yet. PR 6a removes
-  // this Lead equivalence and resolves an extension principal from `activeRuntimeGrants`.
-  if (loaded.record.agentId) {
+  // Only a legacy installation acts through its `ext:` agent, with Lead equivalence while it is
+  // registered (until step 6b converts it). A principal-mode one acts as itself, with the
+  // runtime grants of its active version (src/extensions/principal.ts): its agent link, if a
+  // legacy past left one, grants nothing.
+  if (isPrincipalMode(loaded)) {
+    runCredentials.set(loaded.record.id, extensionRunCredential(loaded.record));
+  }
+  if (loaded.record.identityMode === "legacy" && loaded.record.agentId) {
     extensionAgentIds.add(loaded.record.agentId);
     extensionByAgent.set(loaded.record.agentId, loaded.record.id);
     grantLeadEquivalence(loaded.record.agentId);
@@ -488,6 +584,8 @@ export function registerLoaded(loaded: LoadedExtension): void {
 export function unregister(extensionId: string): LoadedExtension | undefined {
   const loaded = registry.get(extensionId);
   registry.delete(extensionId);
+  runCredentials.get(extensionId)?.release();
+  runCredentials.delete(extensionId);
   if (loaded?.record.agentId) {
     extensionAgentIds.delete(loaded.record.agentId);
     extensionByAgent.delete(loaded.record.agentId);

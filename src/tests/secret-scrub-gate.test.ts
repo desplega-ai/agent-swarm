@@ -4,7 +4,9 @@
  * tests hold it to that over the scrubber's own corpus and a seeded fuzz built
  * from every trigger the passes know.
  */
+
 import { beforeEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { rng } from "../../scripts/bench-boot-scrub-corpus";
 import { GITLEAKS_RULES } from "../utils/secret-rules.generated";
 import {
@@ -25,6 +27,7 @@ function extraStructuralTexts(): string[] {
   const tok = (n: number) => randomToken(n);
   return [
     `aseph_${tok(24)}`,
+    `aseext_${randomBytes(32).toString("hex")}`,
     `${tok(76)}AZDO${tok(4)}`,
     `sk-or-v1-${tok(40)}`,
     `sk-${tok(32)}`,

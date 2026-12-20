@@ -171,6 +171,8 @@ export const PERMISSION_AREA_MAP = {
   "memory.index": { excluded: "no effect for a user" },
   // The inline install check uses can(), whose legacy rule admits every user.
   "extension.install.inline": { excluded: "no effect for a user" },
+  // Only an extension principal passes it, from its runtime grants.
+  "extension.runtime": { excluded: "no effect for a user" },
   "channel.delete": { excluded: "no effect for a user" },
   "integration.kapso.manage": { excluded: "no effect for a user" },
   "integration.chat.read": { excluded: "no effect for a user" },

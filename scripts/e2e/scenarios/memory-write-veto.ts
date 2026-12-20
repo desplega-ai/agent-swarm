@@ -2,6 +2,7 @@ import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, claimTask, createAssignedTask } from "./core-helpers";
+import { legacyExtensionsFixture } from "./extension-helpers";
 import {
   callTool,
   ensureLead,
@@ -15,9 +16,12 @@ import { expectRunOk, runScript } from "./script-helpers";
  * `pre.memory.write` through real inline extensions. A veto probe blocks marked
  * stores, edits, moves and deletes over MCP, HTTP and the script SDK, and lead
  * `inject-learning`: nothing is written and no `post.memory.changed` fires. A
- * throwing probe runs first and fails open. A write the veto probe makes from its
- * own handler is not judged by it, so the hook cannot recurse. Every probe acts
- * only on this run's marker, so other scenarios' memories pass untouched.
+ * throwing probe runs first and fails open. The probes run as the extension itself
+ * (no agent), which may not write memory: a write the veto probe tries from its own
+ * handler is denied and fails that run, so the hook cannot recurse. A legacy probe
+ * (installed before migration 463, on a second API) writes through its `ext:` agent,
+ * and the hook skips that write of its own. Every probe acts only on this run's
+ * marker, so other scenarios' memories pass untouched.
  */
 
 const VETO = "e2e-memory-veto";
@@ -107,7 +111,7 @@ async function installProbe(
   ctx: ScenarioContext,
   name: string,
   hooks: string,
-): Promise<{ id: string; agentId: string }> {
+): Promise<{ id: string; stateNamespace: string }> {
   const install = () =>
     ctx.api("POST", "/api/extensions/install", {
       body: {
@@ -131,10 +135,64 @@ async function installProbe(
   expectStatus(installed, [200], `install ${name}`);
   const id = asString(asRecord(asRecord(installed.json).extension).id, `${name} id`);
   expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], `enable ${name}`);
-  const row = ctx.db.get<{ agentId: string | null }>(
-    sql`SELECT "agentId" FROM extensions WHERE id = ${id}`,
+  // A new install acts as the extension itself: its ctx.state lives in its own namespace.
+  return { id, stateNamespace: `extension:${id}` };
+}
+
+/**
+ * The recursion skip of a legacy install, on a second API: the veto probe is an installation
+ * from before migration 463, so it acts through its `ext:` agent. Its nested memory write
+ * carries the block marker, and lands all the same: the hook skips writes of its own.
+ */
+async function legacyRecursion(ctx: ScenarioContext, mark: string): Promise<void> {
+  const id = `legacy-veto-${mark}`;
+  const sut = await ctx.startFixtureSut(
+    await legacyExtensionsFixture(`memory-write-veto-${mark}`, [
+      {
+        id,
+        name: VETO,
+        manifest: {
+          name: VETO,
+          description: "Legacy memory veto probe",
+          version: "1.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": vetoHooks(mark) },
+        enabled: true,
+      },
+    ]),
   );
-  return { id, agentId: asString(row?.agentId, `${name} agent id`) };
+  try {
+    const extension = asRecord(
+      asRecord((await sut.api("GET", `/api/extensions/${id}`)).json).extension,
+    );
+    const extAgentId = asString(extension.agentId, "legacy probe agent id");
+    expect(extension.identityMode === "legacy", `not a legacy probe: ${JSON.stringify(extension)}`);
+    const registered = await sut.api("POST", "/api/agents", {
+      body: { name: `e2e-legacy-veto-writer-${ctx.nonce}`, role: "worker", status: "online" },
+    });
+    expectStatus(registered, [201], "register the legacy veto writer");
+    const writer = asString(asRecord(registered.json).id, "legacy veto writer id");
+    const session = await sut.connectMcp(writer);
+    try {
+      expectToolOk(
+        await callTool(session, "memory-store", {
+          content: `legacy recursing store ${mark}-recurse`,
+          scope: "agent",
+        }),
+        "legacy store that triggers a nested write",
+      );
+    } finally {
+      await session.close();
+    }
+    const nested = sut.db.get<{ agentId: string }>(
+      sql`SELECT "agentId" FROM agent_memory WHERE content = ${`${mark}-block nested write`}`,
+    );
+    expect(nested?.agentId === extAgentId, "the legacy probe's own nested write was not stored");
+  } finally {
+    await sut.stop();
+  }
 }
 
 export const memoryWriteVeto: Scenario = {
@@ -256,7 +314,8 @@ export const memoryWriteVeto: Scenario = {
         blocked("store"),
       );
 
-      // --- Recursion: the probe's own nested write skips the probe, so it lands despite its marker.
+      // --- Recursion: the probe may not write memory, so its nested write is denied and fails
+      // that run (the outer store fails open), and the hook never judges a write of its own.
       storedId(
         await store(`recursing store ${mark}-recurse`),
         "store that triggers a nested write",
@@ -264,7 +323,20 @@ export const memoryWriteVeto: Scenario = {
       const nested = ctx.db.get<{ agentId: string }>(
         sql`SELECT "agentId" FROM agent_memory WHERE content = ${`${mark}-block nested write`}`,
       );
-      expect(nested?.agentId === veto.agentId, "the probe's own nested write was not stored");
+      expect(nested === null, "the probe's nested memory write was stored");
+      const denied = await ctx.api("GET", `/api/extensions/${veto.id}/runs?limit=200`);
+      expect(
+        asRecords(denied.json, "runs").some(
+          (row) =>
+            row.action === "error" &&
+            String(row.message).includes('"memory-store"') &&
+            String(row.message).includes("The run failed"),
+        ),
+        "the probe's denied nested write left no failed run",
+      );
+      // A legacy probe (installed before migration 463) writes through its `ext:` agent: its
+      // nested write lands, because the hook never judges a write of its own.
+      await legacyRecursion(ctx, mark);
 
       // --- inject-learning: the lead's swarm write is judged too.
       const lead = await ensureLead(ctx);
@@ -315,7 +387,7 @@ export const memoryWriteVeto: Scenario = {
       const postCount = () =>
         Number(
           ctx.db.get<{ value: string }>(
-            sql`SELECT value FROM kv_entries WHERE namespace = ${`task:agent:${veto.agentId}`} AND key = ${`ext:${VETO}:post-${writer}`}`,
+            sql`SELECT value FROM kv_entries WHERE namespace = ${veto.stateNamespace} AND key = ${`ext:${VETO}:post-${writer}`}`,
           )?.value ?? 0,
         );
       const reached = await pollUntil(() => postCount() >= 6, 10_000, 100);
@@ -353,7 +425,7 @@ export const memoryWriteVeto: Scenario = {
 
       const stateValue = (key: string): unknown => {
         const row = ctx.db.get<{ value: string }>(
-          sql`SELECT value FROM kv_entries WHERE namespace = ${`task:agent:${veto.agentId}`} AND key = ${`ext:${VETO}:${key}`}`,
+          sql`SELECT value FROM kv_entries WHERE namespace = ${veto.stateNamespace} AND key = ${`ext:${VETO}:${key}`}`,
         );
         return row ? JSON.parse(row.value) : null;
       };
@@ -446,11 +518,12 @@ export const memoryWriteVeto: Scenario = {
         expect(paused, `the ${label} write never reached the hook`);
       };
       const release = async (label: string) => {
-        const namespace = encodeURIComponent(`task:agent:${veto.agentId}`);
+        const namespace = encodeURIComponent(veto.stateNamespace);
         const key = encodeURIComponent(`ext:${VETO}:go-${label}`);
+        // Only the Lead writes an extension's own state from outside, as for an agent's state.
         expectStatus(
           await ctx.api("PUT", `/api/kv/_/${namespace}/${key}`, {
-            agentId: veto.agentId,
+            agentId: lead,
             body: { value: true },
           }),
           [200],

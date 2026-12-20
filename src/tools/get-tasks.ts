@@ -85,6 +85,29 @@ export const getTasksInputSchema = z.object({
     .describe("Return the full `task` text instead of a ~300-char `taskPreview`. Default false."),
 });
 
+/**
+ * The get-tasks input for an extension principal only (src/extensions/principal.ts). The MCP
+ * bridge applies it to the calls of an extension principal (src/http/mcp-bridge.ts). Its
+ * `ctx.swarm.task_list` reaches this tool instead of GET /api/tasks
+ * (src/scripts-runtime/swarm-sdk.ts), so it also takes the `createdAfter` filter of that
+ * route, and a limit up to 500: the packaged task digest counts up to 500 tasks per status
+ * with one call. Every other caller keeps `getTasksInputSchema`.
+ */
+export const getTasksExtensionInputSchema = getTasksInputSchema.extend({
+  createdAfter: z
+    .string()
+    .datetime()
+    .optional()
+    .describe("Only return tasks created at or after this ISO 8601 timestamp."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe("Max tasks to return (default: 25, max: 500)."),
+});
+
 export const getTasksOutputSchema = swarmToolOutputSchema({
   // Plain string, NOT .uuid(): agents may join with custom IDs (AGENT_ID env /
   // join-swarm agentId), and a UUID constraint here makes the response fail MCP
@@ -93,7 +116,8 @@ export const getTasksOutputSchema = swarmToolOutputSchema({
   tasks: z.array(TaskSummarySchema).optional(),
 });
 
-type GetTasksArgs = z.infer<typeof getTasksInputSchema>;
+/** The extension input is a superset: every other caller sends no `createdAfter`. */
+type GetTasksArgs = z.infer<typeof getTasksExtensionInputSchema>;
 
 const TASK_DETAILS_CELL_CAP = 180;
 
@@ -140,6 +164,7 @@ export async function getTasksHandler(
   {
     status,
     statusKind,
+    createdAfter,
     mineOnly,
     unassigned,
     offeredToMe,
@@ -163,6 +188,7 @@ export async function getTasksHandler(
   const taskFilters = {
     status,
     statusKind,
+    createdAfter,
     agentId: ctx.kind === "owner" && mineOnly ? (agentId ?? undefined) : undefined,
     unassigned: ctx.kind === "owner" ? unassigned : undefined,
     offeredTo: ctx.kind === "owner" && offeredToMe ? (agentId ?? undefined) : undefined,

@@ -872,12 +872,13 @@ Unload and disable an installed extension. Requires a lead, operator, or dashboa
 
 **Extension Activate Version**
 
-Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user.
+Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user. A version that would run as the extension without a grant for operations its code uses is refused (runtime_grants_missing lists them): an admin grants them first, or pass force: true.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `id` | `string` | Yes | - | Installed extension ID from extension-list. |
 | `version` | `number` | Yes | - | Stored version number to activate. |
+| `force` | `boolean` | No | - | Activate even without a grant for operations the version's code uses. Each call to one is then denied. |
 
 ### extension-asset-detach
 

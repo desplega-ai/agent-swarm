@@ -13,12 +13,18 @@ export const registerExtensionActivateVersionTool = (server: McpServer) => {
     {
       title: "Extension Activate Version",
       description:
-        "Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user.",
+        "Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user. A version that would run as the extension without a grant for operations its code uses is refused (runtime_grants_missing lists them): an admin grants them first, or pass force: true.",
       annotations: { openWorldHint: false },
       inputSchema: z
         .object({
           id: z.string().uuid().describe("Installed extension ID from extension-list."),
           version: z.number().int().min(1).describe("Stored version number to activate."),
+          force: z
+            .boolean()
+            .optional()
+            .describe(
+              "Activate even without a grant for operations the version's code uses. Each call to one is then denied.",
+            ),
         })
         .strict(),
       outputSchema: extensionToolOutputSchema,
@@ -27,7 +33,7 @@ export const registerExtensionActivateVersionTool = (server: McpServer) => {
       proxyExtensionsApi({
         method: "POST",
         path: `/api/extensions/${args.id}/activate-version`,
-        body: { version: args.version },
+        body: { version: args.version, ...(args.force === undefined ? {} : { force: args.force }) },
         requestInfo,
         success: (data) =>
           toolOk("Extension activated.", {

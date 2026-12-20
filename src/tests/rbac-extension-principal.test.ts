@@ -1,0 +1,139 @@
+import { describe, expect, test } from "bun:test";
+import {
+  EXTENSION_RUNTIME_OPERATIONS,
+  EXTENSION_STATE_OPERATIONS,
+} from "@desplega/extensions/runtime-operations";
+import {
+  type AdmissionGrant,
+  decide,
+  type ExtensionPrincipal,
+  PERMISSION_VERBS,
+  type PermissionVerb,
+  type RbacPrincipal,
+  type RbacResource,
+} from "../rbac";
+
+// An extension principal (extensions stack, step 6a) passes only what its runtime grants allow.
+// It never falls back to agent, Lead or operator rules.
+
+function extension(operations: readonly string[] = []): ExtensionPrincipal {
+  return { kind: "extension", extensionId: "ext-1", version: 2, name: "digest", operations };
+}
+
+const ALL_GRANTS = [...EXTENSION_RUNTIME_OPERATIONS, "kv-namespace:ext:shared"];
+
+function allows(principal: RbacPrincipal, verb: PermissionVerb, resource?: RbacResource): boolean {
+  return decide({ principal, verb, resource, source: "mcp" }).allow;
+}
+
+const operation = (name: string): RbacResource => ({
+  kind: "extension-operation",
+  operation: name,
+});
+const namespace = (name: string): RbacResource => ({ kind: "kv-namespace", namespace: name });
+
+describe("can() with an extension principal", () => {
+  test("a runtime operation passes only with its grant", () => {
+    for (const op of EXTENSION_RUNTIME_OPERATIONS) {
+      expect(allows(extension(), "extension.runtime", operation(op))).toBe(false);
+      expect(allows(extension([op]), "extension.runtime", operation(op))).toBe(true);
+    }
+    const denied = decide({
+      principal: extension(["get-tasks"]),
+      verb: "extension.runtime",
+      resource: operation("db-query"),
+      source: "mcp",
+    });
+    expect(denied).toEqual({
+      allow: false,
+      reason: 'the extension has no runtime grant for "db-query"',
+      missing: "extension.runtime",
+    });
+    // Any other tool stays denied, whatever is granted.
+    for (const op of [
+      "send-task",
+      "get-task-details",
+      "script-run",
+      "task-action-run",
+      "memory-store",
+    ]) {
+      expect(allows(extension(ALL_GRANTS), "extension.runtime", operation(op))).toBe(false);
+    }
+  });
+
+  test("the KV state operations need no grant, and each call is limited to one namespace", () => {
+    for (const op of EXTENSION_STATE_OPERATIONS) {
+      expect(allows(extension(), "extension.runtime", operation(op))).toBe(true);
+    }
+    // Its own private namespace needs nothing.
+    expect(allows(extension(), "extension.runtime", namespace("extension:ext-1"))).toBe(true);
+    // Another installation's private namespace is never reachable, not even with every grant.
+    expect(allows(extension(ALL_GRANTS), "extension.runtime", namespace("extension:ext-2"))).toBe(
+      false,
+    );
+    // A shared namespace needs its exact grant.
+    expect(allows(extension(), "extension.runtime", namespace("ext:shared"))).toBe(false);
+    expect(
+      allows(extension(["kv-namespace:ext:shared"]), "extension.runtime", namespace("ext:shared")),
+    ).toBe(true);
+    expect(
+      allows(
+        extension(["kv-namespace:ext:shared"]),
+        "extension.runtime",
+        namespace("ext:shared:more"),
+      ),
+    ).toBe(false);
+    // Agent, task, reserved and Lead-only namespaces stay closed.
+    for (const ns of ["task:agent:a1", "durable:x", "usecase:y", "swarm", "ext"]) {
+      expect(allows(extension(ALL_GRANTS), "extension.runtime", namespace(ns))).toBe(false);
+    }
+  });
+
+  test("a tool's own Slack check passes only with the slack-post grant", () => {
+    expect(allows(extension(), "integration.slack.post")).toBe(false);
+    expect(allows(extension(["slack-post"]), "integration.slack.post")).toBe(true);
+  });
+
+  test("every other verb is denied, with every grant: no operator or Lead fallback", () => {
+    const decidedByGrants = new Set<PermissionVerb>([
+      "extension.runtime",
+      "integration.slack.post",
+    ]);
+    for (const verb of PERMISSION_VERBS) {
+      if (decidedByGrants.has(verb)) continue;
+      for (const resource of [undefined, { kind: "none" } as const, namespace("extension:ext-1")]) {
+        expect({ verb, allow: allows(extension(ALL_GRANTS), verb, resource) }).toEqual({
+          verb,
+          allow: false,
+        });
+      }
+    }
+    // get-config therefore returns masked values to an extension.
+    expect(
+      decide({
+        principal: extension(ALL_GRANTS),
+        verb: "config.read.secrets",
+        source: "mcp",
+      }),
+    ).toEqual({
+      allow: false,
+      reason: "an extension cannot get 'config.read.secrets' from a runtime grant",
+      missing: "config.read.secrets",
+    });
+  });
+
+  test("no other principal passes an extension runtime check", () => {
+    const admin: AdmissionGrant = { grantsAll: true, verbs: { has: () => true } };
+    const others: RbacPrincipal[] = [
+      { kind: "operator" },
+      { kind: "agent", agentId: "lead", isLead: true },
+      { kind: "agent", agentId: "worker", isLead: false },
+      { kind: "user", userId: "admin", grant: admin },
+      { kind: "guest" },
+    ];
+    for (const principal of others) {
+      expect(allows(principal, "extension.runtime", operation("db-query"))).toBe(false);
+      expect(allows(principal, "extension.runtime", namespace("extension:ext-1"))).toBe(false);
+    }
+  });
+});

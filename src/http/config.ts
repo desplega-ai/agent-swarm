@@ -79,7 +79,8 @@ export async function requestSecretReadScope(
   const principal = await requestPrincipal(req, undefined);
   // Preserve legacy reads without a user or session-token principal.
   if (!principal || principal.kind === "operator") return "all";
-  if (principal.kind === "guest") return "none";
+  // An HTTP request never resolves to an extension principal; refuse one all the same.
+  if (principal.kind === "guest" || principal.kind === "extension") return "none";
   if (principal.kind === "agent") {
     const check: RbacCheck = {
       principal,

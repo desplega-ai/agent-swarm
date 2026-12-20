@@ -39,6 +39,12 @@ import {
   resetBitbucket,
   resetBitbucketBotCache,
 } from "../bitbucket";
+import {
+  extensionCredentialBinding,
+  isExtensionBearer,
+  resolveExtensionPrincipal,
+  setExtensionRequestPrincipal,
+} from "../extensions/principal";
 import { initGitHub, resetGitHub } from "../github";
 import { initGitLab, isGitLabEnabled, resetGitLab } from "../gitlab";
 import { restartChatSdkIfConfigChanged } from "../integrations/chat-sdk/runtime";
@@ -57,7 +63,7 @@ import {
   setRequestAuth,
 } from "../utils/request-auth-context";
 import { refreshSecretScrubberCache, registerSensitiveKeyName } from "../utils/secret-scrubber";
-import { resolveHttpRequestAuth } from "./auth";
+import { extractBearer, resolveHttpRequestAuth } from "./auth";
 import { generateOpenApiSpec, SCALAR_HTML } from "./openapi";
 import { findRoute, isPublicRoute, route, runtimeInstanceHeader } from "./route-def";
 import {
@@ -495,6 +501,36 @@ export async function handleCore(
     setRequestAuth(req, auth);
     jsonError(res, "Controller tokens can only connect to the controller socket", 403);
     return true;
+  }
+
+  // An extension credential (src/extensions/principal.ts) reaches only the MCP bridge, which
+  // checks each call against the extension's runtime grants. No agent identity rides along.
+  if (!auth) {
+    const bearer = extractBearer(req);
+    if (isExtensionBearer(bearer)) {
+      setRequestAuth(req, null);
+      const binding = await extensionCredentialBinding(bearer);
+      if (!binding) {
+        jsonError(res, "Unauthorized", 401);
+        return true;
+      }
+      if (req.method !== "POST" || getPathSegments(req.url || "").join("/") !== "api/mcp-bridge") {
+        jsonError(res, "Extension credentials can only call POST /api/mcp-bridge", 403);
+        return true;
+      }
+      const principal = await resolveExtensionPrincipal(binding);
+      if (!principal) {
+        jsonError(
+          res,
+          "Forbidden: the extension version this credential belongs to is not the enabled, active version",
+          403,
+        );
+        return true;
+      }
+      setExtensionRequestPrincipal(req, principal, binding.provenance);
+      delete req.headers["x-agent-id"];
+      return false;
+    }
   }
 
   // Handle preflight

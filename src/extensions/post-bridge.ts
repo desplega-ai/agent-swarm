@@ -18,7 +18,12 @@ import type {
   VcsProvider,
   WorkflowRunFinishedEvent,
 } from "./contract";
-import { dispatchPost, extensionIdForAgent } from "./dispatcher";
+import {
+  dispatchPost,
+  extensionIdForAgent,
+  hasHandlers,
+  scheduleOwnerExtensionId,
+} from "./dispatcher";
 
 let subscribed = false;
 
@@ -161,8 +166,9 @@ const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => 
 const onScheduleFired = observed("schedule.fired", async (data) => {
   const event = data as ScheduleFiredEvent;
   if (!event?.schedule?.id || !event.fireId) return;
+  if (!hasHandlers("post.schedule.fired")) return;
   await dispatchPost("post.schedule.fired", event, {
-    skipExtensionId: extensionIdForAgent(event.schedule.createdByAgentId),
+    skipExtensionId: await scheduleOwnerExtensionId(event.schedule),
   });
 });
 

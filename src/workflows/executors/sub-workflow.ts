@@ -124,6 +124,13 @@ export class SubWorkflowExecutor extends BaseExecutor<
     // child would otherwise run as any agent the author names.
     const parent = await db.getRunWorkflow({ id: meta.runId, workflowId: meta.workflowId });
     const principal = await resolveWorkflowRunPrincipal(parent, meta.runId);
+    // The child would need the extension identity too: not supported, so never another one.
+    if (principal.ok === "extension") {
+      return {
+        status: "failed",
+        error: "sub-workflow: an extension's workflow cannot start another workflow",
+      };
+    }
     if (!principal.ok) return { status: "failed", error: `sub-workflow: ${principal.error}` };
     const triggeredByAgentId = principal.agentId;
 

@@ -10,8 +10,25 @@ import type { PermissionVerb } from "./permissions";
 
 export type RbacPrincipal =
   | RbacRulePrincipal
+  | ExtensionPrincipal
   /** Password-page viewer with no user identity. `can()` denies every verb. */
   | { kind: "guest" };
+
+/**
+ * An installed extension acting as itself: one installation and the version that runs.
+ * Only the server builds it (src/extensions/principal.ts), never from a header or a manifest
+ * name. `can()` decides it from `operations` alone and never falls back to agent, Lead or
+ * operator rules.
+ */
+export type ExtensionPrincipal = {
+  kind: "extension";
+  extensionId: string;
+  version: number;
+  /** The installation name, for display only. Never part of a decision. */
+  name: string;
+  /** Administrator runtime grants of this version and its content hash, sorted. */
+  operations: readonly string[];
+};
 
 /** The principals a legacy rule evaluates. `can()` denies a guest before any rule runs. */
 export type RbacRulePrincipal =
@@ -25,6 +42,8 @@ export type RbacRulePrincipal =
  * resource ACLs (increment 6).
  */
 export type RbacResource =
+  /** One runtime operation (an MCP tool name) that an extension principal calls. */
+  | { kind: "extension-operation"; operation: string }
   | {
       kind: "task";
       taskId: string;

@@ -1243,6 +1243,35 @@
       "exempt": "timestamp"
     }
   },
+  "extension_run_credentials": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "tokenHash": {
+      "exempt": "hash or digest"
+    },
+    "extensionId": {
+      "exempt": "identifier"
+    },
+    "contentHash": {
+      "exempt": "hash or digest"
+    },
+    "sourceStepId": {
+      "exempt": "identifier"
+    },
+    "sourceScriptRunId": {
+      "exempt": "identifier"
+    },
+    "objectChain": {
+      "exempt": "JSON array of origin chain entries written by the API from the workflow run; re-entry checks compare it byte-exact"
+    },
+    "expiresAt": {
+      "exempt": "timestamp"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    }
+  },
   "extension_runs": {
     "id": {
       "exempt": "identifier"
@@ -1299,6 +1328,9 @@
     },
     "updated_by": {
       "exempt": "identifier"
+    },
+    "identityMode": {
+      "exempt": "enum or fixed-format value"
     }
   },
   "extensions": {
@@ -1334,6 +1366,9 @@
     },
     "createdByAgentId": {
       "exempt": "identifier"
+    },
+    "identityMode": {
+      "exempt": "enum or fixed-format value"
     },
     "created_by": {
       "exempt": "identifier"

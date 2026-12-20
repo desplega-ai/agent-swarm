@@ -1,5 +1,5 @@
 import { explicitModelErrorForAgent } from "../be/model-validation";
-import type { RequestInfo } from "../tools/utils";
+import { type RequestInfo, requestExtension } from "../tools/utils";
 import { type CreateTaskOptions, CreateTaskOptionsSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -88,7 +88,10 @@ function scrubFields<T extends object>(fields: T): T {
 export async function applyPreTaskCreate(
   args: ApplyPreTaskCreateArgs,
 ): Promise<ApplyPreTaskCreateResult> {
-  const creatingExtensionId = extensionIdForAgent(args.requestInfo?.agentId);
+  // A principal-mode extension names itself; a legacy one is known by its `ext:` agent.
+  const creatingExtensionId =
+    (args.requestInfo && requestExtension(args.requestInfo)?.extensionId) ??
+    extensionIdForAgent(args.requestInfo?.agentId);
   const creatingExtension = creatingExtensionId
     ? listRegistered().find((loaded) => loaded.record.id === creatingExtensionId)
     : undefined;
