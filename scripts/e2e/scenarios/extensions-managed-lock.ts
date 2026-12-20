@@ -753,6 +753,33 @@ export const extensionsManagedLock: Scenario = {
         ),
         "the import logged no diagnostic for the managed workflow",
       );
+
+      // ── An agent that uninstalls takes over each workflow the uninstall keeps ──
+      // The extension wrote the workflow with no creator. A changed setting keeps it at the
+      // uninstall, and the lead uninstalls, so it runs as the lead, never with the operator key.
+      expectStatus(
+        await ctx.api("PUT", `/api/workflows/${workflowId}`, { body: { cooldown: { hours: 3 } } }),
+        [200],
+        "change a workflow setting before the uninstall",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extensionId}/disable`),
+        [200],
+        "disable before the uninstall",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/extensions/${extensionId}`, { agentId: leadId }),
+        [200],
+        "the lead uninstalls",
+      );
+      extensionId = undefined;
+      const keptFlow = ctx.db.get<{ createdByAgentId: string | null }>(
+        sql`SELECT "createdByAgentId" FROM workflows WHERE id = ${workflowId}`,
+      );
+      expect(
+        keptFlow?.createdByAgentId === leadId,
+        `the kept workflow's creator is ${json(keptFlow)}`,
+      );
     });
   },
 };
