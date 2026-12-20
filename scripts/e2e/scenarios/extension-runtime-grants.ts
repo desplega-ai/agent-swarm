@@ -349,12 +349,56 @@ export const extensionRuntimeGrants: Scenario = {
         `the rollback brought grants back: ${JSON.stringify(rolledBack)}`,
       );
 
-      // ------------------------------------------------------------ revoke
+      // ------------------------------------------------------------ add and remove without a replace
+      const change = (body: Json, auth: { apiKey?: string } = asAdmin) =>
+        ctx.api("PATCH", grantsPath(), { ...auth, body });
+      const v1 = { version: 1, contentHash: hash1 };
+      expectStatus(
+        await change({ ...v1, add: ["db-query"] }, {}),
+        [403],
+        "the operator key cannot PATCH grants with RBAC on",
+      );
+      expectStatus(
+        await change({ ...v1, add: ["db-query"] }, { apiKey: viewer.token }),
+        [403],
+        "a viewer cannot PATCH grants",
+      );
+      const added = await change({ ...v1, add: ["db-query", "get-tasks"] });
+      expectStatus(added, [200], "admin adds two grants to version 1");
+      // Another admin's grant since a read stays: the change names only what it changes.
+      const changed = await change({ ...v1, add: ["slack-post"], remove: ["db-query"] });
+      expectStatus(changed, [200], "admin adds one grant and removes another");
+      expect(
+        JSON.stringify(asRecord(changed.json).operations) ===
+          JSON.stringify(["get-tasks", "slack-post"]) && storedGrants() === 2,
+        `the change touched more than it named: ${JSON.stringify(changed.json)}`,
+      );
+      for (const [body, status, label] of [
+        [{ ...v1 }, 400, "a change that names no operation"],
+        [{ ...v1, add: ["get-tasks"], remove: ["get-tasks"] }, 400, "one operation in both lists"],
+        [{ ...v1, add: ["kv-set"] }, 400, "an unknown operation"],
+        [{ ...v1, contentHash: "stale", add: ["db-query"] }, 409, "a stale content hash"],
+        [{ ...v1, version: 9, add: ["db-query"] }, 409, "a version that is not stored"],
+        [
+          {
+            ...v1,
+            add: Array.from({ length: 63 }, (_, i) => `kv-namespace:ext:e2e-limit-${i}`),
+          },
+          400,
+          "a change past the grant limit",
+        ],
+      ] as const) {
+        expectStatus(await change(body), [status], label);
+      }
+      // The refused change past the limit wrote nothing.
+      expect(storedGrants() === 2, `a refused change wrote grants: ${storedGrants()}`);
       expectStatus(
         await ctx.api("PUT", grantsPath(), { ...asAdmin, body: body1 }),
         [200],
         "grant version 1 again",
       );
+
+      // ------------------------------------------------------------ revoke
       const revoked = await ctx.api("DELETE", grantsPath(), asAdmin);
       expectStatus(revoked, [200], "admin revokes");
       expect(
@@ -365,6 +409,7 @@ export const extensionRuntimeGrants: Scenario = {
       const events = (asRecord(log.json).runs as Json[]).map((row) => row.event);
       expect(
         events.includes("lifecycle.runtime-grants.replaced") &&
+          events.includes("lifecycle.runtime-grants.changed") &&
           events.includes("lifecycle.runtime-grants.revoked"),
         `grant changes missing from the run log: ${JSON.stringify(events)}`,
       );

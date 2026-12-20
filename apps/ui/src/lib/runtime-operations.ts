@@ -1,5 +1,6 @@
 import {
   isGrantableRuntimeOperation,
+  MAX_RUNTIME_GRANTS,
   SHARED_STATE_GRANT_PREFIX,
 } from "../../../../packages/extensions/src/runtime-operations";
 import type {
@@ -57,6 +58,58 @@ export function grantsApply(
   return !version.active && version.identityMode !== "legacy";
 }
 
+/**
+ * How a version runs once active, for the version list. A principal installation runs every
+ * version as itself, also an older `legacy` version after a rollback: it never moves back.
+ */
+export function versionRunsAs(
+  installMode: ExtensionIdentityMode | undefined,
+  versionMode: ExtensionIdentityMode | undefined,
+): "itself" | "legacy agent" | null {
+  if (installMode === "principal" || versionMode === "principal") return "itself";
+  return versionMode === "legacy" ? "legacy agent" : null;
+}
+
+/** True when a version would hold more grants than the API allows. */
+export function overGrantLimit(operations: readonly string[]): boolean {
+  return operations.length > MAX_RUNTIME_GRANTS;
+}
+
+export const GRANT_LIMIT_NOTE = `A version holds at most ${MAX_RUNTIME_GRANTS} grants. Remove grants first.`;
+
+/**
+ * Unsaved checkbox changes of one version: what to grant and what to revoke. They stay relative
+ * to the grants that the server reports now, so a refetch that shows another admin's change
+ * keeps it, and a save sends only these operations.
+ */
+export type GrantDraft = { add: string[]; remove: string[] };
+
+export const EMPTY_DRAFT: GrantDraft = { add: [], remove: [] };
+
+/** The ticked operations: the server's grants with the draft on top. */
+export function draftSelection(granted: readonly string[], draft: GrantDraft): string[] {
+  return unionOperations(granted, draft.add).filter(
+    (operation) => !draft.remove.includes(operation),
+  );
+}
+
+/** The draft after a tick or an untick. */
+export function toggleDraft(draft: GrantDraft, operation: string, checked: boolean): GrantDraft {
+  const add = draft.add.filter((op) => op !== operation);
+  const remove = draft.remove.filter((op) => op !== operation);
+  return checked
+    ? { add: unionOperations(add, [operation]), remove }
+    : { add, remove: unionOperations(remove, [operation]) };
+}
+
+/** What a save sends: only the draft operations that change the server's grants now. */
+export function draftChange(granted: readonly string[], draft: GrantDraft): GrantDraft {
+  return {
+    add: draft.add.filter((operation) => !granted.includes(operation)),
+    remove: draft.remove.filter((operation) => granted.includes(operation)),
+  };
+}
+
 /** The response fields of an install or an activation that say what it granted. */
 type GrantCallResult = {
   extension: Pick<Extension, "version" | "activeVersion" | "enabled" | "identityMode">;
@@ -71,20 +124,33 @@ export function autoGrantedSentence(autoGranted: readonly string[] | undefined):
 }
 
 /**
- * The install warning about runtime grants. A staged version says why it stays staged: an
- * operation that no grant allows, the grant limit (`autoGrantSkipped`), operations that the
- * caller could not grant, or a disabled extension. An active version that runs as the extension
- * says which of its calls are denied. Null when nothing needs a word: the newest version is
- * active with every grant, or it is the active version of a legacy install, which ignores grants.
- * A staged version was stored since the extension principal, so it runs as itself once active.
+ * The stored version that holds the installed content (`runtimeOperations.version`): the newest
+ * one, or the active one when a reinstall after a rollback matched it. The newest one on an
+ * older API.
+ */
+export function installedVersion(
+  result: Pick<GrantCallResult, "extension" | "runtimeOperations">,
+): number {
+  return result.runtimeOperations?.version ?? result.extension.version;
+}
+
+/**
+ * The install warning about runtime grants for the installed version. A staged version says why
+ * it stays staged: an operation that no grant allows, the grant limit (`autoGrantSkipped`),
+ * operations that the caller could not grant, or a disabled extension. An active version that
+ * runs as the extension says which of its calls are denied. Null when nothing needs a word: the
+ * installed version is active with every grant, or it is the active version of a legacy install,
+ * which ignores grants. A staged version was stored since the extension principal, so it runs as
+ * itself once active.
  */
 export function installGrantsNotice(
   result: GrantCallResult,
-): { staged: boolean; reason: string } | null {
+): { staged: boolean; version: number; reason: string } | null {
   const ops = result.runtimeOperations;
   const unsupported = ops?.unsupported ?? [];
   const ungranted = ops?.ungranted ?? [];
-  const staged = result.extension.activeVersion < result.extension.version;
+  const version = installedVersion(result);
+  const staged = version !== result.extension.activeVersion;
   const reasons: string[] = [];
   if (unsupported.length > 0) {
     reasons.push(`No grant allows ${unsupported.join(", ")}, which its code calls.`);
@@ -93,7 +159,9 @@ export function installGrantsNotice(
     if (result.autoGrantSkipped) reasons.push(result.autoGrantSkipped);
     if (ungranted.length > 0) {
       reasons.push(
-        `Its code calls ${ungranted.join(", ")} without a grant. An admin's activation grants them in the same step.`,
+        overGrantLimit(unionOperations(ops?.granted ?? [], ungranted))
+          ? `Its code calls ${ungranted.join(", ")} without a grant. ${GRANT_LIMIT_NOTE}`
+          : `Its code calls ${ungranted.join(", ")} without a grant. An admin's activation grants them in the same step.`,
       );
     }
     if (reasons.length === 0) {
@@ -103,7 +171,7 @@ export function installGrantsNotice(
           : "The extension is disabled, so the new version waits. Activate it under Versions.",
       );
     }
-    return { staged, reason: reasons.join(" ") };
+    return { staged, version, reason: reasons.join(" ") };
   }
   if (result.extension.identityMode !== "principal") return null;
   if (ungranted.length > 0) {
@@ -113,30 +181,27 @@ export function installGrantsNotice(
   } else if (unsupported.length > 0) {
     reasons.push("Each of those calls is denied.");
   }
-  return reasons.length > 0 ? { staged, reason: reasons.join(" ") } : null;
+  return reasons.length > 0 ? { staged, version, reason: reasons.join(" ") } : null;
 }
 
 /**
- * What "Grant and activate" sends after a 409 `runtime_grants_missing`. The grant PUT replaces
- * the list of the version, so it sends the grants that the version has plus every supported
- * operation that its code uses without a grant (`ungranted`, and the grantable ones of
- * `operations`). An admin's activation already grants those itself, so its 409 lists only what
- * no grant allows: that still needs `force`, and `force` grants nothing. `adds` is false when the
- * PUT would add nothing.
+ * What "Grant and activate" adds after a 409 `runtime_grants_missing`: every supported operation
+ * that the version's code uses without a grant (`ungranted`, and the grantable ones of
+ * `operations`). It adds them with a change (PATCH), never with a replace, so a grant that another
+ * admin set or revoked since the 409 stays as it is, also when an older API sent no `granted`.
+ * An admin's activation already grants those itself, so its 409 lists only what no grant allows:
+ * that still needs `force`, and `force` grants nothing. `overLimit` is true when the version would
+ * hold more grants than the API allows, from the 409's `granted` (unknown on an older API).
  */
 export function grantAndActivatePlan(missing: {
   operations: readonly string[];
   granted?: readonly string[];
   ungranted?: readonly string[];
-}): { operations: string[]; adds: string[]; force: boolean } {
-  const granted = missing.granted ?? [];
-  const grantable = unionOperations(
-    missing.ungranted ?? [],
-    missing.operations.filter(isGrantable),
-  );
+}): { add: string[]; force: boolean; overLimit: boolean } {
+  const add = unionOperations(missing.ungranted ?? [], missing.operations.filter(isGrantable));
   return {
-    operations: unionOperations(granted, grantable),
-    adds: grantable.filter((operation) => !granted.includes(operation)),
+    add,
     force: missing.operations.some((operation) => !isGrantable(operation)),
+    overLimit: overGrantLimit(unionOperations(missing.granted ?? [], add)),
   };
 }

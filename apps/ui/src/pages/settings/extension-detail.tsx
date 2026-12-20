@@ -19,6 +19,7 @@ import {
 } from "@/api/hooks/use-extensions";
 import type {
   ExtensionAssetKind,
+  ExtensionIdentityMode,
   ExtensionLiveAsset,
   ExtensionManifest,
   ExtensionRun,
@@ -57,7 +58,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref } from "@/lib/managed-assets";
-import { autoGrantedSentence } from "@/lib/runtime-operations";
+import { autoGrantedSentence, versionRunsAs } from "@/lib/runtime-operations";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
 import { GrantsMissingDialog, RuntimeAccessCard } from "./extension-runtime-access";
@@ -78,11 +79,14 @@ const TS_FILE = /\.(?:[cm]?[jt]sx?)$/;
 function VersionsGrid({
   versions,
   activeVersion,
+  installMode,
   busy,
   onActivate,
 }: {
   versions: ExtensionVersion[];
   activeVersion: number;
+  /** `identityMode` of the installation: a principal one runs every version as itself. */
+  installMode: ExtensionIdentityMode | undefined;
   busy: boolean;
   onActivate: (version: number) => void;
 }) {
@@ -112,11 +116,7 @@ function VersionsGrid({
         suppressSizeToFit: true,
         cellRenderer: (p: ICellRendererParams<ExtensionVersion>) => (
           <span className="text-xs text-muted-foreground">
-            {p.data?.identityMode === "principal"
-              ? "itself"
-              : p.data?.identityMode === "legacy"
-                ? "legacy agent"
-                : null}
+            {p.data ? versionRunsAs(installMode, p.data.identityMode) : null}
           </span>
         ),
       },
@@ -165,7 +165,7 @@ function VersionsGrid({
           ) : null,
       },
     ],
-    [activeVersion, busy, onActivate],
+    [activeVersion, installMode, busy, onActivate],
   );
 
   return (
@@ -882,6 +882,7 @@ export function ExtensionDetail({
           <VersionsGrid
             versions={versions ?? []}
             activeVersion={extension.activeVersion}
+            installMode={extension.identityMode}
             busy={busy}
             onActivate={(version) => activateVersion(version)}
           />

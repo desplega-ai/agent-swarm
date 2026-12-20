@@ -550,6 +550,73 @@ export async function replaceRuntimeGrants(input: {
   });
 }
 
+/**
+ * Add `add` to and remove `remove` from the grants of one stored version, in one write under the
+ * extension row lock. Unlike a replace, it changes only the operations it names: a grant that
+ * another admin set or revoked since the caller read the grants stays as it is. The version and
+ * content hash rules are those of `replaceRuntimeGrants`. The version holds at most
+ * MAX_RUNTIME_GRANTS grants after the change: a larger result writes nothing (400).
+ */
+export async function changeRuntimeGrants(input: {
+  extensionId: string;
+  version: number;
+  contentHash: string;
+  add: readonly string[];
+  remove: readonly string[];
+  actor: string | null;
+}): Promise<RuntimeGrants> {
+  const add = normalizeOperations(input.add);
+  const remove = normalizeOperations(input.remove);
+  if (add.length === 0 && remove.length === 0) {
+    throw new RuntimeGrantError("Send at least one operation in add or remove.", 400);
+  }
+  const both = add.filter((operation) => remove.includes(operation));
+  if (both.length > 0) {
+    throw new RuntimeGrantError(
+      `Send an operation in add or in remove, not both: ${both.join(", ")}.`,
+      400,
+    );
+  }
+  const storage = getStorage();
+  return await storage.transaction(async () => {
+    const extension = await getExtensionById(input.extensionId);
+    if (!extension) throw new RuntimeGrantError("Extension not found", 404);
+    const snapshot = await getExtensionVersion(extension.id, input.version);
+    const stale = () =>
+      new RuntimeGrantError(
+        `Version ${input.version} with this content hash is not a stored version of this extension. Read the extension again and review the version you grant.`,
+        409,
+      );
+    if (snapshot?.contentHash !== input.contentHash) throw stale();
+    const granted = await storage.repos.extensions.changePermissions({
+      extensionId: extension.id,
+      version: input.version,
+      contentHash: input.contentHash,
+      add,
+      remove,
+      actor: input.actor,
+      now: new Date().toISOString(),
+    });
+    if (granted === null) throw stale();
+    // Under the row lock, so two changes cannot pass the limit together. The throw rolls back.
+    if (granted.length > MAX_RUNTIME_GRANTS) {
+      throw new RuntimeGrantError(
+        `Version ${input.version} would hold ${granted.length} runtime grants, more than the limit of ${MAX_RUNTIME_GRANTS}. Remove grants first.`,
+        400,
+      );
+    }
+    await insertExtensionRun({
+      extensionId: extension.id,
+      version: input.version,
+      event: "lifecycle.runtime-grants.changed",
+      action: "continue",
+      message: `Runtime grants added: ${add.length > 0 ? add.join(", ") : "none"}. Removed: ${remove.length > 0 ? remove.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
+      subject: extension.name,
+    });
+    return await activeRuntimeGrants(extension);
+  });
+}
+
 /** Delete every grant of the installation, for all versions. */
 export async function revokeRuntimeGrants(extensionId: string): Promise<RuntimeGrants> {
   return await getStorage().transaction(async () => {

@@ -28,7 +28,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { autoGrantedSentence, installGrantsNotice } from "@/lib/runtime-operations";
+import {
+  autoGrantedSentence,
+  installedVersion,
+  installGrantsNotice,
+} from "@/lib/runtime-operations";
 import { useSheetFocus } from "./extension-detail";
 
 /** Display order for known asset kinds; unknown kinds follow alphabetically. */
@@ -326,18 +330,17 @@ export default function ExtensionCatalogPage() {
         onSuccess: (result) => {
           // Install is consent: catalog content gets what its code uses in the same step.
           const granted = autoGrantedSentence(result.autoGranted);
+          // After a rollback, a reinstall can match the active version, not the newest one.
+          const version = installedVersion(result);
           if (result.contentDeduped) {
             toast.success("Already up to date", {
-              description: [
-                `${item.name} v${result.extension.version} matches the catalog.`,
-                granted,
-              ]
+              description: [`${item.name} v${version} matches the catalog.`, granted]
                 .filter(Boolean)
                 .join(" "),
             });
           } else {
             const assets = formatInstallAssets(result);
-            toast.success(`Installed ${item.name} v${result.extension.version}`, {
+            toast.success(`Installed ${item.name} v${version}`, {
               description:
                 [assets ? `${assets}.` : null, granted].filter(Boolean).join(" ") || undefined,
             });
@@ -347,7 +350,7 @@ export default function ExtensionCatalogPage() {
           if (notice) {
             toast.warning(
               notice.staged
-                ? `v${result.extension.version} is staged, not active yet`
+                ? `v${notice.version} is staged, not active yet`
                 : `${item.name} needs runtime grants`,
               { description: notice.reason },
             );

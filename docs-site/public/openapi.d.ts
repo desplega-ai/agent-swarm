@@ -9865,7 +9865,11 @@ export interface paths {
         delete: operations["extensions_runtime_grants_revoke"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Add or remove runtime grants of an extension version
+         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         */
+        patch: operations["extensions_runtime_grants_change"];
         trace?: never;
     };
     "/api/favorites": {
@@ -35719,7 +35723,7 @@ export interface components {
             /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
             toolSources?: ("mcp" | "native")[];
         };
-        /** @description What the newest stored version uses and is granted. Null when its snapshot is missing. */
+        /** @description What the stored version that holds the installed content uses and is granted: the newest version, or the active one when a reinstall after a rollback matched it (`version` says which). Null when its snapshot is missing. */
         ExtensionVersionRuntimeOperations: {
             version: number;
             contentHash: string;
@@ -37892,9 +37896,9 @@ export interface operations {
                         version?: number;
                         /** @description The operations that the version's code uses and that it would not be granted: the unsupported ones, and the ungranted ones when nobody consents to grant them */
                         operations?: string[];
-                        /** @description The operations granted to the version now. `PUT /api/extensions/{id}/runtime-grants` replaces the list: send these plus the new ones to keep them */
+                        /** @description The operations granted to the version now, to show them and to check the grant limit. Do not build a `PUT` list from them: another admin can change the grants meanwhile. Send the missing ones as `add` to `PATCH /api/extensions/{id}/runtime-grants` */
                         granted?: string[];
-                        /** @description The supported operations that the version's code uses and is not granted now, also those that this call would have granted. `force` grants none of them: grant them first to keep those calls working */
+                        /** @description The supported operations that the version's code uses and is not granted now, also those that this call would have granted. `force` grants none of them: add them with `PATCH /api/extensions/{id}/runtime-grants` first to keep those calls working */
                         ungranted?: string[];
                     };
                 };
@@ -38032,6 +38036,77 @@ export interface operations {
             };
             /** @description Extension not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The stored version that the caller reviewed: the active one or another one */
+                    version: number;
+                    /** @description The content hash of that version */
+                    contentHash: string;
+                    /** @description Operations to grant. A grant that exists keeps its row */
+                    add?: string[];
+                    /** @description Operations to revoke. Send each operation in add or in remove, not both */
+                    remove?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The stored runtime grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Invalid body, an unknown operation, no operation, an operation in both lists, or more grants than the limit after the change */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The version is not stored, or the content hash is not its content hash */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

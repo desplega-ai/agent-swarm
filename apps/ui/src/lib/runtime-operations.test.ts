@@ -2,9 +2,16 @@ import { describe, expect, test } from "bun:test";
 import type { ExtensionInstallResult, ExtensionVersionRuntimeOperations } from "../api/types";
 import {
   autoGrantedSentence,
+  draftChange,
+  draftSelection,
+  EMPTY_DRAFT,
   grantAndActivatePlan,
   grantsApply,
+  installedVersion,
   installGrantsNotice,
+  overGrantLimit,
+  toggleDraft,
+  versionRunsAs,
 } from "./runtime-operations";
 
 function ops(partial: Partial<ExtensionVersionRuntimeOperations>) {
@@ -89,7 +96,11 @@ describe("installGrantsNotice", () => {
           { autoGranted: ["get-tasks"] },
         ),
       ),
-    ).toEqual({ staged: true, reason: "No grant allows cancel-task, which its code calls." });
+    ).toEqual({
+      staged: true,
+      version: 2,
+      reason: "No grant allows cancel-task, which its code calls.",
+    });
   });
 
   test("over the grant limit, the reason is the response's autoGrantSkipped", () => {
@@ -116,6 +127,7 @@ describe("installGrantsNotice", () => {
       ),
     ).toEqual({
       staged: true,
+      version: 2,
       reason:
         "Its code calls db-query without a grant. An admin's activation grants them in the same step.",
     });
@@ -130,6 +142,7 @@ describe("installGrantsNotice", () => {
       ),
     ).toEqual({
       staged: true,
+      version: 2,
       reason: "The extension is disabled, so the new version waits. Activate it under Versions.",
     });
   });
@@ -139,14 +152,45 @@ describe("installGrantsNotice", () => {
       installGrantsNotice(
         installResult(
           { activeVersion: 1, version: 1, identityMode: "principal" },
-          ops({ used: ["db-query"], ungranted: ["db-query"], unsupported: ["cancel-task"] }),
+          ops({
+            version: 1,
+            used: ["db-query"],
+            ungranted: ["db-query"],
+            unsupported: ["cancel-task"],
+          }),
         ),
       ),
     ).toEqual({
       staged: false,
+      version: 1,
       reason:
         "No grant allows cancel-task, which its code calls. Its code calls db-query without a grant. Each call is denied until an admin grants it under Runtime access.",
     });
+  });
+
+  test("a reinstall that matched the active version after a rollback is not staged", () => {
+    // The newest version is v2 (other code). The install granted v1, the version it matched.
+    const result = installResult(
+      { activeVersion: 1, version: 2, enabled: true, identityMode: "principal" },
+      ops({ version: 1, used: ["db-query"], granted: ["db-query"] }),
+      { autoGranted: ["db-query"] },
+    );
+    expect(installedVersion(result)).toBe(1);
+    expect(installGrantsNotice(result)).toBeNull();
+  });
+
+  test("over the grant limit, the staged reason does not promise an automatic grant", () => {
+    const granted = Array.from({ length: 64 }, (_, i) => `kv-namespace:ext:n${i}`);
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "principal" },
+          ops({ used: ["get-tasks", ...granted], granted, ungranted: ["get-tasks"] }),
+        ),
+      )?.reason,
+    ).toBe(
+      "Its code calls get-tasks without a grant. A version holds at most 64 grants. Remove grants first.",
+    );
   });
 
   test("the active version of a legacy install ignores grants: no warning", () => {
@@ -170,41 +214,96 @@ describe("installGrantsNotice", () => {
 });
 
 describe("grantAndActivatePlan", () => {
-  test("keeps the grants that the version has, because the grant PUT replaces the list", () => {
+  test("adds only what the code uses without a grant, never a list to replace", () => {
     expect(
       grantAndActivatePlan({
         operations: ["db-query"],
         granted: ["get-config", "slack-post"],
         ungranted: ["db-query"],
       }),
-    ).toEqual({
-      operations: ["db-query", "get-config", "slack-post"],
-      adds: ["db-query"],
+    ).toEqual({ add: ["db-query"], force: false, overLimit: false });
+  });
+
+  test("an older 409 without granted still adds only the missing operations", () => {
+    // A replace built from it would delete a grant prepared meanwhile: the add keeps it.
+    expect(grantAndActivatePlan({ operations: ["get-tasks"] })).toEqual({
+      add: ["get-tasks"],
       force: false,
+      overLimit: false,
     });
   });
 
-  test("an admin's 409 lists only what no grant allows: grant the ungranted ones, then force", () => {
+  test("an admin's 409 lists only what no grant allows: add the ungranted ones, then force", () => {
+    // The 409's granted list (get-config) is never sent: another admin may have changed it.
     expect(
       grantAndActivatePlan({
         operations: ["cancel-task"],
         granted: ["get-config"],
-        ungranted: ["db-query"],
+        ungranted: ["get-tasks"],
       }),
-    ).toEqual({ operations: ["db-query", "get-config"], adds: ["db-query"], force: true });
+    ).toEqual({ add: ["get-tasks"], force: true, overLimit: false });
   });
 
-  test("nothing to grant: the plan adds nothing and only a forced activation is left", () => {
+  test("nothing to grant: only a forced activation is left", () => {
     expect(
       grantAndActivatePlan({ operations: ["cancel-task"], granted: ["get-tasks"], ungranted: [] }),
-    ).toEqual({ operations: ["get-tasks"], adds: [], force: true });
+    ).toEqual({ add: [], force: true, overLimit: false });
   });
 
-  test("a 409 from an older API without granted and ungranted lists sends the missing operations", () => {
-    expect(grantAndActivatePlan({ operations: ["get-tasks", "db-query"] })).toEqual({
-      operations: ["db-query", "get-tasks"],
-      adds: ["db-query", "get-tasks"],
-      force: false,
+  test("over the grant limit: the plan says so instead of sending a change the API refuses", () => {
+    const granted = Array.from({ length: 64 }, (_, i) => `kv-namespace:ext:n${i}`);
+    expect(
+      grantAndActivatePlan({ operations: ["cancel-task"], granted, ungranted: ["get-tasks"] }),
+    ).toEqual({ add: ["get-tasks"], force: true, overLimit: true });
+  });
+});
+
+describe("grant drafts", () => {
+  test("a save sends only the ticks, and keeps a grant that another admin revoked revoked", () => {
+    // The admin saw db-query granted and ticked get-tasks.
+    const draft = toggleDraft(EMPTY_DRAFT, "get-tasks", true);
+    // Another tab revoked db-query: the refetched grants are empty.
+    expect(draftSelection([], draft)).toEqual(["get-tasks"]);
+    expect(draftChange([], draft)).toEqual({ add: ["get-tasks"], remove: [] });
+  });
+
+  test("an untick removes only that grant, and a grant set meanwhile stays", () => {
+    const draft = toggleDraft(EMPTY_DRAFT, "db-query", false);
+    expect(draftSelection(["db-query", "slack-post"], draft)).toEqual(["slack-post"]);
+    expect(draftChange(["db-query", "slack-post"], draft)).toEqual({
+      add: [],
+      remove: ["db-query"],
     });
+  });
+
+  test("a tick and an untick of one operation cancel out, and a change that already holds sends nothing", () => {
+    const back = toggleDraft(toggleDraft(EMPTY_DRAFT, "get-tasks", true), "get-tasks", false);
+    expect(draftChange([], back)).toEqual({ add: [], remove: [] });
+    // The admin ticked get-tasks, and another admin granted it meanwhile.
+    expect(draftChange(["get-tasks"], toggleDraft(EMPTY_DRAFT, "get-tasks", true))).toEqual({
+      add: [],
+      remove: [],
+    });
+  });
+
+  test("the grant limit counts the selection", () => {
+    const many = Array.from({ length: 64 }, (_, i) => `kv-namespace:ext:n${i}`);
+    expect(overGrantLimit(many)).toBe(false);
+    expect(overGrantLimit(draftSelection(many, toggleDraft(EMPTY_DRAFT, "db-query", true)))).toBe(
+      true,
+    );
+  });
+});
+
+describe("versionRunsAs", () => {
+  test("a principal installation runs every version as itself, also a legacy one after a rollback", () => {
+    expect(versionRunsAs("principal", "legacy")).toBe("itself");
+    expect(versionRunsAs("principal", undefined)).toBe("itself");
+  });
+
+  test("a legacy installation shows each version's own mode", () => {
+    expect(versionRunsAs("legacy", "legacy")).toBe("legacy agent");
+    expect(versionRunsAs("legacy", "principal")).toBe("itself");
+    expect(versionRunsAs(undefined, undefined)).toBeNull();
   });
 });

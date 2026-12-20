@@ -71,7 +71,7 @@ import type {
   ExtensionPatchInput,
   ExtensionRun,
   ExtensionRuntimeGrants,
-  ExtensionRuntimeGrantsInput,
+  ExtensionRuntimeGrantsChange,
   ExtensionVersion,
   FavoriteItemType,
   FavoriteSetResponse,
@@ -604,9 +604,9 @@ async function assetWriteError(res: Response, label: string): Promise<Error> {
  * `POST /api/extensions/{id}/activate-version` answered 409
  * `runtime_grants_missing`: the version would run as the extension without a
  * grant for `operations`, after the grants of the call. Nothing changed.
- * `granted` is the grant list that the version has now: the grant PUT replaces
- * it, so keep it in the new list. `ungranted` is what its code uses without a
- * grant now. A forced activation grants none of it.
+ * `granted` is the grant list that the version has now: only to show it and to
+ * check the grant limit, never to build a replace. `ungranted` is what its code
+ * uses without a grant now. A forced activation grants none of it.
  */
 export class RuntimeGrantsMissingError extends Error {
   readonly version: number;
@@ -2602,14 +2602,18 @@ class ApiClient {
     return (await res.json()) as ExtensionActivateResult;
   }
 
-  /** Replace the runtime grants of one stored version (admin only). */
-  async replaceExtensionRuntimeGrants(
+  /**
+   * Add and remove runtime grants of one stored version (admin only). The server changes only
+   * the named operations, under the extension row lock: a grant that another admin set or
+   * revoked meanwhile stays as it is.
+   */
+  async changeExtensionRuntimeGrants(
     id: string,
-    input: ExtensionRuntimeGrantsInput,
+    input: ExtensionRuntimeGrantsChange,
   ): Promise<ExtensionRuntimeGrants> {
     const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/runtime-grants`;
     const res = await fetch(url, {
-      method: "PUT",
+      method: "PATCH",
       headers: this.getHeaders(),
       body: JSON.stringify(input),
     });

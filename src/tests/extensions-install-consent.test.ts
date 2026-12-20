@@ -690,6 +690,8 @@ describe("catalog content is trusted", () => {
       contentDeduped: true,
       autoGranted: ["db-query"],
       extension: { version: 2, activeVersion: 1 },
+      // The version that holds this content, so a client does not pair v1's grant with v2.
+      runtimeOperations: { version: 1, granted: ["db-query"], ungranted: [] },
     });
     const v1Hash = (await getExtensionVersion(id, 1))!.contentHash;
     expect((await getExtensionById(id))?.contentHash).toBe(v1Hash);

@@ -4,7 +4,7 @@ import type {
   Extension,
   ExtensionInstallInput,
   ExtensionPatchInput,
-  ExtensionRuntimeGrantsInput,
+  ExtensionRuntimeGrantsChange,
 } from "@/api/types";
 import { api } from "../client";
 
@@ -177,15 +177,15 @@ export function useActivateExtensionVersion(id: string) {
 }
 
 /**
- * Replace the runtime grants of one stored version. Admin only. A grant change shows in the
+ * Add and remove runtime grants of one stored version. Admin only. A grant change shows in the
  * extension detail (`runtimeOperations`) and in its run log. The mutation resolves after that
  * refetch, so a caller that clears its draft on success shows the saved grants at once.
  */
-export function useReplaceExtensionRuntimeGrants(id: string) {
+export function useChangeExtensionRuntimeGrants(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: ExtensionRuntimeGrantsInput) =>
-      api.replaceExtensionRuntimeGrants(id, input),
+    mutationFn: (input: ExtensionRuntimeGrantsChange) =>
+      api.changeExtensionRuntimeGrants(id, input),
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["extension", id] }),

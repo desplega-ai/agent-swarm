@@ -210,6 +210,17 @@ export type ExtensionPermissionsReplace = {
   now: string;
 };
 
+/** Operations to add to and remove from the grants of one version and content hash. */
+export type ExtensionPermissionsChange = {
+  extensionId: string;
+  version: number;
+  contentHash: string;
+  add: readonly string[];
+  remove: readonly string[];
+  actor: string | null;
+  now: string;
+};
+
 /**
  * A run credential of the extension principal: the sha256 of an `aseext_` bearer, bound to one
  * installation, version and content hash until `expiresAt` (migration 464).
@@ -351,6 +362,14 @@ export interface ExtensionsRepository {
    * when the extension is missing (then it writes nothing).
    */
   addPermissions(grant: ExtensionPermissionsReplace): Promise<string[] | null>;
+  /**
+   * Adds `add` to and removes `remove` from the runtime grants of one version and content hash,
+   * in one transaction. Locks the extension row first. A grant that it adds and that exists
+   * keeps its row. A grant that it does not name stays as it is, also one written since the
+   * caller read the grants. Returns the operations granted to that version and content hash
+   * after the change, sorted, or null when the extension is missing (then it writes nothing).
+   */
+  changePermissions(change: ExtensionPermissionsChange): Promise<string[] | null>;
   /** Deletes every runtime grant of the installation. */
   deletePermissions(extensionId: string): Promise<void>;
 
@@ -727,6 +746,32 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
         if (row) inserted.push(row.operation);
       }
       return inserted.sort();
+    });
+  }
+
+  changePermissions(c: ExtensionPermissionsChange): Promise<string[] | null> {
+    return this.db.transaction(async () => {
+      // The same row lock as replacePermissions: an activation or another change runs before or after.
+      const locked = await this.db.get<{ activeVersion: number }>(
+        sql`SELECT "activeVersion" FROM extensions WHERE id = ${c.extensionId}${forUpdate}`,
+      );
+      if (!locked) return null;
+      for (const operation of new Set(c.remove)) {
+        await this.db.run(
+          sql`DELETE FROM extension_permissions WHERE "extensionId" = ${c.extensionId} AND version = ${c.version} AND operation = ${operation}`,
+        );
+      }
+      for (const operation of new Set(c.add)) {
+        await this.db.run(sql`
+          INSERT INTO extension_permissions (
+            "extensionId", version, operation, "contentHash", created_by, updated_by, "createdAt"
+          ) VALUES (
+            ${c.extensionId}, ${c.version}, ${operation}, ${c.contentHash}, ${c.actor}, ${c.actor}, ${c.now}
+          )
+          ON CONFLICT ("extensionId", version, operation) DO NOTHING`);
+      }
+      const rows = await this.listPermissions(c.extensionId, c.version, c.contentHash);
+      return rows.map((row) => row.operation).sort();
     });
   }
 

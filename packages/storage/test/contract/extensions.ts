@@ -355,6 +355,43 @@ export function extensionsContract(engine: ContractEngine): void {
       expect(await add("missing", ["db-query"])).toBeNull();
     });
 
+    test("changing runtime grants adds and removes only the named operations", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      const T1 = "2026-11-21T13:00:00.000Z";
+      await repo.replacePermissions({
+        extensionId: "e1",
+        version: 1,
+        contentHash: "h1",
+        operations: ["get-tasks", "slack-post"],
+        actor: "admin",
+        now: T0,
+      });
+      const change = (extensionId: string, add: string[], remove: string[]) =>
+        repo.changePermissions({
+          extensionId,
+          version: 1,
+          contentHash: "h1",
+          add,
+          remove,
+          actor: "other",
+          now: T1,
+        });
+      // slack-post is not named: it stays, as a grant that another admin set since a read would.
+      expect(await change("e1", ["db-query", "get-tasks"], ["get-config"])).toEqual([
+        "db-query",
+        "get-tasks",
+        "slack-post",
+      ]);
+      const rows = await repo.listPermissions("e1", 1, "h1");
+      // An added grant that exists keeps its row.
+      expect(rows.find((row) => row.operation === "db-query")?.created_by).toBe("other");
+      expect(rows.find((row) => row.operation === "get-tasks")?.created_by).toBe("admin");
+      expect(rows.find((row) => row.operation === "slack-post")?.created_by).toBe("admin");
+      expect(await change("e1", [], ["slack-post", "db-query"])).toEqual(["get-tasks"]);
+      // A missing extension takes none.
+      expect(await change("missing", ["db-query"], [])).toBeNull();
+    });
+
     test("runtime grants bind to the active version and never come back after activation", async () => {
       await repo.insert(newExtension({ id: "e1" }));
       await repo.insert(newExtension({ id: "e2" }));

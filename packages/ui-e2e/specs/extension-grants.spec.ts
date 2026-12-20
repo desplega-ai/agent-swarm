@@ -170,12 +170,12 @@ test("a catalog install grants what its code uses, an admin removes the grant, a
 
     // Removing a grant stays manual.
     await row.getByRole("checkbox", { name: "Grant get-tasks to v1" }).uncheck();
-    const saved = waitFor(admin, `${path}/runtime-grants`, "PUT");
+    const saved = waitFor(admin, `${path}/runtime-grants`, "PATCH");
     await card.getByRole("button", { name: "Save grants" }).click();
-    const put = await saved;
-    expect(put.status()).toBe(200);
-    const { version, contentHash, operations } = put.request().postDataJSON();
-    expect({ version, operations }).toEqual({ version: 1, operations: [] });
+    const change = await saved;
+    expect(change.status()).toBe(200);
+    const { contentHash, ...removed } = change.request().postDataJSON();
+    expect(removed).toEqual({ version: 1, add: [], remove: ["get-tasks"] });
     expect(contentHash).toMatch(/^[0-9a-f]{64}$/);
     await expect(row).toContainText("not granted");
     await expect(card).toContainText("Needs grants");
@@ -200,7 +200,7 @@ test("a catalog install grants what its code uses, an admin removes the grant, a
   }
 });
 
-test("an admin's activation of a staged version grants what its code uses in the same step", async ({
+test("an admin's grant changes keep another admin's changes, and an admin's activation grants in the same step", async ({
   api,
   asUser,
   seed,
@@ -213,55 +213,84 @@ test("an admin's activation of a staged version grants what its code uses in the
   try {
     const staged = await stageWithoutGrants(api, `e2e-grants-${Date.now()}`, TWO_CALLS);
     path = staged.path;
+    const grantsPath = `${path}/runtime-grants`;
+    const v2 = (change: { add?: string[]; remove?: string[] }) => ({
+      version: 2,
+      contentHash: staged.v2.contentHash,
+      ...change,
+    });
+    const stagedGrants = async () =>
+      (await api.get<{ staged: { operations: string[] } | null }>(grantsPath)).staged?.operations;
+    const admin = await asUser(seed!.user.id);
+    // Another admin's tab, through the API: it grants slack-post, which the code does not use.
+    await admin.api.patch(grantsPath, v2({ add: ["slack-post"] }));
 
-    const page = await (await asUser(seed!.user.id)).open();
+    const page = await admin.open();
     await page.goto(`/settings/extensions/${staged.id}`);
     const card = page.getByTestId("extension-runtime-access");
     await expect(card).toContainText("Staged v2, not active yet");
     await expect(card.getByTestId("staged-grants-note")).toHaveText(
       "Activating it grants the operations its code uses, in the same step.",
     );
-    const stagedGrants = card.getByTestId("runtime-grants-v2");
-    await expect(stagedGrants.getByTestId("runtime-operation")).toHaveCount(2);
-    await expect(
-      stagedGrants.getByTestId("runtime-operation").filter({ hasText: "get-config" }),
-    ).toContainText("not granted");
+    const rows = card.getByTestId("runtime-grants-v2").getByTestId("runtime-operation");
+    const row = (operation: string) => rows.filter({ hasText: operation });
+    await expect(rows).toHaveCount(3);
+    await expect(row("get-config")).toContainText("not granted");
+    await expect(row("slack-post")).toContainText("granted, not used");
 
-    // The manual controls still prepare grants of a version that a non-granting caller staged.
-    await stagedGrants.getByRole("checkbox", { name: "Grant get-tasks to v2" }).check();
-    const prepared = waitFor(page, `${path}/runtime-grants`, "PUT");
-    await stagedGrants.getByRole("button", { name: "Save grants" }).click();
-    expect((await prepared).request().postDataJSON()).toEqual({
-      version: 2,
-      contentHash: staged.v2.contentHash,
-      operations: ["get-tasks"],
-    });
-    await expect(
-      stagedGrants.getByTestId("runtime-operation").filter({ hasText: "get-tasks" }),
-    ).not.toContainText("not granted");
+    // A save sends only the tick. The other tab revokes slack-post first: it stays revoked.
+    await row("get-tasks").getByRole("checkbox", { name: "Grant get-tasks to v2" }).check();
+    await admin.api.patch(grantsPath, v2({ remove: ["slack-post"] }));
+    const saved = waitFor(page, grantsPath, "PATCH");
+    await card.getByRole("button", { name: "Save grants" }).click();
+    expect((await saved).request().postDataJSON()).toEqual(v2({ add: ["get-tasks"], remove: [] }));
+    expect(await stagedGrants()).toEqual(["get-tasks"]);
+    await expect(rows).toHaveCount(2);
+    await expect(row("get-tasks")).not.toContainText("not granted");
 
-    // One click: the activation grants the rest and keeps the prepared grant.
+    // Grant all used, with one unused grant and one missing operation: it adds the missing one.
+    await admin.api.patch(grantsPath, v2({ add: ["slack-post"] }));
+    await page.reload();
+    await expect(row("slack-post")).toContainText("granted, not used");
+    const grantedAll = waitFor(page, grantsPath, "PATCH");
+    await card.getByRole("button", { name: "Grant all used" }).click();
+    expect((await grantedAll).request().postDataJSON()).toEqual(
+      v2({ add: ["get-config"], remove: [] }),
+    );
+    expect(await stagedGrants()).toEqual(["get-config", "get-tasks", "slack-post"]);
+    await expect(row("get-config")).not.toContainText("not granted");
+    await expect(row("get-tasks")).not.toContainText("not granted");
+    await expect(row("slack-post")).toContainText("granted, not used");
+
+    // A rollback deletes the grants of every other version: v2 is staged again without them.
+    const first = waitFor(page, `${path}/activate-version`, "POST");
+    await card.getByRole("button", { name: "Activate v2" }).click();
+    expect((await first).status()).toBe(200);
+    await expect(card).toContainText("Active v2");
+    const rolledBack = waitFor(page, `${path}/activate-version`, "POST");
+    await versionRow(page, 1).getByRole("button", { name: "Activate" }).click();
+    expect((await rolledBack).status()).toBe(200);
+    await expect(card).toContainText("Staged v2, not active yet");
+    await expect(rows).toContainText(["not granted", "not granted"]);
+
+    // One click: the admin's activation grants what the code uses.
     const activate = waitFor(page, `${path}/activate-version`, "POST");
     await card.getByRole("button", { name: "Activate v2" }).click();
     const activated = await activate;
     expect(activated.status()).toBe(200);
     expect(activated.request().postDataJSON()).toEqual({ version: 2 });
-    expect((await activated.json()).autoGranted).toEqual(["get-config"]);
-    await expect(toast(page, "Activated v2")).toContainText("Granted get-config in the same step.");
+    expect((await activated.json()).autoGranted).toEqual(["get-config", "get-tasks"]);
+    // The first activation granted nothing: its toast has no Granted line.
+    await expect(
+      toast(page, "Activated v2").filter({
+        hasText: "Granted get-config, get-tasks in the same step.",
+      }),
+    ).toBeVisible();
     await expect(page.getByTestId("grants-missing-dialog")).toBeHidden();
     await expect(card).toContainText("Active v2");
     await expect(card).not.toContainText("Staged v2");
     await expect(card.getByTestId("runtime-grants-v2")).not.toContainText("not granted");
     await expect(card).not.toContainText("Needs grants");
-
-    // A rollback deletes the grants of every other version: v2 is staged again without them.
-    const rolledBack = waitFor(page, `${path}/activate-version`, "POST");
-    await versionRow(page, 1).getByRole("button", { name: "Activate" }).click();
-    expect((await rolledBack).status()).toBe(200);
-    await expect(card).toContainText("Staged v2, not active yet");
-    await expect(
-      card.getByTestId("runtime-grants-v2").getByTestId("runtime-operation"),
-    ).toContainText(["not granted", "not granted"]);
     await page.close();
   } finally {
     if (path) await api.delete(path);
@@ -283,7 +312,17 @@ test("an operation that no grant allows keeps a version staged for an admin: gra
     const staged = await stageWithoutGrants(api, `e2e-unsupported-${Date.now()}`, UNSUPPORTED);
     path = staged.path;
 
-    const page = await (await asUser(seed!.user.id)).open();
+    const grantsPath = `${path}/runtime-grants`;
+    const v2 = (change: { add?: string[]; remove?: string[] }) => ({
+      version: 2,
+      contentHash: staged.v2.contentHash,
+      ...change,
+    });
+    const admin = await asUser(seed!.user.id);
+    // Another admin's tab, through the API: it prepares get-config, which the code does not use.
+    await admin.api.patch(grantsPath, v2({ add: ["get-config"] }));
+
+    const page = await admin.open();
     await page.goto(`/settings/extensions/${staged.id}`);
     const card = page.getByTestId("extension-runtime-access");
     await expect(
@@ -301,7 +340,7 @@ test("an operation that no grant allows keeps a version staged for an admin: gra
       error: "runtime_grants_missing",
       version: 2,
       operations: ["cancel-task"],
-      granted: [],
+      granted: ["get-config"],
       ungranted: ["get-tasks"],
     });
     const dialog = page.getByTestId("grants-missing-dialog");
@@ -311,19 +350,22 @@ test("an operation that no grant allows keeps a version staged for an admin: gra
       "Grant and activate anyway grants get-tasks and activates the version.",
     );
 
-    // A forced activation grants nothing, so the dialog grants get-tasks first.
-    const granted = waitFor(page, `${path}/runtime-grants`, "PUT");
+    // While the dialog is open, the other admin swaps get-config for slack-post.
+    await admin.api.patch(grantsPath, v2({ add: ["slack-post"], remove: ["get-config"] }));
+    // A forced activation grants nothing, so the dialog adds get-tasks first, and only that.
+    const granted = waitFor(page, grantsPath, "PATCH");
     const forced = waitFor(page, `${path}/activate-version`, "POST");
     await dialog.getByRole("button", { name: "Grant and activate anyway" }).click();
-    expect((await granted).request().postDataJSON()).toEqual({
-      version: 2,
-      contentHash: staged.v2.contentHash,
-      operations: ["get-tasks"],
-    });
+    expect((await granted).request().postDataJSON()).toEqual(v2({ add: ["get-tasks"] }));
     const done = await forced;
     expect(done.status()).toBe(200);
     expect(done.request().postDataJSON()).toEqual({ version: 2, force: true });
     await expect(dialog).toBeHidden();
+    // The other admin's change stands: get-config stays revoked, slack-post stays granted.
+    expect((await api.get<{ operations: string[] }>(grantsPath)).operations).toEqual([
+      "get-tasks",
+      "slack-post",
+    ]);
     const active = card.getByTestId("runtime-grants-v2");
     await expect(
       active.getByTestId("runtime-operation").filter({ hasText: "get-tasks" }),

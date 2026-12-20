@@ -1,7 +1,7 @@
 import { KeyRound, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useReplaceExtensionRuntimeGrants } from "@/api/hooks/use-extensions";
+import { useChangeExtensionRuntimeGrants } from "@/api/hooks/use-extensions";
 import type {
   Extension,
   ExtensionIdentityMode,
@@ -25,9 +25,16 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InfoTip } from "@/components/ui/info-tip";
 import {
   describeRuntimeOperation,
+  draftChange,
+  draftSelection,
+  EMPTY_DRAFT,
+  GRANT_LIMIT_NOTE,
+  type GrantDraft,
   grantAndActivatePlan,
   grantsApply,
   isGrantable,
+  overGrantLimit,
+  toggleDraft,
   unionOperations,
 } from "@/lib/runtime-operations";
 import { useCan, useGrantsState } from "@/lib/use-can";
@@ -95,13 +102,18 @@ function VersionGrants({
   applies: boolean;
   active: boolean;
 }) {
-  const save = useReplaceExtensionRuntimeGrants(extensionId);
-  const [draft, setDraft] = useState<string[] | null>(null);
+  const save = useChangeExtensionRuntimeGrants(extensionId);
+  // Unsaved ticks, relative to the grants the server reports now: a refetch that shows another
+  // admin's change keeps it, and a save sends only these operations.
+  const [draft, setDraft] = useState<GrantDraft>(EMPTY_DRAFT);
   const [error, setError] = useState<string | null>(null);
-  const selected = draft ?? ops.granted;
+  const selected = draftSelection(ops.granted, draft);
+  const change = draftChange(ops.granted, draft);
   const rows = unionOperations(ops.used, ops.granted);
-  const changed = draft !== null && unionOperations(draft).join() !== ops.granted.join();
+  const changed = change.add.length > 0 || change.remove.length > 0;
   const editable = canGrant && applies;
+  const selectionOverLimit = overGrantLimit(selected);
+  const allUsedOverLimit = overGrantLimit(unionOperations(ops.granted, ops.ungranted));
   const unsupportedNote = !applies
     ? "No grant allows this call. This version runs as the legacy agent, so grants do not apply to it."
     : active
@@ -109,19 +121,17 @@ function VersionGrants({
       : "No grant allows this call. Each call is denied once this version is active.";
 
   function toggle(operation: string, checked: boolean) {
-    setDraft(
-      checked ? unionOperations(selected, [operation]) : selected.filter((op) => op !== operation),
-    );
+    setDraft(toggleDraft(draft, operation, checked));
   }
 
-  function submit(operations: string[]) {
+  function submit({ add, remove }: GrantDraft) {
     setError(null);
     save.mutate(
-      { version: ops.version, contentHash: ops.contentHash, operations },
+      { version: ops.version, contentHash: ops.contentHash, add, remove },
       {
         // The mutation resolves after the refetch, so the ticks do not flash back.
         onSuccess: () => {
-          setDraft(null);
+          setDraft(EMPTY_DRAFT);
           toast.success(`Saved the grants of v${ops.version}`);
         },
         onError: (err) => setError(err.message),
@@ -198,6 +208,11 @@ function VersionGrants({
           {error}
         </p>
       )}
+      {editable && (selectionOverLimit || (ops.ungranted.length > 0 && allUsedOverLimit)) && (
+        <p className="text-xs text-muted-foreground" data-testid="grant-limit-note">
+          {GRANT_LIMIT_NOTE}
+        </p>
+      )}
       {editable ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
           {ops.ungranted.length > 0 && (
@@ -205,8 +220,8 @@ function VersionGrants({
               type="button"
               size="sm"
               variant="outline"
-              disabled={save.isPending}
-              onClick={() => submit(unionOperations(ops.granted, ops.ungranted))}
+              disabled={save.isPending || allUsedOverLimit}
+              onClick={() => submit({ add: ops.ungranted, remove: [] })}
             >
               Grant all used
             </Button>
@@ -214,8 +229,8 @@ function VersionGrants({
           <Button
             type="button"
             size="sm"
-            disabled={!changed || save.isPending}
-            onClick={() => submit(selected)}
+            disabled={!changed || selectionOverLimit || save.isPending}
+            onClick={() => submit(change)}
           >
             Save grants
           </Button>
@@ -334,9 +349,11 @@ export function RuntimeAccessCard({
             <p className="text-xs text-muted-foreground" data-testid="staged-grants-note">
               {!stagedApplies
                 ? legacyNote
-                : canGrant
-                  ? "Activating it grants the operations its code uses, in the same step."
-                  : "An admin's activation grants the operations its code uses, in the same step."}
+                : overGrantLimit(unionOperations(staged.granted, staged.ungranted))
+                  ? `Its activation grants nothing: the operations its code uses exceed the limit. ${GRANT_LIMIT_NOTE}`
+                  : canGrant
+                    ? "Activating it grants the operations its code uses, in the same step."
+                    : "An admin's activation grants the operations its code uses, in the same step."}
             </p>
             <VersionGrants
               key={`${staged.version}:${staged.contentHash}`}
@@ -389,7 +406,7 @@ export function GrantsMissingDialog({
   onClose: () => void;
 }) {
   const canGrant = useCan("extension.grant");
-  const save = useReplaceExtensionRuntimeGrants(extensionId);
+  const save = useChangeExtensionRuntimeGrants(extensionId);
   const [error, setError] = useState<string | null>(null);
   const operations = missing?.operations ?? [];
   const plan = grantAndActivatePlan({
@@ -407,9 +424,9 @@ export function GrantsMissingDialog({
       return;
     }
     setError(null);
-    // The PUT replaces the list: the plan keeps the grants that the version has.
+    // Add only: a grant that another admin set or revoked since the 409 stays as it is.
     save.mutate(
-      { version: missing.version, contentHash: stored.contentHash, operations: plan.operations },
+      { version: missing.version, contentHash: stored.contentHash, add: plan.add },
       {
         onSuccess: () => onActivate(missing.version, plan.force),
         onError: (err) => setError(err.message),
@@ -448,9 +465,14 @@ export function GrantsMissingDialog({
             Only an admin can grant them. An admin&apos;s activation grants them in the same step.
           </p>
         )}
-        {canGrant && plan.adds.length > 0 && plan.force && (
+        {canGrant && plan.add.length > 0 && plan.overLimit && (
           <p className="text-xs text-muted-foreground" data-testid="grants-missing-plan">
-            Grant and activate anyway grants {plan.adds.join(", ")} and activates the version. Each
+            v{missing?.version} would hold more grants than the limit. {GRANT_LIMIT_NOTE}
+          </p>
+        )}
+        {canGrant && plan.add.length > 0 && !plan.overLimit && plan.force && (
+          <p className="text-xs text-muted-foreground" data-testid="grants-missing-plan">
+            Grant and activate anyway grants {plan.add.join(", ")} and activates the version. Each
             call to an operation that cannot be granted stays denied.
           </p>
         )}
@@ -469,7 +491,7 @@ export function GrantsMissingDialog({
           >
             Activate without grants
           </Button>
-          {canGrant && plan.adds.length > 0 && (
+          {canGrant && plan.add.length > 0 && !plan.overLimit && (
             <Button type="button" disabled={pending} onClick={grantAndActivate}>
               {plan.force ? "Grant and activate anyway" : "Grant and activate"}
             </Button>

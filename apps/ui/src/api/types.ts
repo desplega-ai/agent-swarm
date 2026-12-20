@@ -2513,11 +2513,15 @@ export interface ExtensionRuntimeGrants {
   staged?: { version: number; contentHash: string; operations: string[] } | null;
 }
 
-/** `PUT /api/extensions/{id}/runtime-grants` body: the full new list for one stored version. */
-export interface ExtensionRuntimeGrantsInput {
+/**
+ * `PATCH /api/extensions/{id}/runtime-grants` body: operations to add to and remove from the
+ * grants of one stored version. A grant that it does not name stays as it is.
+ */
+export interface ExtensionRuntimeGrantsChange {
   version: number;
   contentHash: string;
-  operations: string[];
+  add?: string[];
+  remove?: string[];
 }
 
 export type ExtensionRunAction =
