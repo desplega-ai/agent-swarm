@@ -66,6 +66,87 @@ export const ExtensionSkillAssetSchema = z
   .strict();
 export type ExtensionSkillAsset = z.infer<typeof ExtensionSkillAssetSchema>;
 
+export const ExtensionAgentProfileAssetSchema = z
+  .object({
+    name: ExtensionAssetNameSchema.describe(
+      "Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name.",
+    ),
+    dir: ExtensionBundlePathSchema.describe(
+      "Bundle directory holding the template `config.json` and the files that its `files` map declares.",
+    ),
+  })
+  .strict();
+export type ExtensionAgentProfileAsset = z.infer<typeof ExtensionAgentProfileAssetSchema>;
+
+/** Largest profile file. Equal to MAX_PROFILE_FILE_LENGTH in src/utils/constants.ts. */
+export const MAX_AGENT_PROFILE_FILE_LENGTH = 256 * 1024;
+
+/**
+ * The character budgets that a new worker enforces on these files. Equal to
+ * IDENTITY_FIELD_BUDGETS in src/utils/identity-field-budget.ts (the src test
+ * src/tests/extensions-agent-profiles.test.ts compares them). A longer file is refused: every
+ * worker created from it would fail. Install also applies them to the text rendered for a new
+ * worker (parseAgentProfile in agent-profiles.ts).
+ */
+export const AGENT_PROFILE_FILE_BUDGETS = {
+  soulMd: 10_000,
+  identityMd: 10_000,
+  claudeMd: 20_000,
+  toolsMd: 20_000,
+} as const;
+
+const profileFile = z.string().max(MAX_AGENT_PROFILE_FILE_LENGTH);
+
+/** A file that a new worker budgets: at most its budget, which is below the file cap. */
+const budgetedProfileFile = (field: keyof typeof AGENT_PROFILE_FILE_BUDGETS) =>
+  z
+    .string()
+    .max(
+      AGENT_PROFILE_FILE_BUDGETS[field],
+      `at most ${AGENT_PROFILE_FILE_BUDGETS[field]} characters: a new worker refuses a longer ${field}`,
+    );
+
+/** Roles a profile may not give a worker: Lead status comes only from `isLead`. */
+const RESERVED_PROFILE_ROLES = ["lead", "extension"];
+
+/**
+ * A reusable starting point for a new worker: defaults and inert file text. Installing it
+ * creates no agent and runs nothing. Creating a worker from it copies these values once.
+ */
+export const AgentProfilePayloadSchema = z
+  .object({
+    sourceTemplateName: z.string().min(1).describe("The `name` of the template config."),
+    description: z.string(),
+    agentDefaults: z
+      .object({
+        role: z
+          .string()
+          .trim()
+          .min(1)
+          .max(100)
+          .refine(
+            (role) => !RESERVED_PROFILE_ROLES.includes(role.toLowerCase()),
+            "A profile must declare a worker role, not lead or extension",
+          ),
+        capabilities: z.array(z.string()),
+        maxTasks: z.number().int().min(1).max(100),
+      })
+      .strict(),
+    files: z
+      .object({
+        claudeMd: budgetedProfileFile("claudeMd"),
+        soulMd: budgetedProfileFile("soulMd"),
+        identityMd: budgetedProfileFile("identityMd"),
+        toolsMd: budgetedProfileFile("toolsMd"),
+        heartbeatMd: profileFile,
+        setupScript: profileFile,
+      })
+      .strict(),
+  })
+  .strict()
+  .openapi("AgentProfilePayload");
+export type AgentProfilePayload = z.infer<typeof AgentProfilePayloadSchema>;
+
 export const ExtensionManifestSchema = z
   .object({
     $schema: z.string().optional(),
@@ -81,6 +162,13 @@ export const ExtensionManifestSchema = z
         schedules: z.array(ExtensionScheduleAssetSchema).readonly().optional(),
         workflows: z.array(ExtensionWorkflowAssetSchema).readonly().optional(),
         skills: z.array(ExtensionSkillAssetSchema).readonly().optional(),
+        agentProfiles: z
+          .array(ExtensionAgentProfileAssetSchema)
+          .readonly()
+          .optional()
+          .describe(
+            "Reusable worker profiles. Installing one creates no agent and runs no setup script.",
+          ),
       })
       .strict(),
     homepage: z.string().url().optional(),
@@ -112,6 +200,9 @@ export const ExtensionManifestSchema = z
     for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
       checkName("script", script.name, ["assets", "scripts", index, "name"]);
       scriptNames.add(script.name);
+    }
+    for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
+      checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
     }
     for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
       checkName("schedule", schedule.name, ["assets", "schedules", index, "name"]);

@@ -87,6 +87,8 @@ export function rowToAgent(row: AgentRow, slim = false): Agent {
     runtimePoolId: row.runtime_pool_id ?? null,
     runtimeProvisionAttempts: row.runtime_provision_attempts ?? 0,
     runtimeProvisionRetryAt: row.runtime_provision_retry_at ?? null,
+    sourceAgentProfileId: row.sourceAgentProfileId ?? null,
+    sourceAgentProfileRevision: row.sourceAgentProfileRevision ?? null,
     description: row.description ?? undefined,
     role: row.role ?? undefined,
     capabilities: row.capabilities ? JSON.parse(row.capabilities) : [],

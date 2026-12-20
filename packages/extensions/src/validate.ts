@@ -1,5 +1,6 @@
+import { parseAgentProfile } from "./agent-profiles";
 import { isSafeBundlePath } from "./bundle-path";
-import { referencedBundlePaths, skillDirs } from "./manifest-format";
+import { agentProfileDirs, referencedBundlePaths, skillDirs } from "./manifest-format";
 import { type ExtensionManifest, ExtensionManifestSchema } from "./schemas";
 
 export type BundleValidationResult =
@@ -41,6 +42,29 @@ export function validateBundleStructure(input: {
   }
   const referenced = new Set(referencedBundlePaths(manifest));
   const dirs = skillDirs(manifest);
+  // A profile directory holds only its own files: no other asset path or directory inside it.
+  const profileDirs = agentProfileDirs(manifest);
+  const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
+  const overlaps = profileDirs.flatMap((dir, index) =>
+    [...referenced, ...dirs, ...profileDirs.filter((_, other) => other !== index)].flatMap(
+      (path) =>
+        inside(path, dir) || inside(dir, path)
+          ? [`Agent profile directory "${dir}" overlaps "${path}"`]
+          : [],
+    ),
+  );
+  if (overlaps.length > 0) return { ok: false, diagnostics: [...new Set(overlaps)] };
+  const profileDiagnostics: string[] = [];
+  for (const dir of profileDirs) {
+    try {
+      for (const path of parseAgentProfile(dir, input.files).paths) referenced.add(path);
+    } catch (error) {
+      profileDiagnostics.push(
+        `Agent profile "${dir}": ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (profileDiagnostics.length > 0) return { ok: false, diagnostics: profileDiagnostics };
   const missing = [
     ...[...referenced].filter((path) => !(path in input.files)),
     ...dirs.map((dir) => `${dir}/SKILL.md`).filter((path) => !(path in input.files)),

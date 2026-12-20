@@ -1,6 +1,7 @@
+import type { AgentProfilePayload } from "./schemas";
 import type { ParsedSkill } from "./skill-parser";
 
-export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill";
+export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill" | "agent-profile";
 
 /**
  * Every script field the install writes. A user edit to any of them (the source, or
@@ -30,6 +31,16 @@ export type ScheduleSpec = {
 };
 
 export type SkillFileSpec = { path: string; content: string };
+
+/**
+ * Every agent profile field the install writes. A profile has no operator setting, so a
+ * change to any of them is a user edit.
+ */
+export type AgentProfileSpec = {
+  name: string;
+  description: string;
+  payload: AgentProfilePayload;
+};
 
 /**
  * Every skill field `updateSkill` can change, except `isEnabled`. A user edit to any

@@ -92,6 +92,7 @@ export const PERMISSION_AREA_MAP = {
   "agent.lifecycle.manage": { area: "agents-runtime", level: "manage" },
   "runtime_pool.write": { area: "agents-runtime", level: "manage" },
   "runtime_pool.bind": { area: "agents-runtime", level: "manage" },
+  "agent_profile.read": { area: "agents-runtime", level: "view" },
   "runtime_controller.write": { area: "agents-runtime", level: "manage" },
 
   "skill.create.swarm": { area: "skills", level: "manage" },

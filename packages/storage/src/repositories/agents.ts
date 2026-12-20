@@ -58,6 +58,9 @@ export type AgentRow = {
   runtime_pool_id: string | null;
   runtime_provision_attempts: number;
   runtime_provision_retry_at: string | null;
+  /** The agent profile this worker was created from. Kept after the profile goes. */
+  sourceAgentProfileId: string | null;
+  sourceAgentProfileRevision: number | null;
 };
 
 export type NewAgent = {
@@ -226,6 +229,8 @@ const notExtension = sql`COALESCE(role, '') != ${EXTENSION_ROLE}`;
 export interface AgentsRepository {
   // ---- agents ----
   findAgentById(id: string): Promise<AgentRow | null>;
+  /** Record the agent profile revision a new worker copied. Changes no other column. */
+  setWorkerSource(agentId: string, profileId: string, revision: number): Promise<void>;
   /** The identity columns only: no profile markdown, for per-request auth checks. */
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null>;
   /** The full row as a plain record (an agent_history snapshot). */
@@ -487,6 +492,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
 
   findAgentById(id: string): Promise<AgentRow | null> {
     return this.db.get<AgentRow>(sql`SELECT * FROM agents WHERE id = ${id}`);
+  }
+
+  async setWorkerSource(agentId: string, profileId: string, revision: number): Promise<void> {
+    await this.db.run(sql`
+      UPDATE agents SET "sourceAgentProfileId" = ${profileId},
+        "sourceAgentProfileRevision" = ${revision}
+      WHERE id = ${agentId}`);
   }
 
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {

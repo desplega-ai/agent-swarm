@@ -4,7 +4,9 @@
  * generated `catalog.generated.json` because the compiled binary has no `templates/`.
  */
 import { join } from "node:path";
+import { parseProfileConfig, profileFilePaths } from "@desplega/extensions/agent-profiles";
 import {
+  agentProfileDirs,
   MANIFEST_FILENAMES,
   parseManifestText,
   referencedBundlePaths,
@@ -82,6 +84,23 @@ export async function buildExtensionCatalog(
       for (const relative of bundled.sort()) {
         const path = relative.split("\\").join("/");
         files[`${dir}/files/${path}`] = await Bun.file(join(filesRoot, relative)).text();
+      }
+    }
+    // An agent profile directory holds its template config.json and the files it declares.
+    for (const dir of agentProfileDirs(manifest)) {
+      const config = Bun.file(join(root, dir, "config.json"));
+      if (!(await config.exists())) {
+        throw new Error(`templates/extensions/${directory}: profile "${dir}" has no config.json`);
+      }
+      const configText = await config.text();
+      for (const path of profileFilePaths(dir, parseProfileConfig(configText))) {
+        const file = Bun.file(join(root, path));
+        if (!(await file.exists())) {
+          throw new Error(
+            `templates/extensions/${directory}: profile file "${path}" does not exist`,
+          );
+        }
+        files[path] = await file.text();
       }
     }
     const readme = Bun.file(join(root, "README.md"));

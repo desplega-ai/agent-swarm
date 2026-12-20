@@ -396,7 +396,8 @@ async function markSuccess(loaded: LoadedExtension): Promise<void> {
       consecutiveFailures: 0,
       lastError: null,
     });
-    if (next) loaded.record = next;
+    // Only a row of the version it runs as: `markFailure` counts against that version.
+    if (next?.activeVersion === loaded.record.activeVersion) loaded.record = next;
   } catch (error) {
     console.error(
       "[extensions] Failed to reset failure count:",
@@ -407,7 +408,9 @@ async function markSuccess(loaded: LoadedExtension): Promise<void> {
 
 /**
  * Record a failed run. `counted: false` writes the run row only: the failure count and the
- * auto-disable stay as they are.
+ * auto-disable stay as they are. The count applies only while the version that the handler ran
+ * as (`loaded.record.activeVersion`, which only a row of that version replaces) is still active.
+ * A stale version's failure keeps its run row, counts nothing and leaves `loaded.record` as it is.
  */
 async function markFailure(
   loaded: LoadedExtension,
@@ -433,6 +436,7 @@ async function markFailure(
   try {
     const next = await recordExtensionFailure(
       loaded.record.id,
+      loaded.record.activeVersion,
       message,
       positiveEnv("EXTENSION_MAX_CONSECUTIVE_FAILURES", 5),
     );
@@ -527,13 +531,30 @@ async function runHandler(
     if (!(error instanceof ExtensionDeniedError)) {
       await recordDenials(loaded, event, denials, Date.now() - startedAt, payload);
     }
+    // The registration ended or went stale while the handler ran (a disable, or another version
+    // became active). That is a cancellation, not a failure of this code: it counts nothing. The
+    // version check in `markFailure` does not cover a disable, where the version stays the same,
+    // so a count would move a disabled extension to auto-disabled. A timeout counts.
+    if (error instanceof ExtensionAbortedError) {
+      await writeRun(
+        loaded,
+        event,
+        "error",
+        Date.now() - startedAt,
+        "The handler stopped: its installation was disabled or another version became active while it ran. No failure is counted.",
+        runContext(event, payload),
+      );
+      return { ok: false };
+    }
     // A `pre` handler of a principal-mode extension that failed after a denial is a gate that
-    // could not check. Its failure must not auto-disable it: then every event would pass.
+    // could not check. Its failure must not auto-disable it: then every event would pass. A
+    // timeout still counts: a gate that hangs lets each event pass after the full timeout.
     const counted = !(
       isPrincipalMode(loaded) &&
       event.startsWith("pre.") &&
       denials.size > 0 &&
-      !(error instanceof ExtensionDeniedError)
+      !(error instanceof ExtensionDeniedError) &&
+      !(error instanceof ExtensionTimeoutError)
     );
     await markFailure(loaded, event, error, Date.now() - startedAt, payload, counted);
     return { ok: false };
