@@ -10,6 +10,7 @@ import type { ExtensionHandler, LoadedExtension } from "./loader";
 import {
   type ExtensionRunCredential,
   extensionRunCredential,
+  isPrincipalMode,
   principalAssetOwner,
   revokeExtensionCredentials,
 } from "./principal";
@@ -334,10 +335,6 @@ function denialFailsRun(loaded: LoadedExtension, event: string, result: unknown)
   return isPrincipalMode(loaded) && !isKeptPreResult(event, result);
 }
 
-function isPrincipalMode(loaded: LoadedExtension): boolean {
-  return loaded.record.identityMode === "principal";
-}
-
 function isBlockResult(event: string, result: unknown): boolean {
   return (
     event.startsWith("pre.") &&
@@ -354,11 +351,7 @@ function isBlockResult(event: string, result: unknown): boolean {
 function isKeptPreResult(event: string, result: unknown): boolean {
   return (
     isBlockResult(event, result) ||
-    (event.startsWith("pre.") &&
-      typeof result === "object" &&
-      result !== null &&
-      "action" in result &&
-      result.action === "modify")
+    (event.startsWith("pre.") && (result as { action?: unknown } | null)?.action === "modify")
   );
 }
 

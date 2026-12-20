@@ -48,11 +48,6 @@ export const getTasksInputSchema = z.object({
     .optional()
     .describe("Only return tasks offered to you (awaiting accept/reject)."),
   readyOnly: z.boolean().optional().describe("Only return tasks whose dependencies are met."),
-  createdAfter: z
-    .string()
-    .datetime()
-    .optional()
-    .describe("Only return tasks created at or after this ISO 8601 timestamp."),
   taskType: z.string().optional().describe("Filter by task type (e.g., 'bug', 'feature')."),
   tags: z.array(z.string()).optional().describe("Filter by any matching tag."),
   search: z
@@ -81,15 +76,36 @@ export const getTasksInputSchema = z.object({
     .number()
     .int()
     .min(1)
-    // 500: the packaged task digest counts up to 500 tasks per status with one call, and an
-    // extension principal calls this tool, not GET /api/tasks (src/scripts-runtime/swarm-sdk.ts).
-    .max(500)
+    .max(100)
     .optional()
-    .describe("Max tasks to return (default: 25, max: 500)."),
+    .describe("Max tasks to return (default: 25, max: 100)."),
   includeFull: z
     .boolean()
     .optional()
     .describe("Return the full `task` text instead of a ~300-char `taskPreview`. Default false."),
+});
+
+/**
+ * The get-tasks input for an extension principal only (src/extensions/principal.ts). The MCP
+ * bridge applies it to the calls of an extension principal (src/http/mcp-bridge.ts). Its
+ * `ctx.swarm.task_list` reaches this tool instead of GET /api/tasks
+ * (src/scripts-runtime/swarm-sdk.ts), so it also takes the `createdAfter` filter of that
+ * route, and a limit up to 500: the packaged task digest counts up to 500 tasks per status
+ * with one call. Every other caller keeps `getTasksInputSchema`.
+ */
+export const getTasksExtensionInputSchema = getTasksInputSchema.extend({
+  createdAfter: z
+    .string()
+    .datetime()
+    .optional()
+    .describe("Only return tasks created at or after this ISO 8601 timestamp."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe("Max tasks to return (default: 25, max: 500)."),
 });
 
 export const getTasksOutputSchema = swarmToolOutputSchema({
@@ -100,7 +116,8 @@ export const getTasksOutputSchema = swarmToolOutputSchema({
   tasks: z.array(TaskSummarySchema).optional(),
 });
 
-type GetTasksArgs = z.infer<typeof getTasksInputSchema>;
+/** The extension input is a superset: every other caller sends no `createdAfter`. */
+type GetTasksArgs = z.infer<typeof getTasksExtensionInputSchema>;
 
 const TASK_DETAILS_CELL_CAP = 180;
 

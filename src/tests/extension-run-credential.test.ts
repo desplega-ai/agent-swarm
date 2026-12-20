@@ -4,6 +4,7 @@ import {
   extensionRunCredential,
   type MintedExtensionCredential,
 } from "../extensions/principal";
+import { scanRuntimeOperations } from "../extensions/runtime-grants";
 import {
   getCurrentRunProvenance,
   runWithExtensionRunProvenance,
@@ -18,6 +19,8 @@ import {
  *
  * A bridge call of an extension's scheduled or workflow script has no request auth, and keeps
  * the provenance of its run, so the rows it creates point back at the run.
+ *
+ * The scan of a bundle's code names the operations an admin grants before activation.
  */
 
 const BINDING: ExtensionRunBinding = { extensionId: "ext-1", version: 1, contentHash: "h1" };
@@ -101,6 +104,42 @@ describe("extensionRunCredential renewal", () => {
     expect(await credential.token()).toBe("token-ok");
   });
 
+  test("a failed binding read is not kept: the next call reads it again", async () => {
+    let reads = 0;
+    const credential = extensionRunCredential(EXTENSION, {
+      activeBinding: async () => {
+        reads += 1;
+        if (reads === 1) throw new Error("storage is down");
+        return BINDING;
+      },
+      mint: async () => ({
+        token: "token-ok",
+        expiresAt: Date.now() + LONG_MS,
+        release: async () => {},
+      }),
+    });
+    await expect(credential.token()).rejects.toThrow("storage is down");
+    expect(await credential.token()).toBe("token-ok");
+    expect(await credential.binding()).toEqual(BINDING);
+    expect(reads).toBe(2);
+  });
+
+  test("a missing version snapshot is kept: the version of a registration does not change", async () => {
+    let reads = 0;
+    const credential = extensionRunCredential(EXTENSION, {
+      activeBinding: async () => {
+        reads += 1;
+        return null;
+      },
+      mint: async () => {
+        throw new Error("no mint without a binding");
+      },
+    });
+    await expect(credential.token()).rejects.toThrow("Extension version 1 was not found");
+    await expect(credential.token()).rejects.toThrow("Extension version 1 was not found");
+    expect(reads).toBe(1);
+  });
+
   test("a release during a renewal releases the new credential and refuses the call", async () => {
     const stub = stubMint([LONG_MS]);
     const credential = extensionRunCredential(EXTENSION, {
@@ -132,5 +171,32 @@ describe("extension run provenance", () => {
     expect(
       runWithoutRequestAuth(() => runWithExtensionRunProvenance({}, getCurrentRunProvenance)),
     ).toBeNull();
+  });
+});
+
+describe("scanRuntimeOperations", () => {
+  test("names grantable calls, shared namespaces of KV calls, and unsupported methods", () => {
+    const scanned = scanRuntimeOperations({
+      "hooks.ts": [
+        'await ctx.swarm.db_query({ sql: "SELECT 1" });',
+        'await ctx.swarm.kv_get({ namespace: "ext:foo", key: "k" });',
+        "await ctx.swarm.task_cancel({ taskId });",
+      ].join("\n"),
+      // Not source code: never scanned.
+      "README.md": 'ctx.swarm.slack_post({ channelId: "C1", message: "hi" }); "ext:docs"',
+    });
+    expect(scanned).toEqual({
+      used: ["db-query", "kv-namespace:ext:foo"],
+      unsupported: ["cancel-task"],
+    });
+  });
+
+  test("an ext: literal without a KV call names no namespace grant", () => {
+    expect(
+      scanRuntimeOperations({
+        "scripts/collect.ts":
+          'const label = "ext:foo";\nawait ctx.swarm.config_get({ key: label });',
+      }),
+    ).toEqual({ used: ["get-config"], unsupported: [] });
   });
 });

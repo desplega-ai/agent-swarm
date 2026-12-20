@@ -18,6 +18,7 @@ import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
 import { extensionRequestPrincipal, extensionRequestProvenance } from "../extensions/principal";
 import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
+import { getTasksExtensionInputSchema } from "../tools/get-tasks";
 import {
   markExtensionRequestOrigin,
   markScriptSdkRequestOrigin,
@@ -77,6 +78,15 @@ async function registeredTools(): Promise<ToolRegistry> {
 export async function isReadOnlyBridgeTool(toolName: string): Promise<boolean> {
   return (await registeredTools())[toolName]?.annotations?.readOnlyHint === true;
 }
+
+/**
+ * The input of a tool for an extension principal, where it differs from the input every other
+ * caller gets: the SDK sends each call of an extension credential to this bridge, also a
+ * method that stands for a REST route (src/scripts-runtime/swarm-sdk.ts).
+ */
+const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
+  "get-tasks": getTasksExtensionInputSchema,
+};
 
 export class InProcessToolInvocationError extends Error {
   constructor(
@@ -161,8 +171,9 @@ export async function invokeToolInProcess(args: {
 
   let handlerArgs: unknown = args.args ?? {};
   if (tool.inputSchema) {
-    const inputObj = normalizeObjectSchema(tool.inputSchema);
-    const parseResult = await safeParseAsync(inputObj ?? tool.inputSchema, handlerArgs);
+    const inputSchema = (extension && EXTENSION_INPUT_SCHEMAS[args.toolName]) || tool.inputSchema;
+    const inputObj = normalizeObjectSchema(inputSchema);
+    const parseResult = await safeParseAsync(inputObj ?? inputSchema, handlerArgs);
     if (!parseResult.success) {
       const parseError = "error" in parseResult ? parseResult.error : "Unknown error";
       throw new InProcessToolInvocationError(

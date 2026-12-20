@@ -17,7 +17,11 @@ import {
 } from "./dispatcher";
 import { getExtensionLoopbackBaseUrl } from "./lifecycle";
 import type { LoadedExtension } from "./loader";
-import { type ExtensionRunCredential, resolveExtensionPrincipal } from "./principal";
+import {
+  type ExtensionRunCredential,
+  isPrincipalMode,
+  resolveExtensionPrincipal,
+} from "./principal";
 
 type WireToolResult = {
   structuredContent?: Record<string, unknown>;
@@ -76,11 +80,6 @@ function unregisteredRun(): ExtensionRunCredential {
     throw new Error("The extension is not registered, so it cannot act as itself");
   };
   return { binding: refuse, token: refuse, release: () => {} };
-}
-
-/** True when the installation acts as itself (principal mode), not through its `ext:` agent. */
-function isPrincipalMode(loaded: LoadedExtension): boolean {
-  return loaded.record.identityMode === "principal";
 }
 
 async function callExtensionTool(
@@ -246,28 +245,32 @@ export function buildCtx(
   // Defer SDK construction until a call, because boot precedes the HTTP listener. Wrapped in
   // an object: the SDK proxy answers every property as a tool, `then` included, so the SDK
   // itself must never be awaited.
-  let sdk: { client: ReturnType<typeof createSwarmSdk> } | undefined;
+  let sdk: { client: ReturnType<typeof createSwarmSdk>; token?: string } | undefined;
   const getSdk = async () => {
-    if (sdk) return sdk;
-    const baseUrl = getExtensionLoopbackBaseUrl();
     if (principalRun) {
       // Principal mode: a credential that names this installation and version, and no agent.
       // The API accepts it only on /api/mcp-bridge, where the runtime grants decide each call.
+      // Read on each call: a renewal replaces the credential, and work that a hook finishes
+      // after it returned must present the live one, not the one of its first call.
       const apiKey = await principalRun.token();
-      sdk ??= {
-        client: createSwarmSdk(
-          new SwarmConfig({
-            system: {
-              apiKey: { value: apiKey, isSecret: true },
-              agentId: { value: "", isSecret: false },
-              mcpBaseUrl: { value: baseUrl, isSecret: false },
-            },
-            user: {},
-          }),
-        ),
-      };
+      if (sdk?.token !== apiKey) {
+        sdk = {
+          token: apiKey,
+          client: createSwarmSdk(
+            new SwarmConfig({
+              system: {
+                apiKey: { value: apiKey, isSecret: true },
+                agentId: { value: "", isSecret: false },
+                mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
+              },
+              user: {},
+            }),
+          ),
+        };
+      }
       return sdk;
     }
+    if (sdk) return sdk;
     if (!loaded.record.agentId) throw new Error("Extension agent identity is missing");
     sdk = {
       client: createSwarmSdk(
@@ -275,7 +278,7 @@ export function buildCtx(
           system: {
             apiKey: { value: getApiKey(), isSecret: true },
             agentId: { value: loaded.record.agentId, isSecret: false },
-            mcpBaseUrl: { value: baseUrl, isSecret: false },
+            mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
             extensionToken: { value: getExtensionBridgeToken(), isSecret: true },
           },
           user: {},

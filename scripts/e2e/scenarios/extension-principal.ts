@@ -1,4 +1,5 @@
-import { sql } from "../db";
+import { createHash } from "node:crypto";
+import { type DbFixture, editDbFixture, sql } from "../db";
 import { type ApiClient, asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { FixtureSut, Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, createAssignedTask } from "./core-helpers";
@@ -26,7 +27,8 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * Through its credential, a hook's REST-routed calls answer the REST shapes (the KV entry, an
  * empty 204 for a delete, null for a missing key, the `kv_list`, `db_query` and `config_get`
  * bodies, `{ error }` with 403 for a refusal), `ttlSeconds` sets the expiry, and `task_list`
- * filters by `createdAfter` with a `get-tasks` grant. `kv_list` reads its own state namespace
+ * filters by `createdAfter` with a `get-tasks` grant, with a limit above the 100 that every
+ * other get-tasks caller keeps. `kv_list` reads its own state namespace
  * and is refused on another extension's. `config_get` with `includeSecrets` gets masked values.
  * `slack_post` posts only with its grant, under the installation name, recorded as the
  * extension. `systemOne_decide` charges a task's assignee and records no cost on a task without
@@ -39,6 +41,10 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * it runs as the extension, with the state of its legacy agent copied into its own namespace,
  * and no new agent. A rollback to a legacy version keeps it a principal: that version needs its
  * own grants (prepared before the rollback) or `force`.
+ *
+ * An extension credential reaches only POST /api/mcp-bridge: every other route refuses it with
+ * 403, a credential of a version that is no longer active gets 403 on the bridge too, and a
+ * disable ends it (401).
  */
 
 type Json = Record<string, unknown>;
@@ -176,7 +182,8 @@ const extension: SwarmExtension = (api) => {
         deleted,
         again: { success: again.success, status: again.status },
         queried,
-        all: await taskIds({}),
+        // Above the cap of every other get-tasks caller (100): an extension gets the REST cap.
+        all: await taskIds({ limit: 300 }),
         after: await taskIds({ createdAfter }),
       }),
     );
@@ -535,6 +542,23 @@ async function sdkPaths(
           JSON.stringify({ success: true, keys: ["tasks"], ids: [taskIds[1]] }),
       `task_list with createdAfter: ${JSON.stringify({ all: report.all, after: report.after, taskIds })}`,
     );
+    // Every other caller keeps the get-tasks input it had: at most 100 rows.
+    const agentSession = await ctx.connectMcp(workerId);
+    try {
+      const tooMany = await callTool(agentSession, "get-tasks", { search: token, limit: 300 });
+      expect(
+        tooMany.isError &&
+          /validation|invalid/i.test(tooMany.text) &&
+          tooMany.text.includes("limit"),
+        `an agent's get-tasks took limit 300: ${tooMany.text.slice(0, 300)}`,
+      );
+      expectToolOk(
+        await callTool(agentSession, "get-tasks", { search: token, limit: 100 }),
+        "an agent's get-tasks with limit 100",
+      );
+    } finally {
+      await agentSession.close();
+    }
 
     // ---------------------------------------------------------------- kv_list of another extension
     const otherNamespace = `extension:${otherExtensionId}`;
@@ -702,9 +726,23 @@ export default async function collect(args: { label?: string }, ctx: ScriptConte
 }
 `;
 
+/** Hears every schedule fire, except the fires of a schedule that its own package manages. */
+const SCHEDULE_HOOKS = `
+import type { SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.schedule.fire", () => {});
+  api.on("post.schedule.fired", () => {});
+};
+
+export default extension;
+`;
+
 /**
  * A package's scheduled script and workflow script node run as the extension: no agent, an
- * extension credential, and only the grants of its active version.
+ * extension credential, and only the grants of its active version. Its hooks never hear the
+ * fires of its own schedule (it has no agent that created the schedule: the package manages
+ * it), and hear the fire of a schedule that a person made.
  */
 async function managedRuns(ctx: ScenarioContext, mark: string, admin: { token: string }) {
   const name = `e2e-managed-${mark}`;
@@ -727,7 +765,7 @@ async function managedRuns(ctx: ScenarioContext, mark: string, admin: { token: s
       },
     },
     files: {
-      "hooks.ts": hooks(mark, "managed"),
+      "hooks.ts": SCHEDULE_HOOKS,
       "scripts/collect.ts": MANAGED_SCRIPT,
       "workflows/report.yaml": `name: ${name}-report
 description: Collect on demand
@@ -846,6 +884,59 @@ definition:
     expect(endpointRuns.length === 0, `endpoint script runs: ${JSON.stringify(endpointRuns)}`);
   } finally {
     await ctx.api("DELETE", `/api/scripts/${scriptId}/apis/${endpointId}`);
+  }
+
+  // ---------------------------------------------------------------- it never hears its own schedule
+  // A fire of a schedule that a person made reaches both schedule hooks of the package.
+  const controlName = `${name}-control`;
+  const leadId = await getLead(ctx);
+  await upsertScript(ctx, leadId, {
+    name: controlName,
+    scope: "global",
+    description: "Control script",
+    source: "export default async function main() {\n  return { ok: true };\n}\n",
+  });
+  const control = await ctx.api("POST", "/api/schedules", {
+    body: {
+      name: controlName,
+      intervalMs: 3_600_000,
+      targetType: "script",
+      scriptName: controlName,
+    },
+  });
+  expectStatus(control, [201], "a person creates the control schedule");
+  const controlId = asString(asRecord(control.json).id, "control schedule id");
+  try {
+    expectStatus(
+      await ctx.api("POST", `/api/schedules/${controlId}/run`),
+      [200],
+      "run the control schedule now",
+    );
+    const heard = async (scheduleName: string) => {
+      const response = await ctx.api("GET", `/api/extensions/${id}/runs?limit=100`);
+      expectStatus(response, [200], "read the run log");
+      return (asRecord(response.json).runs as Json[])
+        .filter(
+          (row) =>
+            (row.event === "pre.schedule.fire" || row.event === "post.schedule.fired") &&
+            String(row.subject ?? "").startsWith(`schedule ${scheduleName}:`),
+        )
+        .map((row) => String(row.event))
+        .sort();
+    };
+    expect(
+      await pollUntil(async () => (await heard(controlName)).length === 2, 15_000, 250),
+      `the package did not hear the control fire: ${JSON.stringify(await heard(controlName))}`,
+    );
+    // The own fires happened long before the control fire, so their dispatch is done.
+    const own = await heard(`${name}-daily`);
+    expect(
+      own.length === 0,
+      `the package heard the fires of its own schedule: ${JSON.stringify(own)}`,
+    );
+  } finally {
+    await ctx.api("DELETE", `/api/schedules/${controlId}`);
+    await ctx.api("DELETE", `/api/scripts/${controlName}?scope=global`, { agentId: leadId });
   }
 
   // Every run credential ended with its run, and a disable ends any left.
@@ -1296,36 +1387,154 @@ async function refusedNodes(ctx: ScenarioContext, mark: string, cleanup: (() => 
   expect(completed.length === 0, `completed runs as the extension: ${JSON.stringify(completed)}`);
 }
 
+/** The run credentials planted for the credential gate: no route hands one out. */
+type GateCredentials = { live: string; stale: string };
+
+/**
+ * Make the `gate` installation of a migrated fixture a principal-mode one at version 2, and
+ * plant two run credentials, as a hook or a script run of it holds them: one for version 2
+ * (active) and one for version 1. Only the sha256 is stored, as the API stores it.
+ */
+function plantGateCredentials(
+  fixture: DbFixture,
+  extensionId: string,
+): { fixture: DbFixture; tokens: GateCredentials } {
+  const token = () =>
+    `aseext_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")}`;
+  const tokens = { live: token(), stale: token() };
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const edited = editDbFixture(fixture, `${fixture.name}-gate`, (db) => {
+    db.run(`UPDATE extensions SET identityMode = 'principal' WHERE id = ?`, [extensionId]);
+    db.run(`UPDATE extension_versions SET identityMode = 'principal' WHERE extensionId = ?`, [
+      extensionId,
+    ]);
+    for (const [version, bearer] of [
+      [2, tokens.live],
+      [1, tokens.stale],
+    ] as const) {
+      const contentHash = db.get<{ contentHash: string }>(
+        "SELECT contentHash FROM extension_versions WHERE extensionId = ? AND version = ?",
+        [extensionId, version],
+      )?.contentHash;
+      if (!contentHash) throw new Error(`gate fixture: version ${version} is missing`);
+      db.run(
+        `INSERT INTO extension_run_credentials (id, tokenHash, extensionId, version, contentHash, expiresAt, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `${extensionId}-credential-${version}`,
+          createHash("sha256").update(bearer).digest("hex"),
+          extensionId,
+          version,
+          contentHash,
+          expiresAt,
+          new Date().toISOString(),
+        ],
+      );
+    }
+  });
+  return { fixture: edited.fixture, tokens };
+}
+
+/**
+ * The API accepts an extension credential only on POST /api/mcp-bridge. There it acts as the
+ * extension (its own state needs no grant), until the installation is disabled. A credential of
+ * a version that is no longer active is refused.
+ */
+async function credentialGate(
+  fixtureSut: FixtureSut,
+  extensionId: string,
+  tokens: GateCredentials,
+): Promise<void> {
+  const { api } = fixtureSut;
+  const namespace = `extension:${extensionId}`;
+  const bridge = (bearer: string, key: string) =>
+    api("POST", "/api/mcp-bridge", {
+      apiKey: bearer,
+      body: { tool: "kv-set", args: { namespace, key, value: key } },
+    });
+
+  const tasks = await api("GET", "/api/tasks", { apiKey: tokens.live });
+  expect(
+    tasks.status === 403 &&
+      asRecord(tasks.json).error === "Extension credentials can only call POST /api/mcp-bridge",
+    `an extension credential on GET /api/tasks: HTTP ${tasks.status} ${tasks.text.slice(0, 300)}`,
+  );
+
+  const called = await bridge(tokens.live, "live");
+  expectStatus(called, [200], "an extension credential on POST /api/mcp-bridge");
+  const stored = await api(
+    "GET",
+    `/api/kv/_/${encodeURIComponent(namespace)}/${encodeURIComponent("live")}`,
+  );
+  expectStatus(stored, [200], "read the state the credential wrote");
+  expect(asRecord(stored.json).value === "live", `bridge state: ${stored.text.slice(0, 300)}`);
+
+  const stale = await bridge(tokens.stale, "stale");
+  expect(
+    stale.status === 403 &&
+      String(asRecord(stale.json).error).includes("is not the enabled, active version"),
+    `a credential of version 1 while version 2 is active: HTTP ${stale.status} ${stale.text.slice(0, 300)}`,
+  );
+
+  expectStatus(
+    await api("POST", `/api/extensions/${extensionId}/disable`),
+    [200],
+    "disable the gate extension",
+  );
+  const revoked = await bridge(tokens.live, "revoked");
+  expect(
+    revoked.status === 401,
+    `a credential after the disable: HTTP ${revoked.status} ${revoked.text.slice(0, 300)}`,
+  );
+  const missing = await api(
+    "GET",
+    `/api/kv/_/${encodeURIComponent(namespace)}/${encodeURIComponent("stale")}`,
+  );
+  expect(missing.status === 404, `the stale credential wrote state: HTTP ${missing.status}`);
+}
+
 async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
   const stateName = `e2e-legacy-state-${mark}`;
   const stateId = `legacy-state-${mark}`;
+  const gateName = `e2e-gate-${mark}`;
+  const gateId = `gate-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
-    fixtureSut = await ctx.startFixtureSut(
-      await legacyExtensionsFixture(`extension-principal-${mark}`, [
-        {
-          id,
-          name,
-          // Two versions from before migration 463: version 2 is active.
-          previous: [
-            { manifest: manifest(name, "0.9.0"), files: { "hooks.ts": hooks(mark, "old") } },
-          ],
-          manifest: manifest(name, "1.0.0"),
-          files: { "hooks.ts": hooks(mark, "legacy") },
-          enabled: true,
-        },
-        {
-          id: stateId,
-          name: stateName,
-          manifest: manifest(stateName, "1.0.0"),
-          files: { "hooks.ts": stateHooks(mark, "legacy-state") },
-          enabled: true,
-        },
-      ]),
-      { EXTENSION_ALLOW_INLINE_INSTALL: "true" },
-    );
+    const legacyFixture = await legacyExtensionsFixture(`extension-principal-${mark}`, [
+      {
+        id,
+        name,
+        // Two versions from before migration 463: version 2 is active.
+        previous: [
+          { manifest: manifest(name, "0.9.0"), files: { "hooks.ts": hooks(mark, "old") } },
+        ],
+        manifest: manifest(name, "1.0.0"),
+        files: { "hooks.ts": hooks(mark, "legacy") },
+        enabled: true,
+      },
+      {
+        id: stateId,
+        name: stateName,
+        manifest: manifest(stateName, "1.0.0"),
+        files: { "hooks.ts": stateHooks(mark, "legacy-state") },
+        enabled: true,
+      },
+      {
+        id: gateId,
+        name: gateName,
+        previous: [{ manifest: manifest(gateName, "0.9.0"), files: { "hooks.ts": NO_HOOKS } }],
+        manifest: manifest(gateName, "1.0.0"),
+        files: { "hooks.ts": NO_HOOKS },
+        enabled: true,
+      },
+    ]);
+    const gate = plantGateCredentials(legacyFixture, gateId);
+    fixtureSut = await ctx.startFixtureSut(gate.fixture, {
+      EXTENSION_ALLOW_INLINE_INSTALL: "true",
+    });
+    await credentialGate(fixtureSut, gateId, gate.tokens);
     const { api, connectMcp, db } = fixtureSut;
     const activate = (version: number, force?: true) =>
       api("POST", `/api/extensions/${id}/activate-version`, {

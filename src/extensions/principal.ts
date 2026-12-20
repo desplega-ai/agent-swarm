@@ -41,6 +41,11 @@ const requestPrincipals = new WeakMap<
   { principal: ExtensionPrincipal; provenance: ScriptRunProvenance }
 >();
 
+/** True when the installation acts as itself (principal mode), not through its `ext:` agent. */
+export function isPrincipalMode(loaded: { record: Pick<Extension, "identityMode"> }): boolean {
+  return loaded.record.identityMode === "principal";
+}
+
 /** The actor ID that records a run of this installation and version, for example in `script_runs.agentId`. */
 export function extensionActorId(binding: { extensionId: string; version: number }): string {
   return `extension:${binding.extensionId}@${binding.version}`;
@@ -231,10 +236,19 @@ export function extensionRunCredential(
   let renewal: Promise<MintedExtensionCredential> | undefined;
   let released = false;
   const getBinding = () => {
-    binding ??= deps.activeBinding(extension).then((found) => {
-      if (!found) throw new Error(`Extension version ${extension.activeVersion} was not found`);
-      return found;
-    });
+    binding ??= deps.activeBinding(extension).then(
+      (found) => {
+        // Kept: the version of a registered installation does not change, so a missing
+        // snapshot stays missing until it registers again with a new credential.
+        if (!found) throw new Error(`Extension version ${extension.activeVersion} was not found`);
+        return found;
+      },
+      (error: unknown) => {
+        // A failed read (for example a storage error) is not kept: the next call reads again.
+        binding = undefined;
+        throw error;
+      },
+    );
     return binding;
   };
   const renew = (found: ExtensionRunBinding) => {
