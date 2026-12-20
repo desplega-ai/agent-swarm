@@ -264,6 +264,9 @@ The adapter sets `FX_PROVIDER`, `FX_PERMISSION_MODE=full-access`, `FX_AUTO_UPGRA
 | `NAN_BASE_URL` | No | `https://api.nan.builders/v1` | Overrides the NaN API root for pi, opencode and the key check. Not a secret. Every [registry provider](/docs/guides/harness-configuration#adding-a-provider) reads `<ID>_BASE_URL` the same way |
 | `HELMCODE_BASE_URL` | No | `https://api.helmcode.com/v1` | Overrides the Helmcode API root for pi, opencode and the key check. Not a secret |
 | `OPENCODE_ALLOWED_AGENTS` | No | - | Comma-separated allowlist of OpenCode native agent IDs a task may select with `metadata.nativeAgent`. Unset allows any well-formed ID except the reserved `swarm` |
+| `OPENCODE_NATIVE_CONFIG_DIR` | No | - | Absolute path to a trusted, read-only OpenCode config directory used for a task's native agent and its subagents. Set in the worker's startup environment; invalid settings fail native task startup. See [Harness providers](/docs/guides/harness-providers) |
+| `OPENCODE_NATIVE_SKILLS_DIR` | No | - | Optional additional trusted, read-only absolute skills directory for native OpenCode tasks. Skills under the config directory's `skills/` are discovered automatically |
+| `OPENCODE_NATIVE_SUBAGENT_DEPTH` | No | `2` | Maximum native OpenCode subagent nesting below the root, `1`–`8` |
 | `OPENCODE_SDK_PATH` | No | Global npm root | Absolute path to `@opencode/sdk/dist/index.js`, when it is not under `/usr/lib/node_modules` or `/usr/local/lib/node_modules` |
 | `OPENCODE_SKILLS_DIR` | No | `~/.opencode/skills` | Directory used by the OpenCode inline resolver for `/<skill>` prompts |
 | `MODEL_OVERRIDE` | No | `openrouter/qwen/qwen3-coder-flash` | Model string passed to opencode. Use `provider/model-id` format (e.g. `anthropic/claude-sonnet-4-6`, `openai/gpt-4o`) |
