@@ -41,6 +41,14 @@ const STUBS: Record<string, Record<string, unknown>> = {
     DialogHeader: Box,
     DialogTitle: Box,
   },
+  // The Radix select does not open in happy-dom: a button picks None.
+  "@/components/schedules/model-pick-select": {
+    ModelPickSelect: ({ onChange }: { onChange: (pick: Record<string, string>) => void }) => (
+      <button type="button" onClick={() => onChange({ profile: "", modelGroup: "" })}>
+        Pick none
+      </button>
+    ),
+  },
 };
 const SRC = join(import.meta.dir, "../..");
 for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(SRC)) {
@@ -58,6 +66,9 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { ScheduleDialog } = await import("./schedule-dialog");
 const { EditScheduleDialog } = await import("../../pages/schedules/[id]/page");
+const { ManagedNotice } = await import("../shared/managed-notice");
+const { ManagedAssetError } = await import("../../api/client");
+const { MemoryRouter } = await import("react-router-dom");
 
 afterAll(() => GlobalRegistrator.unregister());
 
@@ -67,11 +78,27 @@ afterEach(async () => {
   unmount = async () => {};
 });
 
+/** Types `value` into the input labelled `label`, as React sees a user edit. */
+async function typeInto(container: HTMLElement, label: string, value: string) {
+  const target = [...container.querySelectorAll("label")].find((l) => l.textContent === label);
+  const input = container.querySelector(`#${CSS.escape(target?.htmlFor ?? "")}`);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no input labelled ${label}`);
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 /** Mounts a dialog whose save resolves only when the test calls `release`. */
 async function mountDelayedSave(
-  render: (onOpenChange: (open: boolean) => void, onSubmit: () => Promise<void>) => ReactNode,
+  render: (
+    onOpenChange: (open: boolean) => void,
+    onSubmit: (data?: Record<string, unknown>) => Promise<void>,
+  ) => ReactNode,
 ) {
   const openChanges: boolean[] = [];
+  const submitted: unknown[] = [];
   let release = () => {};
   const saved = new Promise<void>((resolve) => {
     release = resolve;
@@ -84,7 +111,10 @@ async function mountDelayedSave(
       <QueryClientProvider client={new QueryClient()}>
         {render(
           (open) => openChanges.push(open),
-          () => saved,
+          (data) => {
+            submitted.push(data);
+            return saved;
+          },
         )}
       </QueryClientProvider>,
     ),
@@ -95,7 +125,13 @@ async function mountDelayedSave(
   };
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((b) => b.textContent === label);
-  return { container, openChanges, button, release: async () => act(async () => release()) };
+  return {
+    container,
+    openChanges,
+    submitted,
+    button,
+    release: async () => act(async () => release()),
+  };
 }
 
 /** Sends the save, tries every way out while it is in flight, then lets it land. */
@@ -148,7 +184,169 @@ test("Edit holds the dialog open until a delayed save lands", async () => {
       onSubmit={onSubmit}
     />
   ));
+  // A save sends only changed fields, and a form without a change closes with no request.
+  await typeInto(dialog.container, "Cron Expression *", "0 3 * * *");
   // The page's own onSubmit closes Edit after the save; the dialog never closes itself.
   await expectSaveHoldsDialog(dialog);
   expect(dialog.openChanges).toEqual([]);
+  expect(dialog.submitted).toEqual([{ cronExpression: "0 3 * * *", intervalMs: null }]);
+});
+
+test("Edit without a change closes with no request", async () => {
+  const schedule = {
+    id: "s3",
+    key: "shared/s3/",
+    name: "Hourly",
+    targetType: "agent-task",
+    taskTemplate: "Check the queue",
+    cronExpression: "0 * * * *",
+    tags: [],
+    priority: 50,
+    enabled: true,
+    timezone: "UTC",
+    createdAt: "2026-12-01T00:00:00Z",
+    lastUpdatedAt: "2026-12-01T00:00:00Z",
+  } as unknown as ScheduledTask;
+  const dialog = await mountDelayedSave((onOpenChange, onSubmit) => (
+    <EditScheduleDialog
+      schedule={schedule}
+      agents={[]}
+      open
+      onOpenChange={onOpenChange}
+      onSubmit={onSubmit}
+    />
+  ));
+  await act(async () => {
+    dialog.container
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(dialog.submitted).toEqual([]);
+  expect(dialog.openChanges).toEqual([false]);
+});
+
+for (const [field, saved] of [
+  ["profile", "fast-claude"],
+  ["modelGroup", "cheap"],
+] as const) {
+  test(`Edit sends an explicit null when the user clears a saved ${field}`, async () => {
+    const schedule = {
+      id: `s-${field}`,
+      key: `shared/s-${field}/`,
+      name: "Nightly",
+      targetType: "agent-task",
+      taskTemplate: "Run the report",
+      cronExpression: "0 2 * * *",
+      tags: [],
+      priority: 50,
+      enabled: true,
+      timezone: "UTC",
+      [field]: saved,
+      createdAt: "2026-12-01T00:00:00Z",
+      lastUpdatedAt: "2026-12-01T00:00:00Z",
+    } as unknown as ScheduledTask;
+    const dialog = await mountDelayedSave((onOpenChange, onSubmit) => (
+      <EditScheduleDialog
+        schedule={schedule}
+        agents={[]}
+        open
+        onOpenChange={onOpenChange}
+        onSubmit={onSubmit}
+      />
+    ));
+    await act(async () => dialog.button("Pick none")?.click());
+    await act(async () => {
+      dialog.container
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await dialog.release();
+    // The clear travels: the dialog does not close with no request.
+    expect(dialog.submitted).toEqual([{ [field]: null }]);
+    expect(dialog.openChanges).toEqual([]);
+  });
+}
+
+test("Edit of a managed schedule sends only the changed operator field", async () => {
+  const schedule = {
+    id: "s2",
+    key: "shared/s2/",
+    name: "digest-daily",
+    targetType: "script",
+    scriptName: "digest-collect",
+    scriptArgs: { hours: 24 },
+    cronExpression: "0 2 * * *",
+    tags: [],
+    priority: 50,
+    enabled: true,
+    timezone: "UTC",
+    managedBy: { extensionId: "e1", extensionName: "digest", state: "managed" },
+    createdAt: "2026-12-01T00:00:00Z",
+    lastUpdatedAt: "2026-12-01T00:00:00Z",
+  } as unknown as ScheduledTask;
+  const dialog = await mountDelayedSave((onOpenChange, onSubmit) => (
+    <EditScheduleDialog
+      schedule={schedule}
+      agents={[]}
+      open
+      onOpenChange={onOpenChange}
+      onSubmit={onSubmit}
+    />
+  ));
+  const field = (label: string) => {
+    const target = [...dialog.container.querySelectorAll("label")].find(
+      (l) => l.textContent === label,
+    );
+    return dialog.container.querySelector(`#${CSS.escape(target?.htmlFor ?? "")}`) as
+      | HTMLInputElement
+      | HTMLTextAreaElement;
+  };
+  // The package fields show read-only: name, target script and its arguments.
+  expect((field("Name *") as HTMLInputElement).readOnly).toBe(true);
+  expect(field("Script").readOnly).toBe(true);
+  expect(field("Script Args (JSON)").readOnly).toBe(true);
+  await typeInto(dialog.container, "Cron Expression *", "15 7 * * *");
+  await act(async () => {
+    dialog.container
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await dialog.release();
+  expect(dialog.submitted).toEqual([{ cronExpression: "15 7 * * *", intervalMs: null }]);
+});
+
+test("ManagedNotice shows a refusal only on the asset that it refused", async () => {
+  // The schedule page stays mounted when the user opens schedule b: a's refusal stays in state.
+  const refusal = new ManagedAssetError({
+    error: "managed",
+    kind: "schedule",
+    id: "a",
+    extensionId: "e1",
+    extensionName: "digest",
+    fields: ["name"],
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  unmount = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  const render = (id: string) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <ManagedNotice kind="schedule" id={id} name={id} managedBy={null} refusal={refusal} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+  await render("a");
+  expect(container.querySelector('[data-testid="managed-notice"]')?.textContent).toContain(
+    "Not saved",
+  );
+  // Unmanaged schedule b gets no owner and no Detach from a's refusal.
+  await render("b");
+  expect(container.innerHTML).toBe("");
 });

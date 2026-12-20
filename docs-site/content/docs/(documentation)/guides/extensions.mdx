@@ -315,10 +315,24 @@ A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission`
 ## Runtime grants
 
 An administrator can grant runtime operations to one stored version of an installed extension: the active version, or another version before you activate it.
+An install or an activation can also grant them (see below).
 A grant binds to that version and its content hash.
 
 A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
-Grant what the hooks need before you enable a new install, or their calls are denied.
+
+Install is consent.
+An install, an upgrade, or an `activate-version` call grants the version the supported operations that its code uses, in the same step, when one of these is true:
+
+- The caller may grant: an admin user with RBAC on, or the operator key or a dashboard user with RBAC off.
+- The version has exactly the content of the catalog entry with its name in this image. That code ships in the image and is reviewed in the repository, so a lead or a worker gets the grants too.
+
+The response lists what the call granted in `autoGranted`.
+Grants that the version already has stay as they are.
+A grant from catalog content records no person: the run log names the catalog as the reason.
+When the version would hold more than 64 grants, the call grants nothing and says why in `autoGrantSkipped`.
+The configuration (`config`) is not part of the catalog content: whoever installs a template chooses it.
+Any other caller, for example a lead that installs an inline bundle or a changed copy of a template, grants nothing: an admin grants what the hooks need, or their calls are denied.
+The task requester is never consent, because a lead can name any requester on a task that it creates.
 
 | Operation | What it allows |
 |---|---|
@@ -357,8 +371,8 @@ An older version never gets its old grants back. Before a rollback, review that 
 Uninstall deletes the grants.
 
 `GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
-`activate-version` refuses a version that would run with operations it is not granted. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
-Grant them to that version first, or send `"force": true` to activate it without them:
+`activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or a caller that may not grant with content that is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+An admin activates it or grants them to that version first, or send `"force": true` to activate it without them (`force` grants nothing):
 
 ```bash
 curl -X POST "$API/api/extensions/<id>/activate-version" \
@@ -367,8 +381,10 @@ curl -X POST "$API/api/extensions/<id>/activate-version" \
   -d '{"version":3,"force":true}'
 ```
 
-A new version that you install over an enabled extension becomes active at once only when its code uses no operation without a grant.
-Otherwise it stays staged and the current version keeps running: grant the staged version, then activate it.
+A new version that the operator key or a dashboard user installs over an enabled extension becomes active at once, when its code uses no operation without a grant after the grants of the install.
+A lead that may activate does the same for catalog content.
+Otherwise the new version stays staged and the current version keeps running: an admin activates it, or grants the staged version first.
+Code that uses an unsupported operation always stays staged.
 
 ## Install and operate
 
@@ -494,7 +510,8 @@ An upgrade merges each setting. A setting you did not change takes the new versi
 Any other change is an edit: the script source or executor, a schedule's name, description, args, target, task type or schedule type, a workflow's name or definition, a skill field, owner or file, or a delete. A schedule's tags stay editable. The extension owns these package fields, so the API refuses the edit with 409 `managed_by_extension` (MCP tools return the same reason), even for a Lead or the operator.
 To edit the package fields yourself, detach the asset first: `POST /api/assets/{kind}/{id}/detach`, or the `extension-asset-detach` tool with `{ "kind": "schedule", "id": "<id>" }`. The agent that installed the extension, a Lead, the operator or a dashboard user can detach (with RBAC on, an admin). A detach deletes and copies nothing, and a second one changes nothing. From then on the asset is yours: you can edit it freely, upgrades skip it, and extension enable and disable leave it alone. A detach while the extension is disabled leaves the asset off, so turn it on yourself. This does not reverse on its own.
 A detached schedule or workflow runs as whoever took it over. When an agent detaches it, that agent becomes its creator, and its runs act as that agent. When a person or the operator detaches it, it has no creator, the same as a schedule or workflow that you make in the dashboard. An upgrade or an uninstall that keeps a changed schedule or workflow applies the same rule to the agent or person that runs it.
-Reads of schedules, workflows, scripts and skills show the owner as `managedBy: { extensionId, extensionName, state }`. `state` is `managed`, or `replaced` after a detach.
+Reads of schedules, workflows, scripts and skills show the owner as `managedBy: { extensionId, extensionName, state }`. `state` is `managed`, or `replaced` after a detach. `GET /api/extensions/{id}` lists the live assets of the extension with their state in `assets`.
+In the dashboard, the schedule, workflow, script and skill lists show a chip with the name of the extension that manages each asset. The asset page shows a notice that names the extension, lists the settings that stay editable, and has a **Detach** button. The edit forms show the package fields read-only and send only the fields that you change. The extension page lists its assets as managed or detached.
 A file import never overwrites a managed asset. It skips the asset and logs a conflict that names the extension.
 Uninstall deletes only an asset that you did not edit or configure. Any setting counts, for example a schedule's target worker, a workflow's params, or a script's key. Uninstall detaches every other asset and keeps it.
 A detached asset stays in place, but the extension no longer tracks it.

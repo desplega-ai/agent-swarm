@@ -307,6 +307,54 @@ export function extensionsContract(engine: ContractEngine): void {
       expect((await repo.listRuns("e1", 10)).map((row) => row.id)).toEqual(["r4", "r3", "r2"]);
     });
 
+    test("adding runtime grants inserts only the new operations and keeps the existing rows", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      const T1 = "2026-11-21T13:00:00.000Z";
+      expect(
+        await repo.replacePermissions({
+          extensionId: "e1",
+          version: 1,
+          contentHash: "h1",
+          operations: ["get-tasks"],
+          actor: "admin",
+          now: T0,
+        }),
+      ).toBe(true);
+      const add = (extensionId: string, operations: string[]) =>
+        repo.addPermissions({
+          extensionId,
+          version: 1,
+          contentHash: "h1",
+          operations,
+          actor: null,
+          now: T1,
+        });
+      expect(await add("e1", ["get-tasks", "db-query", "db-query"])).toEqual(["db-query"]);
+      expect(await repo.listPermissions("e1", 1, "h1")).toEqual([
+        {
+          extensionId: "e1",
+          version: 1,
+          operation: "db-query",
+          contentHash: "h1",
+          created_by: null,
+          updated_by: null,
+          createdAt: T1,
+        },
+        {
+          extensionId: "e1",
+          version: 1,
+          operation: "get-tasks",
+          contentHash: "h1",
+          created_by: "admin",
+          updated_by: "admin",
+          createdAt: T0,
+        },
+      ]);
+      expect(await add("e1", ["db-query"])).toEqual([]);
+      // A missing extension takes none.
+      expect(await add("missing", ["db-query"])).toBeNull();
+    });
+
     test("runtime grants bind to the active version and never come back after activation", async () => {
       await repo.insert(newExtension({ id: "e1" }));
       await repo.insert(newExtension({ id: "e2" }));

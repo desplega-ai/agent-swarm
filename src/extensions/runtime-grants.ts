@@ -5,6 +5,7 @@ import {
   MAX_RUNTIME_GRANTS,
   SHARED_STATE_GRANT_PREFIX,
 } from "@desplega/extensions/runtime-operations";
+import ts from "typescript";
 import {
   getExtensionById,
   getExtensionVersion,
@@ -14,6 +15,7 @@ import {
 import { getStorage } from "../be/storage";
 import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
 import type { Extension } from "../types";
+import { isCatalogContent } from "./catalog";
 
 /**
  * Administrator runtime grants (extensions stack, PR 5 and step 6a).
@@ -22,6 +24,14 @@ import type { Extension } from "../types";
  * snapshot, use one runtime operation from `@desplega/extensions/runtime-operations`. The
  * grants of the active version apply. An admin can also prepare the grants of any other stored
  * version before activating it: a staged one before an upgrade, an older one before a rollback.
+ *
+ * Install is consent: an install, an upgrade or an activation also grants the operations that
+ * the version's code uses (`scanRuntimeOperations`), in the same transaction, when someone
+ * consents (`grantConsent`): the caller may grant (`extension.grant`), or the version has
+ * exactly the content of the catalog entry of its name in this image. Other callers, for
+ * example a Lead or a worker with other content, still leave the version without grants: an
+ * upgrade then stays staged until an admin grants or activates it. An operation that no grant
+ * allows (`unsupported`) is never granted.
  *
  * A principal-mode installation (src/extensions/principal.ts) gets exactly these operations,
  * plus its own KV state. A legacy installation still acts through its `ext:` agent and does
@@ -103,24 +113,94 @@ export async function activeRuntimeGrants(
 export type VersionRuntimeOperations = {
   version: number;
   contentHash: string;
-  /** Grantable operations that the code names, from a scan of its source files. */
+  /**
+   * Grantable operations that the code calls on a `swarm` receiver, from a syntax scan of its
+   * source files (`scanRuntimeOperations`). Install and activation grant them with consent.
+   */
   used: string[];
   /** Operations granted to this version and content hash. */
   granted: string[];
-  /** `used` operations without a grant: denied until an admin grants them. */
+  /** `used` operations without a grant: denied until someone grants them. */
   ungranted: string[];
-  /** SDK operations that the code names and no grant allows: always denied. */
+  /** SDK operations that the code calls and no grant allows: always denied. */
   unsupported: string[];
 };
 
-const SDK_CALL = /\b([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)\s*\(/g;
-const SHARED_NAMESPACE_LITERAL = /["'`](ext:[A-Za-z0-9][A-Za-z0-9._:-]*)["'`]/g;
 const SOURCE_FILE = /\.(?:ts|mts|js|mjs)$/;
 
+/** `node` without the wrappers that do not change its value: parentheses, `!`, `as`, `satisfies`, `<T>`. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let inner = node;
+  while (
+    ts.isParenthesizedExpression(inner) ||
+    ts.isNonNullExpression(inner) ||
+    ts.isAsExpression(inner) ||
+    ts.isSatisfiesExpression(inner) ||
+    ts.isTypeAssertionExpression(inner)
+  ) {
+    inner = inner.expression;
+  }
+  return inner;
+}
+
+/** `swarm` or `<anything>.swarm`, through `unwrap`: the receiver of an SDK call. */
+function isSwarmReceiver(node: ts.Expression): boolean {
+  const receiver = unwrap(node);
+  if (ts.isIdentifier(receiver)) return receiver.text === "swarm";
+  return ts.isPropertyAccessExpression(receiver) && receiver.name.text === "swarm";
+}
+
+/** The text of a string literal without substitutions, through `unwrap`. */
+function literalText(node: ts.Expression): string | null {
+  const inner = unwrap(node);
+  return ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner) ? inner.text : null;
+}
+
+/** A node that starts a lexical scope: names declared in it are not visible outside it. */
+function isScope(node: ts.Node): boolean {
+  return (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isModuleBlock(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isCatchClause(node) ||
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isFunctionLike(node)
+  );
+}
+
+/** The nearest scope that contains `node`. */
+function scopeOf(node: ts.Node): ts.Node {
+  let scope = node.parent;
+  while (!isScope(scope)) scope = scope.parent;
+  return scope;
+}
+
+/** Each identifier that a declaration name binds, also inside a destructuring pattern. */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) =>
+    ts.isOmittedExpression(element) ? [] : boundNames(element.name),
+  );
+}
+
 /**
- * The runtime operations that a bundle's hook and script code names: each `ctx.swarm` method
- * call it contains, and each `ext:` namespace literal when it calls a KV method. Advice only, so
- * that an admin can grant before activation: a call the scan misses is still denied at run time.
+ * The runtime operations that a bundle's hook and script code calls: each `ctx.swarm.<method>(`
+ * or `swarm.<method>(` call, and for each KV call (`ctx.swarm.kv_*`) the `ext:` namespace of
+ * its `namespace` argument, written as a string literal or as a `const` initialized with one.
+ * Install and activation grant the `used` operations automatically when someone consents
+ * (`grantConsent`), and an admin can grant them before activation.
+ *
+ * The scan reads the syntax tree (TypeScript's parser, as the import allowlist does), not the
+ * text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing.
+ * A namespace identifier means the declaration that the KV call sees: the nearest scope around
+ * the call that declares the name. A `const` of the same name in another function grants
+ * nothing, and a parameter, a `let` or a function of that name hides an outer `const`.
+ * It finds only calls written out on a `swarm` receiver. A call that it misses (a computed
+ * method name, an aliased receiver, a namespace built at run time) gets no automatic grant, and
+ * the runtime check still denies it.
  */
 export function scanRuntimeOperations(files: Record<string, string>): {
   used: string[];
@@ -131,24 +211,87 @@ export function scanRuntimeOperations(files: Record<string, string>): {
   const state = EXTENSION_STATE_OPERATIONS as readonly string[];
   const used = new Set<string>();
   const unsupported = new Set<string>();
-  const sources = Object.entries(files)
-    .filter(([path]) => SOURCE_FILE.test(path))
-    .map(([, content]) => content);
-  let usesState = false;
-  for (const content of sources) {
-    for (const [, method] of content.matchAll(SDK_CALL)) {
-      const tool = method ? methods[method] : undefined;
-      if (!tool) continue;
-      if (state.includes(tool)) usesState = true;
-      else if (grantable.includes(tool)) used.add(tool);
-      else unsupported.add(tool);
-    }
-  }
-  if (usesState) {
-    for (const content of sources) {
-      for (const [, namespace] of content.matchAll(SHARED_NAMESPACE_LITERAL)) {
+  for (const [path, content] of Object.entries(files)) {
+    if (!SOURCE_FILE.test(path)) continue;
+    const source = ts.createSourceFile(
+      path,
+      content,
+      ts.ScriptTarget.Latest,
+      true,
+      /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS,
+    );
+    // Per scope, each name it declares: the string of a `const` literal, or null for any other
+    // declaration (a `let`, a parameter, a function, a `const` with another initializer).
+    const bindings = new Map<ts.Node, Map<string, string | null>>();
+    const bind = (scope: ts.Node, name: string, value: string | null): void => {
+      const names = bindings.get(scope) ?? new Map<string, string | null>();
+      // Two declarations of one name in one scope (a `var` twice): the value is not known.
+      bindings.set(scope, names.set(name, names.has(name) ? null : value));
+    };
+    const kvArguments: ts.Expression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node)) {
+        const constant =
+          ts.isVariableDeclarationList(node.parent) &&
+          (node.parent.flags & ts.NodeFlags.Const) !== 0;
+        const value = constant && node.initializer ? literalText(node.initializer) : null;
+        for (const name of boundNames(node.name)) {
+          bind(scopeOf(node), name, ts.isIdentifier(node.name) ? value : null);
+        }
+      } else if (ts.isParameter(node)) {
+        for (const name of boundNames(node.name)) bind(scopeOf(node), name, null);
+      } else if (
+        (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+        node.name !== undefined
+      ) {
+        bind(scopeOf(node), node.name.text, null);
+      }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        isSwarmReceiver(node.expression.expression)
+      ) {
+        const tool = methods[node.expression.name.text];
+        if (tool && state.includes(tool)) {
+          if (node.arguments[0]) kvArguments.push(node.arguments[0]);
+        } else if (tool && grantable.includes(tool)) used.add(tool);
+        else if (tool) unsupported.add(tool);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    /** The literal of the `const` that `identifier` names where it is written, else null. */
+    const resolve = (identifier: ts.Identifier): string | null => {
+      for (let node: ts.Node = identifier; node.parent; node = node.parent) {
+        const names = bindings.get(node.parent);
+        if (names?.has(identifier.text)) return names.get(identifier.text) ?? null;
+      }
+      return null;
+    };
+    for (const argument of kvArguments) {
+      const options = unwrap(argument);
+      if (!ts.isObjectLiteralExpression(options)) continue;
+      for (const property of options.properties) {
+        let value: ts.Expression | null = null;
+        if (
+          ts.isPropertyAssignment(property) &&
+          (ts.isIdentifier(property.name) ||
+            ts.isStringLiteral(property.name) ||
+            ts.isNoSubstitutionTemplateLiteral(property.name)) &&
+          property.name.text === "namespace"
+        ) {
+          value = unwrap(property.initializer);
+        } else if (
+          ts.isShorthandPropertyAssignment(property) &&
+          property.name.text === "namespace"
+        ) {
+          value = property.name;
+        }
+        if (!value) continue;
+        const namespace = literalText(value) ?? (ts.isIdentifier(value) ? resolve(value) : null);
+        if (namespace === null) continue;
         const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
-        if (isGrantableRuntimeOperation(grant)) used.add(grant);
+        if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
       }
     }
   }
@@ -231,6 +374,139 @@ async function recordGrantChange(
     message: `Runtime grants: ${operations.length > 0 ? operations.join(", ") : "none"}.`,
     subject: extension.name,
   });
+}
+
+/**
+ * Who consents to grant a version the operations its code uses, at install or activation:
+ * - `catalog`: the version has exactly the content of the catalog entry of its name in this
+ *   image. That code ships in the image and is reviewed in this repository, so the grant needs
+ *   no admin, whoever installs or activates it (a Lead, a worker, the operator key). Its
+ *   `config` is not part of that content: the caller chooses it.
+ * - `admin`: the caller may grant (`extension.grant`): an admin user with RBAC on, or the
+ *   operator key or a dashboard user with RBAC off.
+ * The task requester is never consent: a Lead can name any requester on a task it creates.
+ */
+export type GrantConsent = "admin" | "catalog";
+
+/**
+ * The consent for content `contentHash` of installation `name`, or null without one. Pass the
+ * hash computed from the content itself, or null when it is not known: then only the caller
+ * can consent. `callerMayGrant` runs only for content that is not catalog content, so that the
+ * permission audit records an `extension.grant` check only when it decides the grant.
+ */
+export function grantConsent(
+  name: string,
+  contentHash: string | null,
+  callerMayGrant: () => boolean,
+): GrantConsent | null {
+  if (contentHash !== null && isCatalogContent(name, contentHash)) return "catalog";
+  return callerMayGrant() ? "admin" : null;
+}
+
+/** An automatic grant at install or activation: who consents, and who acts. */
+export type ConsentedGrant = {
+  consent: GrantConsent;
+  /**
+   * The audit user of the call. It becomes `created_by` of the new grant rows for `admin`
+   * consent. For `catalog` consent `created_by` stays null: the run log names the consent, and
+   * the audit user of a Lead (a task requester) never consents.
+   */
+  actor: string | null;
+  /** The agent that called, recorded on the run log entry. */
+  agentId?: string;
+};
+
+/**
+ * The stored version that holds content `contentHash`: the newest version, or the active one
+ * after a rollback (the extension row then holds the content of the active version). Null for
+ * content that neither holds.
+ */
+export async function storedVersionWithContent(
+  extension: Pick<Extension, "id" | "version" | "activeVersion">,
+  contentHash: string,
+): Promise<number | null> {
+  for (const version of new Set([extension.version, extension.activeVersion])) {
+    if ((await getExtensionVersion(extension.id, version))?.contentHash === contentHash) {
+      return version;
+    }
+  }
+  return null;
+}
+
+/**
+ * The operations that an automatic grant adds: `operations` that the version is not granted
+ * yet (`granted`). When the version would then hold more than MAX_RUNTIME_GRANTS grants, it adds
+ * nothing and `skipped` says why: the install or activation then goes on as without consent.
+ */
+export function plannedRuntimeGrants(
+  version: number,
+  granted: readonly string[],
+  operations: readonly string[],
+): { operations: string[]; skipped: string | null } {
+  const added = [...new Set(operations)].filter((op) => !granted.includes(op)).sort();
+  const total = granted.length + added.length;
+  if (total <= MAX_RUNTIME_GRANTS) return { operations: added, skipped: null };
+  return {
+    operations: [],
+    skipped: `Granted nothing automatically: version ${version} would hold ${total} runtime grants, more than the limit of ${MAX_RUNTIME_GRANTS}. An admin grants them with PUT /api/extensions/{id}/runtime-grants.`,
+  };
+}
+
+/** The operations granted to one stored version and content hash, sorted. */
+export async function grantedRuntimeOperations(
+  extensionId: string,
+  version: number,
+  contentHash: string,
+): Promise<string[]> {
+  return (await versionGrants(extensionId, version, contentHash)).operations;
+}
+
+/**
+ * Add `operations` to the grants of one stored version, in the caller's transaction, so that a
+ * failed write rolls back the install or the activation too. Only the operations that the
+ * version is not granted yet get a row: an existing grant keeps its row (who set it, and when).
+ * Each operation must be grantable. The caller checks the limit (`plannedRuntimeGrants`).
+ * It records a `lifecycle.runtime-grants.consented` run (consent `admin`) or `.catalog` run
+ * (consent `catalog`). Nothing is written when `contentHash` is not the stored content of that
+ * version: a grant binds only to the code that was scanned. Returns the added operations, sorted.
+ */
+export async function addRuntimeGrants(input: {
+  extension: Pick<Extension, "id" | "name">;
+  version: number;
+  contentHash: string;
+  operations: readonly string[];
+  grant: ConsentedGrant;
+}): Promise<string[]> {
+  if (input.operations.length === 0) return [];
+  const unknown = input.operations.filter((op) => !isGrantableRuntimeOperation(op));
+  if (unknown.length > 0) {
+    throw new RuntimeGrantError(`Unknown runtime operations: ${unknown.join(", ")}.`, 400);
+  }
+  const snapshot = await getExtensionVersion(input.extension.id, input.version);
+  if (snapshot?.contentHash !== input.contentHash) return [];
+  const added = await getStorage().repos.extensions.addPermissions({
+    extensionId: input.extension.id,
+    version: input.version,
+    contentHash: input.contentHash,
+    operations: input.operations,
+    actor: input.grant.consent === "catalog" ? null : input.grant.actor,
+    now: new Date().toISOString(),
+  });
+  if (added === null) throw new RuntimeGrantError("Extension not found", 404);
+  if (added.length === 0) return [];
+  await insertExtensionRun({
+    extensionId: input.extension.id,
+    version: input.version,
+    event: `lifecycle.runtime-grants.${input.grant.consent === "catalog" ? "catalog" : "consented"}`,
+    action: "continue",
+    message:
+      input.grant.consent === "catalog"
+        ? `Runtime grants added for catalog content of this image: ${added.join(", ")}.`
+        : `Runtime grants added by the caller of the install or activation: ${added.join(", ")}.`,
+    agentId: input.grant.agentId,
+    subject: input.extension.name,
+  });
+  return added;
 }
 
 /**

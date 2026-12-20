@@ -9701,7 +9701,7 @@ export interface paths {
         put?: never;
         /**
          * Install an extension from the catalog or an inline bundle
-         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only the runtime operations an admin grants. An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once, unless it would run as the extension with operations it is not granted (`runtimeOperations.ungranted` or `.unsupported`): then it stays staged, the current version keeps running, and an admin can grant the staged version before `POST /api/extensions/{id}/activate-version`.
+         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.
          */
         post: operations["extensions_install"];
         delete?: never;
@@ -9871,7 +9871,7 @@ export interface paths {
         put?: never;
         /**
          * Activate an extension version
-         * @description Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. A version that would run as the extension with operations it is not granted is refused with 409 `runtime_grants_missing`, which lists them: grant them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.
+         * @description Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). A version that would still run as the extension with operations it is not granted (an unsupported operation, or a caller who may not grant with other content) is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.
          */
         post: operations["extensions_activate_version"];
         delete?: never;
@@ -28877,6 +28877,7 @@ export interface paths {
                                 createdBy?: string;
                                 updatedBy?: string;
                                 favorite?: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[] | {
                                 /** Format: uuid */
                                 id: string;
@@ -35801,11 +35802,11 @@ export interface components {
         ExtensionVersionRuntimeOperations: {
             version: number;
             contentHash: string;
-            /** @description Grantable runtime operations that the version's hook and script code names (a scan of its source). Advice only: the grants decide each call at run time. */
+            /** @description Grantable runtime operations that the version's hook and script code calls on a `swarm` receiver (`ctx.swarm.<method>(` or `swarm.<method>(`), from a syntax scan of its source: comments and strings name nothing. A shared `kv-namespace:ext:<namespace>` counts only as the `namespace` argument of a KV call, as a string literal or a `const` with one. An install or activation with consent grants these operations. The grants decide each call at run time: a call that the scan misses is denied. */
             used: string[];
             /** @description Operations granted to this version and content hash */
             granted: string[];
-            /** @description Used operations without a grant. In principal mode each call to one is denied, and the denial counts toward auto-disable. Grant them with PUT /api/extensions/{id}/runtime-grants, also before activating a version. */
+            /** @description Used operations without a grant. In principal mode each call to one is denied, and the denial counts toward auto-disable. An install or activation with consent (an admin caller, or catalog content of this image) grants them in the same step. An admin can also grant them with PUT /api/extensions/{id}/runtime-grants, also before activating a version. */
             ungranted: string[];
             /** @description Operations that the code names and no grant allows. They are always denied in principal mode. */
             unsupported: string[];
@@ -35839,6 +35840,18 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+        };
+        ExtensionLiveAsset: {
+            /** @enum {string} */
+            kind: "script" | "schedule" | "workflow" | "skill";
+            id: string;
+            /** @description The live name */
+            name: string;
+            /**
+             * @description `managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.
+             * @enum {string}
+             */
+            state: "managed" | "replaced";
         };
         ExtensionVersion: {
             id: string;
@@ -37527,6 +37540,10 @@ export interface operations {
                             }[];
                         } | null;
                         runtimeOperations: components["schemas"]["ExtensionVersionRuntimeOperations"];
+                        /** @description Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. */
+                        autoGranted: string[];
+                        /** @description Why this call granted nothing although someone consents: the version would hold more runtime grants than the limit. The install or activation then goes on as without consent. Null otherwise. */
+                        autoGrantSkipped: string | null;
                     };
                 };
             };
@@ -37653,6 +37670,8 @@ export interface operations {
                         files: {
                             [key: string]: string;
                         };
+                        /** @description The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out. */
+                        assets: components["schemas"]["ExtensionLiveAsset"][];
                         /** @description What the active and a staged version use and are granted */
                         runtimeOperations: {
                             active: components["schemas"]["ExtensionVersionRuntimeOperations"];
@@ -37980,7 +37999,7 @@ export interface operations {
             content: {
                 "application/json": {
                     version: number;
-                    /** @description Activate even when the version would run as the extension without a grant for operations its code uses. Each call to one is then denied. */
+                    /** @description Activate even when the version would run as the extension without a grant for operations its code uses, and grant nothing. Each call to one is then denied. */
                     force?: boolean;
                 };
             };
@@ -37995,6 +38014,10 @@ export interface operations {
                     "application/json": {
                         extension: components["schemas"]["Extension"];
                         runtimeOperations: components["schemas"]["ExtensionVersionRuntimeOperations"] & unknown;
+                        /** @description Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. */
+                        autoGranted: string[];
+                        /** @description Why this call granted nothing although someone consents: the version would hold more runtime grants than the limit. The install or activation then goes on as without consent. Null otherwise. */
+                        autoGrantSkipped: string | null;
                     };
                 };
             };
@@ -38025,7 +38048,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, and `force` is not set. Nothing changed. Or the ext:<name> agent name is held by an agent that is not an extension identity */
+            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -38035,7 +38058,7 @@ export interface operations {
                         error: string;
                         message?: string;
                         version?: number;
-                        /** @description The ungranted and unsupported operations that the version's code uses */
+                        /** @description The operations that the version's code uses and that it would not be granted: the unsupported ones, and the ungranted ones when nobody consents to grant them */
                         operations?: string[];
                     };
                 };

@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { useSkills, useSkillUsage, useSyncRemoteSkills } from "@/api/hooks";
 import type { Skill } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { formatRelativeTime } from "@/lib/utils";
 import { AdoptionView } from "./components/adoption-view";
 import { SkillTypeBadge } from "./components/skill-type-badge";
@@ -116,6 +118,7 @@ export default function SkillsPage() {
                 </TooltipContent>
               </Tooltip>
             )}
+            <ManagedByBadge managedBy={params.data?.managedBy} />
           </span>
         ),
       },
@@ -205,6 +208,8 @@ export default function SkillsPage() {
 
   const onRowClicked = useCallback(
     (event: RowClickedEvent<SkillRow>) => {
+      // The owner badge is a link of its own.
+      if (isRowNavigationSuppressed(event.event?.target)) return;
       if (event.data) void navigate(`/skills/${event.data.id}`);
     },
     [navigate],

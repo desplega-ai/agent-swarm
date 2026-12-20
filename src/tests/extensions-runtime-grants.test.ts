@@ -2,7 +2,8 @@
  * Runtime grants (extensions stack, PR 5), the parts the black-box scenario cannot reach:
  * - every grantable operation is a tool the extension SDK exposes (an in-process registry);
  * - on PostgreSQL under tx replay, where each transaction callback runs twice, a grant, an
- *   activation and a revoke write their rows and their run-log entry once.
+ *   activation and a revoke write their rows and their run-log entry once, and so do the
+ *   automatic grants of an install and an activation.
  * The HTTP surface is covered in scripts/e2e/scenarios/extension-runtime-grants.ts and the
  * repository in packages/storage/test/contract/extensions.ts.
  */
@@ -17,6 +18,8 @@ import {
   installExtension,
   listExtensionRuns,
 } from "../be/extensions/db";
+import { getStorage } from "../be/storage";
+import { activateVersionWithGrants, installExtensionWithAssets } from "../extensions/lifecycle";
 import {
   activeRuntimeGrants,
   replaceRuntimeGrants,
@@ -128,5 +131,60 @@ describe.skipIf(!pgAdminUrl)("runtime grants on Postgres under tx replay", () =>
       "lifecycle.runtime-grants.replaced",
       "lifecycle.runtime-grants.replaced",
     ]);
+  });
+
+  test("the automatic grants of an install and an activation each write once", async () => {
+    const base = await loadBundleFixture("minimal");
+    const bundle = (version: string, calls: string[]) => ({
+      manifest: { ...base.manifest, name: "auto-grants", version },
+      files: {
+        "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", async (_event, ctx) => {
+${calls.map((call) => `    await ${call};`).join("\n")}
+    return { action: "continue" };
+  });
+};
+export default extension;
+`,
+      },
+    });
+    const installed = await installExtensionWithAssets({
+      ...bundle("1.0.0", ['ctx.swarm.db_query({ sql: "SELECT 1" })']),
+      grant: { consent: "admin", operations: ["db-query"], actor: "admin-user" },
+    });
+    expect(installed.autoGranted).toEqual(["db-query"]);
+    const id = installed.extension.id;
+    const rows = (version: number, hash: string) =>
+      getStorage().repos.extensions.listPermissions(id, version, hash);
+    expect(
+      (await rows(1, installed.extension.contentHash)).map((row) => [
+        row.operation,
+        row.created_by,
+      ]),
+    ).toEqual([["db-query", "admin-user"]]);
+
+    const staged = await installExtensionWithAssets(
+      bundle("1.1.0", [
+        'ctx.swarm.db_query({ sql: "SELECT 1" })',
+        'ctx.swarm.config_get({ key: "X" })',
+      ]),
+    );
+    expect(staged.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    const activated = await activateVersionWithGrants(id, 2, {
+      by: "admin-user",
+      grant: { actor: "admin-user", callerMayGrant: () => true },
+    });
+    expect(activated.autoGranted).toEqual(["db-query", "get-config"]);
+    expect(activated.extension.activeVersion).toBe(2);
+    expect((await rows(2, staged.extension.contentHash)).map((row) => row.operation)).toEqual([
+      "db-query",
+      "get-config",
+    ]);
+    expect(
+      (await listExtensionRuns(id))
+        .map((run) => run.event)
+        .filter((event) => event.startsWith("lifecycle.runtime-grants.")),
+    ).toEqual(["lifecycle.runtime-grants.consented", "lifecycle.runtime-grants.consented"]);
   });
 });

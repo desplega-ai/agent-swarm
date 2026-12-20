@@ -1,7 +1,7 @@
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { callTool, expectToolOk } from "./knowledge-helpers";
+import { callTool, expectToolError, expectToolOk } from "./knowledge-helpers";
 import { registerLead } from "./slack-helpers";
 import { registerWorker } from "./workflow-helpers";
 
@@ -21,6 +21,12 @@ import { registerWorker } from "./workflow-helpers";
  * of its values. A new install runs as the extension itself (step 6a), so that denial fails the
  * run and counts toward auto-disable. scripts/e2e/scenarios/extension-principal.ts covers the
  * record-only denials of a legacy install and the gate that keeps blocking.
+ *
+ * Install is consent: an admin user who installs an upgrade of an enabled extension grants the
+ * operations its code calls, and the upgrade activates. An admin who activates a version that
+ * the operator key staged grants its operations too. Each automatic grant writes rows that name
+ * the admin and a `lifecycle.runtime-grants.consented` run, and the hook's granted calls pass
+ * with no PUT.
  */
 
 type Json = Record<string, unknown>;
@@ -56,6 +62,36 @@ async function userToken(ctx: ScenarioContext, name: string, role: string) {
   return { userId, token: asString(asRecord(minted.json).plaintext, `${name} token`) };
 }
 
+/** A gate on `kv-get` of key `<mark>-consent` that reports what its `ctx.swarm` calls got. */
+function consentHooks(mark: string, label: string, calls: "none" | "db" | "db+tasks"): string {
+  const db = `const db = (await ctx.swarm.db_query({ sql: "SELECT 1 AS one" })) as Answer;`;
+  const ok = (name: string) => `\${${name}?.success === true ? "ok" : "denied"}`;
+  const probes = {
+    none: `const report = "no calls";`,
+    db: `${db}
+    const report = \`db-query ${ok("db")}\`;`,
+    "db+tasks": `${db}
+    const tasks = (await ctx.swarm.task_list({ limit: 1 })) as Answer;
+    const report = \`db-query ${ok("db")}, get-tasks ${ok("tasks")}\`;`,
+  }[calls];
+  return `
+import { block, type SwarmExtension } from "swarm-extension";
+
+type Answer = { success?: boolean };
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.tool.call", async (event, ctx) => {
+    const args = (event.args ?? {}) as { key?: unknown };
+    if (event.tool !== "kv-get" || args.key !== "${mark}-consent") return;
+    ${probes}
+    return block(\`${label}: \${report}\`);
+  });
+};
+
+export default extension;
+`;
+}
+
 export const extensionRuntimeGrants: Scenario = {
   name: "extension-runtime-grants",
   order: 170.5,
@@ -65,6 +101,7 @@ export const extensionRuntimeGrants: Scenario = {
     let extensionId: string | undefined;
     let configId: string | undefined;
     let adminId: string | undefined;
+    let consentId: string | undefined;
 
     const install = (description: string) =>
       ctx.api("POST", "/api/extensions/install", {
@@ -332,6 +369,112 @@ export const extensionRuntimeGrants: Scenario = {
         `grant changes missing from the run log: ${JSON.stringify(events)}`,
       );
 
+      // ------------------------------------------------------------ install is consent
+      const consentName = `e2e-install-consent-${mark}`;
+      const consentBundle = (version: string, calls: "none" | "db" | "db+tasks") => ({
+        manifest: {
+          name: consentName,
+          description: `Install consent ${version}`,
+          version,
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": consentHooks(mark, `consent ${version}`, calls) },
+      });
+      const consentV1 = await ctx.api("POST", "/api/extensions/install", {
+        body: consentBundle("1.0.0", "none"),
+      });
+      expectStatus(consentV1, [200], "the operator key installs consent version 1");
+      consentId = asString(asRecord(asRecord(consentV1.json).extension).id, "consent id");
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${consentId}/enable`),
+        [200],
+        "enable consent version 1",
+      );
+      const consentProbe = async (label: string, expected: string) => {
+        const probeWorker = await registerWorker(ctx, `e2e-consent-${label}-${ctx.nonce}`);
+        const probeSession = await ctx.connectMcp(probeWorker);
+        try {
+          expectToolError(
+            await callTool(probeSession, "kv-get", { key: `${mark}-consent` }),
+            label,
+            expected,
+          );
+        } finally {
+          await probeSession.close();
+        }
+      };
+      const consentRows = (version: number) =>
+        ctx.db.query<{ operation: string; created_by: string | null }>(
+          sql`SELECT operation, created_by FROM extension_permissions WHERE "extensionId" = ${consentId} AND version = ${version} ORDER BY operation`,
+        );
+
+      // An admin upgrades the enabled extension: the upgrade is granted and active at once.
+      const upgradedByAdmin = await ctx.api("POST", "/api/extensions/install", {
+        ...asAdmin,
+        body: consentBundle("2.0.0", "db"),
+      });
+      expectStatus(upgradedByAdmin, [200], "an admin upgrades to version 2");
+      const upgradedBody = asRecord(upgradedByAdmin.json);
+      const upgradedRecord = asRecord(upgradedBody.extension);
+      expect(
+        JSON.stringify(upgradedBody.autoGranted) === JSON.stringify(["db-query"]) &&
+          upgradedRecord.version === 2 &&
+          upgradedRecord.activeVersion === 2 &&
+          upgradedRecord.enabled === true,
+        `the admin upgrade was not granted and active: ${JSON.stringify(upgradedBody)}`,
+      );
+      expect(
+        JSON.stringify(consentRows(2)) ===
+          JSON.stringify([{ operation: "db-query", created_by: admin.userId }]),
+        `version 2 grant rows: ${JSON.stringify(consentRows(2))}`,
+      );
+      await consentProbe("admin-upgrade", "consent 2.0.0: db-query ok");
+
+      // The operator key cannot grant with RBAC on: its upgrade stays staged without grants.
+      const stagedByOperator = await ctx.api("POST", "/api/extensions/install", {
+        body: consentBundle("3.0.0", "db+tasks"),
+      });
+      expectStatus(stagedByOperator, [200], "the operator key stages version 3");
+      const stagedBody = asRecord(stagedByOperator.json);
+      expect(
+        JSON.stringify(stagedBody.autoGranted) === "[]" &&
+          asRecord(stagedBody.extension).activeVersion === 2 &&
+          JSON.stringify(asRecord(stagedBody.runtimeOperations).ungranted) ===
+            JSON.stringify(["db-query", "get-tasks"]),
+        `version 3 was not staged without grants: ${JSON.stringify(stagedBody)}`,
+      );
+      // An admin activates it: the activation grants what its code calls.
+      const activatedByAdmin = await ctx.api(
+        "POST",
+        `/api/extensions/${consentId}/activate-version`,
+        { ...asAdmin, body: { version: 3 } },
+      );
+      expectStatus(activatedByAdmin, [200], "an admin activates version 3");
+      const activatedBody = asRecord(activatedByAdmin.json);
+      expect(
+        JSON.stringify(activatedBody.autoGranted) === JSON.stringify(["db-query", "get-tasks"]) &&
+          asRecord(activatedBody.extension).activeVersion === 3,
+        `the admin activation was not granted: ${JSON.stringify(activatedBody)}`,
+      );
+      expect(
+        JSON.stringify(consentRows(3)) ===
+          JSON.stringify([
+            { operation: "db-query", created_by: admin.userId },
+            { operation: "get-tasks", created_by: admin.userId },
+          ]),
+        `version 3 grant rows: ${JSON.stringify(consentRows(3))}`,
+      );
+      await consentProbe("admin-activation", "consent 3.0.0: db-query ok, get-tasks ok");
+      const consentLog = await ctx.api("GET", `/api/extensions/${consentId}/runs?limit=50`);
+      const consented = (asRecord(consentLog.json).runs as Json[]).filter(
+        (row) => row.event === "lifecycle.runtime-grants.consented",
+      );
+      expect(
+        consented.map((row) => row.version).join(",") === "3,2",
+        `consent run log: ${JSON.stringify(consented)}`,
+      );
+
       // ------------------------------------------------------------ RBAC off
       // Swarms without user accounts keep the operator key. Agents stay refused.
       const legacy = await ctx.startFixtureSut("base-db", { RBAC_ENABLED: "false" });
@@ -380,6 +523,10 @@ export const extensionRuntimeGrants: Scenario = {
       if (extensionId) {
         await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
         await ctx.api("DELETE", `/api/extensions/${extensionId}`);
+      }
+      if (consentId) {
+        await ctx.api("POST", `/api/extensions/${consentId}/disable`);
+        await ctx.api("DELETE", `/api/extensions/${consentId}`);
       }
       if (configId) await ctx.api("DELETE", `/api/config/${configId}`);
       // People cannot be deleted: leave the extra admin without admin rights.

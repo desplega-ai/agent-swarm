@@ -507,6 +507,7 @@ An image from before migration 465 does not know agent profiles. Its strict mani
 ## Runtime grants
 
 An administrator grants runtime operations to one stored version of an installation: the active one, or another one before it becomes active.
+An install or an activation can also grant them (see "Install is consent" below).
 A grant binds to that version and to the content hash of its stored snapshot.
 The code is `src/extensions/runtime-grants.ts`. The table is `extension_permissions` (migration 460).
 
@@ -556,9 +557,9 @@ curl -X DELETE "$API/api/extensions/<id>/runtime-grants" -H "Authorization: Bear
 - `GET` returns `activeVersion`, `activeContentHash`, the granted `operations`, `grantedBy` and `grantedAt`, and `staged`: the newest version above the active one, with the grants prepared for it (null without one).
 - `PUT` replaces the whole list of one version. Send `version` and `contentHash` of a stored version: the active one or `staged` from `GET`, or another one from `GET /api/extensions/{id}/versions` before a rollback. A version that is not stored, or another hash, returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes that version's grants.
 - `DELETE` revokes every grant of the installation, for all versions.
-- Each change writes a `lifecycle.runtime-grants.replaced` or `lifecycle.runtime-grants.revoked` run, with the version it changed.
+- Each change writes a `lifecycle.runtime-grants.replaced` or `lifecycle.runtime-grants.revoked` run, with the version it changed. An automatic grant writes `lifecycle.runtime-grants.consented` (a caller who may grant) or `lifecycle.runtime-grants.catalog` (catalog content), with the calling agent.
 
-`GET /api/extensions/{id}` returns `runtimeOperations` for the active and the staged version, and the install and `activate-version` responses return it for their version: `used` (grantable operations its hook and script code names, from a scan of the source), `granted`, `ungranted` (used without a grant) and `unsupported` (named, and no grant allows them). The scan is advice for the admin. The grants decide each call at run time.
+`GET /api/extensions/{id}` returns `runtimeOperations` for the active and the staged version, and the install and `activate-version` responses return it for their version: `used` (grantable operations its hook and script code calls, from a scan of the source), `granted`, `ungranted` (used without a grant) and `unsupported` (called, and no grant allows them). An install or an activation with consent grants `used`, so the scan decides automatic grants. It reads the syntax tree (TypeScript's parser), not the text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing. It counts only `ctx.swarm.<method>(` and `swarm.<method>(` calls, and a `kv-namespace:ext:<namespace>` only as the `namespace` argument of such a KV call, written as a string literal or a `const` with one. The grants decide each call at run time: a call that the scan misses (a computed method name, an aliased receiver, a namespace built at run time) is denied.
 
 A grant never outlives its version.
 Each repository write that changes `activeVersion` deletes the grants of every other version in the same transaction: an upgrade, a rollback with `activate-version`, and a reinstall that activates. The grants prepared for the newly active version stay and apply.
@@ -567,14 +568,31 @@ A staged version keeps the grants of the active version. A write that keeps the 
 Uninstall deletes the grants through the foreign key. A reinstall gets a new installation ID and no grants.
 `replacePermissions` runs in its own transaction and locks the extension row, so it runs before or after a concurrent activation. An activation that runs after it deletes the grants of every version but the new active one.
 
-### Activation waits for grants
+### Install is consent
+
+An install, an upgrade, or an `activate-version` call (without `force`) grants the version the `used` operations of its code, in the same transaction, when someone consents (`grantConsent` in `src/extensions/runtime-grants.ts`):
+
+- `admin`: the caller passes `extension.grant`. With RBAC on, that is an admin user. With RBAC off, it is the operator key or a dashboard user.
+- `catalog`: the version has exactly the content hash of the catalog entry with its name in this image (`isCatalogContent` in `src/extensions/catalog.ts`). That code ships in the image and is reviewed in this repository, so any caller who passed `extension.write` (install) or `extension.activate` (activation) gets the grants, a lead or a worker too.
+
+The task requester is never consent: a lead can name any requester on a task that it creates (`task.requester.assign`), so the server cannot prove that an admin asked.
+The `extension-install` and `extension-activate-version` MCP tools return `autoGranted` in their data and text. For an install that stays staged, `extension-install` also returns `staged`, `ungranted` and `unsupported`, and says why in its text.
+The call inserts only the operations that the version is not granted yet (`addPermissions`, `ON CONFLICT DO NOTHING` under the extension row lock). A grant row that exists stays as it is, with its `created_by` and `createdAt`.
+`created_by` of a new row is the audit user of the call for `admin` consent, and null for `catalog` consent: the run log event names the consent, and the audit user of a lead (a task requester) never consents.
+The install and `activate-version` responses list the added operations in `autoGranted`.
+When the version would then hold more than 64 grants, the call grants nothing, says why in `autoGrantSkipped`, and goes on as without consent: an upgrade stays staged, an activation answers 409.
+An `unsupported` operation is never granted. A failed grant write rolls back the install or the activation.
+The catalog check of an activation hashes the stored manifest and files again: the stored hash alone does not count.
+`config` is not part of the catalog content: a lead or a worker that installs a template chooses its configuration, for example the Slack channel of `notify-on-complete`.
+A reinstall of the content of the active version after a rollback keeps that version active, and grants it: the newest version, with other code, does not take its place.
 
 A version that would run as the extension (a principal installation, or a legacy one that activates a `principal` version) gets only its own grants.
-`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while its `ungranted` or `unsupported` list is not empty, and lists those `operations`. Nothing changes: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants` in `src/extensions/runtime-grants.ts`).
-Grant the listed operations to that version first, or send `force: true` to activate it without them. Each call to an ungranted operation is then denied. The `extension-activate-version` MCP tool takes the same `force`.
-An install of new content over an enabled extension (operator key or dashboard user) activates it at once only when its code uses no operation without a grant. Otherwise the new version stays staged, and the response shows `runtimeOperations.ungranted`.
+`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while operations are left without a grant after the grants of the call: an `unsupported` one, or `ungranted` ones when nobody consents (a lead or a non-admin user with content that is not catalog content). It lists those `operations`. Nothing changes and nothing is granted: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants`).
+An admin activates it, or grants the listed operations to that version first. Or send `force: true` to activate it without them: `force` grants nothing, and each call to an ungranted operation is then denied. The `extension-activate-version` MCP tool takes the same `force`.
 
-To upgrade a legacy installation: install the new version (it stays staged when it needs grants), grant the staged version, then activate it. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal.
+An install of new content over an enabled extension activates it at once when the operator key or a dashboard user installs it, or a lead that may activate (`EXTENSION_ALLOW_LEAD_ACTIVATION`) installs catalog content, and no operation is left without a grant after the grants of the install. Otherwise the new version stays staged, and the response shows `runtimeOperations.ungranted` or `.unsupported`.
+
+To upgrade a legacy installation: install the new version as an admin, or install catalog content. It activates with its grants. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. A lead that installs other content leaves it staged: an admin then activates it.
 
 ## Configuration and read safety
 

@@ -120,10 +120,17 @@ export async function installExtension(
     }
 
     if (existing.contentHash === contentHash) {
+      // The row holds the content of the newest version, or of the active one after a
+      // rollback. Activate the newest version only when it holds this content: else this
+      // content is already active, and the newest version (other code) must not take its place.
+      const newest = args.activate
+        ? await extensions.getVersion(existing.id, existing.version)
+        : null;
       const row = await extensions.updateMetadata(existing.id, {
         priority: args.priority ?? existing.priority,
         configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
-        activeVersion: args.activate ? existing.version : existing.activeVersion,
+        activeVersion:
+          newest?.contentHash === contentHash ? existing.version : existing.activeVersion,
         actor,
         now,
       });
