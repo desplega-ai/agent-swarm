@@ -35681,7 +35681,8 @@ export interface components {
             /** @enum {string} */
             runtime: "api" | "worker";
             assets: {
-                hooks: string;
+                /** @description Bundle path of the hooks file. Optional: a package can ship only assets. */
+                hooks?: string;
                 scripts?: {
                     /** @description Global script name. Must start with `<extension name>-`. */
                     name: string;

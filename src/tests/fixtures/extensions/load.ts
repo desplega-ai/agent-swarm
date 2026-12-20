@@ -15,7 +15,7 @@ export async function loadBundleFixture(name: string): Promise<BundleFixture> {
     new URL("manifest.json", directory),
   ).json()) as ExtensionManifest;
   const paths = [
-    manifest.assets.hooks,
+    ...(manifest.assets.hooks === undefined ? [] : [manifest.assets.hooks]),
     ...(Array.isArray(manifest.assets.scripts)
       ? manifest.assets.scripts.map((script) => script.file)
       : []),

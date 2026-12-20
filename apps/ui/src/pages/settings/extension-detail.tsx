@@ -267,7 +267,7 @@ function BundleFiles({
   typeDefs,
 }: {
   files: Record<string, string>;
-  hooksPath: string;
+  hooksPath?: string;
   typeDefs?: { sdkTypes: string; stdlibTypes: string };
 }) {
   const paths = useMemo(
@@ -705,7 +705,7 @@ export function ExtensionDetail({
               <span className="font-mono text-xs">{manifest.runtime}</span>
             </InfoRow>
             <InfoRow label="Hooks asset">
-              <span className="font-mono text-xs break-all">{manifest.assets.hooks}</span>
+              <span className="font-mono text-xs break-all">{manifest.assets.hooks ?? "None"}</span>
             </InfoRow>
             <InfoRow label="Author">{manifest.author || "—"}</InfoRow>
           </div>

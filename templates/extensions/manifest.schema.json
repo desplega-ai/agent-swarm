@@ -28,6 +28,7 @@
       "type": "object",
       "properties": {
         "hooks": {
+          "description": "Bundle path of the hooks file. Optional: a package can ship only assets.",
           "type": "string",
           "minLength": 1
         },
@@ -153,9 +154,6 @@
           }
         }
       },
-      "required": [
-        "hooks"
-      ],
       "additionalProperties": false
     },
     "homepage": {

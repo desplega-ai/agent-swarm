@@ -152,15 +152,23 @@ describe("validateBundleStructure", () => {
     });
   });
 
-  test("requires assets.hooks and rejects missing hook files", () => {
-    const missingField = validateBundleStructure({
-      manifest: { ...baseManifest, assets: { scripts: baseManifest.assets.scripts } },
-      files: { "scripts/daily-report.ts": "export default async () => 'ok';\n" },
+  test("assets.hooks is optional, and a set hooks path must name a file", () => {
+    const scriptsOnly = { ...baseManifest, assets: { scripts: baseManifest.assets.scripts } };
+    const scriptFiles = { "scripts/daily-report.ts": "export default async () => 'ok';\n" };
+    expect(validateBundleStructure({ manifest: scriptsOnly, files: scriptFiles })).toEqual({
+      ok: true,
+      manifest: scriptsOnly,
     });
-    expect(missingField.ok).toBe(false);
-    if (!missingField.ok) {
-      expect(missingField.diagnostics.join("\n")).toContain("assets.hooks");
-    }
+    // Without assets.hooks, a hooks file is a file the manifest does not reference.
+    expect(
+      validateBundleStructure({
+        manifest: scriptsOnly,
+        files: { ...scriptFiles, "hooks.ts": "export default () => {};\n" },
+      }),
+    ).toEqual({
+      ok: false,
+      diagnostics: ["Files not referenced by the manifest are not allowed: hooks.ts"],
+    });
 
     const { "hooks.ts": _hooks, ...filesWithoutHook } = baseFiles;
     expect(validateBundleStructure({ manifest: baseManifest, files: filesWithoutHook })).toEqual({
@@ -246,10 +254,15 @@ describe("manifest schema diagnostics", () => {
     const badPath =
       "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters";
     const missingString = "Invalid input: expected string, received undefined";
+    const noHooksNoAssets = "An extension needs hooks or at least one asset";
 
     const cases: Array<[label: string, manifest: unknown, diagnostics: string[]]> = [
-      ["missing hooks", withAssets({ scripts }), [`assets.hooks: ${missingString}`]],
-      ["empty assets", withAssets({}), [`assets.hooks: ${missingString}`]],
+      ["no hooks and no assets", withAssets({}), [`assets: ${noHooksNoAssets}`]],
+      [
+        "no hooks and empty asset lists",
+        withAssets({ scripts: [] }),
+        [`assets: ${noHooksNoAssets}`],
+      ],
       ["bad hooks path", withAssets({ hooks: "../escape.ts" }), [`assets.hooks: ${badPath}`]],
       [
         "bad script path",
