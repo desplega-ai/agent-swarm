@@ -32,6 +32,7 @@ import type {
   ApprovalRequestsResponse,
   AppUserConfigResponse,
   AppUserConfigValue,
+  AssetDetachResult,
   AssetEntityType,
   AssetKeyAuditResult,
   AssetKeyMapping,
@@ -60,6 +61,7 @@ import type {
   DurableObjectEntry,
   EventDefinition,
   Extension,
+  ExtensionAssetKind,
   ExtensionBundle,
   ExtensionCatalogItem,
   ExtensionDeleteResult,
@@ -547,6 +549,52 @@ async function credentialResponse<T>(res: Response, label: string): Promise<T> {
     );
   }
   return (await res.json()) as T;
+}
+
+/**
+ * A write that the managed lock refused (409 `managed_by_extension`): an extension
+ * manages the asset, and the write changes a package field or deletes it. Detach
+ * the asset (`api.detachAsset`) to change it.
+ */
+export class ManagedAssetError extends Error {
+  readonly kind: ExtensionAssetKind;
+  readonly assetId: string;
+  readonly extensionId: string;
+  readonly extensionName: string;
+  /** The package fields the write changes. Empty for a delete. */
+  readonly fields: string[];
+  constructor(body: {
+    error: string;
+    kind: ExtensionAssetKind;
+    id: string;
+    extensionId: string;
+    extensionName: string;
+    fields?: string[];
+  }) {
+    super(body.error);
+    this.name = "ManagedAssetError";
+    this.kind = body.kind;
+    this.assetId = body.id;
+    this.extensionId = body.extensionId;
+    this.extensionName = body.extensionName;
+    this.fields = body.fields ?? [];
+  }
+}
+
+/**
+ * The error of a refused asset write: `ManagedAssetError` for the managed lock,
+ * otherwise an Error with the server's `error` text, or `label` and the status.
+ */
+async function assetWriteError(res: Response, label: string): Promise<Error> {
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.status === 409 && body.code === "managed_by_extension") {
+    return new ManagedAssetError(
+      body as unknown as ConstructorParameters<typeof ManagedAssetError>[0],
+    );
+  }
+  return new Error(
+    typeof body.error === "string" && body.error ? body.error : `${label}: ${res.status}`,
+  );
 }
 
 /** Unwrap the `{ extension }` envelope every extension lifecycle route answers with. */
@@ -1787,20 +1835,14 @@ class ApiClient {
       headers: { ...this.getHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to update schedule: ${res.status}`);
-    }
+    if (!res.ok) throw await assetWriteError(res, "Failed to update schedule");
     return res.json();
   }
 
   async deleteSchedule(id: string): Promise<{ success: boolean }> {
     const url = `${this.getBaseUrl()}/api/schedules/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to delete schedule: ${res.status}`);
-    }
+    if (!res.ok) throw await assetWriteError(res, "Failed to delete schedule");
     return res.json();
   }
 
@@ -2002,14 +2044,14 @@ class ApiClient {
       headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
-    if (!res.ok) throw new Error(`Failed to update workflow: ${res.status}`);
+    if (!res.ok) throw await assetWriteError(res, "Failed to update workflow");
     return res.json();
   }
 
   async deleteWorkflow(id: string): Promise<void> {
     const url = `${this.getBaseUrl()}/api/workflows/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to delete workflow: ${res.status}`);
+    if (!res.ok) throw await assetWriteError(res, "Failed to delete workflow");
   }
 
   async triggerWorkflow(
@@ -2342,8 +2384,14 @@ class ApiClient {
     if (!res.ok) {
       const error = (await res.json().catch(() => ({}))) as {
         error?: string;
+        code?: string;
         diagnostics?: string[];
       };
+      if (res.status === 409 && error.code === "managed_by_extension") {
+        throw new ManagedAssetError(
+          error as unknown as ConstructorParameters<typeof ManagedAssetError>[0],
+        );
+      }
       const detail = error.diagnostics?.length ? `: ${error.diagnostics.join("; ")}` : "";
       throw new Error(`${error.error || `Failed to save script (${res.status})`}${detail}`);
     }
@@ -2351,6 +2399,24 @@ class ApiClient {
   }
 
   // ── Extensions ──
+
+  /**
+   * Detach an asset from the extension that manages it. The asset becomes the
+   * user's: every field is editable, and extension upgrades skip it.
+   */
+  async detachAsset(kind: ExtensionAssetKind, id: string): Promise<AssetDetachResult> {
+    const url = `${this.getBaseUrl()}/api/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/detach`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+      throw new Error(
+        typeof body.error === "string" && body.error
+          ? body.error
+          : `Failed to detach the ${kind}: ${res.status}`,
+      );
+    }
+    return (await res.json()) as AssetDetachResult;
+  }
 
   async fetchExtensions(): Promise<Extension[]> {
     const url = `${this.getBaseUrl()}/api/extensions`;
@@ -3282,17 +3348,14 @@ class ApiClient {
       headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({ error: "Failed to update skill" }));
-      throw new Error(error.error || `Failed to update skill: ${res.status}`);
-    }
+    if (!res.ok) throw await assetWriteError(res, "Failed to update skill");
     return res.json();
   }
 
   async deleteSkill(id: string): Promise<{ success: boolean }> {
     const url = `${this.getBaseUrl()}/api/skills/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to delete skill: ${res.status}`);
+    if (!res.ok) throw await assetWriteError(res, "Failed to delete skill");
     return res.json();
   }
 

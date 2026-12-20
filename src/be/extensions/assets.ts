@@ -916,6 +916,31 @@ export async function liveAssetById(
   return BY_ID[kind](id);
 }
 
+/** One live asset that an extension tracks, as `GET /api/extensions/{id}` lists it. */
+export type ExtensionLiveAsset = {
+  kind: ExtensionAssetKind;
+  id: string;
+  name: string;
+  state: ExtensionAssetState;
+};
+
+/**
+ * The live assets that an extension tracks, by kind and name. An asset that no longer exists
+ * is left out. A renamed asset has no owner (`ownership.ts`), so it counts as `replaced`.
+ */
+export async function listLiveAssets(extensionId: string): Promise<ExtensionLiveAsset[]> {
+  const rows = await listAssetRows(extensionId);
+  const lives = await Promise.all(rows.map((row) => liveAssetById(row.kind, row.assetId)));
+  const assets: ExtensionLiveAsset[] = [];
+  rows.forEach((row, index) => {
+    const live = lives[index];
+    if (!live) return;
+    const state = row.state === "managed" && live.name === row.name ? "managed" : "replaced";
+    assets.push({ kind: row.kind, id: live.id, name: live.name, state });
+  });
+  return assets;
+}
+
 async function setEnabledBefore(row: ExtensionAssetRow, value: number | null, actor: Actor) {
   await getStorage().repos.extensions.setAssetEnabledBefore(
     row.id,

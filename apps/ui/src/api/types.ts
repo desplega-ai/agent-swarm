@@ -1863,6 +1863,8 @@ export type AutomationIntegrationId =
   | "agentfs";
 
 export interface ScheduledTask {
+  /** The extension that owns it. Absent when no extension owns it, or on an older API. */
+  managedBy?: ManagedBy;
   id: string;
   key: string;
   name: string;
@@ -2056,6 +2058,8 @@ export interface CooldownConfig {
 }
 
 export interface Workflow {
+  /** The extension that owns it. Absent when no extension owns it, or on an older API. */
+  managedBy?: ManagedBy;
   id: string;
   key: string;
   name: string;
@@ -2276,6 +2280,8 @@ export type ScriptFsMode = "none" | "workspace-rw";
 
 /** Lean projection served by `GET /api/scripts` — omits `source` and raw JSON blobs. */
 export interface ScriptListItem {
+  /** The extension that owns it. Absent when no extension owns it, or on an older API. */
+  managedBy?: ManagedBy;
   id: string;
   name: string;
   scope: ScriptScope;
@@ -2342,6 +2348,38 @@ export interface ScriptsResponse {
 }
 
 // Extensions (`extensions` table — mirrors Extension/ExtensionVersion/ExtensionRun in src/types.ts)
+
+/** The asset kinds an extension manages. Mirrors `ExtensionAssetKindSchema` in src/types.ts. */
+export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill";
+
+/**
+ * The extension that owns an asset. Mirrors `ManagedBySchema` in src/types.ts.
+ * `managed`: the extension owns the package fields and upgrades update them.
+ * `replaced`: the asset was detached, edited or renamed. It is the user's, and
+ * upgrades skip it.
+ */
+export interface ManagedBy {
+  extensionId: string;
+  extensionName: string;
+  state: "managed" | "replaced";
+}
+
+/** One live asset of an extension, from `GET /api/extensions/{id}`. */
+export interface ExtensionLiveAsset {
+  kind: ExtensionAssetKind;
+  id: string;
+  name: string;
+  state: "managed" | "replaced";
+}
+
+/** `POST /api/assets/{kind}/{id}/detach`. `detached` is false when it was detached already. */
+export interface AssetDetachResult {
+  kind: ExtensionAssetKind;
+  id: string;
+  name: string;
+  detached: boolean;
+  managedBy: ManagedBy;
+}
 
 export type ExtensionRuntime = "api" | "worker";
 
@@ -2467,6 +2505,8 @@ export interface ExtensionBundle {
   extension: Extension;
   manifest: ExtensionManifest;
   files: Record<string, string>;
+  /** The live assets it tracks. Absent on an older API. */
+  assets?: ExtensionLiveAsset[];
 }
 
 /**
@@ -3130,6 +3170,8 @@ export type SkillType = "remote" | "personal";
 export type SkillScope = "global" | "swarm" | "agent";
 
 export interface Skill {
+  /** The extension that owns it. Absent when no extension owns it, or on an older API. */
+  managedBy?: ManagedBy;
   id: string;
   name: string;
   description: string;

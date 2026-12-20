@@ -1,8 +1,11 @@
 import { ArrowLeft, FolderTree, Maximize2, Power, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-
+import { toast } from "sonner";
+import { ManagedAssetError } from "@/api/client";
 import { useDeleteSkill, useSkill, useSkillFile, useSkillFiles, useUpdateSkill } from "@/api/hooks";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
+import { ManagedNotice } from "@/components/shared/managed-notice";
 import { MarkdownEditor } from "@/components/shared/markdown-editor";
 import { MarkdownView, MonacoCodeBlock } from "@/components/shared/markdown-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -38,6 +41,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isManaged } from "@/lib/managed-assets";
 import { formatRelativeTime } from "@/lib/utils";
 import { ClampedDescription, ConfirmDialog, OverflowMenu } from "../components/phone-detail";
 import { SkillTypeBadge } from "../components/skill-type-badge";
@@ -119,6 +123,8 @@ export default function SkillDetailPage() {
   const [editContent, setEditContent] = useState<string | null>(null);
   const [isReading, setIsReading] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // A write that the managed lock refused: the notice shows it with Detach.
+  const [refusal, setRefusal] = useState<ManagedAssetError | null>(null);
   // "" = the SKILL.md itself; any other value is a bundled-file path.
   const [selectedFilePath, setSelectedFilePath] = useState("");
   const { data: skillFiles = [] } = useSkillFiles(id!);
@@ -149,21 +155,32 @@ export default function SkillDetailPage() {
     return <p className="text-muted-foreground">Skill not found.</p>;
   }
 
+  // An extension manages it: its content is read-only and it has no Delete.
+  const managed = isManaged(skill.managedBy);
+  const contentLocked = skill.systemDefault || managed;
+  const onWriteError = (error: Error) => {
+    if (error instanceof ManagedAssetError) setRefusal(error);
+    else toast.error(error.message);
+  };
+
   const handleSaveContent = () => {
-    if (editContent !== null) {
+    if (!contentLocked && editContent !== null) {
       updateSkill.mutate(
         { id: skill.id, data: { content: editContent } },
-        { onSuccess: () => setEditContent(null) },
+        { onSuccess: () => setEditContent(null), onError: onWriteError },
       );
     }
   };
 
   const handleToggleEnabled = () => {
-    updateSkill.mutate({ id: skill.id, data: { isEnabled: !skill.isEnabled } });
+    updateSkill.mutate(
+      { id: skill.id, data: { isEnabled: !skill.isEnabled } },
+      { onError: onWriteError },
+    );
   };
 
   const handleDelete = () => {
-    deleteSkill.mutate(skill.id, { onSuccess: () => navigate("/skills") });
+    deleteSkill.mutate(skill.id, { onSuccess: () => navigate("/skills"), onError: onWriteError });
   };
 
   // Frontmatter lives in the rail; only the markdown body goes in the card.
@@ -235,6 +252,7 @@ export default function SkillDetailPage() {
           System Default
         </Badge>
       )}
+      <ManagedByBadge managedBy={skill.managedBy} />
     </>
   );
 
@@ -243,7 +261,7 @@ export default function SkillDetailPage() {
       <Button variant="outline" size="sm" onClick={handleToggleEnabled}>
         {skill.isEnabled ? "Disable" : "Enable"}
       </Button>
-      {!skill.systemDefault && (
+      {!contentLocked && (
         <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button variant="destructive-outline" size="sm">
@@ -341,27 +359,47 @@ export default function SkillDetailPage() {
   // The system-managed note. Desktop keeps it as an alert under the header; a
   // phone gets a bare one-liner in the Content tab (the System Default chip
   // already says it, this adds what to do about it).
-  const systemNote = skill.systemDefault ? (
-    isMobile ? (
-      <p className="flex shrink-0 items-start gap-1.5 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-px size-3.5 shrink-0 text-status-info-strong" />
-        System-managed, re-seeded on each start. Fork it under a new name to edit.
-      </p>
-    ) : (
-      <Alert className="shrink-0 border-status-info/30 bg-status-info/5">
-        <AlertDescription>
-          This skill is system-managed and re-seeded on each start. Fork it under a new name to
-          customize its content.
-        </AlertDescription>
-      </Alert>
-    )
-  ) : null;
+  const ownerNote =
+    skill.managedBy || refusal ? (
+      <ManagedNotice
+        className="shrink-0"
+        kind="skill"
+        id={skill.id}
+        name={skill.name}
+        managedBy={skill.managedBy}
+        refusal={refusal}
+        onDetached={() => setRefusal(null)}
+      />
+    ) : null;
+  const defaultNote =
+    skill.systemDefault && !managed ? (
+      isMobile ? (
+        <p className="flex shrink-0 items-start gap-1.5 text-xs text-muted-foreground">
+          <ShieldCheck className="mt-px size-3.5 shrink-0 text-status-info-strong" />
+          System-managed, re-seeded on each start. Fork it under a new name to edit.
+        </p>
+      ) : (
+        <Alert className="shrink-0 border-status-info/30 bg-status-info/5">
+          <AlertDescription>
+            This skill is system-managed and re-seeded on each start. Fork it under a new name to
+            customize its content.
+          </AlertDescription>
+        </Alert>
+      )
+    ) : null;
+  const systemNote =
+    ownerNote || defaultNote ? (
+      <>
+        {ownerNote}
+        {defaultNote}
+      </>
+    ) : null;
 
   // The reader's buttons. Desktop shows them in the toolbar over the card; a
   // phone puts them at the right end of the sticky tab row, so they stay under
   // the thumb however far the document has scrolled.
   const readerActions =
-    editContent !== null ? (
+    !contentLocked && editContent !== null ? (
       <div className="flex shrink-0 gap-2">
         <Button
           variant="outline"
@@ -397,7 +435,7 @@ export default function SkillDetailPage() {
           </TooltipTrigger>
           <TooltipContent side="bottom">Read full screen</TooltipContent>
         </Tooltip>
-        {!skill.systemDefault && !viewingFile && (
+        {!contentLocked && !viewingFile && (
           <Button
             variant="outline"
             size="sm"
@@ -417,7 +455,7 @@ export default function SkillDetailPage() {
       icon: <Power className="size-4" />,
       onSelect: handleToggleEnabled,
     },
-    ...(skill.systemDefault
+    ...(contentLocked
       ? []
       : [
           {
@@ -467,7 +505,7 @@ export default function SkillDetailPage() {
           <div className="flex flex-wrap items-center gap-1.5">{badges}</div>
           <ClampedDescription text={skill.description} />
           <ConfirmDialog
-            open={confirmingDelete}
+            open={confirmingDelete && !contentLocked}
             onOpenChange={setConfirmingDelete}
             title={`Delete skill "${skill.name}"?`}
             description="This will permanently delete this skill and uninstall it from all agents."
@@ -561,7 +599,7 @@ export default function SkillDetailPage() {
                   {stacked ? null : readerActions}
                 </div>
               ) : null}
-              {editContent !== null ? (
+              {!contentLocked && editContent !== null ? (
                 <MarkdownEditor
                   value={editContent}
                   onChange={setEditContent}

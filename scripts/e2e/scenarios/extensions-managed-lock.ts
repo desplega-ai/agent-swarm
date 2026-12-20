@@ -276,6 +276,16 @@ export const extensionsManagedLock: Scenario = {
         want,
         "schedule list",
       );
+      // The dashboard's schedule list reads this route.
+      const dashboardList = asRecords(
+        await get(`/api/scheduled-tasks?name=${name}-daily&fields=slim`, "list scheduled tasks"),
+        "scheduledTasks",
+      );
+      expectManagedBy(
+        dashboardList.find((row) => row.id === scheduleId)?.managedBy,
+        want,
+        "scheduled-tasks list",
+      );
       expectManagedBy(
         (await get(`/api/workflows/${workflowId}`, "read the workflow")).managedBy,
         want,
@@ -606,6 +616,18 @@ export const extensionsManagedLock: Scenario = {
       expectStates(
         { schedule: "replaced", script: "managed", skill: "managed", workflow: "managed" },
         "after the detach",
+      );
+      // The extension read lists its live assets with the same states (the dashboard's list).
+      const listed = (
+        (await get(`/api/extensions/${extensionId}`, "read the extension")).assets as Json[]
+      ).map((asset) => `${asset.kind}:${asset.id}:${asset.state}`);
+      expect(
+        listed.includes(`schedule:${scheduleId}:replaced`) &&
+          listed.includes(`workflow:${workflowId}:managed`) &&
+          listed.includes(`script:${scriptId}:managed`) &&
+          listed.includes(`skill:${skillId}:managed`) &&
+          listed.length === 4,
+        `the extension lists its assets as ${json(listed)}`,
       );
       // The extension wrote the schedule with no creator. The lead took it over, so it runs as
       // the lead from now on, never with the operator key.

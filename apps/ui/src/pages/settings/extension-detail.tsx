@@ -17,6 +17,8 @@ import {
   usePatchExtension,
 } from "@/api/hooks/use-extensions";
 import type {
+  ExtensionAssetKind,
+  ExtensionLiveAsset,
   ExtensionManifest,
   ExtensionRun,
   ExtensionStatus,
@@ -52,6 +54,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
+import { assetHref } from "@/lib/managed-assets";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
 
@@ -408,6 +412,82 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   );
 }
 
+const ASSET_KIND_ORDER: ExtensionAssetKind[] = ["script", "schedule", "workflow", "skill"];
+const ASSET_KIND_HEADING: Record<ExtensionAssetKind, string> = {
+  script: "Scripts",
+  schedule: "Schedules",
+  workflow: "Workflows",
+  skill: "Skills",
+};
+
+/**
+ * The assets the extension tracks now, each linked to its own page, with its
+ * state: managed (the extension updates it) or detached (the user's).
+ */
+function LiveAssets({ assets }: { assets: ExtensionLiveAsset[] }) {
+  const canSeeHref = useCanSeeHref();
+  if (assets.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">This extension manages no assets right now.</p>
+    );
+  }
+  return (
+    <div data-testid="extension-assets" className="flex flex-col gap-4">
+      {ASSET_KIND_ORDER.map((kind) => {
+        const ofKind = assets.filter((asset) => asset.kind === kind);
+        if (ofKind.length === 0) return null;
+        return (
+          <div key={kind} className="flex flex-col gap-1.5">
+            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {ASSET_KIND_HEADING[kind]}
+            </h4>
+            <ul className="flex flex-col gap-1.5">
+              {ofKind.map((asset) => {
+                const href = assetHref(asset.kind, asset.id);
+                return (
+                  <li
+                    key={asset.id}
+                    data-testid="extension-asset"
+                    className="flex min-w-0 items-center gap-2 text-sm"
+                  >
+                    {canSeeHref(href) ? (
+                      <Link
+                        to={href}
+                        className="min-w-0 truncate font-mono underline-offset-2 hover:underline"
+                      >
+                        {asset.name}
+                      </Link>
+                    ) : (
+                      <span className="min-w-0 truncate font-mono">{asset.name}</span>
+                    )}
+                    {asset.state === "managed" ? (
+                      <Badge variant="outline" size="tag">
+                        managed
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="secondary"
+                        size="tag"
+                        title="Detached or edited. It is yours, and upgrades skip it."
+                      >
+                        detached
+                      </Badge>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+      <p className="text-xs text-muted-foreground">
+        The extension updates its managed assets. A detached asset is yours: upgrades skip it, and
+        deleting the extension keeps it.
+      </p>
+    </div>
+  );
+}
+
 /**
  * One installed extension: its manifest and the active snapshot's files
  * (read-only — bundles come from the catalog, see `/settings/extensions/new`),
@@ -668,7 +748,11 @@ export function ExtensionDetail({
           <CardTitle>Assets</CardTitle>
         </CardHeader>
         <CardContent>
-          <ManifestAssets assets={manifest.assets} />
+          {bundle.assets ? (
+            <LiveAssets assets={bundle.assets} />
+          ) : (
+            <ManifestAssets assets={manifest.assets} />
+          )}
         </CardContent>
       </Card>
 
