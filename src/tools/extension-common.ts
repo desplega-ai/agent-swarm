@@ -71,7 +71,14 @@ export function grantSummary(body: unknown, install: boolean) {
   const autoGranted = stringList(record.autoGranted);
   const autoGrantSkipped =
     typeof record.autoGrantSkipped === "string" ? record.autoGrantSkipped : undefined;
-  const version = typeof extension.version === "number" ? extension.version : undefined;
+  // An install names the version that holds its content (`runtimeOperations.version`). After a
+  // rollback that is the active version, not the newest stored one.
+  const version =
+    install && typeof operations.version === "number"
+      ? operations.version
+      : typeof extension.version === "number"
+        ? extension.version
+        : undefined;
   const activeVersion =
     typeof extension.activeVersion === "number" ? extension.activeVersion : undefined;
   const staged =
@@ -100,6 +107,7 @@ export function grantSummary(body: unknown, install: boolean) {
       ...(staged ? { ungranted, unsupported } : {}),
     },
     text: sentences.join(" "),
+    version,
   };
 }
 

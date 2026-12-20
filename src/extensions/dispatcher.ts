@@ -518,12 +518,14 @@ async function runHandler(
       await recordDenials(loaded, event, denials, Date.now() - startedAt, payload);
     }
     // A `pre` handler of a principal-mode extension that failed after a denial is a gate that
-    // could not check. Its failure must not auto-disable it: then every event would pass.
+    // could not check. Its failure must not auto-disable it: then every event would pass. A
+    // timeout still counts: a gate that hangs lets each event pass after the full timeout.
     const counted = !(
       isPrincipalMode(loaded) &&
       event.startsWith("pre.") &&
       denials.size > 0 &&
-      !(error instanceof ExtensionDeniedError)
+      !(error instanceof ExtensionDeniedError) &&
+      !(error instanceof ExtensionTimeoutError)
     );
     await markFailure(loaded, event, error, Date.now() - startedAt, payload, counted);
     return { ok: false };

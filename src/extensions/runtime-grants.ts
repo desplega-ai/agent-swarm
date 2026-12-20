@@ -178,6 +178,15 @@ function scopeOf(node: ts.Node): ts.Node {
   return scope;
 }
 
+/** The scope of a `var`: the nearest function or module that contains `node`, not a block. */
+function functionScopeOf(node: ts.Node): ts.Node {
+  let scope = node.parent;
+  while (!ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && !ts.isFunctionLike(scope)) {
+    scope = scope.parent;
+  }
+  return scope;
+}
+
 /** Each identifier that a declaration name binds, also inside a destructuring pattern. */
 function boundNames(name: ts.BindingName): string[] {
   if (ts.isIdentifier(name)) return [name.text];
@@ -197,7 +206,8 @@ function boundNames(name: ts.BindingName): string[] {
  * text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing.
  * A namespace identifier means the declaration that the KV call sees: the nearest scope around
  * the call that declares the name. A `const` of the same name in another function grants
- * nothing, and a parameter, a `let` or a function of that name hides an outer `const`.
+ * nothing, and a parameter, a `let` or a function of that name hides an outer `const`. So does
+ * a `var` anywhere in the function or module, also inside a block.
  * It finds only calls written out on a `swarm` receiver. A call that it misses (a computed
  * method name, an aliased receiver, a namespace built at run time) gets no automatic grant, and
  * the runtime check still denies it.
@@ -231,12 +241,14 @@ export function scanRuntimeOperations(files: Record<string, string>): {
     const kvArguments: ts.Expression[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node)) {
-        const constant =
-          ts.isVariableDeclarationList(node.parent) &&
-          (node.parent.flags & ts.NodeFlags.Const) !== 0;
+        const list = ts.isVariableDeclarationList(node.parent) ? node.parent : undefined;
+        const constant = list !== undefined && (list.flags & ts.NodeFlags.Const) !== 0;
         const value = constant && node.initializer ? literalText(node.initializer) : null;
+        // A `var` (no let, const or using flag) binds its whole function or module, not its block.
+        const isVar = list !== undefined && (list.flags & ts.NodeFlags.BlockScoped) === 0;
+        const scope = isVar ? functionScopeOf(node) : scopeOf(node);
         for (const name of boundNames(node.name)) {
-          bind(scopeOf(node), name, ts.isIdentifier(node.name) ? value : null);
+          bind(scope, name, ts.isIdentifier(node.name) ? value : null);
         }
       } else if (ts.isParameter(node)) {
         for (const name of boundNames(node.name)) bind(scopeOf(node), name, null);
@@ -465,7 +477,8 @@ export async function grantedRuntimeOperations(
  * Add `operations` to the grants of one stored version, in the caller's transaction, so that a
  * failed write rolls back the install or the activation too. Only the operations that the
  * version is not granted yet get a row: an existing grant keeps its row (who set it, and when).
- * Each operation must be grantable. The caller checks the limit (`plannedRuntimeGrants`).
+ * Each operation must be grantable. The caller plans within the limit (`plannedRuntimeGrants`).
+ * Over the limit under the row lock (a concurrent grant change), it throws a 409 that rolls back.
  * It records a `lifecycle.runtime-grants.consented` run (consent `admin`) or `.catalog` run
  * (consent `catalog`). Nothing is written when `contentHash` is not the stored content of that
  * version: a grant binds only to the code that was scanned. Returns the added operations, sorted.
@@ -494,6 +507,17 @@ export async function addRuntimeGrants(input: {
   });
   if (added === null) throw new RuntimeGrantError("Extension not found", 404);
   if (added.length === 0) return [];
+  // The plan checked the limit before the row lock. `addPermissions` took that lock, and the
+  // caller's transaction holds it, so check again here: an admin PUT between the plan and this
+  // write can push the version past the limit. Then refuse: the caller's transaction rolls back.
+  const total = (await versionGrants(input.extension.id, input.version, input.contentHash)).rows
+    .length;
+  if (total > MAX_RUNTIME_GRANTS) {
+    throw new RuntimeGrantError(
+      `The grants of version ${input.version} changed during this request: it would hold ${total} runtime grants, more than the limit of ${MAX_RUNTIME_GRANTS}. Nothing changed. Send the request again.`,
+      409,
+    );
+  }
   await insertExtensionRun({
     extensionId: input.extension.id,
     version: input.version,

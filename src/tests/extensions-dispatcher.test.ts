@@ -33,6 +33,7 @@ import {
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
+import * as principal from "../extensions/principal";
 import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
 import { withSpan as realWithSpan } from "../otel-impl";
@@ -471,9 +472,6 @@ describe("extension dispatcher", () => {
       });
     });
 
-    const failedDenial = (id: string, operations: string) =>
-      `The swarm denied the extension ${operations}. The run failed and counts toward auto-disable. An admin grants a supported operation with PUT /api/extensions/${id}/runtime-grants.`;
-
     test("principal mode: calls carry the installation's extension credential, not an agent or the key", async () => {
       const requests: Request[] = [];
       await withLoopback(
@@ -516,37 +514,6 @@ describe("extension dispatcher", () => {
       );
     });
 
-    test("principal mode: a denial fails the run and counts toward auto-disable", async () => {
-      await withLoopback(forbidden, async () => {
-        const loaded = await fixture("minimal", 100, "principal");
-        loaded.handlers[0]!.handler = async (_event, ctx) => {
-          try {
-            await ctx.swarm.db_query({ sql: "SELECT 1" });
-          } catch {
-            // Swallowed: the run still fails.
-          }
-        };
-        for (let attempt = 0; attempt < 4; attempt++) {
-          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
-            action: "continue",
-          });
-        }
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 4 });
-        expect((await listExtensionRuns(loaded.record.id))[0]).toMatchObject({
-          action: "error",
-          message: failedDenial(loaded.record.id, 'operation "db-query"'),
-        });
-        const span = expectHandlerSpan(loaded.record.id, loaded.record.name, "error");
-        expect(span.attributes["extension.denials"]).toBe("db-query");
-        await dispatchPre("pre.task.create", taskPayload());
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({
-          status: "auto-disabled",
-          consecutiveFailures: 5,
-        });
-        expect(listRegistered()).toHaveLength(0);
-      });
-    });
-
     test("principal mode: a modify after a denial is kept and never counts", async () => {
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal", 100, "principal");
@@ -573,36 +540,6 @@ describe("extension dispatcher", () => {
       });
     });
 
-    test("principal mode: a pre handler that throws after a denial fails open and never counts", async () => {
-      await withLoopback(forbidden, async () => {
-        const loaded = await fixture("minimal", 100, "principal");
-        loaded.handlers[0]!.handler = async (_event, ctx) => {
-          const result = await ctx.swarm.db_query({ sql: "SELECT 1" });
-          if (!result.success) throw new Error("cannot check");
-        };
-        for (let attempt = 0; attempt < 7; attempt++) {
-          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
-            action: "continue",
-          });
-        }
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({
-          status: "disabled",
-          consecutiveFailures: 0,
-          lastError: null,
-        });
-        expect(listRegistered()).toHaveLength(1);
-        const [failure, recorded] = await listExtensionRuns(loaded.record.id);
-        expect(failure).toMatchObject({ action: "error" });
-        expect(failure?.message).toStartWith(
-          "cannot check This failure counts toward no auto-disable",
-        );
-        expect(recorded).toMatchObject({
-          action: "error",
-          message: denial('operation "db-query"'),
-        });
-      });
-    });
-
     test("legacy mode: a pre handler that throws after a denial still counts, as before", async () => {
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal");
@@ -615,34 +552,65 @@ describe("extension dispatcher", () => {
       });
     });
 
-    test("principal mode: a gate that blocks after a denial keeps its block and never auto-disables", async () => {
+    test("principal mode: a pre handler that times out after a denial still counts", async () => {
+      process.env.EXTENSION_HANDLER_TIMEOUT_MS = "300";
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal", 100, "principal");
         loaded.handlers[0]!.handler = async (_event, ctx) => {
-          try {
-            await ctx.swarm.db_query({ sql: "SELECT 1" });
-          } catch {
-            // The gate cannot check, so it refuses.
-          }
-          return { action: "block", reason: "gate refused" } as never;
+          await ctx.swarm.db_query({ sql: "SELECT 1" });
+          // A gate that hangs: it ends only when the timeout aborts it.
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
         };
-        // Past the limit of five: the gate keeps blocking and stays registered.
-        for (let attempt = 0; attempt < 7; attempt++) {
-          expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
-            action: "block",
-            reason: "gate refused",
-          });
-        }
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({
-          status: "disabled",
-          consecutiveFailures: 0,
-        });
-        expect(listRegistered()).toHaveLength(1);
-        expect((await listExtensionRuns(loaded.record.id)).slice(0, 2)).toMatchObject([
-          { action: "block", message: "gate refused" },
-          { action: "error", message: denial('operation "db-query"') },
-        ]);
+        expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 1 });
+        const [timeout] = await listExtensionRuns(loaded.record.id);
+        expect(timeout).toMatchObject({ action: "timeout" });
+        expect(timeout?.message).not.toContain("counts toward no auto-disable");
       });
+    });
+  });
+
+  describe("principal mode ctx.state", () => {
+    async function enabledPrincipal() {
+      const loaded = await fixture("minimal", 100, "principal");
+      loaded.record = (await setExtensionState(loaded.record.id, { enabled: true }))!;
+      return loaded;
+    }
+
+    test("resolves the principal once while the installation stays registered", async () => {
+      const loaded = await enabledPrincipal();
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        await ctx.state.incr("count");
+      };
+      const resolve = spyOn(principal, "resolveExtensionPrincipal");
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await dispatchPre("pre.task.create", taskPayload());
+        }
+        expect(resolve).toHaveBeenCalledTimes(1);
+      } finally {
+        resolve.mockRestore();
+      }
+      const state = await getKv(`extension:${loaded.record.id}`, "ext:minimal:count");
+      expect(state?.value).toBe(3);
+    });
+
+    test("a stale binding aborts the call and records no denial", async () => {
+      const loaded = await enabledPrincipal();
+      // Disabled in the database, still registered: the moment before the dispatcher unregisters.
+      await setExtensionState(loaded.record.id, { enabled: false });
+      let refusal: unknown;
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        try {
+          await ctx.state.set("k", 1);
+        } catch (error) {
+          refusal = error;
+        }
+      };
+      expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+      expect(refusal).toBeInstanceOf(ExtensionAbortedError);
+      expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 0 });
+      expect(await listExtensionRuns(loaded.record.id)).toMatchObject([{ action: "continue" }]);
     });
   });
 

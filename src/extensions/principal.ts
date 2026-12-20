@@ -22,7 +22,9 @@ import { scrubSecrets } from "../utils/secret-scrubber";
  * stored, in `extension_run_credentials` (migration 464), so any API replica accepts it: a
  * script run can reach another replica than the one that started it. Each call checks again
  * that the installation is enabled in principal mode with that version active, and reads its
- * grants, so a disable, an upgrade or a revoke applies to the next call.
+ * grants, so a disable, an upgrade or a revoke applies to the next call. The in-process
+ * `ctx.state` calls of a hook, which need no grant, keep the principal while it is registered
+ * (src/extensions/ctx.ts).
  *
  * A credential ends when its run ends, when it expires, or when the installation is disabled,
  * auto-disabled, uninstalled or activates another version (`revokeExtensionCredentials` and the
