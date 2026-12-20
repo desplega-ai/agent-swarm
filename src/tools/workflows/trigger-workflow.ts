@@ -9,8 +9,16 @@ import {
   type WorkflowIdempotencyClaim,
   workflowRequestFingerprint,
 } from "@/be/db/workflow-idempotency";
+import { extensionActorId } from "@/extensions/principal";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/http/idempotency-key";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionManages, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getExecutorRegistry, startWorkflowExecution } from "@/workflows";
 import { TriggerSchemaError } from "@/workflows/engine";
 
@@ -82,14 +90,21 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
     },
     async ({ id, triggerData, wait, idempotencyKey }, requestInfo) => {
       try {
-        if (idempotencyKey !== undefined && !requestInfo.agentId) {
+        // An extension triggers only a workflow of its own package: the run acts as the extension.
+        const extension = requestExtension(requestInfo);
+        if (extension && !(await extensionManages(extension, "workflow", id))) {
+          return outOfScope("workflow", id);
+        }
+        if (idempotencyKey !== undefined && !requestInfo.agentId && !extension) {
           return toolErr("idempotencyKey needs an identified caller (X-Agent-ID).");
         }
         const claim: WorkflowIdempotencyClaim | undefined =
           idempotencyKey === undefined
             ? undefined
             : {
-                principal: `agent:${requestInfo.agentId}`,
+                principal: extension
+                  ? `extension:${extension.extensionId}`
+                  : `agent:${requestInfo.agentId}`,
                 key: idempotencyKey,
                 operation: "workflow.trigger",
                 targetId: id,
@@ -114,7 +129,8 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
         try {
           runId = await startWorkflowExecution(workflow, triggerData ?? {}, getExecutorRegistry(), {
             triggerType: "manual",
-            triggeredByAgentId: requestInfo.agentId,
+            triggeredByAgentId: extension ? extensionActorId(extension) : requestInfo.agentId,
+            triggeredByExtensionId: extension?.extensionId,
             requestedByUserId:
               (await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
               undefined,

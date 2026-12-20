@@ -248,7 +248,7 @@ Schedules use `targetType: script`. In principal mode a fire runs the script as 
 Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`).
 In principal mode a run pins the extension and its active version (`workflow_runs.principal` is `{"ok":"extension",...}`, which an older reader refuses). Each `swarm-script` node runs a pristine global package script as the extension, at the version that the check verified: a node with another scope, or with a `pinHash` of an older version, fails. A disable, another version or lost ownership fails the node. A `sub-workflow` node fails. A row or task event trigger never delivers to it: the extension holds no read grant for rows or tasks.
 
-Package code runs only as its extension. A run of a script that a principal-mode installation manages (asset row `managed`) is refused from every other place: a schedule or workflow that a person made, one that an upgrade detached after a user edit, the heartbeat and follow-up gates, app syncs and actions, task card actions, and script endpoints (`/api/x/script/{id}`). The check is `principalScriptRefusal` in `src/extensions/principal.ts`, before the script starts, so it never runs with an agent, the Lead or the operator key. The error names the script and the extension: detach the script too, or use another script. A detached (`replaced`) script is the user's and runs as before. A direct `script-run`, `POST /api/scripts/run` or `launch-script-run` runs as its caller.
+Package code runs only as its extension. The extension's own hook can run such a script with `script-run` (see "What a grant covers"). A run of a script that a principal-mode installation manages (asset row `managed`) is refused from every other place: a schedule or workflow that a person made, one that an upgrade detached after a user edit, the heartbeat and follow-up gates, app syncs and actions, task card actions, and script endpoints (`/api/x/script/{id}`). The check is `principalScriptRefusal` in `src/extensions/principal.ts`, before the script starts, so it never runs with an agent, the Lead or the operator key. The error names the script and the extension: detach the script too, or use another script. A detached (`replaced`) script is the user's and runs as before. A direct `script-run`, `POST /api/scripts/run` or `launch-script-run` runs as its caller.
 
 Caller data runs with the extension's grants. A workflow's `params` and `input` and the trigger data of a manual, webhook or event trigger come from the caller, and the package script reads them while it acts as the extension. A caller who can trigger the workflow can steer what the script does with those grants. Grant only what the package needs, and treat each grant as available to anyone who can trigger its workflows.
 A disabled workflow ignores its triggers, and a manual trigger returns 400 `Workflow is disabled`.
@@ -483,9 +483,48 @@ A principal-mode installation can use only its own state and its granted operati
 | Family | What a principal-mode extension may do |
 |---|---|
 | `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide` | Only with a grant. `get-config` always returns masked secrets. |
+| Task, workflow and script tools (below) | Only with a grant, and only on its own work. |
 | `kv-get`, `kv-list`, `kv-set`, `kv-incr`, `kv-delete` on `extension:<id>` | No grant needed: its own state. Other workers cannot write it; the Lead can. |
 | The same KV tools on a shared `ext:<namespace>` | Only with `kv-namespace:ext:<namespace>`. |
+| A tool of the deny-list | Never, also with a grant row. |
 | Every other tool, namespace or verb | Never. |
+
+### What a grant covers
+
+Taras approved this model on 2026-12-20:
+
+1. A grant for a tool is consent for the RBAC checks inside that tool. The MCP bridge sets `tool` on the principal for each call. `can()` then lets a verb pass only inside that granted tool, and only for a verb in `EXTENSION_TOOL_VERBS` (`src/rbac/can.ts`). The resource must be in the extension's scope: a task must have the extension as its creator. Any other verb or resource fails, so a new check in a tool stays closed until someone adds it.
+2. The extension is the actor. `extensionActorId` (`extension:<id>@<version>`) is the creator of a task it sends, the `agentId` of its script runs, and `workflow_runs.triggeredByAgentId` of a run it triggers. It is never a synthetic agent, the operator key or the installer.
+3. A deny-list never opens (`EXTENSION_DENIED_OPERATIONS` and `EXTENSION_DENIED_PREFIXES` in `@desplega/extensions/runtime-operations`).
+
+The deny-list holds:
+
+- configuration: `set-config`, `delete-config`, `list-config`;
+- people, roles and credentials: `manage-user`, `user-roles`, `credential-bindings`, `get-oauth-access-token`, `script-apis`, `script-connections`;
+- every `extension-`, `runtime-pool-`, `runtime-controller-` and `mcp-server-` tool;
+- code and schema writes: `script-upsert`, `script-delete`, `create-workflow`, `update-workflow`, `patch-workflow`, `patch-workflow-node`, `delete-workflow`, `create-schedule`, `delete-schedule`, `skill-create`, `skill-update`, `skill-delete`, `skill-install`, `skill-install-remote`, `set-prompt-template`, `delete-prompt-template`, `app-upsert`, `app-patch`, `app-patch-node`, `app-rollback`, `create_page`, `delete-page`;
+- Slack channel writes: `slack-create-channel`, `slack-invite-to-channel`, `slack-archive-channel`, `slack-delete`, and `create-channel`, `delete-channel`.
+
+`isGrantableRuntimeOperation` refuses these tools, so the grant API answers 400. The rule fails closed: a grant row counts only for a grantable operation. A row that a direct database write left opens nothing. The bridge checks the grant before the SDK allowlist, so a denied tool gets its own reason.
+
+Scope of each task, workflow and script tool:
+
+| Tool | RBAC verbs the grant covers | Scope | Actor recorded |
+|---|---|---|---|
+| `send-task` | `task.parent.attach` | A new task. Refused: `requestedByUserId`, `startSession`, `leadOnly`, `slackChannelId`, `slackThreadTs`, `slackUserId`, `overrideSlackContext`. A parent must be a task that the extension created. A personal asset key needs a user, so only `shared/` keys pass. | `creatorAgentId` |
+| `get-task-details` | `task.read.own` | A task that the extension created | none (a read) |
+| `list-workflows` | none | The workflows that its package manages (`extension_assets` state `managed`) | none |
+| `get-workflow`, `list-workflow-runs` | none | A workflow that its package manages | none |
+| `get-workflow-run` | none | A run of such a workflow whose stored principal is the extension | none |
+| `trigger-workflow` | none | A workflow that its package manages. The run pins the extension (`decideWorkflowRunPrincipal`). If the workflow leaves the package before the run starts, the run's nodes refuse (`triggeredByExtensionId`). | `triggeredByAgentId` |
+| `retry-workflow-run` | none | A run of such a workflow whose stored principal is the extension, so a retry never runs nodes as an agent, the Lead or the operator key | the run keeps its principal |
+| `script-run` | none | By `name` only: a global script that its package manages, unchanged since install (`ownScriptBinding` in `src/extensions/managed-run.ts`). No `source`, `object`, `executor`, `idempotencyKey`, other `scope` or `fsMode`. From a hook only: a call from inside a script run (a credential with run provenance) is refused, so runs never nest. The run gets a new credential of the active version. | `script_runs.agentId` |
+
+`poll-task`, `store-progress`, `defer-task` and `task-action` stay closed: they act for the calling agent as assignee or claimant, and an extension has no agent. `cancel-task` and `steer-task` stay closed too.
+
+An extension hears the post events of the tasks it sends: the dispatcher skips the creator only for a legacy `ext:` agent. It does not parse the actor ID, because any agent can claim any ID by header and would then skip another extension's gates.
+
+The SDK sends `workflow_retryRun`'s `id` as the tool's `runId`. The new methods answer the tool result, not a REST shape: `data.task` for `task_get`, `data.runId` for `workflow_trigger`, `data.data.result` for `script_run`.
 
 A denied call is recorded in the run log and audited as `principalType` `extension`, `principalId` `<id>@<version>`. One `ctx.state` call writes one audit row. A denial fails the run and counts toward auto-disable. Exceptions for a `pre` handler, so that a gate never auto-disables itself into letting everything pass:
 
@@ -501,6 +540,9 @@ The grantable operations are in `packages/extensions/src/runtime-operations.ts`:
 | `get-tasks` | `ctx.swarm.task_list` | `task-digest` (its script) |
 | `slack-post` | `ctx.swarm.slack_post` | `notify-on-complete` |
 | `system-one-decide` | `ctx.swarm.systemOne_decide` | `slack-reply-gate` |
+| `send-task`, `get-task-details` | `ctx.swarm.task_send`, `ctx.swarm.task_get` | none |
+| `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run` | `ctx.swarm.workflow_list`, `workflow_get`, `workflow_listRuns`, `workflow_getRun`, `workflow_trigger`, `workflow_retryRun` | none |
+| `script-run` | `ctx.swarm.script_run` | none |
 | `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` with that exact namespace | `comms-adherence-gate` (`ext:comms-gate`), `slack-reply-gate` (`ext:slack-reply-gate`) |
 
 `GET` is readable like the other extension routes.

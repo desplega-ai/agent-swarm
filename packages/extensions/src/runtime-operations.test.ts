@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  EXTENSION_DENIED_OPERATIONS,
   EXTENSION_RUNTIME_OPERATIONS,
   EXTENSION_STATE_OPERATIONS,
   extensionStateNamespace,
+  isDeniedRuntimeOperation,
   isGrantableRuntimeOperation,
 } from "./runtime-operations";
 
@@ -50,5 +52,23 @@ describe("extension state", () => {
     expect(isGrantableRuntimeOperation(`kv-namespace:${extensionStateNamespace("abc")}`)).toBe(
       false,
     );
+  });
+});
+
+describe("deny-list", () => {
+  test("a denied tool is never grantable, and no grantable operation is denied", () => {
+    for (const operation of [
+      ...EXTENSION_DENIED_OPERATIONS,
+      "extension-install",
+      "runtime-pool-upsert",
+      "runtime-controller-list",
+      "mcp-server-create",
+    ]) {
+      expect(isDeniedRuntimeOperation(operation)).toBe(true);
+      expect(isGrantableRuntimeOperation(operation)).toBe(false);
+    }
+    for (const operation of EXTENSION_RUNTIME_OPERATIONS) {
+      expect(isDeniedRuntimeOperation(operation)).toBe(false);
+    }
   });
 });

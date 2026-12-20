@@ -22,6 +22,7 @@ import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
+import { extensionActorId } from "@/extensions/principal";
 import { can } from "@/rbac";
 import { TaskDependencyValidationError } from "@/tasks/errors";
 import {
@@ -35,6 +36,7 @@ import {
   createToolRegistrar,
   modelTierDeprecatedOutputSchema,
   modelTierDeprecation,
+  requestExtension,
   type SwarmToolResult,
   swarmToolOutputSchema,
   toolErr,
@@ -383,13 +385,36 @@ export async function sendTaskHandler(
   if (backlog && (requestedAgentId !== undefined || requestedOfferMode || startSession)) {
     return toolErr(BACKLOG_OWNER_ERROR);
   }
-  if (ctx.kind === "owner" && !ctx.agentId) {
+  // A principal-mode extension sends as itself and is the task's creator. It names no requester,
+  // no Slack routing, no session and no Lead-only work, and a parent must be its own task.
+  const extension =
+    ctx.kind === "owner" && ctx.requestInfo ? requestExtension(ctx.requestInfo) : undefined;
+  const extensionRefused = Object.entries({
+    requestedByUserId: inputRequestedByUserId,
+    startSession,
+    leadOnly,
+    slackChannelId,
+    slackThreadTs,
+    slackUserId,
+    overrideSlackContext,
+  }).filter(([, value]) => value !== undefined && value !== false);
+  if (extension && extensionRefused.length > 0) {
+    return toolErr(
+      `Forbidden: an extension cannot set ${extensionRefused.map(([field]) => field).join(", ")}.`,
+      { data: { code: "forbidden" } },
+    );
+  }
+  if (ctx.kind === "owner" && !ctx.agentId && !extension) {
     return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.', {
       data: { yourAgentId: ctx.agentId },
     });
   }
 
-  const creatorAgentId = ctx.kind === "owner" ? ctx.agentId : undefined;
+  const creatorAgentId = extension
+    ? extensionActorId(extension)
+    : ctx.kind === "owner"
+      ? ctx.agentId
+      : undefined;
   const sourceTaskId = ctx.kind === "owner" ? ctx.sourceTaskId : undefined;
   if (startSession && !creatorAgentId) {
     return toolErr("Only Lead agents can start a dashboard session.");
@@ -458,6 +483,7 @@ export async function sendTaskHandler(
   // spoofs it can only send itself a task, which grants nothing it could not already do.
   if (
     ctx.kind === "owner" &&
+    !extension &&
     requestedAgentId === ctx.agentId &&
     ctx.requestInfo?.callOrigin !== "script-sdk"
   ) {
@@ -478,9 +504,13 @@ export async function sendTaskHandler(
   // thread-scoped tools trust that binding. An agent can only build on a parent it owns or
   // created; otherwise a worker could mint access to a foreign thread.
   if (ctx.kind === "owner" && creatorAgentId && effectiveParentTask) {
-    const caller = await getAgentById(creatorAgentId);
+    const caller = extension ? null : await getAgentById(creatorAgentId);
     const decision = can({
-      principal: { kind: "agent", agentId: creatorAgentId, isLead: caller?.isLead ?? false },
+      principal: extension ?? {
+        kind: "agent",
+        agentId: creatorAgentId,
+        isLead: caller?.isLead ?? false,
+      },
       verb: "task.parent.attach",
       resource: {
         kind: "task",
@@ -494,7 +524,7 @@ export async function sendTaskHandler(
     if (!decision.allow) {
       return toolErr(
         `You don't have context for parent task ${effectiveParentTask.id}. Only its assignee, its creator, or a lead can create a child task under it.`,
-        { data: { yourAgentId: creatorAgentId } },
+        { data: { yourAgentId: creatorAgentId, ...(extension ? { code: "forbidden" } : {}) } },
       );
     }
   }

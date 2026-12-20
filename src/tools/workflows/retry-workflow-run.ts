@@ -1,7 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionOwnsRun, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getExecutorRegistry, retryFailedRun } from "@/workflows";
 
 export const registerRetryWorkflowRunTool = (server: McpServer) => {
@@ -17,8 +24,13 @@ export const registerRetryWorkflowRunTool = (server: McpServer) => {
       }),
       outputSchema: swarmToolOutputSchema(),
     },
-    async ({ runId }) => {
+    async ({ runId }, requestInfo) => {
       try {
+        // An extension retries only a run that acts as itself, never one of an agent or the key.
+        const extension = requestExtension(requestInfo);
+        if (extension && !(await extensionOwnsRun(extension, runId))) {
+          return outOfScope("workflow run", runId);
+        }
         if (!(await getWorkflowRunSummary(runId)))
           return toolErr(`Workflow run not found: ${runId}`);
         await retryFailedRun(runId, getExecutorRegistry());

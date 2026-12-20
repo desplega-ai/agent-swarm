@@ -28,6 +28,11 @@ export type ExtensionPrincipal = {
   name: string;
   /** Administrator runtime grants of this version and its content hash, sorted. */
   operations: readonly string[];
+  /**
+   * The tool that this call runs, set by the MCP bridge for each call. `can()` lets the RBAC
+   * checks inside a granted tool pass (`EXTENSION_TOOL_VERBS`), never the checks of another tool.
+   */
+  tool?: string;
 };
 
 /** The principals a legacy rule evaluates. `can()` denies a guest before any rule runs. */

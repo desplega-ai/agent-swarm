@@ -93,6 +93,11 @@ export interface WorkflowExecutionOptions {
    * take it from trigger data, which the caller controls.
    */
   triggeredByAgentId?: string;
+  /**
+   * A principal-mode extension that triggers a workflow of its own package. The run then acts
+   * only as that extension: when the workflow no longer belongs to it, the run's nodes refuse.
+   */
+  triggeredByExtensionId?: string;
   triggerType?: "schedule" | "manual" | "event" | "api";
   /** Set when a `sub-workflow` step starts this run as its child. */
   parentStepId?: string;
@@ -391,7 +396,11 @@ async function createRunWithInitialState(
     const definitionHash = await pinWorkflowDefinition(pinSource);
     // Decided from the same read as the pin, so a re-save while the run is in
     // flight cannot lend the creator's identity to a definition another agent wrote.
-    const principal = await decideWorkflowRunPrincipal(pinSource, options.triggeredByAgentId);
+    const principal = await decideWorkflowRunPrincipal(
+      pinSource,
+      options.triggeredByAgentId,
+      options.triggeredByExtensionId,
+    );
     await createWorkflowRun({
       id: runId,
       workflowId: workflow.id,
