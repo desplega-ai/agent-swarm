@@ -23,7 +23,6 @@ import { bindLoopPath } from "../be/event-loop-lag";
 import {
   DETACH_TOOL,
   ResourceForbiddenError,
-  ResourceInvalidError,
   ResourceManagedError,
   ResourceNotFoundError,
 } from "../be/resources/errors";
@@ -293,7 +292,6 @@ export function resourceErrorToToolErr(
 ): SwarmToolResult | null {
   if (error instanceof ResourceManagedError) return managedToolErr(managedRefusal(error), data);
   if (error instanceof ResourceNotFoundError) return toolErr(error.toolMessage);
-  if (error instanceof ResourceInvalidError) return toolErr(error.message);
   if (!(error instanceof ResourceForbiddenError)) return null;
   return toolErr(
     error.toolMessage,

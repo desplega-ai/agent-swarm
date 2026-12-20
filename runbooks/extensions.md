@@ -241,7 +241,7 @@ Installing, enabling, upgrading, disabling or uninstalling a package never creat
 - No route edits a profile in this release, so the installer is its only writer. The managed lock (`LOCK_ONLY_FIELDS` and `AssetRow` in `gates.ts` know the kind) applies when an edit route arrives: a profile has no operator field, so all of its fields are locked.
 - Detach refuses a profile (400 from the route and the `extension-asset-detach` tool). A detached profile would have no owner, would stay available while its extension is disabled, and no route could delete it.
 
-Read profiles with `GET /api/agent-profiles` (no file text) and `GET /api/agent-profiles/{id}` (the exact defaults and file text of the current revision). Both need `agent_profile.read`: the operator key, a person and a Lead without RBAC. With RBAC, the Agents & runtime area at the view level grants it, and the built-in viewer and requester roles do not.
+Read profiles with `GET /api/agent-profiles` (no file text) and `GET /api/agent-profiles/{id}` (the exact defaults and file text of the current revision). Both need `agent_profile.read`: the operator key, a person and a Lead without RBAC. With RBAC, the Agents & runtime area at the view level grants it, and the built-in viewer and requester roles do not. A page session gets 403 on both reads, whoever views the page: page code acts as the agent that owns the page.
 
 Create a worker from a profile with `POST /api/runtime-pools/{id}/agents` (or the `runtime-pool-create-agent` tool) and `agentProfile: { id, revision, includeSetupScript? }`:
 

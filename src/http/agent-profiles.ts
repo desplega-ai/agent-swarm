@@ -11,6 +11,7 @@ import {
   listAgentProfiles,
 } from "../be/resources/agent-profiles";
 import { AgentProfileSchema, AgentProfileSummarySchema } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { agentFirstPrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError, respondResourceError } from "./utils";
@@ -64,6 +65,12 @@ export async function handleAgentProfiles(
     candidate.match(req.method, pathSegments),
   );
   if (!matched) return false;
+  // Page code acts as the agent that owns the page, not as its viewer (writePrincipal), and
+  // an agent has no agent_profile.read. Refuse before the viewer's rights are read.
+  if (getRequestAuth(req)?.page) {
+    jsonError(res, "A page cannot read agent profiles", 403);
+    return true;
+  }
   try {
     assertCanReadAgentProfiles(await agentFirstPrincipal(req, myAgentId), "http");
   } catch (error) {

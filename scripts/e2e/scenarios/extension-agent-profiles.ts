@@ -363,6 +363,19 @@ async function run(sut: FixtureSut, nonce: string, log: (line: string) => void) 
       !agentNamed(fromProfile),
     `page session refusal: ${JSON.stringify(fromPage.json)}`,
   );
+  // The profile reads are refused for a page session too. The person's token reads them above.
+  for (const path of ["/@swarm/api/agent-profiles", `/@swarm/api/agent-profiles/${profileId}`]) {
+    const read = await api("GET", path, {
+      apiKey: null,
+      headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId },
+    });
+    expectStatus(read, [403], `a page session reads ${path}`);
+    expect(
+      String(asRecord(read.json).error).includes("A page cannot read agent profiles") &&
+        Object.keys(asRecord(read.json)).length === 1,
+      `page session read refusal: ${JSON.stringify(read.json)}`,
+    );
+  }
   const first = await create({ name: fromProfile, agentProfile: selection(1) }, runtimeToken);
   expectStatus(first, [200], "create a worker from the profile");
   const firstId = asString(asRecord(asRecord(first.json).agent).id, "first worker id");
