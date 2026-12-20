@@ -21,6 +21,7 @@ import {
 } from "@/tools/utils";
 import { getExecutorRegistry, startWorkflowExecution } from "@/workflows";
 import { TriggerSchemaError } from "@/workflows/engine";
+import { extensionRunDefinitionRefusal } from "@/workflows/extension-run-nodes";
 
 /**
  * Answer from the run already accepted under this key, or null when there is
@@ -124,6 +125,9 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
         if (!workflow.enabled) {
           return toolErr(`Workflow "${workflow.name}" is disabled.`);
         }
+        // The executor refuses such nodes too: this only answers before a run starts.
+        const refused = extension && extensionRunDefinitionRefusal(workflow.definition);
+        if (refused) return toolErr(`Forbidden: ${refused}.`, { data: { code: "forbidden" } });
         let accepted: { runId: string; skipped: boolean } | undefined;
         let runId: string;
         try {

@@ -375,6 +375,7 @@ export const extensionRuntimeOps: Scenario = {
           workflows: [
             { file: "workflows/flow.yaml" },
             { file: "workflows/failing.yaml" },
+            { file: "workflows/tasker.yaml" },
             ...(withNest ? [{ file: "workflows/nest.yaml" }] : []),
           ],
         },
@@ -383,6 +384,16 @@ export const extensionRuntimeOps: Scenario = {
         "hooks.ts": opsHooks(mark),
         "workflows/flow.yaml": workflowFile(`${a}-flow`, `${a}-echo`, { label: "flow" }),
         "workflows/failing.yaml": workflowFile(`${a}-failing`, `${a}-echo`, { fail: "yes" }),
+        // An agent-task node: it would create a task outside the send-task rules.
+        "workflows/tasker.yaml": `name: ${a}-tasker
+description: Runtime ops e2e
+definition:
+  nodes:
+    - id: step
+      type: agent-task
+      config:
+        template: "e2e runtime ops ${mark} tasker"
+`,
       };
       const installedA = await installInline(ctx, {
         manifest: aManifest("1.0.0", true),
@@ -408,6 +419,7 @@ export const extensionRuntimeOps: Scenario = {
       const flowId = idOf(ctx, "workflows", `${a}-flow`);
       const failingId = idOf(ctx, "workflows", `${a}-failing`);
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
+      const taskerId = idOf(ctx, "workflows", `${a}-tasker`);
       const bFlowId = idOf(ctx, "workflows", `${b}-flow`);
 
       // Creating calls after the grant, for the per-minute limit at the end.
@@ -668,7 +680,7 @@ export const extensionRuntimeOps: Scenario = {
       expect(
         listed.success === true &&
           JSON.stringify([...(listed.workflowIds ?? [])].sort()) ===
-            JSON.stringify([flowId, failingId, nestId].sort()),
+            JSON.stringify([flowId, failingId, nestId, taskerId].sort()),
         `list-workflows shows only its own: ${JSON.stringify(listed)}`,
       );
       const read = await ask(`getwf/${flowId}`);
@@ -713,6 +725,35 @@ export const extensionRuntimeOps: Scenario = {
       await waitForRun(ctx, failed, "failed", 30_000, "the failing run");
       const retried = await ask(`retry/${failed}`);
       expect(retried.success === true, `retry its failed run: ${JSON.stringify(retried)}`);
+
+      // A run that the extension starts runs no agent-task node: refused before the run starts.
+      const taskerTasks = () =>
+        Number(
+          ctx.db.get<{ n: number | string }>(
+            sql`SELECT count(*) AS n FROM agent_tasks WHERE task = ${`e2e runtime ops ${mark} tasker`}`,
+          )?.n,
+        );
+      const taskerRuns = () =>
+        Number(
+          ctx.db.get<{ n: number | string }>(
+            sql`SELECT count(*) AS n FROM workflow_runs WHERE "workflowId" = ${taskerId}`,
+          )?.n,
+        );
+      expectForbidden(await ask(`trigger/${taskerId}`), "an agent-task node", '"agent-task"');
+      expect(
+        taskerRuns() === 0 && taskerTasks() === 0,
+        `the refused trigger left a run or a task: ${taskerRuns()} run(s), ${taskerTasks()} task(s)`,
+      );
+      // A person who triggers the same workflow runs it as on main: the node creates its task.
+      const personTaskerRun = (await triggerWorkflow(ctx, taskerId)).runId;
+      expect(
+        await pollUntil(() => taskerTasks() === 1, 15_000, 250),
+        `a person's run of the agent-task workflow: ${taskerTasks()} task(s)`,
+      );
+      const personTask = ctx.db.get<{ id: string }>(
+        sql`SELECT id FROM agent_tasks WHERE "workflowRunId" = ${personTaskerRun}`,
+      );
+      if (personTask) taskIds.push(personTask.id);
 
       // ---------------------------------------------------------------- scripts
       const ran = await ask(`run/${a}-echo`);

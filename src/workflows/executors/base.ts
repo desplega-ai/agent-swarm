@@ -1,6 +1,7 @@
 import type { ZodType, z } from "zod";
 import type { ExecutorMeta, RetryPolicy } from "../../types";
 import type { WorkflowEventBus } from "../event-bus";
+import { extensionRunNodeRefusal } from "../extension-run-nodes";
 
 // ─── Dependencies ──────────────────────────────────────────
 
@@ -119,6 +120,10 @@ export abstract class BaseExecutor<
         error: `Input validation failed: ${configResult.error.message}`,
       };
     }
+
+    // Every executor call passes here (steps, foreach bodies, retries, validation).
+    const refused = await extensionRunNodeRefusal(this.type, configResult.data, input.meta?.runId);
+    if (refused) return { status: "failed", error: refused };
 
     let result: ExecutorResult<z.infer<TOutput>>;
     try {

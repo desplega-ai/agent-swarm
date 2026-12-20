@@ -1,0 +1,61 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
+import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
+
+/**
+ * The nodes that a run an extension started (`triggeredByAgentId` is its actor ID, which only
+ * the principal path writes) may execute: each stays inside the extension's own rights.
+ * - `swarm-script` runs a script of its own package as the extension (managed-run.ts).
+ * - `property-match` and `code-match` (QuickJS, no host access) only route on the context.
+ * - `foreach` only repeats its body, which BaseExecutor.run checks as its own node.
+ * - `wait` in time mode only waits. In event mode it would hand the run another event's data.
+ * Every other node (agent-task, notify, raw-llm, system-one-*, script, vcs, validate,
+ * human-in-the-loop, sub-workflow) acts with rights the extension does not hold. A run that a
+ * person, a schedule or a webhook starts runs every node, as before.
+ */
+const EXTENSION_RUN_NODE_TYPES = new Set([
+  "swarm-script",
+  "property-match",
+  "code-match",
+  "foreach",
+]);
+
+function allowedInExtensionRun(type: string, config: unknown): boolean {
+  if (EXTENSION_RUN_NODE_TYPES.has(type)) return true;
+  return type === "wait" && (config as { mode?: unknown } | undefined)?.mode === "time";
+}
+
+const refusal = (types: readonly string[]) =>
+  `a run that an extension starts cannot run ${types.map((type) => `"${type}"`).join(", ")} nodes: only swarm-script, property-match, code-match, foreach and time-mode wait nodes`;
+
+/** The refusal of one node in run `runId`, or null when the node may run. */
+export async function extensionRunNodeRefusal(
+  type: string,
+  config: unknown,
+  runId: string | undefined,
+): Promise<string | null> {
+  if (!runId || allowedInExtensionRun(type, config)) return null;
+  const row = await getWorkflowRunPrincipalRow(runId);
+  return claimsExtensionActor(row?.triggeredByAgentId) ? refusal([type]) : null;
+}
+
+type DefinitionNode = {
+  type: string;
+  config?: Record<string, unknown>;
+  validation?: { executor?: string; config?: unknown } | null;
+};
+
+/** The refusal of a definition before an extension starts it, or null when every node may run. */
+export function extensionRunDefinitionRefusal(definition: {
+  nodes: readonly DefinitionNode[];
+}): string | null {
+  const refused = new Set<string>();
+  for (const node of definition.nodes) {
+    const body = node.config?.body as DefinitionNode | undefined;
+    const runs: [string, unknown][] = [[node.type, node.config]];
+    if (node.type === "foreach" && body) runs.push([body.type, body.config]);
+    if (node.validation)
+      runs.push([node.validation.executor || "validate", node.validation.config]);
+    for (const [type, config] of runs) if (!allowedInExtensionRun(type, config)) refused.add(type);
+  }
+  return refused.size > 0 ? refusal([...refused].sort()) : null;
+}

@@ -45,7 +45,7 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
     "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
   "get-task-details": "Read the tasks that the extension sent, with their output and logs",
   "trigger-workflow":
-    "Start the workflows of its own package. Their nodes run as the extension and can create tasks and run its scripts.",
+    "Start the workflows of its own package. Such a run runs only its package scripts (as the extension) and control flow: never agent tasks, messages, LLM calls or other workflows.",
   "list-workflows": "List the workflows of its own package",
   "get-workflow": "Read a workflow of its own package",
   "list-workflow-runs": "List the runs of the workflows of its own package",

@@ -533,7 +533,7 @@ The actor ID is a security identity, so only the principal path writes it (`clai
 
 With that, the dispatcher skips the creating extension as it does for a legacy `ext:` agent (`extensionIdForCreator`): on the post events of its own tasks and on `pre.heartbeat.remediate` for them. Other skips still read only legacy agents.
 
-Known gap: an `agent-task` node of a workflow run that an extension triggered creates its task with no extension creator, no sender line and no parent-attach check, outside the per-minute limit. This was already true on main when a person triggered a package workflow. A follow-up PR stamps the creator and the line in the executor and applies the parent-attach check for extension-principal runs.
+A run that an extension triggered (its `triggeredByAgentId` is the extension's actor ID) runs only `swarm-script`, `property-match`, `code-match`, `foreach` and time-mode `wait` nodes (`src/workflows/extension-run-nodes.ts`). `BaseExecutor.run` refuses every other node with a step failure, so steps, foreach bodies, validations and retries all pass the same check. `trigger-workflow` refuses such a definition before a run starts. A run that a person, a schedule or a webhook starts runs every node, as before. A follow-up PR lets `agent-task` nodes run as the extension under the `send-task` rules.
 
 An installation may make at most 60 `send-task`, `trigger-workflow` and `retry-workflow-run` calls per minute (`EXTENSION_CREATE_CALLS_PER_MINUTE`). The bridge answers the next call with 429. The count is in memory, per API process: with several replicas, each counts its own calls. It bounds a hook that starts work from the events of its own work.
 
