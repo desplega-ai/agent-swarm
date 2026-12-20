@@ -17,6 +17,8 @@ export async function validateBundle(input: {
   const structure = validateBundleStructure(input);
   if (!structure.ok) return structure;
   const { manifest } = structure;
+  // A package without hooks ships only assets: preflightAssets checks its scripts.
+  if (manifest.assets.hooks === undefined) return structure;
 
   const source = input.files[manifest.assets.hooks]!;
   const imports = checkImportAllowlist(source, {

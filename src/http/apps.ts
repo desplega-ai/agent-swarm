@@ -7,12 +7,7 @@ import {
   resolveActionRunState,
 } from "../apps/action-run-status";
 import { runAppAction } from "../apps/action-runner";
-import {
-  AppBundleSchema,
-  type AppImportWriter,
-  exportAppBundle,
-  importAppBundle,
-} from "../apps/bundle";
+import { AppBundleSchema, type AppImportWriter, exportAppBundle } from "../apps/bundle";
 import {
   CATALOG_TOPICS,
   catalogAction,
@@ -33,7 +28,6 @@ import {
   applyAppDefinitionPatch,
   isIso8601Date,
   type ModelDef,
-  parseAppDefinition,
   ScalarColumnKindSchema,
   SORTABLE_SYSTEM_DATE_COLUMNS,
   SYSTEM_COLUMN_KINDS,
@@ -50,28 +44,16 @@ import {
   getAppRow,
   listAppRows,
   patchAppRow,
-  purgeAppPresenceRooms,
-  purgeAppRows,
 } from "../apps/row-store";
 import {
-  type AppMigrationReport,
   AppMigrationReportSchema,
   AppMigrationSchema,
   AppSchemaMigrationError,
   AppSnapshotFailure,
   ForceElementBreakSchema,
-  migrateAppSchema,
-  withAppDefinitionLock,
 } from "../apps/schema-migrate";
 import { appWriteTypesWarnings } from "../apps/script-types";
-import {
-  appDefinitionNeedsRepair,
-  createApp,
-  deleteApp,
-  getApp,
-  listApps,
-  updateApp,
-} from "../apps/store";
+import { appDefinitionNeedsRepair, getApp, listApps } from "../apps/store";
 import { collectAppSyncStatus, runAppSync } from "../apps/sync";
 import {
   getAppUserConfigValues,
@@ -85,9 +67,8 @@ import {
   AppRollbackDefinitionError,
   AppRollbackVersionNotFoundError,
   decodeAppVersion,
-  rollbackApp,
-  snapshotApp,
 } from "../apps/version";
+import type { AppWriteFailure } from "../apps/write";
 import {
   getAgentHeader,
   getAppVersion,
@@ -95,7 +76,17 @@ import {
   getTaskById,
   withFavoriteFlags,
 } from "../be/db";
-import type { RbacResource } from "../rbac";
+import {
+  type AppWriter,
+  assertCanManageApp,
+  createAppFor,
+  deleteAppFor,
+  importAppFor,
+  patchAppFor,
+  replaceAppFor,
+  rollbackAppFor,
+} from "../be/resources/apps";
+import type { RbacPrincipal, RbacResource } from "../rbac";
 import { can } from "../rbac";
 import { APP_SESSION_KEY_PATTERN, appSessionContextKey } from "../tasks/context-key";
 import { AgentTaskStatusSchema, AppIconSchema } from "../types";
@@ -106,7 +97,13 @@ import { agentFirstPrincipal, authUser, authUserId, requestPrincipal } from "./r
 import { bodyTask, route } from "./route-def";
 import { denyParentAttach } from "./session-access";
 import { resolveTaskRequester } from "./task-requester";
-import { BODY_TOO_LARGE, enforceContentLengthCap, json, jsonError } from "./utils";
+import {
+  BODY_TOO_LARGE,
+  enforceContentLengthCap,
+  json,
+  jsonError,
+  respondResourceError,
+} from "./utils";
 
 const MAX_APP_BODY_BYTES = 5 * 1024 * 1024;
 export const MAX_APP_ROW_BODY_BYTES = 1 * 1024 * 1024;
@@ -884,18 +881,11 @@ const syncAppRoute = route({
   rbac: { permission: "app.use" },
 });
 
-/**
- * Check app permissions and resolve server-verified identity for action input
- * and row provenance. Return null after a 403 response when access is denied.
- */
-async function authorizeAppCaller(
+/** The principal of an app request, and its server-verified identity for action input and row provenance. */
+async function appCaller(
   req: IncomingMessage,
-  res: ServerResponse,
   myAgentId: string | undefined,
-  verb: "app.manage" | "app.use",
-  resource: RbacResource,
-  allowRead = false,
-): Promise<{ actor: string; caller: AppActionCaller } | null> {
+): Promise<{ principal: RbacPrincipal; actor: string; caller: AppActionCaller }> {
   const auth = getRequestAuth(req);
   const principal = await requestPrincipal(req, myAgentId, {
     unauthenticatedFallback: "anonymous-agent",
@@ -921,6 +911,22 @@ async function authorizeAppCaller(
     caller = { kind: "agent", id: myAgentId ?? null, name: agent?.name };
   }
   if (auth?.page) caller.pageId = auth.page.id;
+  return { principal, actor, caller };
+}
+
+/**
+ * Check app permissions and resolve the caller (`appCaller`). Return null after a 403
+ * response when access is denied.
+ */
+async function authorizeAppCaller(
+  req: IncomingMessage,
+  res: ServerResponse,
+  myAgentId: string | undefined,
+  verb: "app.manage" | "app.use",
+  resource: RbacResource,
+  allowRead = false,
+): Promise<{ actor: string; caller: AppActionCaller } | null> {
+  const { principal, actor, caller } = await appCaller(req, myAgentId);
   const effectiveVerb =
     allowRead &&
     verb === "app.use" &&
@@ -1005,6 +1011,48 @@ function snapshotFailure(res: ServerResponse): void {
 
 function invalidMigration(res: ServerResponse, error: AppSchemaMigrationError): void {
   json(res, { error: error.message, issues: error.issues }, 400);
+}
+
+/**
+ * The caller of an app definition write, after the `app.manage` pre-check of
+ * src/be/resources/apps.ts on `appId` (none for a new app). Returns null after the 403.
+ */
+async function appManager(
+  req: IncomingMessage,
+  res: ServerResponse,
+  myAgentId: string | undefined,
+  appId?: string,
+): Promise<{ principal: RbacPrincipal; caller: AppActionCaller; writer: AppWriter } | null> {
+  const { principal, caller } = await appCaller(req, myAgentId);
+  try {
+    assertCanManageApp(principal, appId, "http");
+  } catch (error) {
+    if (respondResourceError(res, error)) return null;
+    throw error;
+  }
+  const isUser = authUserId(getRequestAuth(req)) !== undefined;
+  return { principal, caller, writer: { agentId: myAgentId, isUser } };
+}
+
+/** The answer to a definition write that stored nothing. */
+function respondWriteFailure(
+  res: ServerResponse,
+  failure: AppWriteFailure & { message?: string },
+): void {
+  if (failure.reason === "not-found") jsonError(res, "app not found", 404);
+  else if (failure.reason === "needs-repair") {
+    json(res, { error: "definition needs repair", issues: failure.issues }, 409);
+  } else if (failure.reason === "rejected") jsonError(res, failure.message ?? "", 400);
+  else if (failure.reason === "invalid-definition") invalidDefinition(res, failure.issues ?? []);
+  else if (failure.reason === "snapshot-failed") snapshotFailure(res);
+  else if (failure.error instanceof AppSchemaMigrationError) invalidMigration(res, failure.error);
+  else throw failure.error;
+}
+
+/** The script compatibility and typecheck warnings of a stored definition write. */
+async function definitionWarnings(appId: string, definition: AppDefinition | undefined) {
+  if (definition === undefined) return [];
+  return [...(await scriptCompatWarnings(definition)), ...(await appWriteTypesWarnings(appId))];
 }
 
 function invalidRows(res: ServerResponse, error: unknown): boolean {
@@ -1405,9 +1453,7 @@ export async function handleApps(
     const parsed = await importAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     // A new app has no app resource to scope yet, as for create.
-    const authorized = await authorizeAppCaller(req, res, myAgentId, "app.manage", {
-      kind: "none",
-    });
+    const authorized = await appManager(req, res, myAgentId);
     if (!authorized) return true;
     const { caller } = authorized;
     const writer: AppImportWriter =
@@ -1427,9 +1473,13 @@ export async function handleApps(
       return true;
     }
     importsInFlight.add(flightKey);
-    let result: Awaited<ReturnType<typeof importAppBundle>>;
+    let result: Awaited<ReturnType<typeof importAppFor>>;
     try {
-      result = await importAppBundle(parsed.body, { keepId, writer });
+      result = await importAppFor(authorized.principal, parsed.body, {
+        source: "http",
+        keepId,
+        writer,
+      });
     } finally {
       importsInFlight.delete(flightKey);
     }
@@ -1455,7 +1505,8 @@ export async function handleApps(
     const parsed = await createAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     // App creation has no app resource to scope yet.
-    if (!(await authorizeAppManage(req, res, myAgentId))) return true;
+    const manager = await appManager(req, res, myAgentId);
+    if (!manager) return true;
     if (parsed.body.forceElementBreak) {
       jsonError(
         res,
@@ -1464,26 +1515,22 @@ export async function handleApps(
       );
       return true;
     }
-    const definition = await parseAppDefinition(parsed.body.definition, {
-      resolveApp: getApp,
-      writerAgentId: myAgentId ?? null,
-      writerIsUser: authUserId(getRequestAuth(req)) !== undefined,
-    });
-    if (!definition.success) {
-      invalidDefinition(res, definition.issues);
+    const created = await createAppFor(
+      manager.principal,
+      {
+        name: parsed.body.name,
+        description: parsed.body.description,
+        definition: parsed.body.definition,
+      },
+      { source: "http", writer: manager.writer },
+    );
+    if (!created.ok) {
+      invalidDefinition(res, created.issues);
       return true;
     }
-    const app = await createApp({
-      name: parsed.body.name,
-      description: parsed.body.description,
-      definition: definition.definition,
-    });
-    const warnings = [
-      ...(await scriptCompatWarnings(definition.definition)),
-      ...(await appWriteTypesWarnings(app.id)),
-    ];
+    const warnings = await definitionWarnings(created.app.id, created.definition);
     createAppRoute.respond(res, 201, {
-      app,
+      app: created.app,
       ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
@@ -1567,17 +1614,19 @@ export async function handleApps(
     if (enforceContentLengthCap(req, res, MAX_APP_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await rollbackAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppManage(req, res, myAgentId, parsed.params.id))) return true;
+    const manager = await appManager(req, res, myAgentId, parsed.params.id);
+    if (!manager) return true;
     try {
-      const rolledBack = await rollbackApp({
-        appId: parsed.params.id,
-        version: parsed.body.version,
-        migration: parsed.body.migration,
-        forceElementBreak: parsed.body.forceElementBreak,
-        changedByAgentId: myAgentId,
-        writerAgentId: myAgentId ?? null,
-        writerIsUser: authUserId(getRequestAuth(req)) !== undefined,
-      });
+      const rolledBack = await rollbackAppFor(
+        manager.principal,
+        {
+          appId: parsed.params.id,
+          version: parsed.body.version,
+          migration: parsed.body.migration,
+          forceElementBreak: parsed.body.forceElementBreak,
+        },
+        { source: "http", writer: manager.writer },
+      );
       rollbackAppRoute.respond(res, 200, { app: rolledBack.app, migration: rolledBack.migration });
     } catch (error) {
       if (error instanceof AppRollbackAppNotFoundError) {
@@ -1930,106 +1979,40 @@ export async function handleApps(
     if (enforceContentLengthCap(req, res, MAX_APP_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await patchAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppManage(req, res, myAgentId, parsed.params.id))) return true;
-
-    if (!(await getApp(parsed.params.id))) {
+    const manager = await appManager(req, res, myAgentId, parsed.params.id);
+    if (!manager) return true;
+    const { definition, ops } = parsed.body;
+    const result = await patchAppFor(
+      manager.principal,
+      {
+        appId: parsed.params.id,
+        name: parsed.body.name,
+        description: parsed.body.description,
+        // Checked after the 404 and the 409, as before the resource layer.
+        nextDefinition: (stored) =>
+          definition !== undefined && ops !== undefined
+            ? { success: false, error: "give definition or ops, not both" }
+            : ops
+              ? applyAppDefinitionOps(stored, ops)
+              : applyAppDefinitionPatch(stored, definition ?? {}),
+        migration: parsed.body.migration,
+        forceElementBreak: parsed.body.forceElementBreak,
+      },
+      { source: "http", writer: manager.writer },
+    );
+    if (!result.ok) {
+      respondWriteFailure(res, result);
+      return true;
+    }
+    if (!result.app) {
       jsonError(res, "app not found", 404);
       return true;
     }
-    let app: Awaited<ReturnType<typeof updateApp>> = null;
-    let migration!: AppMigrationReport;
-    let writtenDefinition: unknown;
-    let responseHandled = false;
-    try {
-      await withAppDefinitionLock(parsed.params.id, async () => {
-        const existing = await getApp(parsed.params.id);
-        if (!existing) {
-          jsonError(res, "app not found", 404);
-          responseHandled = true;
-          return;
-        }
-        if (definitionNeedsRepair(res, existing)) {
-          responseHandled = true;
-          return;
-        }
-        if (parsed.body.definition !== undefined && parsed.body.ops !== undefined) {
-          jsonError(res, "give definition or ops, not both", 400);
-          responseHandled = true;
-          return;
-        }
-        const patch = parsed.body.ops
-          ? applyAppDefinitionOps(existing.definition, parsed.body.ops)
-          : applyAppDefinitionPatch(existing.definition, parsed.body.definition ?? {});
-        if (!patch.success) {
-          invalidDefinition(res, patch.issues);
-          responseHandled = true;
-          return;
-        }
-        const definition = await parseAppDefinition(patch.definition, {
-          currentAppId: parsed.params.id,
-          resolveApp: getApp,
-          writerAgentId: myAgentId ?? null,
-          writerIsUser: authUserId(getRequestAuth(req)) !== undefined,
-          existingDefinition: existing.definition,
-        });
-        if (!definition.success) {
-          invalidDefinition(res, definition.issues);
-          responseHandled = true;
-          return;
-        }
-        if (parsed.body.definition !== undefined || parsed.body.ops !== undefined) {
-          writtenDefinition = definition.definition;
-        }
-        const migrated = await migrateAppSchema({
-          appId: parsed.params.id,
-          previousDefinition: existing.definition,
-          previousRawDefinition: existing.definition,
-          nextDefinition: definition.definition,
-          migration: parsed.body.migration,
-          forceElementBreak: parsed.body.forceElementBreak,
-          snapshot: async () => {
-            try {
-              await snapshotApp(parsed.params.id, myAgentId);
-            } catch {
-              throw new AppSnapshotFailure();
-            }
-          },
-          writeDefinition: () =>
-            updateApp(parsed.params.id, {
-              name: parsed.body.name,
-              description: parsed.body.description,
-              definition: definition.definition,
-            }),
-        });
-        app = migrated.result;
-        migration = migrated.migration;
-      });
-    } catch (error) {
-      if (error instanceof AppSchemaMigrationError) {
-        invalidMigration(res, error);
-        return true;
-      }
-      if (error instanceof AppSnapshotFailure) {
-        snapshotFailure(res);
-        return true;
-      }
-      throw error;
-    }
-    if (responseHandled) return true;
-    if (!app) {
-      jsonError(res, "app not found", 404);
-      return true;
-    }
-    const warnings =
-      writtenDefinition === undefined
-        ? []
-        : [
-            ...(await scriptCompatWarnings(writtenDefinition)),
-            ...(await appWriteTypesWarnings(parsed.params.id)),
-          ];
+    const written = definition !== undefined || ops !== undefined ? result.definition : undefined;
+    const warnings = await definitionWarnings(parsed.params.id, written);
     patchAppRoute.respond(res, 200, {
-      app,
-      migration,
+      app: result.app,
+      migration: result.migration,
       ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
@@ -2039,94 +2022,34 @@ export async function handleApps(
     if (enforceContentLengthCap(req, res, MAX_APP_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await updateAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppManage(req, res, myAgentId, parsed.params.id))) return true;
-    if (!(await getApp(parsed.params.id))) {
+    const manager = await appManager(req, res, myAgentId, parsed.params.id);
+    if (!manager) return true;
+    const result = await replaceAppFor(
+      manager.principal,
+      parsed.params.id,
+      {
+        name: parsed.body.name,
+        description: parsed.body.description,
+        ...(parsed.body.definition === undefined
+          ? {}
+          : { definition: { value: parsed.body.definition } }),
+        migration: parsed.body.migration,
+        forceElementBreak: parsed.body.forceElementBreak,
+      },
+      { source: "http", writer: manager.writer },
+    );
+    if (!result.ok) {
+      respondWriteFailure(res, result);
+      return true;
+    }
+    if (!result.app) {
       jsonError(res, "app not found", 404);
       return true;
     }
-    let app: Awaited<ReturnType<typeof updateApp>> = null;
-    let migration!: AppMigrationReport;
-    let writtenDefinition: unknown;
-    let responseHandled = false;
-    try {
-      await withAppDefinitionLock(parsed.params.id, async () => {
-        const existing = await getApp(parsed.params.id);
-        if (!existing) {
-          jsonError(res, "app not found", 404);
-          responseHandled = true;
-          return;
-        }
-        let definition: AppDefinition | undefined;
-        if (parsed.body.definition !== undefined) {
-          const parsedDefinition = await parseAppDefinition(parsed.body.definition, {
-            currentAppId: parsed.params.id,
-            resolveApp: getApp,
-            writerAgentId: myAgentId ?? null,
-            writerIsUser: authUserId(getRequestAuth(req)) !== undefined,
-            existingDefinition: existing.definition,
-          });
-          if (!parsedDefinition.success) {
-            invalidDefinition(res, parsedDefinition.issues);
-            responseHandled = true;
-            return;
-          }
-          definition = parsedDefinition.definition;
-        } else if (definitionNeedsRepair(res, existing)) {
-          responseHandled = true;
-          return;
-        }
-        const nextDefinition = definition ?? existing.definition;
-        writtenDefinition = definition;
-        const migrated = await migrateAppSchema({
-          appId: parsed.params.id,
-          previousDefinition: appDefinitionNeedsRepair(existing) ? undefined : existing.definition,
-          previousRawDefinition: existing.definition,
-          nextDefinition,
-          migration: parsed.body.migration,
-          forceElementBreak: parsed.body.forceElementBreak,
-          snapshot: async () => {
-            try {
-              await snapshotApp(parsed.params.id, myAgentId);
-            } catch {
-              throw new AppSnapshotFailure();
-            }
-          },
-          writeDefinition: () =>
-            updateApp(parsed.params.id, {
-              name: parsed.body.name,
-              description: parsed.body.description,
-              definition,
-            }),
-        });
-        app = migrated.result;
-        migration = migrated.migration;
-      });
-    } catch (error) {
-      if (error instanceof AppSchemaMigrationError) {
-        invalidMigration(res, error);
-        return true;
-      }
-      if (error instanceof AppSnapshotFailure) {
-        snapshotFailure(res);
-        return true;
-      }
-      throw error;
-    }
-    if (responseHandled) return true;
-    if (!app) {
-      jsonError(res, "app not found", 404);
-      return true;
-    }
-    const warnings =
-      writtenDefinition === undefined
-        ? []
-        : [
-            ...(await scriptCompatWarnings(writtenDefinition)),
-            ...(await appWriteTypesWarnings(parsed.params.id)),
-          ];
+    const warnings = await definitionWarnings(parsed.params.id, result.definition);
     updateAppRoute.respond(res, 200, {
-      app,
-      migration,
+      app: result.app,
+      migration: result.migration,
       ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
@@ -2135,27 +2058,14 @@ export async function handleApps(
   if (deleteAppRoute.match(req.method, pathSegments)) {
     const parsed = await deleteAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppManage(req, res, myAgentId, parsed.params.id))) return true;
-    const app = await getApp(parsed.params.id);
-    if (!app) {
-      jsonError(res, "app not found", 404);
-      return true;
+    const manager = await appManager(req, res, myAgentId, parsed.params.id);
+    if (!manager) return true;
+    try {
+      await deleteAppFor(manager.principal, parsed.params.id, { source: "http" });
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
     }
-    let deleted = false;
-    // Intentional float-model asymmetry: DELETE bypasses the ElementRef compatibility
-    // gate; consumers of the removed app degrade to the Phase 6 error card.
-    // A broken definition (definitionError) must not block deletion — DELETE is the
-    // recovery path. The model list only picks purge lock names; the purge itself
-    // sweeps the whole app namespace, so an empty list is safe.
-    const purgeModels = app.definitionError ? [] : Object.keys(app.definition.models);
-    await purgeAppRows(app.id, purgeModels, async () => {
-      deleted = await deleteApp(app.id);
-    });
-    if (!deleted) {
-      jsonError(res, "app not found", 404);
-      return true;
-    }
-    await purgeAppPresenceRooms(app.id);
     deleteAppRoute.respond(res, 200, { ok: true });
     return true;
   }

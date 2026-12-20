@@ -2422,7 +2422,8 @@ export interface ExtensionManifest {
   version: string;
   runtime: ExtensionRuntime;
   assets: {
-    hooks: string;
+    /** Absent when the bundle ships only assets. */
+    hooks?: string;
     scripts?: ExtensionScriptAsset[];
     schedules?: ExtensionScheduleAsset[];
     /** Each skill ships as a directory holding SKILL.md and optional files/. */

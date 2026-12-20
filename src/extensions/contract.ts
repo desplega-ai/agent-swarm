@@ -68,7 +68,8 @@ export interface ExtensionManifest {
   version: string;
   runtime: Runtime;
   assets: {
-    hooks: string;
+    /** Absent when the package ships only assets. */
+    hooks?: string;
     scripts?: readonly ExtensionScriptAsset[];
     schedules?: readonly ExtensionScheduleAsset[];
     workflows?: readonly ExtensionWorkflowAsset[];

@@ -38,7 +38,7 @@ export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
     schedule.task === undefined ? [] : [schedule.task],
   );
   return [
-    manifest.assets.hooks,
+    ...(manifest.assets.hooks === undefined ? [] : [manifest.assets.hooks]),
     ...(manifest.assets.scripts ?? []).map((script) => script.file),
     ...(manifest.assets.workflows ?? []).map((workflow) => workflow.file),
     ...new Set(prompts),
