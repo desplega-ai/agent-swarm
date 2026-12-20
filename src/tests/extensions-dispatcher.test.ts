@@ -613,6 +613,42 @@ describe("extension dispatcher", () => {
       expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 0 });
       expect(await listExtensionRuns(loaded.record.id)).toMatchObject([{ action: "continue" }]);
     });
+
+    test("an uncaught abort after a version change is a cancellation: it counts nothing", async () => {
+      const loaded = await enabledPrincipal();
+      const resume = Promise.withResolvers<void>();
+      const allPaused = Promise.withResolvers<void>();
+      let paused = 0;
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        if (++paused === 5) allPaused.resolve();
+        await resume.promise;
+        await ctx.state.incr("count");
+      };
+      const dispatched = Array.from({ length: 5 }, () =>
+        dispatchPre("pre.task.create", taskPayload()),
+      );
+      await allPaused.promise;
+      // Version 2 becomes active (through another replica) while five version 1 handlers wait
+      // before their first state call. Then one more event reaches the stale version 1.
+      await setExtensionState(loaded.record.id, { activeVersion: 2 });
+      resume.resolve();
+      dispatched.push(dispatchPre("pre.task.create", taskPayload()));
+      expect(await Promise.all(dispatched)).toEqual(Array(6).fill({ action: "continue" }));
+      expect(await getExtensionById(loaded.record.id)).toMatchObject({
+        enabled: true,
+        activeVersion: 2,
+        consecutiveFailures: 0,
+      });
+      // The loaded record stays version 1, so the reload poll still sees that version 2 is new.
+      expect(loaded.record).toMatchObject({ activeVersion: 1, consecutiveFailures: 0 });
+      expect(listRegistered()).toHaveLength(1);
+      const rows = await listExtensionRuns(loaded.record.id);
+      expect(rows).toHaveLength(6);
+      for (const row of rows) {
+        expect(row).toMatchObject({ action: "error", version: 1 });
+        expect(row.message).toEndWith("No failure is counted.");
+      }
+    });
   });
 
   test("post dispatch skips its creator and runs the other extension", async () => {

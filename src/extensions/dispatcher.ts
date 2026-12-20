@@ -517,6 +517,20 @@ async function runHandler(
     if (!(error instanceof ExtensionDeniedError)) {
       await recordDenials(loaded, event, denials, Date.now() - startedAt, payload);
     }
+    // The registration ended or went stale while the handler ran (a disable, or another version
+    // became active). That is a cancellation, not a failure of this code: it counts nothing,
+    // because the failure count now belongs to the version that runs next. A timeout counts.
+    if (error instanceof ExtensionAbortedError) {
+      await writeRun(
+        loaded,
+        event,
+        "error",
+        Date.now() - startedAt,
+        "The handler stopped: its installation was disabled or another version became active while it ran. No failure is counted.",
+        runContext(event, payload),
+      );
+      return { ok: false };
+    }
     // A `pre` handler of a principal-mode extension that failed after a denial is a gate that
     // could not check. Its failure must not auto-disable it: then every event would pass. A
     // timeout still counts: a gate that hangs lets each event pass after the full timeout.

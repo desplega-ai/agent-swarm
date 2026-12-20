@@ -42,7 +42,8 @@ function extensionInstallResult(data: unknown, fallbackName: string) {
   const extension = coerceExtensionSummary(body.extension);
   const name = extension.name ?? fallbackName;
   const grants = grantSummary(data, true);
-  const version = grants.version === undefined ? "" : ` v${grants.version}`;
+  const installed = grants.data.installedVersion;
+  const version = installed === undefined ? "" : ` v${installed}`;
   const deduped = body.contentDeduped === true ? " Content was unchanged." : "";
   const enableInstruction =
     extension.enabled === true

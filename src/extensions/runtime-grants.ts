@@ -178,10 +178,18 @@ function scopeOf(node: ts.Node): ts.Node {
   return scope;
 }
 
-/** The scope of a `var`: the nearest function or module that contains `node`, not a block. */
+/**
+ * The scope of a `var`: the nearest function, class static block or module that contains
+ * `node`, not a block.
+ */
 function functionScopeOf(node: ts.Node): ts.Node {
   let scope = node.parent;
-  while (!ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && !ts.isFunctionLike(scope)) {
+  while (
+    !ts.isSourceFile(scope) &&
+    !ts.isModuleBlock(scope) &&
+    !ts.isFunctionLike(scope) &&
+    !ts.isClassStaticBlockDeclaration(scope)
+  ) {
     scope = scope.parent;
   }
   return scope;

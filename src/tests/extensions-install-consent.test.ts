@@ -350,7 +350,7 @@ export default (api) => {
   });
 };`),
     ).toEqual(none);
-    // At module level too. A var inside another function hides nothing here.
+    // At module level too. A var inside another function or a class static block hides nothing here.
     expect(
       scan(
         `const NS = "ext:other";\nif (true) { var NS = "ext:mine"; }\nawait ctx.swarm.kv_get({ namespace: NS, key: "x" });`,
@@ -360,6 +360,10 @@ export default (api) => {
       scan(`function f() { if (true) { var NS = "ext:inner"; } }
 const NS = "ext:mine";
 await ctx.swarm.kv_get({ namespace: NS, key: "x" });`),
+    ).toEqual({ used: ["kv-namespace:ext:mine"], unsupported: [] });
+    expect(
+      scan(`const NS = 'ext:mine'; class A { static { var NS = 1; } }
+ctx.swarm.kv_get({ namespace: NS, key: 'x' });`),
     ).toEqual({ used: ["kv-namespace:ext:mine"], unsupported: [] });
   });
 
@@ -831,7 +835,12 @@ describe("catalog content is trusted", () => {
         { manifest: v1.manifest, files: v1.files },
         meta,
       )) as Result;
-      expect(repeated.structuredContent).toMatchObject({ activeVersion: 1, staged: false });
+      expect(repeated.structuredContent).toMatchObject({
+        version: 3,
+        installedVersion: 1,
+        activeVersion: 1,
+        staged: false,
+      });
       expect(repeated.content[0]?.text).toStartWith(
         "Extension `catalog-tools` v1 installed. Content was unchanged.\n",
       );

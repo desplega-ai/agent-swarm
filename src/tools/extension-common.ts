@@ -28,6 +28,12 @@ export const extensionToolOutputSchema = swarmToolOutputSchema({
   priority: z.number().optional(),
   consecutiveFailures: z.number().optional(),
   contentDeduped: z.boolean().optional(),
+  installedVersion: z
+    .number()
+    .optional()
+    .describe(
+      "Install only: the stored version that holds the installed content and gets its grants. That is the newest one, or the active one when the install repeats its content after a rollback. `version` stays the newest stored version.",
+    ),
   autoGranted: z
     .array(z.string())
     .optional()
@@ -102,12 +108,12 @@ export function grantSummary(body: unknown, install: boolean) {
   return {
     data: {
       autoGranted,
+      ...(install && version !== undefined ? { installedVersion: version } : {}),
       ...(autoGrantSkipped ? { autoGrantSkipped } : {}),
       ...(staged === undefined ? {} : { staged }),
       ...(staged ? { ungranted, unsupported } : {}),
     },
     text: sentences.join(" "),
-    version,
   };
 }
 
