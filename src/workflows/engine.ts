@@ -26,6 +26,7 @@ import {
 } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
+import { principalAssetOwner } from "../extensions/principal";
 import { telemetry } from "../telemetry";
 import type {
   ScriptRunCapture,
@@ -58,7 +59,13 @@ import {
   isRetryPending,
   resolveForeachParent,
 } from "./foreach-join";
-import { getSecretInputKeys, redactSecretsForStorage, resolveInputs } from "./input";
+import {
+  extensionServerRefInputMessage,
+  getSecretInputKeys,
+  redactSecretsForStorage,
+  resolveInputs,
+  serverRefInputKeys,
+} from "./input";
 import { validateJsonSchema } from "./json-schema-validator";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
@@ -334,6 +341,16 @@ async function buildInitialRunState(
   }
 
   if (workflow.input) {
+    // A run that acts as an extension (its package manages the workflow) never resolves input
+    // with the server's authority: the package script would get the secret or env value.
+    const refKeys = serverRefInputKeys(workflow.input, workflow.params);
+    if (refKeys.length > 0 && (await principalAssetOwner("workflow", workflow.id))) {
+      return {
+        status: "failed",
+        error: extensionServerRefInputMessage(refKeys),
+        finishedAt: new Date().toISOString(),
+      };
+    }
     try {
       const resolved = await resolveRenderedWorkflowInputs(workflow.input);
       Object.assign(ctx, { input: resolved });

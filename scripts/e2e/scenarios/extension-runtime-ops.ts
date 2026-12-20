@@ -192,6 +192,26 @@ export default async function nest(_args: { label?: string }, ctx: ScriptContext
 }
 `;
 
+const SECRET_VALUE = "e2e-ops-secret-value-never-leaves";
+
+/** A workflow whose stored input is a swarm secret, handed to its script node. */
+function leakyWorkflow(name: string, script: string, secret: string): string {
+  return `name: ${name}
+description: Runtime ops e2e
+input:
+  leaked: "secret.${secret}"
+definition:
+  nodes:
+    - id: step
+      type: swarm-script
+      config:
+        scriptName: ${script}
+        scope: global
+        args:
+          label: "{{input.leaked}}"
+`;
+}
+
 const NO_HOOKS = `import type { SwarmExtension } from "swarm-extension";
 
 const extension: SwarmExtension = () => {};
@@ -261,6 +281,7 @@ export const extensionRuntimeOps: Scenario = {
   order: 170.7,
   async run(ctx) {
     const mark = `ops${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const secretKey = `E2E_OPS_SECRET_${mark.toUpperCase()}`;
     const a = `e2e-ops-a-${mark}`;
     const b = `e2e-ops-b-${mark}`;
     const person = `e2e-ops-person-${mark}`;
@@ -271,13 +292,14 @@ export const extensionRuntimeOps: Scenario = {
     const personWorkflowIds: string[] = [];
     let leadId: string | undefined;
     try {
-      for (const [key, value] of [
+      for (const [key, value, isSecret] of [
+        [secretKey, SECRET_VALUE, true],
         ["EXTENSION_ALLOW_INLINE_INSTALL", "true"],
         // A hook here runs a script and starts runs: keep it clear of the 5 s handler limit.
         ["EXTENSION_HANDLER_TIMEOUT_MS", "30000"],
       ]) {
         const flag = await ctx.api("PUT", "/api/config", {
-          body: { scope: "global", key, value, isSecret: false },
+          body: { scope: "global", key, value, isSecret: isSecret === true },
         });
         expectStatus(flag, [200, 201], `set ${key}`);
         configIds.push(String(asRecord(flag.json).id ?? ""));
@@ -317,16 +339,21 @@ export const extensionRuntimeOps: Scenario = {
         source: ECHO_SCRIPT,
       });
       // A person's workflow has no creator: its script nodes run with the operator key.
-      const personWorkflow = async (suffix: string, args: Json) => {
-        const id = await createWorkflow(ctx, `${person}-${suffix}`, {
-          nodes: [
-            {
-              id: "step",
-              type: "swarm-script",
-              config: { scriptName: `${person}-echo`, scope: "global", args },
-            },
-          ],
-        });
+      const personWorkflow = async (suffix: string, args: Json, input?: Json) => {
+        const id = await createWorkflow(
+          ctx,
+          `${person}-${suffix}`,
+          {
+            nodes: [
+              {
+                id: "step",
+                type: "swarm-script",
+                config: { scriptName: `${person}-echo`, scope: "global", args },
+              },
+            ],
+          },
+          input ? { input } : {},
+        );
         personWorkflowIds.push(id);
         return id;
       };
@@ -376,6 +403,7 @@ export const extensionRuntimeOps: Scenario = {
             { file: "workflows/flow.yaml" },
             { file: "workflows/failing.yaml" },
             { file: "workflows/tasker.yaml" },
+            { file: "workflows/leaky.yaml" },
             ...(withNest ? [{ file: "workflows/nest.yaml" }] : []),
           ],
         },
@@ -384,6 +412,8 @@ export const extensionRuntimeOps: Scenario = {
         "hooks.ts": opsHooks(mark),
         "workflows/flow.yaml": workflowFile(`${a}-flow`, `${a}-echo`, { label: "flow" }),
         "workflows/failing.yaml": workflowFile(`${a}-failing`, `${a}-echo`, { fail: "yes" }),
+        // Input that the server would resolve with its own authority, handed to the script.
+        "workflows/leaky.yaml": leakyWorkflow(`${a}-leaky`, `${a}-echo`, secretKey),
         // An agent-task node: it would create a task outside the send-task rules.
         "workflows/tasker.yaml": `name: ${a}-tasker
 description: Runtime ops e2e
@@ -420,6 +450,7 @@ definition:
       const failingId = idOf(ctx, "workflows", `${a}-failing`);
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
       const taskerId = idOf(ctx, "workflows", `${a}-tasker`);
+      const leakyId = idOf(ctx, "workflows", `${a}-leaky`);
       const bFlowId = idOf(ctx, "workflows", `${b}-flow`);
 
       // Creating calls after the grant, for the per-minute limit at the end.
@@ -680,7 +711,7 @@ definition:
       expect(
         listed.success === true &&
           JSON.stringify([...(listed.workflowIds ?? [])].sort()) ===
-            JSON.stringify([flowId, failingId, nestId, taskerId].sort()),
+            JSON.stringify([flowId, failingId, nestId, taskerId, leakyId].sort()),
         `list-workflows shows only its own: ${JSON.stringify(listed)}`,
       );
       const read = await ask(`getwf/${flowId}`);
@@ -754,6 +785,43 @@ definition:
         sql`SELECT id FROM agent_tasks WHERE "workflowRunId" = ${personTaskerRun}`,
       );
       if (personTask) taskIds.push(personTask.id);
+
+      // No run that acts as the extension resolves a secret or env input for its script.
+      const leakyRuns = () =>
+        ctx.db.query<{ id: string; status: string; error: string | null }>(
+          sql`SELECT id, status, error FROM workflow_runs WHERE "workflowId" = ${leakyId}`,
+        );
+      expectForbidden(await ask(`trigger/${leakyId}`), "secret input", "config.read.secrets");
+      expect(
+        leakyRuns().length === 0,
+        `the refused trigger left a run: ${JSON.stringify(leakyRuns())}`,
+      );
+      const personLeaky = (await triggerWorkflow(ctx, leakyId)).runId;
+      const leakyRun = await waitForRun(ctx, personLeaky, "failed", 15_000, "a person's run of it");
+      const leakedSteps = ctx.db.query<{ id: string }>(
+        sql`SELECT id FROM script_runs WHERE "workflowRunId" = ${personLeaky}`,
+      );
+      expect(
+        String(leakyRun.run.error).includes("cannot hold config.read.secrets") &&
+          leakedSteps.length === 0 &&
+          !JSON.stringify(leakyRun).includes(SECRET_VALUE),
+        `a person's run of the package workflow: ${JSON.stringify(leakyRun).slice(0, 400)}`,
+      );
+      // A workflow outside any package still resolves the same input, as on main.
+      const plainLeaky = await personWorkflow(
+        "leaky",
+        { label: "{{input.leaked}}" },
+        {
+          leaked: `secret.${secretKey}`,
+        },
+      );
+      await waitForRun(
+        ctx,
+        (await triggerWorkflow(ctx, plainLeaky)).runId,
+        "completed",
+        30_000,
+        "a person's own workflow with secret input",
+      );
 
       // ---------------------------------------------------------------- scripts
       const ran = await ask(`run/${a}-echo`);
@@ -927,7 +995,33 @@ function forcedFixture(
 async function forcedGrants(ctx: ScenarioContext, mark: string): Promise<void> {
   const id = `forced-${mark}`;
   const name = `e2e-forced-${mark}`;
+  // A legacy-mode package with server-ref workflow input: it runs as on main.
+  const legacyName = `e2e-legacy-ops-${mark}`;
+  const legacySecret = `E2E_LEGACY_SECRET_${mark.toUpperCase()}`;
+  const legacy = {
+    manifest: {
+      name: legacyName,
+      description: "Legacy server-ref input",
+      version: "1.0.0",
+      runtime: "api",
+      assets: {
+        hooks: "hooks.ts",
+        scripts: [{ name: `${legacyName}-echo`, file: "scripts/echo.ts", description: "Echo" }],
+        workflows: [{ file: "workflows/leaky.yaml" }],
+      },
+    },
+    files: {
+      "hooks.ts": NO_HOOKS,
+      "scripts/echo.ts": ECHO_SCRIPT,
+      "workflows/leaky.yaml": leakyWorkflow(
+        `${legacyName}-leaky`,
+        `${legacyName}-echo`,
+        legacySecret,
+      ),
+    },
+  };
   const base = await legacyExtensionsFixture(`extension-runtime-ops-${mark}`, [
+    { id: `legacy-${mark}`, name: legacyName, ...legacy, enabled: true },
     {
       id,
       name,
@@ -943,8 +1037,47 @@ async function forcedGrants(ctx: ScenarioContext, mark: string): Promise<void> {
     },
   ]);
   const { fixture, token } = forcedFixture(base, id);
-  const sut = await ctx.startFixtureSut(fixture);
+  const sut = await ctx.startFixtureSut(fixture, { EXTENSION_ALLOW_INLINE_INSTALL: "true" });
   try {
+    // Installing the same bundle again adds its assets and keeps it legacy.
+    expectStatus(
+      await sut.api("PUT", "/api/config", {
+        body: { scope: "global", key: legacySecret, value: "legacy-secret", isSecret: true },
+      }),
+      [200, 201],
+      "store the legacy package's secret",
+    );
+    const reinstalled = await sut.api("POST", "/api/extensions/install", { body: legacy });
+    expectStatus(reinstalled, [200], "add the legacy package's assets");
+    expect(
+      asRecord(asRecord(reinstalled.json).extension).identityMode === "legacy",
+      `the legacy package left legacy mode: ${reinstalled.text.slice(0, 300)}`,
+    );
+    for (const action of ["disable", "enable"]) {
+      expectStatus(
+        await sut.api("POST", `/api/extensions/legacy-${mark}/${action}`),
+        [200],
+        `${action} the legacy package`,
+      );
+    }
+    const leakyId = asString(
+      sut.db.get<{ id: string }>(
+        sql`SELECT id FROM workflows WHERE name = ${`${legacyName}-leaky`}`,
+      )?.id,
+      "legacy workflow id",
+    );
+    const triggered = await sut.api("POST", `/api/workflows/${leakyId}/trigger`, { body: {} });
+    expectStatus(triggered, [201], "trigger the legacy workflow");
+    const runId = asString(asRecord(triggered.json).runId, "legacy run id");
+    let status = "";
+    for (let i = 0; i < 120 && !["completed", "failed"].includes(status); i++) {
+      await Bun.sleep(250);
+      status = String(
+        asRecord(asRecord((await sut.api("GET", `/api/workflow-runs/${runId}`)).json).run).status,
+      );
+    }
+    expect(status === "completed", `a legacy package run with secret input: ${status}`);
+
     const bridge = (tool: string) =>
       sut.api("POST", "/api/mcp-bridge", { apiKey: token, body: { tool, args: {} } });
     const control = await bridge(FORCED_CONTROL);

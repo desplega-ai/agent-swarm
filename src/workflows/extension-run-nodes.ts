@@ -1,5 +1,6 @@
 import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
+import { extensionServerRefInputMessage, serverRefInputKeys } from "./input";
 
 /**
  * The nodes that a run an extension started (`triggeredByAgentId` is its actor ID, which only
@@ -43,6 +44,20 @@ type DefinitionNode = {
   config?: Record<string, unknown>;
   validation?: { executor?: string; config?: unknown } | null;
 };
+
+/**
+ * The refusal of a workflow before an extension starts or retries a run of it: a node outside its
+ * rights, or input that the server would resolve with its own authority. Null when it may run.
+ */
+export function extensionStartRefusal(workflow: {
+  definition: { nodes: readonly DefinitionNode[] };
+  input?: Record<string, unknown> | null;
+  params?: Record<string, unknown> | null;
+}): string | null {
+  const refKeys = serverRefInputKeys(workflow.input, workflow.params);
+  if (refKeys.length > 0) return extensionServerRefInputMessage(refKeys);
+  return extensionRunDefinitionRefusal(workflow.definition);
+}
 
 /** The refusal of a definition before an extension starts it, or null when every node may run. */
 export function extensionRunDefinitionRefusal(definition: {
