@@ -4,6 +4,7 @@ import { getExtensionById, getExtensionVersion } from "../be/extensions/db";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
 import type { Extension } from "../types";
+import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 
 /**
@@ -35,7 +36,10 @@ const CREDENTIAL_PREFIX = "aseext_";
 /** Above the longest script run (5 min). A run, a disable or an unregister ends it sooner. */
 const CREDENTIAL_TTL_MS = 15 * 60 * 1000;
 
-const requestPrincipals = new WeakMap<IncomingMessage, ExtensionPrincipal>();
+const requestPrincipals = new WeakMap<
+  IncomingMessage,
+  { principal: ExtensionPrincipal; provenance: ScriptRunProvenance }
+>();
 
 /** The actor ID that records a run of this installation and version, for example in `script_runs.agentId`. */
 export function extensionActorId(binding: { extensionId: string; version: number }): string {
@@ -53,9 +57,14 @@ export type MintedExtensionCredential = {
   release: () => Promise<void>;
 };
 
-/** A credential for one run. Call `release` when the run ends. */
+/**
+ * A credential for one run. Call `release` when the run ends. `provenance` is what the rows that
+ * its calls create point back at: the schedule's script run, or the workflow step and its origin
+ * chain, as for a script run token of an agent.
+ */
 export async function mintExtensionCredential(
   binding: ExtensionRunBinding,
+  provenance: ScriptRunProvenance = {},
 ): Promise<MintedExtensionCredential> {
   const { extensions } = getStorage().repos;
   const now = Date.now();
@@ -69,6 +78,10 @@ export async function mintExtensionCredential(
     extensionId: binding.extensionId,
     version: binding.version,
     contentHash: binding.contentHash,
+    sourceStepId: provenance.sourceStepId ?? null,
+    sourceScriptRunId: provenance.sourceScriptRunId ?? null,
+    objectChain:
+      provenance.objectChain === undefined ? null : JSON.stringify(provenance.objectChain),
     expiresAt: new Date(expiresAt).toISOString(),
     createdAt: new Date(now).toISOString(),
   });
@@ -84,18 +97,29 @@ export async function mintExtensionCredential(
   };
 }
 
+/** The run a live credential acts for, and the provenance its run recorded. */
+export type ExtensionCredentialBinding = ExtensionRunBinding & { provenance: ScriptRunProvenance };
+
 /** The binding behind a bearer, or null when it is not a live extension credential. */
 export async function extensionCredentialBinding(
   bearer: string | null,
-): Promise<ExtensionRunBinding | null> {
+): Promise<ExtensionCredentialBinding | null> {
   if (!bearer?.startsWith(CREDENTIAL_PREFIX)) return null;
   const row = await getStorage().repos.extensions.findRunCredential(
     tokenHash(bearer),
     new Date().toISOString(),
   );
-  return row
-    ? { extensionId: row.extensionId, version: Number(row.version), contentHash: row.contentHash }
-    : null;
+  if (!row) return null;
+  return {
+    extensionId: row.extensionId,
+    version: Number(row.version),
+    contentHash: row.contentHash,
+    provenance: {
+      ...(row.sourceStepId ? { sourceStepId: row.sourceStepId } : {}),
+      ...(row.sourceScriptRunId ? { sourceScriptRunId: row.sourceScriptRunId } : {}),
+      ...(row.objectChain !== null ? { objectChain: JSON.parse(row.objectChain) as string[] } : {}),
+    },
+  };
 }
 
 /** Ends every credential of an installation: on disable, auto-disable and uninstall. */
@@ -154,8 +178,9 @@ export async function activeRunBinding(
 
 /**
  * The credential of a registered hook installation: minted on the first `ctx.swarm` call, minted
- * again shortly before it expires, and released when the installation unregisters. A released
- * one mints nothing.
+ * again shortly before it expires, and released when the installation unregisters. Calls at the
+ * same time share one mint, so each of them gets the same live credential. A released one mints
+ * nothing.
  */
 export type ExtensionRunCredential = {
   binding: () => Promise<ExtensionRunBinding>;
@@ -166,53 +191,87 @@ export type ExtensionRunCredential = {
 /** Mint again this long before the expiry, so a call in flight never presents an expired one. */
 const RENEW_BEFORE_MS = 60_000;
 
+/** What `extensionRunCredential` reads and mints with. Tests replace both to need no storage. */
+export type ExtensionRunCredentialDeps = {
+  activeBinding: (
+    extension: Pick<Extension, "id" | "activeVersion">,
+  ) => Promise<ExtensionRunBinding | null>;
+  mint: (binding: ExtensionRunBinding) => Promise<MintedExtensionCredential>;
+};
+
+const runCredentialDeps: ExtensionRunCredentialDeps = {
+  activeBinding: activeRunBinding,
+  mint: (binding) => mintExtensionCredential(binding),
+};
+
+const NOT_REGISTERED = "The extension is no longer registered";
+
+function releaseQuietly(credential: MintedExtensionCredential): void {
+  credential.release().catch((error: unknown) => {
+    console.error(
+      "[extensions] Failed to release an extension credential:",
+      scrubSecrets(error instanceof Error ? error.message : String(error)),
+    );
+  });
+}
+
 export function extensionRunCredential(
   extension: Pick<Extension, "id" | "activeVersion">,
+  deps: ExtensionRunCredentialDeps = runCredentialDeps,
 ): ExtensionRunCredential {
   let binding: Promise<ExtensionRunBinding> | undefined;
-  let minted: Promise<MintedExtensionCredential> | undefined;
+  /** The credential that calls present while it is outside the renewal window. */
+  let current: MintedExtensionCredential | undefined;
+  /**
+   * The credential that the last renewal replaced. It stays valid until it expires (60 s at
+   * most), because a call that read it just before the renewal can still be on its way.
+   */
+  let retired: MintedExtensionCredential | undefined;
+  /** The one mint in flight. Every call that needs a new credential waits for this one. */
+  let renewal: Promise<MintedExtensionCredential> | undefined;
   let released = false;
   const getBinding = () => {
-    binding ??= activeRunBinding(extension).then((found) => {
+    binding ??= deps.activeBinding(extension).then((found) => {
       if (!found) throw new Error(`Extension version ${extension.activeVersion} was not found`);
       return found;
     });
     return binding;
   };
-  const dropMinted = () => {
-    const previous = minted;
-    minted = undefined;
-    previous
-      ?.then((credential) => credential.release())
-      .catch((error: unknown) => {
-        console.error(
-          "[extensions] Failed to release an extension credential:",
-          scrubSecrets(error instanceof Error ? error.message : String(error)),
-        );
+  const renew = (found: ExtensionRunBinding) => {
+    renewal ??= deps
+      .mint(found)
+      .then((next) => {
+        if (released) {
+          releaseQuietly(next);
+          throw new Error(NOT_REGISTERED);
+        }
+        // The previous renewal retired that one long ago, so it has expired: this deletes its row.
+        if (retired) releaseQuietly(retired);
+        retired = current;
+        current = next;
+        return next;
+      })
+      .finally(() => {
+        renewal = undefined;
       });
+    return renewal;
   };
   return {
     binding: getBinding,
     async token() {
       const found = await getBinding();
-      if (released) throw new Error("The extension is no longer registered");
-      const current = minted ? await minted.catch(() => undefined) : undefined;
-      let next = minted;
-      if (!next || !current || current.expiresAt - RENEW_BEFORE_MS <= Date.now()) {
-        if (current) dropMinted();
-        next = mintExtensionCredential(found);
-        minted = next;
-      }
-      const credential = await next;
-      if (released) {
-        dropMinted();
-        throw new Error("The extension is no longer registered");
-      }
-      return credential.token;
+      if (released) throw new Error(NOT_REGISTERED);
+      const live =
+        current && current.expiresAt - RENEW_BEFORE_MS > Date.now() ? current : await renew(found);
+      if (released) throw new Error(NOT_REGISTERED);
+      return live.token;
     },
     release() {
       released = true;
-      dropMinted();
+      for (const credential of [current, retired]) if (credential) releaseQuietly(credential);
+      current = undefined;
+      retired = undefined;
+      // A renewal in flight releases its credential when it resolves.
     },
   };
 }
@@ -221,12 +280,18 @@ export function extensionRunCredential(
 export function setExtensionRequestPrincipal(
   req: IncomingMessage,
   principal: ExtensionPrincipal,
+  provenance: ScriptRunProvenance = {},
 ): void {
-  requestPrincipals.set(req, principal);
+  requestPrincipals.set(req, { principal, provenance });
 }
 
 export function extensionRequestPrincipal(req: IncomingMessage): ExtensionPrincipal | undefined {
-  return requestPrincipals.get(req);
+  return requestPrincipals.get(req)?.principal;
+}
+
+/** The provenance of the run whose credential authenticated the request, if any. */
+export function extensionRequestProvenance(req: IncomingMessage): ScriptRunProvenance | undefined {
+  return requestPrincipals.get(req)?.provenance;
 }
 
 export type PrincipalAssetOwner = { extensionId: string; name: string; record: Extension };

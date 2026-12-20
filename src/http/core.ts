@@ -527,7 +527,7 @@ export async function handleCore(
         );
         return true;
       }
-      setExtensionRequestPrincipal(req, principal);
+      setExtensionRequestPrincipal(req, principal, binding.provenance);
       delete req.headers["x-agent-id"];
       return false;
     }

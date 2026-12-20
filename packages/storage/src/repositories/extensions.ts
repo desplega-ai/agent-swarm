@@ -220,6 +220,12 @@ export type ExtensionRunCredentialRow = {
   extensionId: string;
   version: number;
   contentHash: string;
+  /** The workflow step of the run, for the rows its calls create. */
+  sourceStepId: string | null;
+  /** The schedule's script run, for the rows its calls create. */
+  sourceScriptRunId: string | null;
+  /** JSON array: the origin chain of the workflow run. */
+  objectChain: string | null;
   expiresAt: string;
   createdAt: string;
 };
@@ -701,15 +707,18 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   async insertRunCredential(c: ExtensionRunCredentialRow): Promise<void> {
     await this.db.run(sql`
       INSERT INTO extension_run_credentials (
-        id, "tokenHash", "extensionId", version, "contentHash", "expiresAt", "createdAt"
+        id, "tokenHash", "extensionId", version, "contentHash", "sourceStepId",
+        "sourceScriptRunId", "objectChain", "expiresAt", "createdAt"
       ) VALUES (
-        ${c.id}, ${c.tokenHash}, ${c.extensionId}, ${c.version}, ${c.contentHash}, ${c.expiresAt}, ${c.createdAt}
+        ${c.id}, ${c.tokenHash}, ${c.extensionId}, ${c.version}, ${c.contentHash}, ${c.sourceStepId},
+        ${c.sourceScriptRunId}, ${c.objectChain}, ${c.expiresAt}, ${c.createdAt}
       )`);
   }
 
   findRunCredential(tokenHash: string, now: string): Promise<ExtensionRunCredentialRow | null> {
     return this.db.get<ExtensionRunCredentialRow>(sql`
-      SELECT id, "tokenHash", "extensionId", version, "contentHash", "expiresAt", "createdAt"
+      SELECT id, "tokenHash", "extensionId", version, "contentHash", "sourceStepId",
+        "sourceScriptRunId", "objectChain", "expiresAt", "createdAt"
       FROM extension_run_credentials
       WHERE "tokenHash" = ${tokenHash} AND "expiresAt" > ${now}`);
   }

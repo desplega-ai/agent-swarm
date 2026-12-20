@@ -9,12 +9,19 @@
 -- A row ends when its run ends, when its expiry passes, or when the installation is
 -- disabled, auto-disabled, uninstalled (foreign key) or activates another version (the
 -- repository deletes the rows of every other version in the same transaction).
+--
+-- sourceStepId, sourceScriptRunId and objectChain are the provenance of the run, as on a
+-- script run's session token: the rows its calls create point back at the schedule's script
+-- run, or at the workflow step and its origin chain.
 CREATE TABLE extension_run_credentials (
   id TEXT PRIMARY KEY,
   tokenHash TEXT NOT NULL UNIQUE,
   extensionId TEXT NOT NULL REFERENCES extensions(id) ON DELETE CASCADE,
   version INTEGER NOT NULL,
   contentHash TEXT NOT NULL,
+  sourceStepId TEXT,
+  sourceScriptRunId TEXT,
+  objectChain TEXT,
   expiresAt TEXT NOT NULL,
   createdAt TEXT NOT NULL
 );

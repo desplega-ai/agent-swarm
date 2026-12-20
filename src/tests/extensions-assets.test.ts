@@ -290,7 +290,16 @@ describe("extension assets", () => {
     try {
       await dispatchScheduleTarget((await getScheduledTaskByName("digest-daily"))!);
       expect(runScript).toHaveBeenCalledTimes(1);
-      expect(duringRun).toMatchObject({ extensionId: extension.id, version: 1 });
+      const scheduleRun = await getDbClient().get<{ id: string }>(
+        "SELECT id FROM script_runs WHERE scheduleId = ?",
+        [(await getScheduledTaskByName("digest-daily"))!.id],
+      );
+      // Rows that its calls create point back at the schedule's script run.
+      expect(duringRun).toMatchObject({
+        extensionId: extension.id,
+        version: 1,
+        provenance: { sourceScriptRunId: scheduleRun?.id },
+      });
       const input = runScript.mock.calls[0]?.[0];
       // No agent, no operator key and no deployment credentials: an extension credential.
       expect(input).toMatchObject({

@@ -636,11 +636,22 @@ export function extensionsContract(engine: ContractEngine): void {
         extensionId,
         version,
         contentHash: `h${version}`,
+        sourceStepId: null,
+        sourceScriptRunId: null,
+        objectChain: null,
         expiresAt,
         createdAt: T0,
       });
+      // A run's provenance comes back as stored.
+      const withProvenance = {
+        ...credential("c2", "e1", 1),
+        sourceStepId: "step-1",
+        sourceScriptRunId: "run-1",
+        objectChain: '["workflow:w1"]',
+      };
       await repo.insertRunCredential(credential("c1", "e1", 1));
-      await repo.insertRunCredential(credential("c2", "e1", 1));
+      await repo.insertRunCredential(withProvenance);
+      expect(await repo.findRunCredential("hash-c2", T0)).toEqual(withProvenance);
       await repo.insertRunCredential(credential("c3", "e2", 1));
       await repo.insertRunCredential(credential("old", "e1", 1, T0));
       expect(await repo.findRunCredential("hash-c1", T0)).toEqual(credential("c1", "e1", 1));

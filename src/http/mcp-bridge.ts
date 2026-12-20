@@ -15,7 +15,7 @@ import {
   ToolCallInFlightError,
 } from "../be/scripts/tool-call-idempotency";
 import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
-import { extensionRequestPrincipal } from "../extensions/principal";
+import { extensionRequestPrincipal, extensionRequestProvenance } from "../extensions/principal";
 import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
 import {
@@ -23,7 +23,12 @@ import {
   markScriptSdkRequestOrigin,
   type RequestInfo,
 } from "../tools/utils";
-import { runForBridgedScriptRun, runWithoutRequestAuth } from "../utils/request-auth-context";
+import {
+  runForBridgedScriptRun,
+  runWithExtensionRunProvenance,
+  runWithoutRequestAuth,
+  type ScriptRunProvenance,
+} from "../utils/request-auth-context";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   IDEMPOTENT_REPLAYED_HEADER,
@@ -94,6 +99,8 @@ export async function invokeToolInProcess(args: {
   callOrigin: Extract<RequestInfo["callOrigin"], "script-sdk" | "extension">;
   /** A principal-mode extension (src/extensions/principal.ts). Absent for a legacy `ext:` agent. */
   extension?: ExtensionPrincipal;
+  /** The provenance of the extension's script run, from its credential. */
+  extensionProvenance?: ScriptRunProvenance;
 }): Promise<unknown> {
   if (!isMcpToolAllowedForScripts(args.toolName)) {
     throw new InProcessToolInvocationError(
@@ -172,7 +179,12 @@ export async function invokeToolInProcess(args: {
       : Promise.resolve(tool.handler(extra));
   // The call of a hook can run inside the request that fired the event: that caller's user or
   // operator identity must not reach the extension's call (audit columns, ambient checks).
-  return extension ? await runWithoutRequestAuth(invoke) : await invoke();
+  // A scheduled or workflow script's call keeps its run's provenance instead.
+  return extension
+    ? await runWithoutRequestAuth(() =>
+        runWithExtensionRunProvenance(args.extensionProvenance, invoke),
+      )
+    : await invoke();
 }
 
 const mcpBridgeRoute = route({
@@ -266,6 +278,7 @@ export async function handleMcpBridge(
             ? "extension"
             : resolveBridgeCallOrigin(myAgentId, headerValue(req, "x-extension-token")),
           extension,
+          extensionProvenance: extension ? extensionRequestProvenance(req) : undefined,
         }),
       );
     let result: unknown;

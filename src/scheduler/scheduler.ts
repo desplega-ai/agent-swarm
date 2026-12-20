@@ -119,7 +119,15 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
   // A schedule that a principal-mode extension's package manages runs as that extension, with
   // its runtime grants. It never falls back to the operator key (src/extensions/principal.ts).
   const { scheduledScriptBinding } = await import("@/extensions/managed-run");
-  const extension = await scheduledScriptBinding(schedule);
+  const verified = await scheduledScriptBinding(schedule);
+  // Only the source the check verified runs as the extension: a write between the read above
+  // and the check stored another version.
+  if (verified && verified.scriptContentHash !== script.contentHash) {
+    throw new Error(
+      `Schedule "${schedule.name}" did not run: its script "${script.name}" changed while the run started`,
+    );
+  }
+  const extension = verified?.binding;
   // Any other schedule (made or detached by a person) never runs an extension's script.
   const refusal = extension ? null : await principalScriptRefusal(script);
   if (refusal) throw new Error(`Schedule "${schedule.name}" did not run: ${refusal}`);
@@ -203,6 +211,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
           timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
         },
         extension,
+        { sourceScriptRunId: record.id },
         "schedule",
       );
     } else {

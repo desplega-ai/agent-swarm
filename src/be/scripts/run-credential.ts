@@ -163,12 +163,13 @@ export async function runScriptAsUserWithRunCredential(
 }
 
 /**
- * Run a script as a principal-mode extension (src/extensions/principal.ts), for a schedule that
- * the extension's package manages. Its `ctx.swarm` calls present a credential bound to the
- * installation and version, which the api accepts only on `/api/mcp-bridge`, where the
- * extension's runtime grants decide each call. The run gets no agent, no operator key, no
- * credentials, connections or deployment egress secrets. The credential is released when the
- * run ends.
+ * Run a script as a principal-mode extension (src/extensions/principal.ts), for a schedule or a
+ * workflow that the extension's package manages. Its `ctx.swarm` calls present a credential
+ * bound to the installation and version, which the api accepts only on `/api/mcp-bridge`, where
+ * the extension's runtime grants decide each call. The run gets no agent, no operator key, no
+ * credentials, connections or deployment egress secrets. The credential carries `provenance`
+ * like an agent's run token, so the rows its calls create point back at the schedule's script
+ * run or the workflow step. The credential is released when the run ends.
  */
 export async function runScriptAsExtensionWithRunCredential(
   input: Omit<
@@ -184,9 +185,10 @@ export async function runScriptAsExtensionWithRunCredential(
     | "agentFs"
   >,
   binding: ExtensionRunBinding,
+  provenance: ScriptRunProvenance,
   trigger: ScriptRunTrigger,
 ): Promise<RunScriptOutput> {
-  const credential = await mintExtensionCredential(binding);
+  const credential = await mintExtensionCredential(binding, provenance);
   try {
     return await countedRun(trigger, input.executor, () =>
       runScript({

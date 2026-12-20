@@ -1256,6 +1256,15 @@
     "contentHash": {
       "exempt": "hash or digest"
     },
+    "sourceStepId": {
+      "exempt": "identifier"
+    },
+    "sourceScriptRunId": {
+      "exempt": "identifier"
+    },
+    "objectChain": {
+      "exempt": "JSON array of origin chain entries written by the API from the workflow run; re-entry checks compare it byte-exact"
+    },
     "expiresAt": {
       "exempt": "timestamp"
     },

@@ -151,6 +151,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
     // An extension's workflow runs its own pristine package script as the extension, with its
     // runtime grants (src/extensions/managed-run.ts). It never borrows an agent or the key.
     let extension: ExtensionRunBinding | undefined;
+    let verifiedContentHash: string | undefined;
     if (principal.ok === "extension") {
       if (!workflow || (config.scope ?? "global") !== "global") {
         return {
@@ -162,7 +163,9 @@ export class SwarmScriptExecutor extends BaseExecutor<
       try {
         // Lazy: the asset module behind it imports the scheduler, which imports the workflows.
         const { workflowScriptBinding } = await import("../../extensions/managed-run");
-        extension = await workflowScriptBinding(workflow, principal, config.scriptName);
+        const verified = await workflowScriptBinding(workflow, principal, config.scriptName);
+        extension = verified.binding;
+        verifiedContentHash = verified.scriptContentHash;
       } catch (err) {
         return {
           status: "failed",
@@ -178,11 +181,13 @@ export class SwarmScriptExecutor extends BaseExecutor<
     // Any other workflow (made or detached by a person) never runs an extension's script.
     const refusal = extension ? null : await principalScriptRefusal(resolved.script);
     if (refusal) return { status: "failed", error: `swarm-script: ${refusal}` };
-    // A pinned older version is not the package content that the check above verified.
-    if (extension && resolved.contentHash !== resolved.script.contentHash) {
+    // Only the source the check above verified runs as the extension: not a pinned older
+    // version, and not a version that a write stored after the check.
+    if (extension && resolved.contentHash !== verifiedContentHash) {
       return {
         status: "failed",
-        error: "swarm-script: an extension's workflow runs only the current version of its script",
+        error:
+          "swarm-script: an extension's workflow runs only the current version of its package script",
       };
     }
     if (meta.scriptRun) {
@@ -221,6 +226,8 @@ export class SwarmScriptExecutor extends BaseExecutor<
             signal: meta.signal,
           },
           extension,
+          // As for an agent: rows the script creates point back at this step.
+          await runScriptProvenance(meta.stepId, meta.runId),
           "workflow_node",
         )
       : await this.runAsAgent(config, resolved.source, resolved.script.executor, agentId, meta);

@@ -482,6 +482,8 @@ export type Live = {
   id: string;
   hash: string;
   legacyHash: string;
+  /** Scripts only: the content hash of the live source, the version a run of it executes. */
+  contentHash?: string;
   /** Every setting of the kind (`settingFields`). */
   settings: Settings;
   /** Null for scripts, which have no enabled state. */
@@ -516,7 +518,14 @@ const scriptAdapter: Adapter<ScriptPlan> = {
     if (!script) return null;
     const hash = scriptHash(liveScriptSpec(script));
     const settings = liveSettings("script", script);
-    return { id: script.id, hash, legacyHash: hash, settings, enabled: null };
+    return {
+      id: script.id,
+      hash,
+      legacyHash: hash,
+      contentHash: script.contentHash,
+      settings,
+      enabled: null,
+    };
   },
   async create(plan, agentId, actor) {
     return await writeScript(plan, agentId, actor);

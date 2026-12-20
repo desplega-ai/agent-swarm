@@ -17,12 +17,19 @@ import {
  * imports the scheduler.
  */
 
+/**
+ * A run that may act as the extension: its binding, and the content hash of the pristine package
+ * script it checked. The caller runs the script only when the source it resolved has this hash:
+ * a second read by name can return another version (a write in between, or a pin).
+ */
+export type VerifiedScriptRun = { binding: ExtensionRunBinding; scriptContentHash: string };
+
 async function verifiedScriptBinding(
   owner: PrincipalAssetOwner,
   asset: { kind: "schedule" | "workflow"; id: string },
   scriptName: string | null | undefined,
   refuse: (reason: string) => Error,
-): Promise<ExtensionRunBinding> {
+): Promise<VerifiedScriptRun> {
   if (!owner.record.enabled) throw refuse("the extension is disabled");
   const rows = await getStorage().repos.extensions.listAssets(owner.extensionId);
   const assetRow = rows.find((row) => row.kind === asset.kind && row.assetId === asset.id);
@@ -32,26 +39,29 @@ async function verifiedScriptBinding(
   if (!assetRow || !scriptRow) {
     throw refuse(`its script "${scriptName ?? ""}" is not a script of the extension`);
   }
+  let scriptContentHash: string | undefined;
   for (const row of [assetRow, scriptRow]) {
     const live = await trackedAssetLive(row);
     if (!live || !isPristine(row, live)) {
       throw refuse(`the ${row.kind} "${row.name}" differs from the installed package`);
     }
+    if (row === scriptRow) scriptContentHash = live.contentHash;
   }
+  if (!scriptContentHash) throw refuse(`the script "${scriptRow.name}" has no content hash`);
   const binding = await activeRunBinding(owner.record);
   if (!binding) throw refuse(`version ${owner.record.activeVersion} was not found`);
-  return binding;
+  return { binding, scriptContentHash };
 }
 
 /**
- * The binding a scheduled script runs with, or null when no principal-mode installation manages
+ * The verified run of a scheduled script, or null when no principal-mode installation manages
  * the schedule: then it runs as before. Throws when the run cannot be verified.
  */
 export async function scheduledScriptBinding(schedule: {
   id: string;
   name: string;
   scriptName?: string | null;
-}): Promise<ExtensionRunBinding | null> {
+}): Promise<VerifiedScriptRun | null> {
   const owner = await principalAssetOwner("schedule", schedule.id);
   if (!owner) return null;
   return await verifiedScriptBinding(
@@ -64,15 +74,15 @@ export async function scheduledScriptBinding(schedule: {
 }
 
 /**
- * The binding a script node of an extension's workflow runs with. The run pinned the extension
- * and version when it started: a disable, an upgrade or a lost ownership since then refuses the
+ * The verified run of a script node of an extension's workflow. The run pinned the extension and
+ * version when it started: a disable, an upgrade or a lost ownership since then refuses the
  * node, so a run never continues with another identity. Throws when the run cannot be verified.
  */
 export async function workflowScriptBinding(
   workflow: { id: string; name: string },
   pinned: { extensionId: string; version: number },
   scriptName: string,
-): Promise<ExtensionRunBinding> {
+): Promise<VerifiedScriptRun> {
   const owner = await principalAssetOwner("workflow", workflow.id);
   const refuse = (reason: string) =>
     new Error(`workflow "${workflow.name}" of an extension did not run its script: ${reason}`);

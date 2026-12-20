@@ -815,6 +815,39 @@ definition:
   );
   expect(nodeRun?.agentId === actor, `workflow node run actor: ${JSON.stringify(nodeRun)}`);
 
+  // A script endpoint never runs the extension's script: the call is refused before it starts.
+  const scriptId = asString(
+    ctx.db.get<{ id: string }>(
+      sql`SELECT id FROM scripts WHERE name = ${`${name}-collect`} AND scope = 'global'`,
+    )?.id,
+    "managed script id",
+  );
+  const endpoint = await ctx.api("POST", `/api/scripts/${scriptId}/apis`, {
+    body: { authMode: "none", label: `${name}-api`, agentId: await getLead(ctx) },
+  });
+  expectStatus(endpoint, [201], "expose the extension's script as an endpoint");
+  const endpointId = asString(asRecord(endpoint.json).id, "endpoint id");
+  try {
+    const called = await ctx.api("POST", `/api/x/script/${endpointId}`, {
+      body: { label: "endpoint" },
+    });
+    const envelope = asRecord(called.json);
+    const error = asRecord(envelope.error);
+    expect(
+      called.status === 200 &&
+        envelope.ok === false &&
+        error.type === "extension_script" &&
+        String(error.message).includes(`belongs to extension "${name}"`),
+      `the endpoint ran the extension's script: HTTP ${called.status} ${called.text.slice(0, 400)}`,
+    );
+    const endpointRuns = ctx.db.query<{ id: string }>(
+      sql`SELECT id FROM script_runs WHERE "apiEndpointId" = ${endpointId}`,
+    );
+    expect(endpointRuns.length === 0, `endpoint script runs: ${JSON.stringify(endpointRuns)}`);
+  } finally {
+    await ctx.api("DELETE", `/api/scripts/${scriptId}/apis/${endpointId}`);
+  }
+
   // Every run credential ended with its run, and a disable ends any left.
   expectStatus(await ctx.api("POST", `/api/extensions/${id}/disable`), [200], "disable it");
   const credentials = Number(
@@ -844,9 +877,10 @@ export default extension;
 
 /**
  * Package code runs only as its extension. A schedule or workflow that a person made, or that
- * an upgrade detached after a user edit, cannot run a script that the extension still manages:
- * the run is refused before the script starts, so it never gets the operator key. A schedule
- * that a person made still runs an operator script as before.
+ * an operator detached (POST /api/assets/{kind}/{id}/detach), cannot run a script that the
+ * extension still manages: the run is refused before the script starts, so it never gets the
+ * operator key. A detached asset is the user's: it edits freely and an upgrade skips it. A
+ * schedule that a person made still runs an operator script as before.
  */
 async function unboundRuns(ctx: ScenarioContext, mark: string, cleanup: (() => Promise<void>)[]) {
   const name = `e2e-unbound-${mark}`;
@@ -904,7 +938,7 @@ definition:
     ctx.db.get<{ id: string }>(sql`SELECT id FROM workflows WHERE name = ${`${name}-report`}`)?.id,
     "unbound workflow id",
   );
-  // Uninstall keeps the detached schedule and workflow: they are the user's.
+  // Uninstall keeps the schedule and workflow once they are detached: they are the user's.
   cleanup.push(async () => {
     await ctx.api("DELETE", `/api/schedules/${scheduleId}`);
     await ctx.api("DELETE", `/api/workflows/${workflowId}`);
@@ -925,13 +959,22 @@ definition:
     expect(runsOf(scheduleRef).length === 0, `${label}: ${JSON.stringify(runsOf(scheduleRef))}`);
   };
 
-  // ---------------------------------------------------------------- a user edit, then an upgrade
+  // ---------------------------------------------------------------- a detach, a user edit, then an upgrade
+  // The package fields of a managed asset are locked: detach first, then they are the user's.
+  for (const [kind, assetId] of [
+    ["schedule", scheduleId],
+    ["workflow", workflowId],
+  ] as const) {
+    const detached = await ctx.api("POST", `/api/assets/${kind}/${assetId}/detach`);
+    expectStatus(detached, [200], `detach the ${kind}`);
+    expect(asRecord(detached.json).detached === true, `detach the ${kind}: ${detached.text}`);
+  }
   expectStatus(
     await ctx.api("PUT", `/api/schedules/${scheduleId}`, {
       body: { scriptArgs: { label: edited } },
     }),
     [200],
-    "a user edits the schedule args",
+    "a user edits the detached schedule args",
   );
   const flow = await ctx.api("GET", `/api/workflows/${workflowId}`);
   expectStatus(flow, [200], "read the unbound workflow");
@@ -945,7 +988,7 @@ definition:
       body: { definition: { ...definition, nodes } },
     }),
     [200],
-    "a user edits the workflow node args",
+    "a user edits the detached workflow node args",
   );
   const upgraded = await installInline(ctx, bundle("1.0.1"));
   expectStatus(upgraded, [200], "install version 2 of the unbound package");
@@ -1032,6 +1075,225 @@ definition:
       operatorRuns[0]?.status === "completed",
     `operator schedule run: ${JSON.stringify(operatorRuns)}`,
   );
+}
+
+const ROW_APP = {
+  models: { issue: { columns: { title: { kind: "string" } } } },
+  pages: { main: { root: "root", elements: { root: { type: "Container", props: {} } } } },
+  defaultPage: "main",
+};
+
+/**
+ * What an extension's workflow refuses before its package script starts: a script node with
+ * another scope than global, a node pinned to an older version of the script, a sub-workflow
+ * node, and a row event (the extension holds no read grant for rows: a guest). Package versions
+ * ship these nodes, because the package fields of a managed workflow are locked, and a detach
+ * would make the workflow the user's (a different refusal, in `unboundRuns`). Each run fails with
+ * its refusal, and the script never runs: no completed script run and no state write.
+ */
+async function refusedNodes(ctx: ScenarioContext, mark: string, cleanup: (() => Promise<void>)[]) {
+  const name = `e2e-nodes-${mark}`;
+  const scriptName = `${name}-collect`;
+  const app = await ctx.api("POST", "/api/apps", {
+    body: { name: `${name}-app`, definition: ROW_APP },
+  });
+  expectStatus(app, [200, 201], "create the app that the row trigger watches");
+  const appId = asString(asRecord(asRecord(app.json).app).id, "app id");
+  cleanup.push(async () => {
+    await ctx.api("DELETE", `/api/apps/${appId}`);
+  });
+  const rowTrigger = {
+    type: "event",
+    eventName: "app.row.created",
+    match: { appId, model: "issue" },
+  };
+
+  const scriptNode = (label: string, config: string[]) => [
+    "definition:",
+    "  nodes:",
+    "    - id: collect",
+    "      type: swarm-script",
+    "      config:",
+    `        scriptName: ${scriptName}`,
+    ...config.map((line) => `        ${line}`),
+    "        args:",
+    `          label: ${label}`,
+  ];
+  const workflowFile = (suffix: string, lines: string[]) =>
+    [`name: ${name}-${suffix}`, "description: Refused on purpose", ...lines, ""].join("\n");
+  const bundle = (version: string, workflows: Record<string, string>) => ({
+    manifest: {
+      ...manifest(name, version),
+      assets: {
+        hooks: "hooks.ts",
+        scripts: [{ name: scriptName, file: "scripts/collect.ts", description: "Collect" }],
+        workflows: Object.keys(workflows).map((file) => ({ file })),
+      },
+    },
+    files: { "hooks.ts": NO_HOOKS, "scripts/collect.ts": UNBOUND_SCRIPT(version), ...workflows },
+  });
+  const firstWorkflows = {
+    "workflows/agent-scope.yaml": workflowFile(
+      "agent-scope",
+      scriptNode("agent-scope", ["scope: agent"]),
+    ),
+    "workflows/on-row.yaml": workflowFile("on-row", [
+      "triggers:",
+      "  - type: event",
+      "    eventName: app.row.created",
+      "    match:",
+      `      appId: ${appId}`,
+      "      model: issue",
+      ...scriptNode("on-row", ["scope: global"]),
+    ]),
+  };
+  const installed = await installInline(ctx, bundle("1.0.0", firstWorkflows));
+  expectStatus(installed, [200], "install the package with refused nodes");
+  const id = asString(asRecord(asRecord(installed.json).extension).id, "nodes extension id");
+  cleanup.push(async () => {
+    await ctx.api("POST", `/api/extensions/${id}/disable`);
+    await ctx.api("DELETE", `/api/extensions/${id}`);
+  });
+  expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable it");
+  const workflowOf = (suffix: string) =>
+    asString(
+      ctx.db.get<{ id: string }>(sql`SELECT id FROM workflows WHERE name = ${`${name}-${suffix}`}`)
+        ?.id,
+      `${suffix} workflow id`,
+    );
+  const runsOf = (workflowRef: string) =>
+    ctx.db.query<{ id: string }>(
+      sql`SELECT id FROM workflow_runs WHERE "workflowId" = ${workflowRef}`,
+    );
+  const expectRefused = async (workflowRef: string, refusal: string, label: string) => {
+    const { runId } = await triggerWorkflow(ctx, workflowRef);
+    const detail = await waitForRun(ctx, runId, "failed", 30_000, label);
+    const step = detail.steps.find((row) => row.status === "failed");
+    expect(
+      step && String(step.error ?? "").includes(refusal) && !step.output,
+      `${label}: ${JSON.stringify(detail.steps).slice(0, 600)}`,
+    );
+    // Refused before the script started: at most the failed history row of the step.
+    const scriptRuns = ctx.db.query<{ agentId: string; status: string }>(
+      sql`SELECT "agentId", status FROM script_runs WHERE "workflowRunId" = ${runId}`,
+    );
+    expect(
+      scriptRuns.every((row) => row.status === "failed"),
+      `${label}: script runs ${JSON.stringify(scriptRuns)}`,
+    );
+    return runId;
+  };
+
+  // ---------------------------------------------------------------- a script node of another scope
+  await expectRefused(
+    workflowOf("agent-scope"),
+    "an extension's workflow runs only the global scripts of its package",
+    "agent-scoped script node",
+  );
+
+  // ---------------------------------------------------------------- a row event: the extension is a guest
+  const onRow = workflowOf("on-row");
+  // An operator's trigger change is judged against the extension, which cannot read the rows.
+  const triggerEdit = await ctx.api("PUT", `/api/workflows/${onRow}`, {
+    body: { triggers: [rowTrigger] },
+  });
+  expect(
+    triggerEdit.status === 400 && triggerEdit.text.includes("app.row.created"),
+    `a row trigger saved on the extension's workflow: HTTP ${triggerEdit.status} ${triggerEdit.text.slice(0, 400)}`,
+  );
+  // A control workflow of the operator, with the same trigger, shows that the event fired.
+  const control = await ctx.api("POST", "/api/workflows", {
+    body: {
+      name: `${name}-control`,
+      definition: {
+        nodes: [
+          {
+            id: "m",
+            type: "property-match",
+            config: { conditions: [{ field: "trigger.rowId", op: "exists" }] },
+          },
+        ],
+      },
+      triggers: [rowTrigger],
+    },
+  });
+  expectStatus(control, [201], "the operator subscribes to row creates");
+  const controlId = asString(asRecord(control.json).id, "control workflow id");
+  cleanup.push(async () => {
+    await ctx.api("DELETE", `/api/workflows/${controlId}`);
+  });
+  expectStatus(
+    await ctx.api("POST", `/api/apps/${appId}/models/issue/rows`, {
+      body: { values: { title: `row ${ctx.nonce}` } },
+    }),
+    [201],
+    "create a row",
+  );
+  expect(
+    await pollUntil(() => runsOf(controlId).length > 0, 15_000, 250),
+    "the row create never started the control workflow",
+  );
+  const skipLine = `skipped workflow ${onRow}: creator cannot read it`;
+  expect(
+    await pollUntil(async () => (await ctx.sutLog()).includes(skipLine), 15_000, 250),
+    `the extension's row workflow was not skipped as a guest (${skipLine})`,
+  );
+  expect(runsOf(onRow).length === 0, `the extension's row workflow ran: ${runsOf(onRow).length}`);
+
+  // ---------------------------------------------------------------- version 2: a pin, a sub-workflow
+  const firstHash = asString(
+    ctx.db.get<{ contentHash: string }>(
+      sql`SELECT "contentHash" FROM scripts WHERE name = ${scriptName} AND scope = 'global'`,
+    )?.contentHash,
+    "version 1 script hash",
+  );
+  const child = workflowOf("agent-scope");
+  const childRuns = runsOf(child).length;
+  const upgraded = await installInline(
+    ctx,
+    bundle("1.0.1", {
+      ...firstWorkflows,
+      "workflows/pinned.yaml": workflowFile(
+        "pinned",
+        scriptNode("pinned", ["scope: global", `pinHash: ${firstHash}`]),
+      ),
+      "workflows/sub.yaml": workflowFile("sub", [
+        "definition:",
+        "  nodes:",
+        "    - id: child",
+        "      type: sub-workflow",
+        "      config:",
+        `        workflowId: ${child}`,
+      ]),
+    }),
+  );
+  expectStatus(upgraded, [200], "install version 2 of the package with refused nodes");
+  expect(
+    asRecord(asRecord(upgraded.json).extension).activeVersion === 2,
+    `version 2 is not active: ${JSON.stringify(upgraded.json)}`,
+  );
+  await expectRefused(
+    workflowOf("pinned"),
+    "an extension's workflow runs only the current version of its package script",
+    "script node pinned to version 1",
+  );
+  await expectRefused(
+    workflowOf("sub"),
+    "an extension's workflow cannot start another workflow",
+    "sub-workflow node",
+  );
+  expect(runsOf(child).length === childRuns, "the sub-workflow node started its child");
+
+  // The package script never ran as the extension: it writes its state on every run.
+  const state = await ctx.api(
+    "GET",
+    `/api/kv/_/${encodeURIComponent(`extension:${id}`)}/${encodeURIComponent("last")}`,
+  );
+  expect(state.status === 404, `the package script ran: HTTP ${state.status} ${state.text}`);
+  const completed = ctx.db.query<{ id: string }>(
+    sql`SELECT id FROM script_runs WHERE "agentId" LIKE ${`extension:${id}@%`} AND status = 'completed'`,
+  );
+  expect(completed.length === 0, `completed runs as the extension: ${JSON.stringify(completed)}`);
 }
 
 async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
@@ -1321,6 +1583,7 @@ export const extensionPrincipal: Scenario = {
       await sdkPaths(ctx, mark, installed.admin, installed.id);
       managed = await managedRuns(ctx, mark, installed.admin);
       await unboundRuns(ctx, mark, cleanup);
+      await refusedNodes(ctx, mark, cleanup);
       await legacyUpgrade(ctx, mark);
     } finally {
       for (const step of cleanup) await step();
