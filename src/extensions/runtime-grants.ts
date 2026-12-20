@@ -128,19 +128,62 @@ export type VersionRuntimeOperations = {
 
 const SOURCE_FILE = /\.(?:ts|mts|js|mjs)$/;
 
-/** `swarm` or `<anything>.swarm`, through parentheses and `!`: the receiver of an SDK call. */
-function isSwarmReceiver(node: ts.Expression): boolean {
-  let receiver = node;
-  while (ts.isParenthesizedExpression(receiver) || ts.isNonNullExpression(receiver)) {
-    receiver = receiver.expression;
+/** `node` without the wrappers that do not change its value: parentheses, `!`, `as`, `satisfies`, `<T>`. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let inner = node;
+  while (
+    ts.isParenthesizedExpression(inner) ||
+    ts.isNonNullExpression(inner) ||
+    ts.isAsExpression(inner) ||
+    ts.isSatisfiesExpression(inner) ||
+    ts.isTypeAssertionExpression(inner)
+  ) {
+    inner = inner.expression;
   }
+  return inner;
+}
+
+/** `swarm` or `<anything>.swarm`, through `unwrap`: the receiver of an SDK call. */
+function isSwarmReceiver(node: ts.Expression): boolean {
+  const receiver = unwrap(node);
   if (ts.isIdentifier(receiver)) return receiver.text === "swarm";
   return ts.isPropertyAccessExpression(receiver) && receiver.name.text === "swarm";
 }
 
-/** The text of a string literal without substitutions. */
-function literalText(node: ts.Node): string | null {
-  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : null;
+/** The text of a string literal without substitutions, through `unwrap`. */
+function literalText(node: ts.Expression): string | null {
+  const inner = unwrap(node);
+  return ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner) ? inner.text : null;
+}
+
+/** A node that starts a lexical scope: names declared in it are not visible outside it. */
+function isScope(node: ts.Node): boolean {
+  return (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isModuleBlock(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isCatchClause(node) ||
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isFunctionLike(node)
+  );
+}
+
+/** The nearest scope that contains `node`. */
+function scopeOf(node: ts.Node): ts.Node {
+  let scope = node.parent;
+  while (!isScope(scope)) scope = scope.parent;
+  return scope;
+}
+
+/** Each identifier that a declaration name binds, also inside a destructuring pattern. */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) =>
+    ts.isOmittedExpression(element) ? [] : boundNames(element.name),
+  );
 }
 
 /**
@@ -152,6 +195,9 @@ function literalText(node: ts.Node): string | null {
  *
  * The scan reads the syntax tree (TypeScript's parser, as the import allowlist does), not the
  * text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing.
+ * A namespace identifier means the declaration that the KV call sees: the nearest scope around
+ * the call that declares the name. A `const` of the same name in another function grants
+ * nothing, and a parameter, a `let` or a function of that name hides an outer `const`.
  * It finds only calls written out on a `swarm` receiver. A call that it misses (a computed
  * method name, an aliased receiver, a namespace built at run time) gets no automatic grant, and
  * the runtime check still denies it.
@@ -171,20 +217,34 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       path,
       content,
       ts.ScriptTarget.Latest,
-      false,
+      true,
       /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS,
     );
-    // `const NS = "ext:..."` anywhere in the file: the values a namespace identifier can hold.
-    const constants = new Map<string, Set<string>>();
+    // Per scope, each name it declares: the string of a `const` literal, or null for any other
+    // declaration (a `let`, a parameter, a function, a `const` with another initializer).
+    const bindings = new Map<ts.Node, Map<string, string | null>>();
+    const bind = (scope: ts.Node, name: string, value: string | null): void => {
+      const names = bindings.get(scope) ?? new Map<string, string | null>();
+      // Two declarations of one name in one scope (a `var` twice): the value is not known.
+      bindings.set(scope, names.set(name, names.has(name) ? null : value));
+    };
     const kvArguments: ts.Expression[] = [];
     const visit = (node: ts.Node): void => {
-      if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0) {
-        for (const declaration of node.declarations) {
-          const value = declaration.initializer ? literalText(declaration.initializer) : null;
-          if (!ts.isIdentifier(declaration.name) || value === null) continue;
-          const values = constants.get(declaration.name.text) ?? new Set<string>();
-          constants.set(declaration.name.text, values.add(value));
+      if (ts.isVariableDeclaration(node)) {
+        const constant =
+          ts.isVariableDeclarationList(node.parent) &&
+          (node.parent.flags & ts.NodeFlags.Const) !== 0;
+        const value = constant && node.initializer ? literalText(node.initializer) : null;
+        for (const name of boundNames(node.name)) {
+          bind(scopeOf(node), name, ts.isIdentifier(node.name) ? value : null);
         }
+      } else if (ts.isParameter(node)) {
+        for (const name of boundNames(node.name)) bind(scopeOf(node), name, null);
+      } else if (
+        (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+        node.name !== undefined
+      ) {
+        bind(scopeOf(node), node.name.text, null);
       }
       if (
         ts.isCallExpression(node) &&
@@ -200,12 +260,27 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       ts.forEachChild(node, visit);
     };
     visit(source);
+    /** The literal of the `const` that `identifier` names where it is written, else null. */
+    const resolve = (identifier: ts.Identifier): string | null => {
+      for (let node: ts.Node = identifier; node.parent; node = node.parent) {
+        const names = bindings.get(node.parent);
+        if (names?.has(identifier.text)) return names.get(identifier.text) ?? null;
+      }
+      return null;
+    };
     for (const argument of kvArguments) {
-      if (!ts.isObjectLiteralExpression(argument)) continue;
-      for (const property of argument.properties) {
+      const options = unwrap(argument);
+      if (!ts.isObjectLiteralExpression(options)) continue;
+      for (const property of options.properties) {
         let value: ts.Expression | null = null;
-        if (ts.isPropertyAssignment(property) && property.name.getText(source) === "namespace") {
-          value = property.initializer;
+        if (
+          ts.isPropertyAssignment(property) &&
+          (ts.isIdentifier(property.name) ||
+            ts.isStringLiteral(property.name) ||
+            ts.isNoSubstitutionTemplateLiteral(property.name)) &&
+          property.name.text === "namespace"
+        ) {
+          value = unwrap(property.initializer);
         } else if (
           ts.isShorthandPropertyAssignment(property) &&
           property.name.text === "namespace"
@@ -213,17 +288,10 @@ export function scanRuntimeOperations(files: Record<string, string>): {
           value = property.name;
         }
         if (!value) continue;
-        const literal = literalText(value);
-        const candidates =
-          literal !== null
-            ? [literal]
-            : ts.isIdentifier(value)
-              ? [...(constants.get(value.text) ?? [])]
-              : [];
-        for (const namespace of candidates) {
-          const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
-          if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
-        }
+        const namespace = literalText(value) ?? (ts.isIdentifier(value) ? resolve(value) : null);
+        if (namespace === null) continue;
+        const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
+        if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
       }
     }
   }

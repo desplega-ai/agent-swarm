@@ -305,6 +305,59 @@ await foo.kv_set({ namespace: "ext:other-receiver", key: "k", value: 1 });
     ).toEqual({ used: ["db-query"], unsupported: [] });
   });
 
+  test("a namespace identifier means the const that the KV call sees, not one of another scope", () => {
+    // A const of the same name in an unrelated function grants nothing.
+    expect(
+      scan(`function label() { const NS = "ext:other"; return NS; }
+const NS = "ext:mine";
+await ctx.swarm.kv_get({ namespace: NS, key: "x" });`),
+    ).toEqual({ used: ["kv-namespace:ext:mine"], unsupported: [] });
+    // The nearest declaration wins, and each call resolves in its own scope.
+    expect(
+      scan(`const NS = "ext:outer";
+async function inner() {
+  const NS = "ext:inner";
+  await ctx.swarm.kv_get({ namespace: NS, key: "x" });
+}
+if (true) { const NS = "ext:block"; }
+await ctx.swarm.kv_set({ namespace: NS, key: "x", value: 1 });`),
+    ).toEqual({ used: ["kv-namespace:ext:inner", "kv-namespace:ext:outer"], unsupported: [] });
+    // A parameter, a let, a destructured name or a function of that name hides the outer const.
+    expect(
+      scan(`const NS = "ext:hidden";
+const namespace = "ext:hidden-too";
+async function byParameter(NS: string) { await ctx.swarm.kv_get({ namespace: NS, key: "x" }); }
+async function byLet() { let NS = "ext:let"; await ctx.swarm.kv_get({ namespace: NS, key: "x" }); }
+async function byPattern({ namespace }: { namespace: string }) {
+  await ctx.swarm.kv_get({ namespace, key: "x" });
+}
+async function byFunction() { function NS() {} await ctx.swarm.kv_get({ namespace: NS, key: "x" }); }`),
+    ).toEqual(none);
+  });
+
+  test("a quoted property name, a type assertion or parentheses do not hide a namespace", () => {
+    expect(
+      scan(`const A = "ext:as-const" as const;
+const B = ("ext:satisfies" satisfies string);
+await ctx.swarm.kv_get({ "namespace": "ext:quoted", key: "x" });
+await ctx.swarm.kv_get({ namespace: A, key: "x" });
+await ctx.swarm.kv_get({ namespace: (B), key: "x" });
+await ctx.swarm.kv_get({ namespace: "ext:cast" as string, key: "x" });
+export async function run(ctx: any) {
+  await (ctx.swarm as any).kv_get(({ 'namespace': <string>"ext:angle", key: "x" }) as any);
+}`),
+    ).toEqual({
+      used: [
+        "kv-namespace:ext:angle",
+        "kv-namespace:ext:as-const",
+        "kv-namespace:ext:cast",
+        "kv-namespace:ext:quoted",
+        "kv-namespace:ext:satisfies",
+      ],
+      unsupported: [],
+    });
+  });
+
   test("an admin install of a hook that only mentions a call in a comment grants nothing", async () => {
     const commented = await bundle("consent-comment");
     commented.files["hooks.ts"] += "\n// await ctx.swarm.db_query({ sql: 'SELECT 1' })\n";
