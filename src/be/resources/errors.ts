@@ -5,6 +5,7 @@
  * Map them with `respondResourceError` (src/http/utils.ts) and
  * `resourceErrorToToolErr` (src/tools/utils.ts).
  */
+import type { ExtensionAssetKind } from "@desplega/extensions/specs";
 import type { PermissionVerb } from "../../rbac";
 
 /** The row does not exist. HTTP maps it to 404. */
@@ -33,5 +34,39 @@ export class ResourceForbiddenError extends Error {
     this.name = "ResourceForbiddenError";
     this.toolMessage = options.toolMessage ?? message;
     this.restricted = options.restricted ?? false;
+  }
+}
+
+/** The MCP tool that detaches an asset from its extension (src/tools/extension-asset-detach.ts). */
+export const DETACH_TOOL = "extension-asset-detach";
+
+/** The asset kind as a sentence starts it: "Schedule". */
+export function assetLabel(kind: ExtensionAssetKind): string {
+  return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}`;
+}
+
+/**
+ * A write to the package content of an asset that an extension manages (the managed lock in
+ * `gates.ts`). The state of the asset refuses it, not the caller's permissions: HTTP maps it
+ * to 409. The message names the detach action, which makes the asset editable.
+ */
+export class ResourceManagedError extends Error {
+  readonly code = "managed_by_extension";
+
+  constructor(
+    readonly kind: ExtensionAssetKind,
+    readonly asset: { id: string; name: string },
+    readonly extension: { id: string; name: string },
+    /** The package fields that the write changes. Empty for a delete. */
+    readonly fields: readonly string[],
+  ) {
+    const what =
+      fields.length > 0
+        ? `This write changes its package fields (${fields.join(", ")}), which only the extension updates. Its operator settings stay editable.`
+        : "Only the extension deletes it (uninstall, or a version that drops it).";
+    super(
+      `${assetLabel(kind)} "${asset.name}" is managed by extension "${extension.name}". ${what} To change it yourself, first detach it from the extension: POST /api/assets/${kind}/${asset.id}/detach, or the ${DETACH_TOOL} tool with { "kind": "${kind}", "id": "${asset.id}" }. Extension upgrades then skip it.`,
+    );
+    this.name = "ResourceManagedError";
   }
 }

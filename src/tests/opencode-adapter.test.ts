@@ -9,7 +9,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpenCodeEvent } from "@opencode/sdk";
@@ -18,6 +18,7 @@ import { applyAdapterTaskMetadata } from "../commands/runner";
 import { getBasePrompt } from "../prompts/base-prompt";
 import * as contextBoundPrompts from "../prompts/context-bound-note";
 import { renderContextBoundNote } from "../prompts/context-bound-note";
+import { createProviderAdapter } from "../providers";
 import {
   _setOpencodeSdkLoaderForTests,
   _setOpencodeSessionHooksForTests,
@@ -2183,6 +2184,187 @@ describe("spliced key never reaches logs, events, or errors", () => {
 });
 
 describe("task metadata and native OpenCode agent selection", () => {
+  const nativeKeys = [
+    "OPENCODE_NATIVE_CONFIG_DIR",
+    "OPENCODE_NATIVE_SKILLS_DIR",
+    "OPENCODE_NATIVE_SUBAGENT_DEPTH",
+  ] as const;
+
+  async function workerAdapter(settings: Partial<Record<(typeof nativeKeys)[number], string>>) {
+    const original = nativeKeys.map((key) => process.env[key]);
+    try {
+      for (const key of nativeKeys) {
+        const value = settings[key];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      return await createProviderAdapter("opencode");
+    } finally {
+      nativeKeys.forEach((key, index) => {
+        if (original[index] === undefined) delete process.env[key];
+        else process.env[key] = original[index];
+      });
+    }
+  }
+
+  // These successful-startup cases need chmod(0555) to deny writes to the worker.
+  const nonRootTest = test.skipIf(process.getuid?.() === 0);
+
+  nonRootTest("only native sessions use the worker factory's opt-in settings", async () => {
+    const base = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-config-")));
+    const directory = join(base, "bundle");
+    const skills = join(base, "skills");
+    const cwd = join(base, "task");
+    try {
+      await mkdir(directory, { mode: 0o555 });
+      await mkdir(skills, { mode: 0o555 });
+      await mkdir(cwd);
+      const settings = {
+        OPENCODE_NATIVE_CONFIG_DIR: directory,
+        OPENCODE_NATIVE_SKILLS_DIR: skills,
+        OPENCODE_NATIVE_SUBAGENT_DEPTH: "1",
+      };
+      for (const optIn of [false, true]) {
+        const adapter = await workerAdapter(optIn ? settings : {});
+        for (const native of [false, true]) {
+          const host = makeFakeHost([succeeded]);
+          installHost(host);
+          const session = await adapter.createSession(
+            testConfig({
+              cwd,
+              env: {
+                OPENCODE_ALLOWED_AGENTS: "reviewer",
+                OPENROUTER_API_KEY: "synthetic-key",
+                OPENCODE_NATIVE_CONFIG_DIR: "task-controlled",
+                OPENCODE_NATIVE_SKILLS_DIR: "task-controlled",
+                OPENCODE_NATIVE_SUBAGENT_DEPTH: "99",
+              },
+              taskMetadata: {
+                ...(native ? { nativeAgent: "reviewer" } : {}),
+                ...settings,
+              },
+            }),
+          );
+          expect((await session.waitForCompletion()).isError).toBe(false);
+          const { content, ...discovery } = host.createOptions.config as { content: string };
+          const config = JSON.parse(content);
+          expect(discovery).toEqual(
+            native && optIn ? { directory, project: false, claude: false } : {},
+          );
+          expect(host.createOptions.instructions).toEqual(
+            native && optIn ? { claude: false } : undefined,
+          );
+          expect(config.skills).toEqual(native && optIn ? [skills] : undefined);
+          expect(config.experimental).toEqual(native && optIn ? { subagent_depth: 1 } : undefined);
+          expect(config.agent?.swarm?.prompt).toBe(native ? undefined : "be helpful");
+          expect(config.permission?.bash).toBe(native ? undefined : "allow");
+          expect(config.provider.openrouter.options.apiKey).toBe("synthetic-key");
+          expect(config.mcp.swarm.headers["X-Source-Task-Id"]).toBe("task-1");
+          expect(host.created[0]).toMatchObject({
+            location: { directory: cwd },
+            agent: native ? "reviewer" : "swarm",
+          });
+        }
+      }
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("native configuration fails closed before SDK creation", async () => {
+    const base = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-invalid-")));
+    const directory = join(base, "bundle");
+    const cwd = join(base, "task");
+    const decoy = join(cwd, "decoy");
+    const link = join(base, "link");
+    const file = join(base, "file");
+    const unreadable = join(base, "unreadable");
+    const writable = join(base, "writable");
+    try {
+      await mkdir(directory, { mode: 0o555 });
+      await mkdir(cwd);
+      await mkdir(decoy, { mode: 0o555 });
+      await mkdir(unreadable, { mode: 0o111 });
+      await mkdir(writable);
+      await symlink(decoy, link);
+      await writeFile(file, "");
+      const badSettings = [
+        { OPENCODE_NATIVE_SKILLS_DIR: directory },
+        { OPENCODE_NATIVE_SUBAGENT_DEPTH: "2" },
+        ...["", "relative", join(base, "missing"), file, unreadable, writable, link, base].map(
+          (path) => ({
+            OPENCODE_NATIVE_CONFIG_DIR: path,
+          }),
+        ),
+        { OPENCODE_NATIVE_CONFIG_DIR: directory, OPENCODE_NATIVE_SKILLS_DIR: cwd },
+        ...["", "0", "-1", "1.5", "1e0", "9", "9007199254740992"].map((depth) => ({
+          OPENCODE_NATIVE_CONFIG_DIR: directory,
+          OPENCODE_NATIVE_SUBAGENT_DEPTH: depth,
+        })),
+      ];
+      for (const settings of badSettings) {
+        const host = makeFakeHost([succeeded]);
+        installHost(host);
+        const adapter = await workerAdapter(settings);
+        await expect(
+          adapter.createSession(testConfig({ cwd, taskMetadata: { nativeAgent: "reviewer" } })),
+        ).rejects.toThrow(/OPENCODE_NATIVE_/);
+        expect(host.createOptions).toBeUndefined();
+      }
+
+      for (const settings of [{}, { OPENCODE_NATIVE_CONFIG_DIR: directory }]) {
+        const adapter = await workerAdapter(settings);
+        for (const nativeAgent of ["../escape", "swarm", "denied"]) {
+          await expect(
+            adapter.createSession(
+              testConfig({
+                cwd,
+                taskMetadata: { nativeAgent },
+                env: { OPENCODE_ALLOWED_AGENTS: "reviewer" },
+              }),
+            ),
+          ).rejects.toThrow(/Invalid native OpenCode agent selector|OPENCODE_ALLOWED_AGENTS/);
+        }
+      }
+
+      const managed = await workerAdapter({ OPENCODE_NATIVE_CONFIG_DIR: "relative" });
+      const host = makeFakeHost([succeeded]);
+      installHost(host);
+      const session = await managed.createSession(testConfig({ cwd }));
+      expect((await session.waitForCompletion()).isError).toBe(false);
+      expect(host.created[0]).toMatchObject({ agent: "swarm" });
+    } finally {
+      await chmod(unreadable, 0o700).catch(() => {});
+      await chmod(directory, 0o700).catch(() => {});
+      await chmod(decoy, 0o700).catch(() => {});
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  nonRootTest("native mode defaults to depth two without duplicating skills", async () => {
+    const directory = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-skills-")));
+    const skills = join(directory, "skills");
+    try {
+      await mkdir(skills, { mode: 0o555 });
+      await chmod(directory, 0o555);
+      const adapter = await workerAdapter({
+        OPENCODE_NATIVE_CONFIG_DIR: directory,
+        OPENCODE_NATIVE_SKILLS_DIR: skills,
+      });
+      const host = makeFakeHost([succeeded]);
+      installHost(host);
+      const session = await adapter.createSession(
+        testConfig({ taskMetadata: { nativeAgent: "reviewer" } }),
+      );
+      expect((await session.waitForCompletion()).isError).toBe(false);
+      expect(configOf(host).experimental).toEqual({ subagent_depth: 2 });
+      expect(configOf(host).skills).toBeUndefined();
+    } finally {
+      await chmod(directory, 0o700);
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test("resolveOpencodeNativeAgent validates selector format and optional allowlist", () => {
     expect(resolveOpencodeNativeAgent(undefined)).toBeUndefined();
     expect(resolveOpencodeNativeAgent({ ticket: "DES-1" })).toBeUndefined();
@@ -2309,130 +2491,4 @@ describe("task metadata and native OpenCode agent selection", () => {
       );
     }
   });
-
-  test("real embedded @opencode/sdk runs a native agent with Swarm context and rejects missing ones", async () => {
-    const dir = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-sdk-")));
-    const modelRequests: Array<{ model?: string; text: string }> = [];
-    const server = Bun.serve({
-      port: 0,
-      async fetch(req) {
-        const path = new URL(req.url).pathname;
-        if (path.endsWith("/chat/completions")) {
-          const body = (await req.json()) as { model?: string; messages?: unknown };
-          modelRequests.push({ model: body.model, text: JSON.stringify(body.messages ?? []) });
-          const chunk = (delta: Record<string, string>, finish_reason: string | null) =>
-            `data: ${JSON.stringify({
-              id: "chatcmpl-native",
-              object: "chat.completion.chunk",
-              created: 0,
-              model: body.model ?? "mock",
-              choices: [{ index: 0, delta, finish_reason }],
-            })}\n\n`;
-          return new Response(
-            `${chunk({ role: "assistant", content: "native ok" }, null)}${chunk({}, "stop")}data: [DONE]\n\n`,
-            { headers: { "content-type": "text/event-stream" } },
-          );
-        }
-        if (path === "/mcp") {
-          if (req.method !== "POST") return new Response(null, { status: 405 });
-          const rpc = (await req.json()) as {
-            id?: unknown;
-            method?: string;
-            params?: { protocolVersion?: string };
-          };
-          if (rpc.method === "initialize") {
-            return Response.json({
-              jsonrpc: "2.0",
-              id: rpc.id,
-              result: {
-                protocolVersion: rpc.params?.protocolVersion ?? "2025-06-18",
-                capabilities: { tools: {} },
-                serverInfo: { name: "swarm-mock", version: "1.0.0" },
-              },
-            });
-          }
-          if (rpc.method === "tools/list") {
-            return Response.json({
-              jsonrpc: "2.0",
-              id: rpc.id,
-              result: {
-                tools: [
-                  {
-                    name: "store-progress",
-                    description: "Store task progress",
-                    inputSchema: { type: "object", properties: {} },
-                  },
-                ],
-              },
-            });
-          }
-          if (rpc.id === undefined) return new Response(null, { status: 202 });
-          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: {} });
-        }
-        return Response.json({ servers: [], cancelled: false, shouldBlockPolling: false });
-      },
-    });
-    const prevSkipSummary = process.env.SKIP_SESSION_SUMMARY;
-    process.env.SKIP_SESSION_SUMMARY = "true";
-    try {
-      await mkdir(join(dir, ".opencode", "agents"), { recursive: true });
-      await writeFile(
-        join(dir, ".opencode", "agents", "reviewer.md"),
-        [
-          "---",
-          "description: Synthetic read-only reviewer",
-          "mode: primary",
-          "permissions:",
-          "  - action: edit",
-          '    resource: "*"',
-          "    effect: deny",
-          "---",
-          "NATIVE_REVIEWER_SYSTEM_MARKER",
-        ].join("\n"),
-      );
-      const baseUrl = server.url.origin;
-      const adapter = new OpencodeAdapter();
-      const baseCfg = testConfig({
-        cwd: dir,
-        apiUrl: baseUrl,
-        systemPrompt: "SWARM_NATIVE_SYSTEM_MARKER",
-        model: "openrouter/openai/gpt-4o-mini",
-        env: {
-          OPENROUTER_API_KEY: "sk-or-test-key",
-          OPENROUTER_BASE_URL: `${baseUrl}/v1`,
-        },
-      });
-
-      const okSession = await adapter.createSession({
-        ...baseCfg,
-        taskMetadata: { nativeAgent: "reviewer" },
-      });
-      const events: ProviderEvent[] = [];
-      okSession.onEvent((e) => events.push(e));
-      const okResult = await okSession.waitForCompletion();
-      expect(okResult.isError).toBe(false);
-      expect(modelRequests).toHaveLength(1);
-      expect(modelRequests[0]?.text).toContain("NATIVE_REVIEWER_SYSTEM_MARKER");
-      expect(modelRequests[0]?.text).toContain("SWARM_NATIVE_SYSTEM_MARKER");
-      const init = events.find((e) => e.type === "session_init");
-      expect(init?.type === "session_init" ? init.providerMeta : undefined).toEqual({
-        nativeAgent: "reviewer",
-      });
-
-      // Missing native agent fails cleanly before any inference call.
-      const missingSession = await adapter.createSession({
-        ...baseCfg,
-        taskMetadata: { nativeAgent: "does-not-exist" },
-      });
-      const missingResult = await missingSession.waitForCompletion();
-      expect(missingResult.isError).toBe(true);
-      expect(missingResult.failureReason).toContain("unavailable for primary execution");
-      expect(modelRequests).toHaveLength(1);
-    } finally {
-      if (prevSkipSummary === undefined) delete process.env.SKIP_SESSION_SUMMARY;
-      else process.env.SKIP_SESSION_SUMMARY = prevSkipSummary;
-      server.stop(true);
-      await rm(dir, { recursive: true, force: true });
-    }
-  }, 30_000);
 });

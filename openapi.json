@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.20.0",
+    "version": "2.21.0",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -1907,6 +1907,29 @@
           "key",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "ManagedBy": {
+        "type": "object",
+        "properties": {
+          "extensionId": {
+            "type": "string"
+          },
+          "extensionName": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "replaced"
+            ]
+          }
+        },
+        "required": [
+          "extensionId",
+          "extensionName",
+          "state"
         ]
       },
       "Budget": {
@@ -21165,6 +21188,111 @@
           },
           "409": {
             "description": "Moves blocked until audit warnings are repaired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{kind}/{id}/detach": {
+      "post": {
+        "operationId": "assets_detach_from_extension",
+        "summary": "Detach an asset from its extension",
+        "description": "Takes a script, schedule, workflow or skill out of the extension that manages it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
+        "tags": [
+          "Assets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "extension.asset.detach"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "script",
+                "schedule",
+                "workflow",
+                "skill"
+              ]
+            },
+            "required": true,
+            "name": "kind",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The asset is detached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "script",
+                        "schedule",
+                        "workflow",
+                        "skill"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "detached": {
+                      "type": "boolean"
+                    },
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "name",
+                    "detached",
+                    "managedBy"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the extension's owner, a lead, the operator or a user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found, or no extension manages it",
             "content": {
               "application/json": {
                 "schema": {
@@ -53991,7 +54119,7 @@
             }
           },
           "409": {
-            "description": "Duplicate name",
+            "description": "Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -54344,6 +54472,9 @@
                               },
                               "taskTemplatePreview": {
                                 "type": "string"
+                              },
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
                               }
                             },
                             "required": [
@@ -54542,6 +54673,9 @@
                               },
                               "favorite": {
                                 "type": "boolean"
+                              },
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
                               }
                             },
                             "required": [
@@ -55058,6 +55192,9 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
                     }
                   },
                   "required": [
@@ -55455,6 +55592,9 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
                     }
                   },
                   "required": [
@@ -55499,7 +55639,7 @@
             }
           },
           "409": {
-            "description": "Duplicate name",
+            "description": "Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -55883,6 +56023,9 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
                     }
                   },
                   "required": [
@@ -55927,7 +56070,7 @@
             }
           },
           "409": {
-            "description": "Duplicate name",
+            "description": "Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -55985,6 +56128,16 @@
           },
           "404": {
             "description": "Schedule not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -68140,7 +68293,19 @@
                     "skills": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Skill"
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Skill"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "total": {
@@ -68875,7 +69040,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Skill"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Skill"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -68934,7 +69111,19 @@
                   "type": "object",
                   "properties": {
                     "skill": {
-                      "$ref": "#/components/schemas/Skill"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Skill"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "managedBy": {
+                              "$ref": "#/components/schemas/ManagedBy"
+                            }
+                          }
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -68956,6 +69145,16 @@
           },
           "404": {
             "description": "Skill not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -69023,6 +69222,16 @@
           },
           "404": {
             "description": "Skill not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -69256,6 +69465,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -69427,6 +69646,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -69496,6 +69725,16 @@
           },
           "404": {
             "description": "Skill or file not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -70585,6 +70824,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -71131,7 +71380,7 @@
             }
           },
           "409": {
-            "description": "Script is referenced by an app definition",
+            "description": "Script is referenced by an app definition. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -71415,6 +71664,9 @@
                               "function",
                               "durable"
                             ]
+                          },
+                          "managedBy": {
+                            "$ref": "#/components/schemas/ManagedBy"
                           }
                         },
                         "required": [
@@ -71690,6 +71942,9 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
                         }
                       },
                       "required": [
@@ -74083,6 +74338,9 @@
                               },
                               "taskTemplatePreview": {
                                 "type": "string"
+                              },
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
                               }
                             },
                             "required": [
@@ -82438,6 +82696,9 @@
                           },
                           "nodeCount": {
                             "type": "integer"
+                          },
+                          "managedBy": {
+                            "$ref": "#/components/schemas/ManagedBy"
                           }
                         },
                         "required": [
@@ -82461,7 +82722,11 @@
                           },
                           {
                             "type": "object",
-                            "properties": {},
+                            "properties": {
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
+                              }
+                            },
                             "required": [
                               "favorite"
                             ]
@@ -82998,6 +83263,9 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
                         }
                       }
                     }
@@ -83083,6 +83351,9 @@
                     {
                       "type": "object",
                       "properties": {
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
+                        },
                         "edges": {
                           "type": "array",
                           "items": {
@@ -83640,6 +83911,9 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
                         }
                       }
                     }
@@ -83670,6 +83944,16 @@
           },
           "404": {
             "description": "Workflow not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -83745,6 +84029,9 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
                         }
                       }
                     }
@@ -83775,6 +84062,16 @@
           },
           "404": {
             "description": "Workflow not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -83814,6 +84111,16 @@
           },
           "404": {
             "description": "Workflow not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -83942,6 +84249,9 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
                         }
                       }
                     }
@@ -83972,6 +84282,16 @@
           },
           "404": {
             "description": "Workflow or node not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {

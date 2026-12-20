@@ -601,10 +601,12 @@ test.describe("desktop", () => {
     };
     expect((await fetch(`${swarm.apiUrl}/api/poll`, { headers })).ok).toBe(true);
 
+    // User uploads land on the API's local-fs provider, so they keep the file chip.
     const file1 = {
       id: randomUUID(),
       taskId: sessionA.id,
       kind: "shared-fs",
+      providerId: "local-fs",
       name: "alpha-report.txt",
       path: "/files/alpha-report.txt",
       mimeType: "text/plain",
@@ -616,6 +618,7 @@ test.describe("desktop", () => {
       id: randomUUID(),
       taskId: sessionA.id,
       kind: "shared-fs",
+      providerId: "local-fs",
       name: "beta-addendum.txt",
       path: "/files/beta-addendum.txt",
       mimeType: "text/plain",

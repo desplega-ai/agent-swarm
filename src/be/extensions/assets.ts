@@ -6,15 +6,31 @@
  * `reconcileAssets` runs inside the caller's transaction and only writes.
  *
  * Every asset the extension created has an `extension_assets` row. Its `seededHash`
- * lets upgrades and uninstall tell pristine rows (safe to update or delete) from rows
- * a user edited (kept, and reported). The rule is the seed runner's (`src/be/seed/runner.ts`).
+ * covers package content only (`@desplega/extensions/operator-fields`), so an operator
+ * change (a schedule's timing, enabling) keeps the asset pristine. An update merges each
+ * setting against the stored version that wrote the row. A content edit marks the row
+ * `replaced`: the package never writes or deletes that asset again. Deleting (uninstall, a
+ * dropped asset) needs every field unchanged, settings included.
  *
  * Each kind is a small adapter (find, create, update, delete, and for the kinds that
  * run on their own, get/set enabled). Scripts have no enabled state: they run only
  * when called.
  */
-import { hashOf, scriptHash, skillHash } from "@desplega/extensions/hashes";
+import {
+  hashOf,
+  scheduleHash,
+  scriptHash,
+  skillHash,
+  workflowHash,
+} from "@desplega/extensions/hashes";
 import { skillDirs } from "@desplega/extensions/manifest-format";
+import {
+  mergeSettings,
+  type Settings,
+  sameSettings,
+  settingFields,
+  TIMING_FIELDS,
+} from "@desplega/extensions/operator-fields";
 import { type ParsedSkill, parseSkillContent } from "@desplega/extensions/skill-parser";
 import {
   type ExtensionAssetKind,
@@ -24,18 +40,24 @@ import {
   type SkillSpec,
   skillSpecOf,
 } from "@desplega/extensions/specs";
-import type { ExtensionAssetRow as StoredExtensionAssetRow } from "@desplega/storage";
+import {
+  EXTENSION_ASSET_STATES,
+  type ExtensionAssetState,
+  type ExtensionAssetRow as StoredExtensionAssetRow,
+} from "@desplega/storage";
+import { type AssetKeyResource, defaultAssetKey } from "../../assets/key";
 import { parseWorkflowText } from "../../extensions/manifest-format";
 import { calculateNextRun } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
-import type {
-  ExtensionManifest,
-  ExtensionWorkflowFile,
-  ScheduledTask,
-  ScriptRecord,
-  Skill,
-  Workflow,
+import {
+  type ExtensionManifest,
+  ExtensionManifestSchema,
+  type ExtensionWorkflowFile,
+  type ScheduledTask,
+  type ScriptRecord,
+  type Skill,
+  type Workflow,
 } from "../../types";
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
@@ -52,12 +74,13 @@ import {
   getSkillById,
   getSkillFiles,
   getWorkflow,
+  type UpdateScheduledTaskData,
   updateScheduledTask,
   updateSkill,
   updateWorkflow,
   upsertSkillFiles,
 } from "../db";
-import { deleteScript, getScript, upsertScriptByName } from "../scripts/db";
+import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../scripts/db";
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
@@ -228,25 +251,14 @@ export async function preflightAssets(
 
   const schedules: SchedulePlan[] = [];
   for (const schedule of manifest.assets.schedules ?? []) {
-    const spec: ScheduleSpec = {
-      name: schedule.name,
-      description: schedule.description || null,
-      targetType: "script",
-      workflowId: null,
-      taskTemplate: null,
-      scriptName: schedule.script,
-      cronExpression: schedule.cronExpression ?? null,
-      intervalMs: schedule.intervalMs ?? null,
-      timezone: schedule.timezone ?? "UTC",
-      scriptArgs: schedule.args ?? {},
-    };
+    const spec = scheduleSpecOf(schedule);
     try {
       calculateNextRun(timingOf(spec));
     } catch (error) {
       diagnostics.push(`schedule ${schedule.name}: ${errorText(error)}`);
       continue;
     }
-    schedules.push({ kind: "schedule", name: schedule.name, spec, hash: hashOf(spec) });
+    schedules.push({ kind: "schedule", name: schedule.name, spec, hash: scheduleHash(spec) });
   }
 
   const workflows: WorkflowPlan[] = [];
@@ -268,16 +280,8 @@ export async function preflightAssets(
       diagnostics.push(`workflow ${parsed.name}: ${validation.errors.join("; ")}`);
       continue;
     }
-    const spec: WorkflowSpec = {
-      name: parsed.name,
-      description: parsed.description || null,
-      definition: parsed.definition,
-      triggers: parsed.triggers ?? [],
-      cooldown: parsed.cooldown ?? null,
-      input: parsed.input ?? null,
-      triggerSchema: parsed.triggerSchema ?? null,
-    };
-    workflows.push({ kind: "workflow", name: parsed.name, spec, hash: hashOf(spec) });
+    const spec = workflowSpecOf(parsed);
+    workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
   }
 
   const skills: SkillPlan[] = [];
@@ -328,6 +332,87 @@ export async function preflightAssets(
     : { ok: true, plan: { scripts, schedules, workflows, skills } };
 }
 
+function scheduleSpecOf(
+  schedule: NonNullable<ExtensionManifest["assets"]["schedules"]>[number],
+): ScheduleSpec {
+  return {
+    name: schedule.name,
+    description: schedule.description || null,
+    targetType: "script",
+    workflowId: null,
+    taskTemplate: null,
+    scriptName: schedule.script,
+    cronExpression: schedule.cronExpression ?? null,
+    intervalMs: schedule.intervalMs ?? null,
+    timezone: schedule.timezone ?? "UTC",
+    scriptArgs: schedule.args ?? {},
+  };
+}
+
+function workflowSpecOf(parsed: ExtensionWorkflowFile): WorkflowSpec {
+  return {
+    name: parsed.name,
+    description: parsed.description || null,
+    definition: parsed.definition,
+    triggers: parsed.triggers ?? [],
+    cooldown: parsed.cooldown ?? null,
+    input: parsed.input ?? null,
+    triggerSchema: parsed.triggerSchema ?? null,
+  };
+}
+
+/** A schedule or workflow as a stored version declares it, with its hashes in both formats. */
+export type VersionItem = (
+  | { kind: "schedule"; name: string; spec: ScheduleSpec }
+  | { kind: "workflow"; name: string; spec: WorkflowSpec }
+) & { hash: string; legacyHash: string };
+
+/**
+ * The schedules and workflows of a stored version: the package and operator values that
+ * version wrote, for the upgrade merge, uninstall and the legacy conversion. Reads the
+ * snapshot only: no script checks, no definition validation. An unreadable snapshot or
+ * file yields no item.
+ */
+function versionItems(
+  snapshot: { manifestJson: string; filesJson: string } | null | undefined,
+): VersionItem[] {
+  const items: VersionItem[] = [];
+  if (!snapshot) return items;
+  try {
+    const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+    const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+    for (const schedule of manifest.assets.schedules ?? []) {
+      const spec = scheduleSpecOf(schedule);
+      items.push({
+        kind: "schedule",
+        name: spec.name,
+        spec,
+        hash: scheduleHash(spec),
+        legacyHash: hashOf(spec),
+      });
+    }
+    for (const asset of manifest.assets.workflows ?? []) {
+      const text = files[asset.file];
+      if (text === undefined) continue;
+      try {
+        const spec = workflowSpecOf(parseWorkflowText(asset.file, text, manifest.name));
+        items.push({
+          kind: "workflow",
+          name: spec.name,
+          spec,
+          hash: workflowHash(spec),
+          legacyHash: hashOf(spec),
+        });
+      } catch {
+        // An unparsable file yields no item.
+      }
+    }
+  } catch {
+    // An unreadable snapshot yields no item.
+  }
+  return items;
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -344,16 +429,72 @@ function timingOf(spec: {
   } as ScheduledTask;
 }
 
+// ─── Settings ───────────────────────────────────────────────────────────────
+
+/** What `create` leaves in a setting the package does not declare (besides `key`). */
+const CREATED_SETTINGS: Settings = { params: {}, priority: 50 };
+
+/**
+ * What the package seeds into each setting: the value `spec` declares, else what `create`
+ * leaves (the default key, `CREATED_SETTINGS`, or null).
+ */
+function seededSettings(
+  kind: ExtensionAssetKind,
+  assetId: string,
+  spec?: ScheduleSpec | WorkflowSpec,
+): Settings {
+  return Object.fromEntries(
+    settingFields(kind).map((field) => [
+      field,
+      spec && Object.hasOwn(spec, field)
+        ? Reflect.get(spec, field)
+        : field === "key"
+          ? defaultAssetKey(kind as AssetKeyResource, assetId)
+          : (CREATED_SETTINGS[field] ?? null),
+    ]),
+  );
+}
+
+/** The live settings of a record. `spec` supplies the normalized declared values. */
+function liveSettings(
+  kind: ExtensionAssetKind,
+  record: ScheduledTask | Workflow | ScriptRecord,
+  spec?: ScheduleSpec | WorkflowSpec,
+): Settings {
+  return Object.fromEntries(
+    settingFields(kind).map((field) => [
+      field,
+      (spec && Object.hasOwn(spec, field)
+        ? Reflect.get(spec, field)
+        : Reflect.get(record, field)) ?? null,
+    ]),
+  );
+}
+
 // ─── Adapters ───────────────────────────────────────────────────────────────
 
-type Live = { id: string; hash: string };
+/**
+ * `hash`: the package-content hash. `legacyHash`: the hash in the format before operator
+ * fields (every spec field). Rows written before the conversion still hold it. Scripts and
+ * skills never hashed an operator field, so both are equal for them.
+ */
+export type Live = {
+  id: string;
+  hash: string;
+  legacyHash: string;
+  /** Every setting of the kind (`settingFields`). */
+  settings: Settings;
+  /** Null for scripts, which have no enabled state. */
+  enabled: boolean | null;
+};
 type Actor = string | null;
 
 type Adapter<P extends Plan> = {
   /** The live row with this name, whoever owns it. */
   find(name: string): Promise<Live | null>;
   create(plan: P, agentId: string, actor: Actor): Promise<string>;
-  update(plan: P, id: string, agentId: string, actor: Actor): Promise<void>;
+  /** Write the new package content and the merged settings that change. */
+  update(plan: P, live: Live, settings: Settings, agentId: string, actor: Actor): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
   /** Kinds that run on their own; scripts have no enabled state. */
   enabled?: {
@@ -365,13 +506,17 @@ type Adapter<P extends Plan> = {
 const scriptAdapter: Adapter<ScriptPlan> = {
   async find(name) {
     const script = await getScript({ name, scope: "global" });
-    return script ? { id: script.id, hash: scriptHash(liveScriptSpec(script)) } : null;
+    if (!script) return null;
+    const hash = scriptHash(liveScriptSpec(script));
+    const settings = liveSettings("script", script);
+    return { id: script.id, hash, legacyHash: hash, settings, enabled: null };
   },
   async create(plan, agentId, actor) {
     return await writeScript(plan, agentId, actor);
   },
-  async update(plan, _id, agentId, actor) {
+  async update(plan, _live, _settings, agentId, actor) {
     // upsertScriptByName keeps the original creator and records agentId on the new version.
+    // The package declares no script setting, so the merge never changes one.
     await writeScript(plan, agentId, actor);
   },
   async remove(row) {
@@ -408,7 +553,15 @@ async function writeScript(plan: ScriptPlan, agentId: string, actor: Actor) {
 const scheduleAdapter: Adapter<SchedulePlan> = {
   async find(name) {
     const schedule = await getScheduledTaskByName(name);
-    return schedule ? { id: schedule.id, hash: hashOf(liveScheduleSpec(schedule)) } : null;
+    if (!schedule) return null;
+    const spec = liveScheduleSpec(schedule);
+    return {
+      id: schedule.id,
+      hash: scheduleHash(spec),
+      legacyHash: hashOf(spec),
+      settings: liveSettings("schedule", schedule, spec),
+      enabled: schedule.enabled,
+    };
   },
   async create(plan, agentId, actor) {
     const schedule = await createScheduledTask({
@@ -427,22 +580,17 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
     });
     return schedule.id;
   },
-  async update(plan, id, agentId, actor) {
-    const live = await getScheduledTaskById(id);
-    if (!live) return;
+  async update(plan, live, settings, agentId, actor) {
     const spec = plan.spec;
-    const timingChanged =
-      (live.cronExpression ?? null) !== spec.cronExpression ||
-      (live.intervalMs ?? null) !== spec.intervalMs ||
-      live.timezone !== spec.timezone;
-    await updateScheduledTask(id, {
+    const timing = { ...live.settings, ...settings } as Parameters<typeof timingOf>[0];
+    const retimed = TIMING_FIELDS.some((field) => Object.hasOwn(settings, field));
+    await updateScheduledTask(live.id, {
       description: spec.description ?? "",
-      cronExpression: spec.cronExpression,
-      intervalMs: spec.intervalMs,
-      timezone: spec.timezone,
       scriptName: spec.scriptName,
       scriptArgs: spec.scriptArgs,
-      ...(live.enabled && timingChanged ? { nextRunAt: calculateNextRun(timingOf(spec)) } : {}),
+      ...(settings as Partial<UpdateScheduledTaskData>),
+      // Same rule as PUT /api/schedules: new timing on an enabled schedule moves its next run.
+      ...(live.enabled && retimed ? { nextRunAt: calculateNextRun(timingOf(timing)) } : {}),
       updatedBy: actor,
       updatedByAgentId: agentId,
     });
@@ -475,7 +623,15 @@ async function findWorkflowByName(name: string): Promise<Workflow | null> {
 const workflowAdapter: Adapter<WorkflowPlan> = {
   async find(name) {
     const workflow = await findWorkflowByName(name);
-    return workflow ? { id: workflow.id, hash: hashOf(liveWorkflowSpec(workflow)) } : null;
+    if (!workflow) return null;
+    const spec = liveWorkflowSpec(workflow);
+    return {
+      id: workflow.id,
+      hash: workflowHash(spec),
+      legacyHash: hashOf(spec),
+      settings: liveSettings("workflow", workflow, spec),
+      enabled: workflow.enabled,
+    };
   },
   async create(plan, agentId, actor) {
     const workflow = await createWorkflow({
@@ -492,14 +648,15 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
     });
     return workflow.id;
   },
-  async update(plan, id, agentId, actor) {
-    await updateWorkflow(id, {
-      description: plan.spec.description ?? "",
+  async update(plan, live, settings, agentId, actor) {
+    await updateWorkflow(live.id, {
       definition: plan.spec.definition,
-      triggers: plan.spec.triggers,
-      cooldown: plan.spec.cooldown ?? null,
-      input: plan.spec.input ?? null,
       triggerSchema: plan.spec.triggerSchema ?? null,
+      ...(settings as Parameters<typeof updateWorkflow>[1]),
+      // An update writes "" for a missing description, as create leaves it.
+      ...(Object.hasOwn(settings, "description")
+        ? { description: (settings.description as string | null) ?? "" }
+        : {}),
       updatedBy: actor,
       updatedByAgentId: agentId,
     });
@@ -531,7 +688,8 @@ const skillAdapter: Adapter<SkillPlan> = {
       path: file.path,
       content: file.content,
     }));
-    return { id: skill.id, hash: skillHash(liveSkillSpec(skill), files) };
+    const hash = skillHash(liveSkillSpec(skill), files);
+    return { id: skill.id, hash, legacyHash: hash, settings: {}, enabled: skill.isEnabled };
   },
   async create(plan, agentId, actor) {
     const { spec } = plan;
@@ -555,8 +713,9 @@ const skillAdapter: Adapter<SkillPlan> = {
     await upsertSkillFiles(skill.id, plan.files);
     return skill.id;
   },
-  async update(plan, id, agentId, actor) {
+  async update(plan, live, _settings, agentId, actor) {
     // The full spec, so a field the new version drops is cleared, not kept.
+    const id = live.id;
     await updateSkill(id, { ...plan.spec, updatedBy: actor, updatedByAgentId: agentId });
     const wanted = new Set(plan.files.map((file) => file.path));
     for (const file of await getSkillFiles(id)) {
@@ -593,8 +752,13 @@ const KIND_ORDER: ExtensionAssetKind[] = ["script", "schedule", "workflow", "ski
 
 // ─── Provenance ─────────────────────────────────────────────────────────────
 
-async function listAssetRows(extensionId: string): Promise<ExtensionAssetRow[]> {
-  return await getStorage().repos.extensions.listAssets(extensionId);
+export async function listAssetRows(extensionId: string): Promise<ExtensionAssetRow[]> {
+  const rows = await getStorage().repos.extensions.listAssets(extensionId);
+  for (const row of rows) {
+    if (!EXTENSION_ASSET_STATES.includes(row.state))
+      throw new Error(`extension_assets ${row.id} has an unknown state "${row.state}"`);
+  }
+  return rows;
 }
 
 async function upsertAssetRow(args: {
@@ -603,6 +767,7 @@ async function upsertAssetRow(args: {
   name: string;
   assetId: string;
   seededHash: string;
+  state: ExtensionAssetState;
   enabledBefore: number | null;
   actor: Actor;
 }): Promise<void> {
@@ -613,10 +778,87 @@ async function upsertAssetRow(args: {
     assetId: args.assetId,
     name: args.name,
     seededHash: args.seededHash,
+    state: args.state,
     enabledBefore: args.enabledBefore,
     actor: args.actor,
     now: new Date().toISOString(),
   });
+}
+
+/** A user edited the package content. Keep the asset, its ID and its pause bookkeeping. */
+export async function markAssetReplaced(row: ExtensionAssetRow, actor: Actor): Promise<void> {
+  await upsertAssetRow({ ...row, state: "replaced", actor });
+}
+
+/** Record a verified package-content baseline for a managed row. */
+export async function setAssetBaseline(
+  row: ExtensionAssetRow,
+  seededHash: string,
+  actor: Actor,
+): Promise<void> {
+  await upsertAssetRow({ ...row, seededHash, state: "managed", actor });
+}
+
+/**
+ * The package content of `live` is what the package wrote. The stored hash matches it in
+ * either format, or `base` (the stored version item that wrote the row) has the same
+ * package content: an old-format hash also covered settings that changed since.
+ */
+export function isPristine(row: ExtensionAssetRow, live: Live, base?: VersionItem): boolean {
+  return (
+    live.hash === row.seededHash || live.legacyHash === row.seededHash || base?.hash === live.hash
+  );
+}
+
+/**
+ * Finds the stored version item that wrote a schedule or workflow row: the item whose hash,
+ * in either format, is the row's `seededHash`. Versions that differ only in settings share
+ * a package hash, so `preferred` (the version active when the row was last written) wins.
+ */
+export function baselineFinder(
+  extensionId: string,
+  preferred: number | null,
+): (row: ExtensionAssetRow) => Promise<VersionItem | undefined> {
+  const { extensions } = getStorage().repos;
+  let preferredItems: VersionItem[] | undefined;
+  let allItems: VersionItem[] | undefined;
+  return async (row) => {
+    if (row.kind !== "schedule" && row.kind !== "workflow") return undefined;
+    const wrote = (item: VersionItem) =>
+      item.kind === row.kind &&
+      item.name === row.name &&
+      (item.hash === row.seededHash || item.legacyHash === row.seededHash);
+    preferredItems ??=
+      preferred === null ? [] : versionItems(await extensions.getVersion(extensionId, preferred));
+    const found = preferredItems.find(wrote);
+    if (found) return found;
+    allItems ??= (await extensions.listVersions(extensionId)).flatMap((v) => versionItems(v));
+    return allItems.find(wrote);
+  };
+}
+
+/** The live asset under the row's name, only while it is still the tracked asset ID. */
+export async function trackedAssetLive(row: ExtensionAssetRow): Promise<Live | null> {
+  const live = await adapterFor(row.kind).find(row.name);
+  return live && live.id === row.assetId ? live : null;
+}
+
+const BY_ID: Record<
+  ExtensionAssetKind,
+  (id: string) => Promise<{ id: string; name: string } | null>
+> = {
+  script: getScriptById,
+  schedule: getScheduledTaskById,
+  workflow: getWorkflow,
+  skill: getSkillById,
+};
+
+/** The live asset with this ID, under any name. */
+export async function liveAssetById(
+  kind: ExtensionAssetKind,
+  id: string,
+): Promise<{ id: string; name: string } | null> {
+  return BY_ID[kind](id);
 }
 
 async function setEnabledBefore(row: ExtensionAssetRow, value: number | null, actor: Actor) {
@@ -643,9 +885,12 @@ export async function reconcileAssets(args: {
   extensionId: string;
   agentId: string;
   plan: AssetPlan;
+  /** The version active before this one: it wrote the rows, so it wins as merge base. */
+  previousVersion?: number | null;
   actor?: string | null;
 }): Promise<ReconcileResult> {
   const actor = args.actor ?? null;
+  const baseOf = baselineFinder(args.extensionId, args.previousVersion ?? null);
   const result: ReconcileResult = {
     created: [],
     updated: [],
@@ -666,6 +911,8 @@ export async function reconcileAssets(args: {
   const conflicts: string[] = [];
   for (const item of desired) {
     const row = tracked.get(`${item.kind}:${item.name}`);
+    // A replaced name is the user's: the package never writes it, so it cannot collide.
+    if (row?.state === "replaced") continue;
     const live = await adapterFor(item.kind).find(item.name);
     // A tracked name whose live row has another id was deleted and recreated by
     // someone else: that row is not ours, same as an untracked name.
@@ -682,44 +929,68 @@ export async function reconcileAssets(args: {
     const ref = { kind: item.kind, name: item.name };
     const row = tracked.get(`${item.kind}:${item.name}`);
     tracked.delete(`${item.kind}:${item.name}`);
-    const live = await adapter.find(item.name);
-
-    if (row && live && live.hash === item.hash) {
-      // Already what this version ships (possibly because a user made the same edit): adopt it.
-      if (row.seededHash !== item.hash) {
-        await upsertAssetRow({ ...row, seededHash: item.hash, actor });
-      }
-      continue;
-    }
-    if (row && live && live.hash !== row.seededHash) {
+    if (row?.state === "replaced") {
       result.skipped.push(ref);
       continue;
     }
-
-    let assetId: string;
-    if (live) {
-      await adapter.update(item, live.id, args.agentId, actor);
-      assetId = live.id;
-    } else {
-      assetId = await adapter.create(item, args.agentId, actor);
+    // The pre-check above leaves a live asset only under its own tracked row.
+    const live = await adapter.find(item.name);
+    if (row && live) {
+      const base = await baseOf(row);
+      const contentChanged = live.hash !== item.hash;
+      if (contentChanged && !isPristine(row, live, base)) {
+        // A user edited the package content: keep it, now and on every later update.
+        await markAssetReplaced(row, actor);
+        result.skipped.push(ref);
+        continue;
+      }
+      // Already this version's content (possibly a user's identical edit) is adopted.
+      // Without a base, every live setting stays.
+      const settings = base
+        ? mergeSettings(
+            item.kind,
+            seededSettings(item.kind, live.id, base.spec),
+            live.settings,
+            seededSettings(
+              item.kind,
+              live.id,
+              item.kind === "schedule" || item.kind === "workflow" ? item.spec : undefined,
+            ),
+          )
+        : {};
+      if (contentChanged || Object.keys(settings).length > 0) {
+        await adapter.update(item, live, settings, args.agentId, actor);
+        result.updated.push(ref);
+      }
+      if (row.seededHash !== item.hash) await setAssetBaseline(row, item.hash, actor);
+      continue;
     }
+
+    // A user renamed the managed asset: it is theirs now. Recreating the old name would run
+    // two copies.
+    if (row && (await liveAssetById(item.kind, row.assetId))) {
+      await markAssetReplaced(row, actor);
+      result.skipped.push(ref);
+      continue;
+    }
+    const assetId = await adapter.create(item, args.agentId, actor);
     await upsertAssetRow({
       extensionId: args.extensionId,
       kind: item.kind,
       name: item.name,
       assetId,
       seededHash: item.hash,
-      // A (re)created asset starts disabled and turns on at the next enable; an
-      // updated one keeps its state. Scripts have none.
-      enabledBefore: adapter.enabled ? (live ? (row?.enabledBefore ?? null) : 1) : null,
+      state: "managed",
+      // A (re)created asset starts disabled and turns on at the next enable. Scripts have none.
+      enabledBefore: adapter.enabled ? 1 : null,
       actor,
     });
-    (live ? result.updated : result.created).push(ref);
+    result.created.push(ref);
   }
 
   // Rows the manifest no longer declares, dependents first.
   for (const row of sortForRemoval([...tracked.values()])) {
-    const outcome = await removeTrackedAsset(row);
+    const outcome = await removeTrackedAsset(row, baseOf);
     if (outcome) result[outcome].push({ kind: row.kind, name: row.name });
   }
   return result;
@@ -732,12 +1003,22 @@ function sortForRemoval(rows: ExtensionAssetRow[]): ExtensionAssetRow[] {
   );
 }
 
-async function removeTrackedAsset(row: ExtensionAssetRow): Promise<"deleted" | "detached" | null> {
+async function removeTrackedAsset(
+  row: ExtensionAssetRow,
+  baseOf: ReturnType<typeof baselineFinder>,
+): Promise<"deleted" | "detached" | null> {
   const live = await adapterFor(row.kind).find(row.name);
   await deleteAssetRow(row.id);
   // Another row under the same name (the tracked one was deleted) is not ours to touch.
   if (!live || live.id !== row.assetId) return null;
-  if (live.hash !== row.seededHash) return "detached";
+  if (row.state === "replaced") return "detached";
+  // Delete only what is unchanged in every field: package content and every setting.
+  const base = await baseOf(row);
+  if (
+    !isPristine(row, live, base) ||
+    !sameSettings(row.kind, live.settings, seededSettings(row.kind, live.id, base?.spec))
+  )
+    return "detached";
   await adapterFor(row.kind).remove(row);
   return "deleted";
 }
@@ -747,7 +1028,8 @@ async function removeTrackedAsset(row: ExtensionAssetRow): Promise<"deleted" | "
 /**
  * Pause or resume the extension's schedules, workflows and skills. Disable records each
  * asset's live state, so one a user turned off stays off after the next enable. Scripts
- * have no enabled state and are skipped.
+ * have no enabled state and are skipped. A replaced or renamed asset is the user's: it is
+ * skipped too.
  */
 export async function setAssetsEnabled(
   extensionId: string,
@@ -758,7 +1040,9 @@ export async function setAssetsEnabled(
   await getStorage().transaction(async () => {
     for (const row of await listAssetRows(extensionId)) {
       const toggle = adapterFor(row.kind).enabled;
-      if (!toggle) continue;
+      if (!toggle || row.state === "replaced") continue;
+      // Renamed since install: the user's too, though no upgrade has marked it replaced yet.
+      if ((await liveAssetById(row.kind, row.assetId))?.name !== row.name) continue;
       const current = await toggle.get(row.assetId);
       if (current === null) continue;
       if (on) {
@@ -776,11 +1060,13 @@ export async function setAssetsEnabled(
   });
 }
 
-/** Uninstall: delete pristine assets, detach edited ones. Call inside the delete transaction. */
+/** Uninstall: delete unchanged assets, detach changed ones. Call inside the delete transaction. */
 export async function removeAssets(extensionId: string): Promise<RemoveResult> {
   const result: RemoveResult = { deleted: [], detached: [] };
+  const extension = await getStorage().repos.extensions.findById(extensionId);
+  const baseOf = baselineFinder(extensionId, extension?.activeVersion ?? null);
   for (const row of sortForRemoval(await listAssetRows(extensionId))) {
-    const outcome = await removeTrackedAsset(row);
+    const outcome = await removeTrackedAsset(row, baseOf);
     if (outcome) result[outcome].push({ kind: row.kind, name: row.name });
   }
   return result;

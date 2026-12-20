@@ -304,6 +304,10 @@
       "description": "Task uploads through the agent-fs provider: the version message header for plain names, names beyond Latin-1 and names with a percent sign",
       "scenarios": ["platformb-fs-agentfs-upload"]
     },
+    "agentfs-task-pointers": {
+      "description": "store-progress agent-fs pointers: a citation found in the drive is accepted, a missing one is refused with the upload hint and the task row unchanged, a shared-fs attachment is stored with a warning and renders no drive link in the Slack outcome",
+      "scenarios": ["store-progress-agentfs-pointers"]
+    },
     "agentfs-boot-race": {
       "description": "agent-fs down at API boot: uploads refuse with 503 instead of recording local-fs rows, the next fs request after agent-fs answers provisions it without a restart, and a half-hydrated env falls back to local-fs",
       "scenarios": ["platformb-fs-agentfs-boot-race"]
@@ -445,6 +449,15 @@
     "extension-runtime-grants": {
       "description": "Admin runtime grants: any extension reader reads them; with RBAC on only an admin user grants and revokes (viewer, Lead and operator key get 403), with RBAC off the operator key does and a Lead still gets 403; an unknown operation is 400, a stale version or content hash is 409; a staged version keeps the grants, activating it drops them, a rollback starts with none; a hook that ignores a denied ctx.swarm call leaves an extra error row naming the operation only, while the run continues and counts no failure",
       "scenarios": ["extension-runtime-grants"]
+    },
+    "extension-asset-ownership": {
+      "description": "Extension asset ownership: operator settings merge three ways on upgrade, empty and cleared workflow input survive uninstall and reinstall, the one-time stored-hash conversion from an older release, managedBy on reads, the managed lock (409 managed_by_extension on package edits and deletes over HTTP and MCP, operator settings still save), the detach action (owner or lead, idempotent, audited; upgrades and enable or disable then skip the asset), import refusal over a managed asset, and no recreation of a renamed managed asset on upgrade",
+      "scenarios": [
+        "extensions-operator-fields",
+        "upgrade-extension-asset-hashes",
+        "extensions-managed-lock",
+        "upgrade-extension-renamed-asset"
+      ]
     },
     "claude-dynamic-prompt-cache-ttl": {
       "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",

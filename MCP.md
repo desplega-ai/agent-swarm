@@ -66,6 +66,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [extension-enable](#extension-enable)
   - [extension-disable](#extension-disable)
   - [extension-activate-version](#extension-activate-version)
+  - [extension-asset-detach](#extension-asset-detach)
   - [extension-catalog](#extension-catalog)
   - [extension-install](#extension-install)
   - [extension-list](#extension-list)
@@ -337,6 +338,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `task` | `string` | Yes | - | The task description to send. |
 | `key` | `unknown` | No | - | Logical namespace key. Child tasks inherit their parent namespace when provided. |
 | `offerMode` | `boolean` | No | false | If true, offer the task instead of direct assign (agent must accept/reject). |
+| `status` | `backlog` | No | - | Initial status. 'backlog' parks the task with no owner: no agent can claim it from the pool until task-action from_backlog moves it there. Omit agentId and offerMode; no auto-route to the parent's worker. |
 | `taskType` | `string` | No | - | Task type (e.g., 'bug', 'feature', 'review'). |
 | `tags` | `array` | No | - | Tags for filtering (e.g., ['urgent', 'frontend']). |
 | `requiredCapabilities` | `array` | No | - | Capabilities required for pool routing. |
@@ -876,6 +878,17 @@ Activate a stored extension version, reloading it if enabled. Requires a lead, o
 |-----------|------|----------|---------|-------------|
 | `id` | `string` | Yes | - | Installed extension ID from extension-list. |
 | `version` | `number` | Yes | - | Stored version number to activate. |
+
+### extension-asset-detach
+
+**Extension Asset Detach**
+
+Detach a script, schedule, workflow or skill from the extension that manages it. The package fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `kind` | `script \| schedule \| workflow \| skill` | Yes | - | The asset kind. |
+| `id` | `string` | Yes | - | The asset ID. |
 
 ### extension-catalog
 

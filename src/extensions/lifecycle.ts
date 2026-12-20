@@ -12,6 +12,7 @@ import {
   activateExtensionVersionSnapshot,
   deleteExtension,
   getExtensionById,
+  getExtensionByName,
   getExtensionVersion,
   type InstallExtensionArgs,
   type InstallExtensionResult,
@@ -208,9 +209,10 @@ export async function activateVersion(
   try {
     activated = await getStorage().transaction(async () => {
       const agentId = await ensureExtensionAgent(current.name);
+      const previousVersion = (await getExtensionById(id))?.activeVersion ?? null;
       const row = await activateExtensionVersionSnapshot(id, version, opts.by);
       if (!row) return null;
-      await reconcileAssets({ extensionId: id, agentId, plan, actor: opts.by });
+      await reconcileAssets({ extensionId: id, agentId, plan, previousVersion, actor: opts.by });
       return row;
     });
     if (!activated)
@@ -270,6 +272,7 @@ export async function installExtensionWithAssets(
   const plan = await planAssets(args.manifest, args.files);
   return await getStorage().transaction(async () => {
     const agentId = await ensureExtensionAgent(args.manifest.name);
+    const previousVersion = (await getExtensionByName(args.manifest.name))?.activeVersion ?? null;
     const installed = await installExtension(args);
     const extension = installed.extension;
     const assets =
@@ -278,6 +281,7 @@ export async function installExtensionWithAssets(
             extensionId: extension.id,
             agentId,
             plan,
+            previousVersion,
             actor: args.createdBy ?? null,
           })
         : null;

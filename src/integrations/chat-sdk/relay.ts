@@ -9,12 +9,14 @@ import {
   markChatRelayGivenUp,
   recordChatRelayError,
 } from "@/be/db";
+import { getTaskCitations } from "@/be/task-citations";
 import { getTaskUiSpec } from "@/be/task-ui-spec";
 import { terminalReactionEvent } from "@/integrations/reaction-events";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
 import type { AgentTask } from "@/types";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { scrubSecrets } from "@/utils/secret-scrubber";
+import { renderTaskCitations, type TaskCitation } from "@/utils/task-citations";
 import { UI_SPEC_CARD_LIMITS } from "@/utils/task-ui-spec";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { shortId } from "./commands";
@@ -57,16 +59,26 @@ export function formatChatTaskTag(task: Pick<AgentTask, "id">, agentName?: strin
 /**
  * The task tag, an optional status line, and the answer itself. With
  * `showTag` false (Telegram, `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED=false`) the
- * head is only the status line, or empty for a completed task.
+ * head is only the status line, or empty for a completed task. The answer's
+ * `[citation:N]` markers become links, a verified claim's a ✓ linked to its
+ * proof, and a Sources line follows; a marker with no citation is removed.
  */
 function relayHeadAndBody(
   task: AgentTask,
   agentName?: string,
   showTag = true,
+  citations: readonly TaskCitation[] = [],
 ): { head: string; body: string } {
   const tag = showTag ? formatChatTaskTag(task, agentName) : "";
   const withStatus = (status: string) => (tag ? `${tag}\n${status}` : status);
-  const body = (task.output || task.failureReason || "").trim();
+  // `slack-markdown`: standard Markdown links, a check links to its proof (no UI draws a fragment).
+  const body = renderTaskCitations(
+    (task.output || task.failureReason || "").trim(),
+    citations,
+    "slack-markdown",
+    true,
+    true,
+  ).trim();
   if (task.status === "failed") return { head: withStatus("**Task failed.**"), body };
   if (task.status === "cancelled") return { head: withStatus("**Task cancelled.**"), body };
   return { head: tag, body: body || "Task completed." };
@@ -90,10 +102,15 @@ const FOLD_MARKUP_CHARS = 80;
  * length split never cuts the markup in two. Telegram also drops the task tag
  * when `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` is false.
  */
-function formatChatRelayMessages(task: AgentTask, adapter: string, agentName?: string): string[] {
+export function formatChatRelayMessages(
+  task: AgentTask,
+  adapter: string,
+  agentName?: string,
+  citations: readonly TaskCitation[] = [],
+): string[] {
   const telegram = adapter === "telegram";
   const showTag = !telegram || telegramTaskTagEnabled();
-  const { head, body } = relayHeadAndBody(task, agentName, showTag);
+  const { head, body } = relayHeadAndBody(task, agentName, showTag, citations);
   const foldChars = telegram ? telegramFoldChars() : 0;
   if (foldChars === 0 || body.length <= foldChars) {
     return [joinHeadAndBody(head, body)];
@@ -256,7 +273,12 @@ export async function processPendingChatRelays(
       await postChatMessage({
         adapter: target.adapter,
         threadId: target.threadId,
-        text: formatChatRelayMessages(task, target.adapter, agent?.name),
+        text: formatChatRelayMessages(
+          task,
+          target.adapter,
+          agent?.name,
+          await getTaskCitations(task.id),
+        ),
         taskId: task.id,
         files: await taskOutputChatFiles(task.id),
         // The inbound message this task answers. A lead follow-up, resume or

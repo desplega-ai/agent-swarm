@@ -489,6 +489,65 @@ Invalid `HARNESS_PROVIDER` values are rejected at write time (`validateConfigVal
 
 A task can carry caller-supplied `metadata` (the `send-task` and `create-task-plan` field). Before the session starts, the runner hands it to the adapter's optional `resolveTaskMetadata` hook. Today only `opencode` implements it: `metadata.nativeAgent` names a prepared OpenCode agent to run instead of the swarm persona. The ID must be well formed and cannot be the reserved `swarm`; when the worker sets `OPENCODE_ALLOWED_AGENTS` (comma-separated), the ID must be on that list. The task's model must be a `provider/model` id. Harnesses without the hook log the unsupported hint and run the default persona.
 
+#### Isolated native OpenCode configuration
+
+Set `OPENCODE_NATIVE_CONFIG_DIR` in the worker's startup environment to use one
+OpenCode configuration directory for a task's selected native agent and its
+subagents. The worker takes these settings from its environment when it creates
+the adapter. Task metadata and per-task configuration cannot select these
+paths or change the depth.
+
+| Worker environment variable | Behavior |
+|---|---|
+| `OPENCODE_NATIVE_CONFIG_DIR` | Absolute path to a trusted, read-only OpenCode config directory. Unset by default. |
+| `OPENCODE_NATIVE_SKILLS_DIR` | Optional additional trusted, read-only absolute skills directory, for example for Swarm-delivered skills. Skills under the config directory's `skills/` are discovered automatically. |
+| `OPENCODE_NATIVE_SUBAGENT_DEPTH` | Maximum nesting below the root, `1`–`8`, default `2`. A depth of `1` lets the root spawn children; those children cannot spawn their own. |
+
+Leading `/skill-name` prompts use the additional skills directory if set, or
+the config directory's `skills/` otherwise. Native skill discovery can use both.
+
+Use an operator-owned read-only mount outside `/workspace` and any task
+checkout. Keep the mount, its contents, and any symlink targets outside
+task-writable locations. Invalid or incomplete settings fail native task
+startup without falling back to checkout configuration.
+
+For example, mount this directory at `/opt/swarm/open-code`, set
+`OPENCODE_NATIVE_CONFIG_DIR=/opt/swarm/open-code` and
+`OPENCODE_ALLOWED_AGENTS=lead`, and send a task with
+`"metadata": {"nativeAgent": "lead"}`:
+
+```text
+/opt/swarm/open-code/
+  agents/
+    lead.md
+    reviewer.md
+  skills/
+    review-checklist/
+      SKILL.md
+```
+
+Define `lead` as `mode: primary` and `reviewer` as `mode: subagent` using
+OpenCode Markdown frontmatter. Before opt-in, moving the session to another
+checkout can change which agents, skills, MCP servers, plugins, and instructions
+OpenCode discovers. With opt-in, the session still works in the new checkout
+but skips its OpenCode/Claude discovery. Swarm also keeps adjacent `AGENTS.md`
+instructions that OpenCode discovers as a side effect of reading a different
+file out of model requests and leaves the checkout's `CLAUDE.md` out of the
+task prompt. Explicit file reads still follow native permissions.
+Swarm continues to supply the task model, credentials, MCP inventory,
+integration plugin, and profile snapshot.
+
+This configures discovery and is not a filesystem sandbox. OpenCode system
+policies and some global sources (such as `~/.agents`) may still apply. Use a
+clean worker environment and trusted plugins, and compare the effective MCP
+list with the Swarm inventory. Keep provider and MCP settings in Swarm rather
+than duplicating them in the native directory, and use absolute paths for any
+additional skill sources declared in OpenCode config.
+
+Tasks without `metadata.nativeAgent` keep the managed `swarm` persona and its
+existing discovery. To roll back, remove all three `OPENCODE_NATIVE_*` settings
+and recreate the worker so new tasks use the default OpenCode discovery.
+
 ### Per-task `outputSchema` support
 
 Tasks may carry an optional JSON Schema on `outputSchema` that the agent's final output must conform to. Enforcement depends on the harness:
@@ -547,7 +606,7 @@ ampcode.com Settings → Security; see [Provider Auth: Amp](/docs/guides/provide
 in the worker environment or agent-scoped config. The adapter runs
 Amp's CLI in execute mode, `amp -x --stream-json --stream-json-input`, with the
 prompt as the first stdin message. The full worker image pins the CLI
-(`@ampcode/cli@0.0.1797604411-g4b439d`, SHA-512 verified, auto-update off); the
+(`@ampcode/cli@0.0.1797681644-gfa46c7`, SHA-512 verified, auto-update off); the
 slim image does not include it. `AMP_BINARY` selects another trusted executable.
 Amp's licence is proprietary ([terms](https://ampcode.com/terms)): confirm it
 before publishing an image that contains the binary.
@@ -997,11 +1056,11 @@ Skills are the swarm's portable procedural knowledge — reusable markdown files
     See [`pi-mono-adapter.ts:541`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/pi-mono-adapter.ts). Skills live at `~/.pi/agent/skills/<name>/SKILL.md`.
   </Tab>
   <Tab value="Inline resolver">
-    **Codex and OpenCode.** These SDKs have no `SKILL.md` mechanism, so the adapter resolves the skill itself before calling the model:
+    **Codex and OpenCode.** Both adapters resolve a leading slash skill before calling the model:
 
     - [`src/providers/codex-skill-resolver.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/codex-skill-resolver.ts) intercepts a leading `/<name>` in the user prompt.
     - Codex reads `${CODEX_SKILLS_DIR ?? ~/.codex/skills}/<name>/SKILL.md`.
-    - OpenCode reads `${OPENCODE_SKILLS_DIR ?? ~/.opencode/skills}/<name>/SKILL.md`.
+    - OpenCode normally reads `${OPENCODE_SKILLS_DIR ?? ~/.opencode/skills}/<name>/SKILL.md`. [Isolated native tasks](#isolated-native-opencode-configuration) use their configured skills directory.
     - **Inlines** the SKILL.md content into the prompt before calling the provider SDK.
     - `formatCommand(name)` simply returns `/${name}` so the swarm can still emit the canonical form; the resolver does the work.
 
@@ -1193,7 +1252,7 @@ Skills are the swarm's portable procedural knowledge (`/review-pr`, `/implement-
 - **Claude**: native slash-commands, so `formatCommand(name) => "/" + name` (`claude-adapter.ts` L601). `createSession` still inlines a leading `/<name>` from `~/.claude/skills/<name>/SKILL.md` (frontmatter stripped) so the task body in the args is not sent twice; commands without a SKILL.md there expand natively.
 - **Pi**: prefixed, `formatCommand(name) => "/skill:" + name` (`pi-mono-adapter.ts` L541); resolved from `~/.pi/agent/skills/<name>/SKILL.md`.
 - **Codex**: no native skills support → [`src/providers/codex-skill-resolver.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/codex-skill-resolver.ts) intercepts a leading `/<name>` in the prompt, reads `${CODEX_SKILLS_DIR ?? ~/.codex/skills}/<name>/SKILL.md`, and inlines it before calling `thread.runStreamed`. The system prompt is sent in `thread/start.developerInstructions` over app-server stdin (see [`codex-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/codex-adapter.ts)).
-- **OpenCode**: no native `SKILL.md` support → uses the same inline resolver, reads `${OPENCODE_SKILLS_DIR ?? ~/.opencode/skills}/<name>/SKILL.md`, and inlines it before calling `client.session.prompt`.
+- **OpenCode**: uses the same inline resolver for leading slash skills before calling `client.session.prompt`. Native agents can also discover skills via OpenCode's `skill` tool.
 
 Pick the model that matches your runtime; if your provider has no native skill mechanism, follow the Codex inline-resolver pattern.
 

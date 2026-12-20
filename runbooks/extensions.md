@@ -164,19 +164,76 @@ Never hand-edit either file.
 
 `src/be/extensions/assets.ts` owns asset writes.
 Migration `159_extension_assets.sql` adds the `extension_assets` provenance table: one row per asset the extension created.
-`seededHash` is the hash of what install wrote, without the enabled flag.
-A live asset whose hash still matches is pristine. Otherwise a user edited it.
+`seededHash` is the hash of the package content that install wrote. It excludes operator settings (`@desplega/extensions/operator-fields`).
+A live asset whose package content still matches is pristine. An operator setting, such as a schedule's cron, does not make it edited.
+`state` (migration `461_extension_asset_state.sql`) is `managed` or `replaced`.
+The managed lock (below) refuses a package-content edit through the API, so a row becomes `replaced` by a detach, or by an upgrade that finds an edit made before the lock (an older release, a direct database write). From then on, no upgrade writes that asset, no uninstall deletes it, and extension enable and disable leave it alone.
+`replaced` never returns to `managed` automatically, not even when the content matches the package again.
+To give the asset back to the package today, delete or rename the copy, then delete its tracking row with SQL (`DELETE FROM extension_assets WHERE id = '<row id>'`) and activate the version again: the next activation creates a new managed asset. Uninstall and a new install also work: uninstall keeps the copy, so rename or delete it before the install.
 Assets are matched by name and then by `assetId`: a same-named asset with another id (the original was deleted and recreated) is not the extension's. An upgrade fails on it as a name collision, and uninstall leaves it alone.
+A tracked `assetId` that lives under another name was renamed by a user. The next upgrade marks the row `replaced` and does not recreate the old name, so two copies never run. Enable and disable skip it, the lock does not apply to it, and it has no `managedBy`.
 `enabledBefore` holds the schedule, workflow, or skill state to restore at the next enable.
 
 Each kind is an adapter in `assets.ts`. The hash covers these fields:
 
-| Kind | Hash covers |
-|---|---|
-| Script | Source, description, intent, signature, args schema, and `fsMode` |
-| Schedule | Name, description, target (`targetType`, workflow, task template, script), timing, timezone, and args |
-| Workflow | Name, description, definition, triggers, cooldown, input, and `triggerSchema` |
-| Skill | Every field an update can change except the enabled flag, plus every bundled file |
+| Kind | Hash covers (package content) | Settings (`OPERATOR_FIELDS`, merged on upgrade) |
+|---|---|---|
+| Script | Source, description, intent, signature, args schema, and `fsMode` | `key` |
+| Schedule | Name, description, target (`targetType`, workflow, task template, script), and args | Cron, interval and timezone (one timing setting), `params`, `priority`, `targetAgentId`, `model`, `modelTier`, `profile`, `modelGroup`, `key` |
+| Workflow | Name, definition, and `triggerSchema` | Description, triggers, cooldown, input, `params`, `dir`, `vcsRepo`, `key` |
+| Skill | Every field an update can change except the enabled flag, plus every bundled file | None |
+
+The enabled flags (`enabled`, `isEnabled`) and the schedule's next run are lifecycle state, not settings (`LIFECYCLE_FIELDS`). Extension enable and disable manage them.
+
+An upgrade writes the new package content and a three-way merge of each setting (`mergeSettings` in `@desplega/extensions/operator-fields`).
+The merge base is the stored version that wrote the row: the version whose item hash is the row's `seededHash`, read from `extension_versions`. When versions share that hash, the version active before the upgrade wins. A rollback (activating an older version) therefore merges against the newer version.
+A setting's seeded value is the value the version declares (cron, interval, timezone, workflow description, triggers, cooldown, input), else the value create leaves (the default key, `params` `{}`, `priority` 50, otherwise null).
+A setting whose live value still equals its seeded value takes the new version's value. A setting the operator changed keeps the operator's value.
+The schedule timing (cron, interval, timezone) merges as one setting, because a timezone sets the hour of a cron. The workflow input merges per key: a key the new version adds is added, a key the operator removed stays removed, an unchanged key takes the new value, and a key the operator changed keeps its value.
+Uninstall, and a new version that drops an asset, delete only an asset whose package content and every setting are unchanged against the version that wrote it. Any other asset is detached and kept, as before.
+
+#### Managed lock and detach
+
+`src/be/resources/gates.ts` holds the lock: `lockPackageFields` and `lockManagedAsset`. Each resource operation (`src/be/resources/{schedules,workflows,scripts,skills}.ts`) calls it after the RBAC check and before the write, in the same transaction.
+It applies only when `findAssetOwner(kind, assetId, name)` (the extensions repository) returns a `managed` row: the kind, the id and the live name all match.
+
+| Asset | Write | Result |
+|---|---|---|
+| `managed` | Changes a package field (`PACKAGE_FIELDS`) or a lock-only field | 409 `managed_by_extension`, nothing written |
+| `managed` | Delete, or a skill bundled-file write | 409 `managed_by_extension`, nothing written |
+| `managed` | Operator settings only, or a locked field set to its current value | Saved. The unchanged locked fields are not written, so the stored content keeps its hash |
+| `replaced`, renamed, or no extension | Any | As before the lock |
+
+Lock-only fields (`LOCK_ONLY_FIELDS` in `gates.ts`) are package content for the lock but stay out of `PACKAGE_FIELDS`, so the stored hashes keep matching: schedule `taskType`, `scheduleType`, `requires`, `requiredParams`; workflow `requires`, `requiredParams`; skill `type`, `ownerAgentId`; script `executor`. A schedule's `tags` stay an editable setting.
+The lock applies to every caller, the operator and Leads included. RBAC still runs first, so a refused caller gets its 403 before the 409.
+The HTTP body is `{ error, code: "managed_by_extension", kind, id, extensionId, extensionName, fields }` (`fields` is empty for a delete). MCP tools return the same message with `reason: "managed_by_extension"` and `detachTool: "extension-asset-detach"`. The script tools, which forward to HTTP, map the 409 to the same data.
+The message names the detach action. Absent, null, `""` and `{}` count as one value, so the full dashboard edit-dialog body (which restates every field) saves a cron change.
+The extension's own install and upgrade write through `reconcileAssets`, not the resource operations, so the lock never blocks them.
+
+Detach takes one asset out of its package: `POST /api/assets/{kind}/{id}/detach`, or the `extension-asset-detach` tool with `{ kind, id }`.
+It sets the tracking row to `replaced`. It deletes and copies nothing. A second call returns `detached: false` and changes nothing.
+It needs `extension.asset.detach` (the `extension-owner-or-elevated` rule): the agent that installed the extension, a Lead, the operator or a user. With RBAC on, only a role that grants all (admin) holds the verb. The check runs before the asset lookup: for an asset that is missing or that no extension owns, only an elevated caller gets the 404.
+A detach while the extension is disabled leaves the asset off: enable skips a replaced asset. Turn it on yourself.
+Each detach writes a permission-audit row, the actor on the tracking row, and an `asset.detach` run (`subject: <kind>:<name>`) in the extension's run log.
+
+Read responses of schedules, workflows, scripts and skills (list and detail), and the update responses of schedules (`PUT`, `PATCH`), workflows (`PUT`, `PATCH`, node `PATCH`) and skills (`PUT`), carry `managedBy: { extensionId, extensionName, state }` when an extension tracks the asset under its live name. `state` is `replaced` after a detach. It is absent otherwise.
+
+A file import (`src/be/import/seeders.ts`) never writes a `managed` asset, under `overwrite` and on replay. It logs `[import:<source>] conflict <kind> <key>: extension "<name>" manages the <kind> "<asset>", so the import skips it.` Detach the asset to let the import write it.
+
+#### Hash conversion at boot
+
+Releases before migration 461 hashed every schedule and workflow field, operator settings included.
+At boot, before seeders and extension loading, `src/be/extensions/asset-hash-upgrade.ts` converts each tracked asset once:
+
+- Its live content still has the stored hash: `managed`, with the package-content hash.
+- The stored hash belongs to a stored version of the extension (active, older, or newer before a rollback), and only settings differ from that version: `managed`. The same proof lets an upgrade accept an old-format row the conversion did not see.
+- Otherwise a user edited package content: `replaced`. The asset keeps its content and id.
+
+A row whose id no longer holds its name stays as it was. The conversion covers every installation, enabled or not.
+The `extension-asset-hash-v2` maintenance marker (`seed_state`, kind `maintenance`) commits with the rows in one transaction, so a later boot skips the conversion.
+A failed conversion does not stop startup. It logs `[extensions] Asset hash upgrade failed` and changes no row and no marker. Upgrades still read the old format, and the next boot tries again.
+The log names each replaced asset: `[extensions] Asset hash upgrade: extension=<name> kind=<kind> name=<name> state=replaced`.
+An upgrade still reads a row in the old hash format, for example one an older image wrote after the conversion.
 
 Scripts are global and owned by the `ext:<name>` agent (`createdByAgentId`).
 Scripts have no enabled state.
@@ -201,11 +258,11 @@ The operator enables the extension, then installs the skill on each agent with t
 |---|---|---|
 | Install (active version) | Created and callable at once | Created disabled |
 | Install (staged version) | No change until activation | No change until activation |
-| Enable | No change | First enable turns them on. Later enables restore the state recorded at disable, so an asset a user turned off stays off. |
-| Disable | No change; still callable | Turned off. The live state is recorded first. |
-| Upgrade | Pristine scripts update. Edited ones stay and report as `skipped`. | Same rule. A new asset turns on at the next enable. |
-| Upgrade, asset dropped from the manifest | Deleted if pristine, detached if edited | Same rule |
-| Uninstall (disabled only) | Deleted if pristine, detached if edited | Same rule |
+| Enable | No change | First enable turns them on. Later enables restore the state recorded at disable, so an asset a user turned off stays off. A replaced or renamed asset is skipped. |
+| Disable | No change; still callable | Turned off. The live state is recorded first. A replaced or renamed asset is skipped. |
+| Upgrade | Pristine scripts update. A replaced one stays and reports as `skipped`, and so does an edited one (it becomes `replaced`). | Same rule. Operator settings merge per field. A renamed asset becomes `replaced`. A new asset turns on at the next enable. |
+| Upgrade, asset dropped from the manifest | Deleted if unchanged in every field, detached otherwise | Same rule. An operator setting keeps the asset. |
+| Uninstall (disabled only) | Deleted if unchanged in every field, detached otherwise | Same rule. An operator setting keeps the asset. |
 
 An upgrade is `activate-version` or an install that activates the new version.
 It applies the seed runner's three-way rule (`src/be/seed/runner.ts`).

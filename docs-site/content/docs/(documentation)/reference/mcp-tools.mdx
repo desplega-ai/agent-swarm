@@ -165,6 +165,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `routingReason` | string | With `agentId` | Why this agent was selected: `skill`, `continuity`, `overflow`, `human_pinned`, or `reroute_fault`. Omit for pool routing |
 | `routingNote` | string | With `agentId` | Why this worker fits the task: at least 10 characters after trimming whitespace, at most 200 characters |
 | `offerMode` | boolean | No | Offer instead of direct assign |
+| `status` | string | No | Initial status. `backlog` parks the task with no owner: no agent can claim it from the pool until `task-action` `from_backlog` moves it there. Omit `agentId` and `offerMode`; the task does not auto-route to the parent's worker. `POST /api/tasks` accepts the same field |
 | `priority` | number | No | Priority 0-100 (default: 50) |
 | `tags` | array | No | Tags for filtering |
 | `taskType` | string | No | Task type classification |

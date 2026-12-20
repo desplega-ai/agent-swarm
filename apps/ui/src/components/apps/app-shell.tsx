@@ -258,7 +258,7 @@ export function AppShell({
               variant="ghost"
               size="icon"
               className="hidden size-8 shrink-0 md:inline-flex"
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={collapsed ? "Expand app sidebar" : "Collapse app sidebar"}
               aria-expanded={!collapsed}
               aria-controls={`app-shell-sidebar-${appId}`}
               onClick={toggleCollapsed}

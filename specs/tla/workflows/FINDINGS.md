@@ -1810,3 +1810,18 @@ and every holding config keeps its distinct-state count. The same 13 workflow te
 | `Probe-task-retry.cfg` | holds | 5,862,566 | - |
 | `Probe-task-skip.cfg` | holds | 178,432 | - |
 | `Probe-task-skip-sweep.cfg` | holds | 8,595,582 | - |
+
+## Sync with #4276 and #4289 (`main` @ `d542d2d4f`)
+
+#4276 makes `read-messages` advance an agent's channel read mark only through the newest message it
+returned (`updateReadState` in `src/be/db.ts`, `advanceChannelLastRead` in the messaging
+repository). #4289 adds one `enqueueChatRelay` export to `src/be/db.ts` for Chat SDK relays. Both
+change messaging and chat relay rows only, outside every workflow guard, ordering and write path, so
+the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line (+1 from the
+export, +13 past `updateReadState`); line shifts only.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 52 checked configs keep
+their verdicts and distinct-state counts from the #4236 table above, including `Workflows.cfg`
+(`JoinWaitsForBranches` violated, CX20, 209,315 distinct states). `Long.cfg` was not re-run, so it
+has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.

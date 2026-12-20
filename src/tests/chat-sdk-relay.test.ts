@@ -22,13 +22,16 @@ import {
   startTask,
   supersedeTask,
 } from "../be/db";
+import { getTaskCitations, upsertTaskCitations } from "../be/task-citations";
 import { upsertTaskUiSpec } from "../be/task-ui-spec";
 import { listRegistered, unregister } from "../extensions/dispatcher";
 import { cleanExtensionTmpRoot } from "../extensions/loader";
 import { teardownExtensionPostBridge } from "../extensions/post-bridge";
+import { type CardSpecInput, renderCardFor } from "../integrations/cards";
 import { splitChatMessage } from "../integrations/chat-sdk/limits";
 import * as outbound from "../integrations/chat-sdk/outbound";
 import {
+  formatChatRelayMessages,
   processPendingChatRelays,
   RELAY_GIVE_UP_AFTER_MS,
   stopChatRelayWatcher,
@@ -173,6 +176,62 @@ describe("chat relay text", () => {
     expect(emojiChunks).toEqual(["😀", "😀", "😀"]);
     // A pair straddling the window edge moves the cut back, not to zero.
     expect(splitChatMessage("ab😀cd", 3)).toEqual(["ab", "😀c", "d"]);
+  });
+});
+
+// Telegram (fold, chat-reply) runs black-box in the telegram-answer-settings scenario.
+describe("chat relay citations", () => {
+  test("discord: markers become links, a verified claim a linked check, a missing one goes", async () => {
+    const output =
+      "DeepSeek will run through OpenRouter [citation:1]. PR merged [citation:2]. Gone [citation:3].";
+    const task = await createChatTask(nextChatId);
+    await upsertTaskCitations(task.id, [
+      { index: 1, kind: "url", ref: "https://openrouter.ai/deepseek", label: "OpenRouter" },
+      {
+        index: 2,
+        kind: "github",
+        ref: "desplega-ai/agent-swarm#1",
+        label: "PR",
+        verifies: "PR merged",
+      },
+    ]);
+    const [text = ""] = formatChatRelayMessages(
+      { ...task, status: "completed", output },
+      "discord",
+      "Lead",
+      await getTaskCitations(task.id),
+    );
+    expect(text).not.toContain("[citation:");
+    expect(text).not.toContain("#verified-");
+    expect(text).toContain("OpenRouter [[1]](https://openrouter.ai/deepseek).");
+    expect(text).toContain("PR merged [✓](https://github.com/desplega-ai/agent-swarm/issues/1).");
+    expect(text).toContain("Gone.");
+    expect(text).toContain("Sources: [[1]](https://openrouter.ai/deepseek) OpenRouter");
+  });
+
+  test("telegram: a reply whose text is only a dropped marker still sends its card", async () => {
+    const chatId = nextChatId;
+    const task = await createChatTask(chatId);
+    const rendered = await renderCardFor("telegram", {
+      root: "card",
+      elements: { card: { type: "Card", props: { title: "Deploy report" }, children: [] } },
+    } as unknown as CardSpecInput);
+    if ("issues" in rendered) throw new Error(rendered.issues.join("; "));
+    const target = { adapter: "telegram", threadId: `telegram:${chatId}`, taskId: task.id };
+    const sent = await outbound.postChatMessage({
+      ...target,
+      text: ["[citation:2]"],
+      card: rendered.card,
+    });
+    expect(sent.messageIds).toHaveLength(1);
+    const sends = sendsTo(chatId);
+    expect(sends).toHaveLength(1);
+    expect(sentText(sends[0] ?? {})).toContain("Deploy report");
+    // Nothing left to send is an error before any call.
+    await expect(outbound.postChatMessage({ ...target, text: "[citation:2]" })).rejects.toThrow(
+      "Nothing to send",
+    );
+    expect(sendsTo(chatId)).toHaveLength(1);
   });
 });
 

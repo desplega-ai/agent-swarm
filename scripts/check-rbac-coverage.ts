@@ -43,6 +43,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
 const GATE_HELPER_SPECIFIERS = [
   "resources/schedules", // createSchedule / updateSchedule / deleteSchedule authorize the write.
   "resources/workflows", // createWorkflowFor / updateWorkflowFor / patchWorkflowFor / deleteWorkflowFor authorize the write.
+  "resources/skills", // skill write operations authorize the write.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
   "kv-write-auth", // kv-set / kv-delete / kv-incr shared write guard
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own
@@ -95,6 +96,8 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "proxies to the extensions HTTP route enforcing extension.activate",
   "src/tools/extension-disable.ts":
     "proxies to the extensions HTTP route enforcing extension.activate",
+  "src/tools/extension-asset-detach.ts":
+    "proxies to the assets HTTP route enforcing extension.asset.detach",
   "src/tools/extension-activate-version.ts":
     "proxies to the extensions HTTP route enforcing extension.activate",
   "src/tools/extension-catalog.ts":

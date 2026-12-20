@@ -1,7 +1,7 @@
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
-import { cancelQuietly, claimTask, expectToolOk, withMcp } from "./core-helpers";
+import { callTool, cancelQuietly, claimTask, expectToolOk, withMcp } from "./core-helpers";
 import { deleteConfig, putConfig, registerAgent, reloadConfig } from "./platform-helpers";
 
 type Call = { method: string; body: Record<string, unknown> };
@@ -19,7 +19,10 @@ const sentText = (body: Record<string, unknown>) =>
  * With every override removed, the defaults apply again: the tag, the quote,
  * folding above 1000 characters and the default reactions. Last, distinct
  * `STEERED`, `ACCEPTED` and `BUFFERED` emoji show a steering message and the
- * first and later messages of one batch each read their own key.
+ * first and later messages of one batch each read their own key. A cited
+ * answer and `chat-reply` turn `[citation:N]` markers into links and drop a
+ * marker with no entry, before the answer folds; a live draft drops them. A
+ * marker-only `chat-reply` posts just its card, and errors with no card.
  */
 export const telegramAnswerSettings: Scenario = {
   name: "telegram-answer-settings",
@@ -324,6 +327,131 @@ export const telegramAnswerSettings: Scenario = {
             );
           }, 10_000),
           `default now and completed reactions: ${reactionsOn(asked.messageId)}`,
+        );
+      }
+
+      // ── citation markers render as links, before the fold ─────────────────
+      // Drafts on: a progress line with a marker shows as a draft without it.
+      await setKey("TELEGRAM_NATIVE_STREAMING_ENABLED", "true");
+      await reloadConfig(ctx);
+      const cited = await ask(`citations ${ctx.nonce}`);
+      await claimTask(ctx, worker, cited.taskId);
+      const citations = [
+        { index: 1, kind: "url", ref: "https://openrouter.ai/deepseek", label: "OpenRouter" },
+        // The suite runs with CITATION_VERIFIES_ENABLED=false; the ✓ case is a relay unit test.
+        { index: 2, kind: "github", ref: "desplega-ai/agent-swarm#1", label: "PR" },
+      ];
+      const citedLead = `Cited ${ctx.nonce} via OpenRouter [citation:1]. PR [citation:2]. Gone [citation:3].`;
+      const citedOutput = `${citedLead}\n\n${"z ".repeat(600).trim()}`;
+      await withMcp(ctx, worker, async (conn) => {
+        // Citation 1 is stored with the progress, so the chat-reply below can link it.
+        await expectToolOk(conn, "store-progress", {
+          taskId: cited.taskId,
+          status: "in_progress",
+          progress: `Drafting ${ctx.nonce} [citation:1] now.`,
+          citations: [citations[0]],
+        });
+        let draft = "";
+        expect(
+          await pollUntil(() => {
+            draft = String(
+              calls.findLast(
+                (call) =>
+                  call.method === "sendMessageDraft" &&
+                  String(call.body.text).includes(`Drafting ${ctx.nonce}`),
+              )?.body.text ?? "",
+            );
+            return draft !== "";
+          }, 10_000),
+          `the progress shows as a draft: ${JSON.stringify(calls.slice(-3)).slice(-800)}`,
+        );
+        expect(
+          draft.includes(`Drafting ${ctx.nonce} now.`) && !draft.includes("[citation:"),
+          `the draft keeps the prose without the marker: ${draft}`,
+        );
+        await expectToolOk(conn, "chat-reply", {
+          text: `Reply ${ctx.nonce} [citation:1] and [citation:3] done.`,
+        });
+        const reply = calls.findLast(
+          (call) =>
+            /^send(Rich)?Message$/.test(call.method) &&
+            sentText(call.body).includes(`Reply ${ctx.nonce}`),
+        );
+        const replied = reply ? sentText(reply.body) : "";
+        expect(
+          replied.includes(`Reply ${ctx.nonce} [[1]](https://openrouter.ai/deepseek) and done.`) &&
+            !replied.includes("[citation:"),
+          `the chat-reply links citation 1 and drops marker 3: ${replied}`,
+        );
+        // Text that is only a dropped marker: the card still posts, once.
+        const cardTitle = `Marker card ${ctx.nonce}`;
+        const sends = () => calls.filter((call) => /^send(Rich)?Message$/.test(call.method));
+        const before = sends().length;
+        await expectToolOk(conn, "chat-reply", {
+          text: "[citation:3]",
+          card: {
+            root: "card",
+            elements: { card: { type: "Card", props: { title: cardTitle }, children: [] } },
+          },
+        });
+        const markerSends = sends()
+          .slice(before)
+          .map((call) => sentText(call.body));
+        expect(
+          markerSends.length === 1 &&
+            markerSends[0]?.includes(cardTitle) &&
+            !markerSends[0]?.includes("[citation:"),
+          `a marker-only reply posts exactly its card: ${JSON.stringify(markerSends)}`,
+        );
+        // The same reply with no card has nothing to send: an error and no post.
+        const empty = await callTool(conn, "chat-reply", { text: "[citation:3]" });
+        expect(empty.isError, `a marker-only reply with no card errors: ${empty.text}`);
+        expect(
+          sends().length === before + 1,
+          `a marker-only reply with no card posts nothing: ${JSON.stringify(sends().slice(before + 1))}`,
+        );
+        const completion = {
+          taskId: cited.taskId,
+          status: "completed",
+          output: citedOutput,
+          citations,
+        };
+        // The missing entry 3 refuses the first completion once; the retry lands.
+        const refused = await callTool(conn, "store-progress", completion);
+        expect(refused.isError, `[citation:3] with no entry refuses once: ${refused.text}`);
+        await expectToolOk(conn, "store-progress", completion);
+      });
+      let citedSends: string[] = [];
+      expect(
+        await pollUntil(() => {
+          citedSends = calls
+            .filter((call) => /^send(Rich)?Message$/.test(call.method))
+            .map((call) => sentText(call.body))
+            .filter((text) => text.includes(ctx.nonce) && /Cited|Reply/.test(text));
+          return citedSends.some((text) => text.includes("Sources:"));
+        }, 20_000),
+        `the cited answer posts: ${JSON.stringify(citedSends).slice(-1500)}`,
+      );
+      const citedText = citedSends.join("\n");
+      for (const fragment of [
+        "OpenRouter [[1]](https://openrouter.ai/deepseek).",
+        "PR [[2]](https://github.com/desplega-ai/agent-swarm/issues/1).",
+        "Gone.",
+        "<details><summary>Rest of the answer</summary>",
+      ]) {
+        expect(
+          citedText.includes(fragment),
+          `cited posts include ${fragment}: ${citedText.replace(/z( z)+/g, "z…").slice(0, 900)}`,
+        );
+      }
+      expect(
+        !citedText.includes("[citation:") && !citedText.includes("#verified-"),
+        `no raw marker or fragment check reaches Telegram: ${citedText.slice(0, 600)}`,
+      );
+      for (const text of citedSends) {
+        expect(
+          text.split("<details>").length === text.split("</details>").length,
+          `each message keeps its <details> block whole: ${text.slice(-300)}`,
         );
       }
 
