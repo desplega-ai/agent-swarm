@@ -1638,13 +1638,17 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
       response: Awaited<ReturnType<typeof activate>>,
       version: number,
       label: string,
+      granted: string[] = [],
     ) => {
       expectStatus(response, [409], label);
       const body = asRecord(response.json);
       expect(
         body.error === "runtime_grants_missing" &&
           body.version === version &&
-          JSON.stringify(body.operations) === JSON.stringify(["db-query"]),
+          JSON.stringify(body.operations) === JSON.stringify(["db-query"]) &&
+          JSON.stringify(body.granted) === JSON.stringify(granted) &&
+          // What a client grants before a forced activation, which grants nothing.
+          JSON.stringify(body.ungranted) === JSON.stringify(["db-query"]),
         `${label}: ${JSON.stringify(body)}`,
       );
     };
@@ -1840,6 +1844,20 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
 
     // Version 3 lost its grant when version 1 became active: only force activates it now.
     expectRefused(await activate(3), 3, "activate version 3 again without its grant");
+    // A grant that does not cover the call still refuses, and the 409 lists the grants that
+    // the version has, so that a client can keep them in the replace.
+    const v3 = (asRecord(versions.json).versions as Json[]).find((row) => row.version === 3);
+    expectStatus(
+      await api("PUT", `/api/extensions/${id}/runtime-grants`, {
+        apiKey: admin.token,
+        body: { version: 3, contentHash: v3?.contentHash, operations: ["get-config"] },
+      }),
+      [200],
+      "admin prepares a grant of version 3 that its code does not use",
+    );
+    expectRefused(await activate(3), 3, "activate version 3 with only an unused grant", [
+      "get-config",
+    ]);
     const forced = await activate(3, true);
     expectStatus(forced, [200], "force version 3 without its grant");
     expect(

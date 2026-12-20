@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import type { Extension, ExtensionInstallInput, ExtensionPatchInput } from "@/api/types";
+import type {
+  Extension,
+  ExtensionInstallInput,
+  ExtensionPatchInput,
+  ExtensionRuntimeGrantsChange,
+} from "@/api/types";
 import { api } from "../client";
 
 /** Run-log tail refresh cadence while the detail page is mounted. */
@@ -165,7 +170,26 @@ export function useDisableExtension(id: string) {
 export function useActivateExtensionVersion(id: string) {
   const invalidate = useExtensionInvalidator();
   return useMutation({
-    mutationFn: (version: number) => api.activateExtensionVersion(id, version),
+    mutationFn: ({ version, force = false }: { version: number; force?: boolean }) =>
+      api.activateExtensionVersion(id, version, force),
     onSuccess: () => invalidate(id),
+  });
+}
+
+/**
+ * Add and remove runtime grants of one stored version. Admin only. A grant change shows in the
+ * extension detail (`runtimeOperations`) and in its run log. The mutation resolves after that
+ * refetch, so a caller that clears its draft on success shows the saved grants at once.
+ */
+export function useChangeExtensionRuntimeGrants(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ExtensionRuntimeGrantsChange) =>
+      api.changeExtensionRuntimeGrants(id, input),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["extension", id] }),
+        queryClient.invalidateQueries({ queryKey: ["extension-runs", id] }),
+      ]),
   });
 }

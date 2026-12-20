@@ -213,15 +213,20 @@ export async function disableExtension(
  * runtime operations its code uses, and nobody consented to grant them: the code names an
  * operation that no grant allows (`unsupported`), or the caller may not grant and the version
  * is not catalog content. Nothing changed. An admin grants them, or activate with `force`.
+ * `granted` is the current grant list of the version, to show: a client adds grants with a
+ * change (PATCH), never with a replace built from it.
+ * `ungranted` is what its code uses without a grant now: `force` grants none of it.
  */
 export class ExtensionGrantsMissingError extends Error {
   constructor(
     readonly version: number,
     readonly operations: string[],
+    readonly granted: string[],
+    readonly ungranted: string[],
     detail?: string | null,
   ) {
     super(
-      `Version ${version} would run as the extension without a grant for: ${operations.join(", ")}. An admin activates it to grant the supported ones in the same step, or grants them to version ${version} with PUT /api/extensions/{id}/runtime-grants first. An unsupported operation is never granted. Activate with force: true to run it without them (each call to one is then denied).${detail ? ` ${detail}` : ""}`,
+      `Version ${version} would run as the extension without a grant for: ${operations.join(", ")}. An admin activates it to grant the supported ones in the same step, or adds them to version ${version} with PATCH /api/extensions/{id}/runtime-grants first. An unsupported operation is never granted. Activate with force: true to run it without them (each call to one is then denied).${detail ? ` ${detail}` : ""}`,
     );
     this.name = "ExtensionGrantsMissingError";
   }
@@ -298,7 +303,16 @@ export async function activateVersionWithGrants(
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
     const left = missing.filter((operation) => !toGrant.includes(operation));
-    if (left.length > 0) throw new ExtensionGrantsMissingError(version, left, grantPlan.skipped);
+    if (left.length > 0) {
+      const now = await versionRuntimeOperations(id, version);
+      throw new ExtensionGrantsMissingError(
+        version,
+        left,
+        now?.granted ?? [],
+        now?.ungranted ?? [],
+        grantPlan.skipped,
+      );
+    }
   }
 
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);

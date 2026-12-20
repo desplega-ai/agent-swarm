@@ -37,6 +37,7 @@ import {
 import { ExtensionConfigError } from "../extensions/loader";
 import {
   activeRuntimeGrants,
+  changeRuntimeGrants,
   extensionRuntimeOperations,
   type GrantConsent,
   grantConsent,
@@ -473,6 +474,18 @@ const activateVersionRoute = route({
           .describe(
             "The operations that the version's code uses and that it would not be granted: the unsupported ones, and the ungranted ones when nobody consents to grant them",
           ),
+        granted: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "The operations granted to the version now, to show them and to check the grant limit. Do not build a `PUT` list from them: another admin can change the grants meanwhile. Send the missing ones as `add` to `PATCH /api/extensions/{id}/runtime-grants`",
+          ),
+        ungranted: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "The supported operations that the version's code uses and is not granted now, also those that this call would have granted. `force` grants none of them: add them with `PATCH /api/extensions/{id}/runtime-grants` first to keep those calls working",
+          ),
       }),
     },
   },
@@ -557,6 +570,51 @@ const runtimeGrantsPutRoute = route({
   responses: {
     200: { description: "The stored runtime grants", schema: ExtensionRuntimeGrantsSchema },
     400: { description: "Invalid body or an unknown operation" },
+    403: {
+      description:
+        "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
+    },
+    404: { description: "Extension not found" },
+    409: { description: "The version is not stored, or the content hash is not its content hash" },
+  },
+  rbac: { permission: "extension.grant" },
+});
+
+const runtimeGrantsPatchRoute = route({
+  method: "patch",
+  path: "/api/extensions/{id}/runtime-grants",
+  pattern: ["api", "extensions", null, "runtime-grants"],
+  operationId: "extensions_runtime_grants_change",
+  summary: "Add or remove runtime grants of an extension version",
+  description: `Adds \`add\` to and removes \`remove\` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of \`PUT\`. The version holds at most ${MAX_RUNTIME_GRANTS} grants after the change: a larger result changes nothing (400). ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
+  tags: ["Extensions"],
+  params: idParamsSchema,
+  body: z
+    .object({
+      version: z
+        .number()
+        .int()
+        .min(1)
+        .describe("The stored version that the caller reviewed: the active one or another one"),
+      contentHash: z.string().min(1).describe("The content hash of that version"),
+      add: z
+        .array(z.string())
+        .max(MAX_RUNTIME_GRANTS)
+        .optional()
+        .describe("Operations to grant. A grant that exists keeps its row"),
+      remove: z
+        .array(z.string())
+        .max(MAX_RUNTIME_GRANTS)
+        .optional()
+        .describe("Operations to revoke. Send each operation in add or in remove, not both"),
+    })
+    .strict(),
+  responses: {
+    200: { description: "The stored runtime grants", schema: ExtensionRuntimeGrantsSchema },
+    400: {
+      description:
+        "Invalid body, an unknown operation, no operation, an operation in both lists, or more grants than the limit after the change",
+    },
     403: {
       description:
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
@@ -715,6 +773,8 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
         message: error.message,
         version: error.version,
         operations: error.operations,
+        granted: error.granted,
+        ungranted: error.ungranted,
       },
       409,
     );
@@ -1026,6 +1086,28 @@ export async function handleExtensions(
         actor: await resolveHttpAuditUserId(req, undefined),
       });
       runtimeGrantsPutRoute.respond(res, 200, grants);
+    } catch (error) {
+      if (!(error instanceof RuntimeGrantError)) throw error;
+      jsonError(res, error.message, error.status);
+    }
+    return true;
+  }
+
+  if (runtimeGrantsPatchRoute.match(req.method, pathSegments)) {
+    const parsed = await runtimeGrantsPatchRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const resource: RbacResource = { kind: "extension", extensionId: parsed.params.id };
+    if (!(await requirePermission(req, res, agentId, "extension.grant", resource))) return true;
+    try {
+      const grants = await changeRuntimeGrants({
+        extensionId: parsed.params.id,
+        version: parsed.body.version,
+        contentHash: parsed.body.contentHash,
+        add: parsed.body.add ?? [],
+        remove: parsed.body.remove ?? [],
+        actor: await resolveHttpAuditUserId(req, undefined),
+      });
+      runtimeGrantsPatchRoute.respond(res, 200, grants);
     } catch (error) {
       if (!(error instanceof RuntimeGrantError)) throw error;
       jsonError(res, error.message, error.status);

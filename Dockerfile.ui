@@ -19,7 +19,8 @@ COPY packages/storage-postgres/package.json ./packages/storage-postgres/package.
 RUN --mount=type=cache,id=bun-install-cache,target=/bun-install-cache,sharing=locked \
     BUN_INSTALL_CACHE_DIR=/bun-install-cache bun install --frozen-lockfile
 
-# apps/ui imports shared modules from the root src/.
+# apps/ui imports shared modules from the root src/ and from these packages.
+COPY packages/extensions/ ./packages/extensions/
 COPY packages/model-catalog/ ./packages/model-catalog/
 COPY src/ ./src/
 COPY apps/ui/ ./apps/ui/

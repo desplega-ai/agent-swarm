@@ -360,6 +360,12 @@ curl -X PUT "$API/api/extensions/<id>/runtime-grants" \
   -H "Content-Type: application/json" \
   -d '{"version":2,"contentHash":"<activeContentHash>","operations":["db-query"]}'
 
+# Add and remove single grants. Grants that the call does not name stay as they are.
+curl -X PATCH "$API/api/extensions/<id>/runtime-grants" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"version":2,"contentHash":"<activeContentHash>","add":["get-tasks"]}'
+
 # Revoke every grant.
 curl -X DELETE "$API/api/extensions/<id>/runtime-grants" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
@@ -380,6 +386,8 @@ curl -X POST "$API/api/extensions/<id>/activate-version" \
   -H "Content-Type: application/json" \
   -d '{"version":3,"force":true}'
 ```
+
+The 409 answer also has `granted`, the grants of that version now, and `ungranted`, the supported operations that its code uses without a grant. Add the missing operations with `PATCH` and `add`, not with a `PUT` built from `granted`: another admin can change the grants meanwhile. To force an activation and keep the supported calls working, add `ungranted` first.
 
 A new version that the operator key or a dashboard user installs over an enabled extension becomes active at once, when its code uses no operation without a grant after the grants of the install.
 A lead that may activate does the same for catalog content.
