@@ -26,16 +26,10 @@ export type WorkflowRunPrincipal =
 export async function decideWorkflowRunPrincipal(
   workflow: Workflow | null,
   triggeredByAgentId: string | null | undefined,
-  triggeredByExtensionId?: string,
 ): Promise<WorkflowRunPrincipal> {
   // A principal-mode extension's workflow runs as that extension, never as an agent, the
   // operator key or the caller that triggered the run.
   const owner = workflow ? await principalAssetOwner("workflow", workflow.id) : null;
-  // An extension triggers only its own workflow: one that left its package in the meantime
-  // never runs its nodes with another identity.
-  if (triggeredByExtensionId && owner?.extensionId !== triggeredByExtensionId) {
-    return { ok: false, error: "the workflow no longer belongs to the extension that started it" };
-  }
   if (owner) {
     return { ok: "extension", extensionId: owner.extensionId, version: owner.record.activeVersion };
   }

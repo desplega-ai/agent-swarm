@@ -11,8 +11,8 @@
  * (runbooks/extensions.md, "Runtime grants"). The task, workflow and script tools:
  * - `send-task` creates a task with the extension as its creator, and `get-task-details` reads
  *   only a task that the extension created.
- * - The workflow tools see, trigger and retry only a workflow that the extension's package
- *   manages, so a run never acts as an agent, the Lead or the operator key.
+ * - The workflow tools read only a workflow that the extension's package manages, and its runs.
+ *   An extension cannot start or retry a workflow run yet.
  * - `script-run` runs only an unchanged script that the extension's package manages.
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
@@ -23,12 +23,10 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "system-one-decide", // ctx.swarm.systemOne_decide
   "send-task", // ctx.swarm.task_send
   "get-task-details", // ctx.swarm.task_get
-  "trigger-workflow", // ctx.swarm.workflow_trigger
   "list-workflows", // ctx.swarm.workflow_list
   "get-workflow", // ctx.swarm.workflow_get
   "list-workflow-runs", // ctx.swarm.workflow_listRuns
   "get-workflow-run", // ctx.swarm.workflow_getRun
-  "retry-workflow-run", // ctx.swarm.workflow_retryRun
   "script-run", // ctx.swarm.script_run
 ] as const;
 
@@ -44,23 +42,16 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "send-task":
     "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
   "get-task-details": "Read the tasks that the extension sent, with their output and logs",
-  "trigger-workflow":
-    "Start the workflows of its own package. Such a run runs only its package scripts (as the extension) and control flow: never agent tasks, messages, LLM calls or other workflows.",
   "list-workflows": "List the workflows of its own package",
   "get-workflow": "Read a workflow of its own package",
   "list-workflow-runs": "List the runs of the workflows of its own package",
   "get-workflow-run": "Read a run of a workflow of its own package, with its trigger data",
-  "retry-workflow-run": "Run the failed steps of a run of its own package again",
   "script-run":
     "Run the scripts of its own package from a hook, with all the grants of the extension",
 };
 
 /** The calls that start new work. One installation may make at most this many per minute. */
-export const EXTENSION_CREATE_OPERATIONS = [
-  "send-task",
-  "trigger-workflow",
-  "retry-workflow-run",
-] as const;
+export const EXTENSION_CREATE_OPERATIONS = ["send-task"] as const;
 
 /** The most creating calls (EXTENSION_CREATE_OPERATIONS) one installation may make per minute. */
 export const EXTENSION_CREATE_CALLS_PER_MINUTE = 60;

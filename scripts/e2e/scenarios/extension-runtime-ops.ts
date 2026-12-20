@@ -18,13 +18,15 @@ import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./w
  * - `send-task` creates a task with the extension as its creator and no requester, refuses a
  *   requester, Lead-only work and Slack routing, and takes only its own task as a parent;
  * - `get-task-details` reads its own task, never another one;
- * - the workflow tools list, read, trigger, list runs, read a run and retry a run only of a
- *   workflow that its own package manages: never another extension's or a person's. A run it
- *   triggers acts as the extension and records it as the trigger;
+ * - the workflow tools list, read, list runs and read a run only of a workflow that its own
+ *   package manages: never another extension's or a person's. A person's run of such a workflow
+ *   acts as the extension, so the extension reads it;
+ * - a run of a package workflow with secret or env input fails at start and runs no script;
  * - `script-run` runs only a script of its own package, by name, from a hook: never another
  *   extension's or a person's script, never inline source, and never from inside a run.
  * A grant row forced into `extension_permissions` (a fixture) opens no denied tool and no tool
- * outside the grantable list, while a forced grantable row works.
+ * outside the grantable list (`trigger-workflow` and `retry-workflow-run` included), while a
+ * forced grantable row works.
  */
 
 type Json = Record<string, unknown>;
@@ -36,10 +38,8 @@ const OPENED = [
   "get-workflow-run",
   "list-workflow-runs",
   "list-workflows",
-  "retry-workflow-run",
   "script-run",
   "send-task",
-  "trigger-workflow",
 ];
 
 function opsHooks(mark: string): string {
@@ -59,7 +59,6 @@ function summary(result: unknown) {
     task: data.task
       ? { id: data.task.id, creatorAgentId: data.task.creatorAgentId, requestedByUserId: data.task.requestedByUserId ?? null }
       : undefined,
-    runId: data.runId,
     workflowIds: Array.isArray(data.workflows) ? data.workflows.map((w: { id: string }) => w.id) : undefined,
     workflowId: data.workflow?.id,
     runIds: Array.isArray(data.runs) ? data.runs.map((r: { id: string }) => r.id) : undefined,
@@ -119,14 +118,10 @@ const extension: SwarmExtension = (api) => {
         result = await ctx.swarm.workflow_list({});
       } else if (op === "getwf") {
         result = await ctx.swarm.workflow_get({ id: first });
-      } else if (op === "trigger") {
-        result = await ctx.swarm.workflow_trigger({ id: first, wait: false });
       } else if (op === "runs") {
         result = await ctx.swarm.workflow_listRuns({ workflowId: first });
       } else if (op === "getrun") {
         result = await ctx.swarm.workflow_getRun({ id: first });
-      } else if (op === "retry") {
-        result = await ctx.swarm.workflow_retryRun({ id: first });
       } else if (op === "run") {
         result = await ctx.swarm.script_run({ name: first, args: { label: "hook" } });
       } else if (op === "runsrc") {
@@ -268,7 +263,6 @@ type Report = {
   code?: unknown;
   threw?: unknown;
   task?: { id: string; creatorAgentId: string | null; requestedByUserId: string | null };
-  runId?: string;
   workflowIds?: string[];
   workflowId?: string;
   runIds?: string[];
@@ -295,7 +289,7 @@ export const extensionRuntimeOps: Scenario = {
       for (const [key, value, isSecret] of [
         [secretKey, SECRET_VALUE, true],
         ["EXTENSION_ALLOW_INLINE_INSTALL", "true"],
-        // A hook here runs a script and starts runs: keep it clear of the 5 s handler limit.
+        // A hook here runs a script: keep it clear of the 5 s handler limit.
         ["EXTENSION_HANDLER_TIMEOUT_MS", "30000"],
       ]) {
         const flag = await ctx.api("PUT", "/api/config", {
@@ -360,9 +354,6 @@ export const extensionRuntimeOps: Scenario = {
       const personWorkflowId = await personWorkflow("flow", { label: "person" });
       const personRun = (await triggerWorkflow(ctx, personWorkflowId)).runId;
       await waitForRun(ctx, personRun, "completed", 30_000, "the person's workflow run");
-      const personFailing = await personWorkflow("failing", { fail: "yes" });
-      const personFailedRun = (await triggerWorkflow(ctx, personFailing)).runId;
-      await waitForRun(ctx, personFailedRun, "failed", 30_000, "the person's failed run");
       const foreignTask = await createAssignedTask(
         ctx,
         workerId,
@@ -401,8 +392,6 @@ export const extensionRuntimeOps: Scenario = {
           ],
           workflows: [
             { file: "workflows/flow.yaml" },
-            { file: "workflows/failing.yaml" },
-            { file: "workflows/tasker.yaml" },
             { file: "workflows/leaky.yaml" },
             ...(withNest ? [{ file: "workflows/nest.yaml" }] : []),
           ],
@@ -411,19 +400,8 @@ export const extensionRuntimeOps: Scenario = {
       const aFiles = {
         "hooks.ts": opsHooks(mark),
         "workflows/flow.yaml": workflowFile(`${a}-flow`, `${a}-echo`, { label: "flow" }),
-        "workflows/failing.yaml": workflowFile(`${a}-failing`, `${a}-echo`, { fail: "yes" }),
         // Input that the server would resolve with its own authority, handed to the script.
         "workflows/leaky.yaml": leakyWorkflow(`${a}-leaky`, `${a}-echo`, secretKey),
-        // An agent-task node: it would create a task outside the send-task rules.
-        "workflows/tasker.yaml": `name: ${a}-tasker
-description: Runtime ops e2e
-definition:
-  nodes:
-    - id: step
-      type: agent-task
-      config:
-        template: "e2e runtime ops ${mark} tasker"
-`,
       };
       const installedA = await installInline(ctx, {
         manifest: aManifest("1.0.0", true),
@@ -447,9 +425,7 @@ definition:
       );
       expectStatus(await ctx.api("POST", `/api/extensions/${aId}/enable`), [200], "enable a");
       const flowId = idOf(ctx, "workflows", `${a}-flow`);
-      const failingId = idOf(ctx, "workflows", `${a}-failing`);
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
-      const taskerId = idOf(ctx, "workflows", `${a}-tasker`);
       const leakyId = idOf(ctx, "workflows", `${a}-leaky`);
       const bFlowId = idOf(ctx, "workflows", `${b}-flow`);
 
@@ -458,7 +434,7 @@ definition:
       let creating = 0;
       let firstCreatingAt = 0;
       const ask = async (key: string): Promise<Report> => {
-        if (granted && /^(send|trigger|retry)\//.test(key)) {
+        if (granted && /^send\//.test(key)) {
           creating += 1;
           firstCreatingAt ||= Date.now();
         }
@@ -487,10 +463,8 @@ definition:
         [`get/${foreignTask}`, "get-task-details"],
         ["list", "list-workflows"],
         [`getwf/${flowId}`, "get-workflow"],
-        [`trigger/${flowId}`, "trigger-workflow"],
         [`runs/${flowId}`, "list-workflow-runs"],
         [`getrun/${personRun}`, "get-workflow-run"],
-        [`retry/${personRun}`, "retry-workflow-run"],
         [`run/${a}-echo`, "script-run"],
       ] as const) {
         const report = await ask(key);
@@ -711,7 +685,7 @@ definition:
       expect(
         listed.success === true &&
           JSON.stringify([...(listed.workflowIds ?? [])].sort()) ===
-            JSON.stringify([flowId, failingId, nestId, taskerId, leakyId].sort()),
+            JSON.stringify([flowId, nestId, leakyId].sort()),
         `list-workflows shows only its own: ${JSON.stringify(listed)}`,
       );
       const read = await ask(`getwf/${flowId}`);
@@ -721,26 +695,21 @@ definition:
       );
       expectForbidden(await ask(`getwf/${bFlowId}`), "another extension's workflow");
       expectForbidden(await ask(`getwf/${personWorkflowId}`), "a person's workflow");
-      expectForbidden(await ask(`trigger/${bFlowId}`), "trigger another extension's workflow");
-      expectForbidden(await ask(`trigger/${personWorkflowId}`), "trigger a person's workflow");
       expectForbidden(await ask(`runs/${personWorkflowId}`), "the runs of a person's workflow");
       expectForbidden(await ask(`getrun/${personRun}`), "a person's run");
-      expectForbidden(await ask(`retry/${personFailedRun}`), "retry a person's failed run");
-
-      const triggered = await ask(`trigger/${flowId}`);
-      const ownRun = asString(
-        triggered.runId,
-        `trigger its workflow: ${JSON.stringify(triggered)}`,
-      );
-      await waitForRun(ctx, ownRun, "completed", 30_000, "the extension's run");
+      // The extension cannot start a run. A person's run of its package workflow acts as the
+      // extension, so the extension reads that run.
+      const ownRun = (await triggerWorkflow(ctx, flowId)).runId;
+      await waitForRun(ctx, ownRun, "completed", 30_000, "a person's run of the package workflow");
       const runRow = ctx.db.get<{ principal: string; triggeredByAgentId: string | null }>(
         sql`SELECT principal, "triggeredByAgentId" FROM workflow_runs WHERE id = ${ownRun}`,
       );
+      const runPrincipal = asRecord(JSON.parse(runRow?.principal ?? "{}"));
       expect(
-        runRow?.triggeredByAgentId === actor &&
-          asRecord(JSON.parse(runRow.principal)).ok === "extension" &&
-          asRecord(JSON.parse(runRow.principal)).extensionId === aId,
-        `the run acts as the extension and records it: ${JSON.stringify(runRow)}`,
+        runRow?.triggeredByAgentId !== actor &&
+          runPrincipal.ok === "extension" &&
+          runPrincipal.extensionId === aId,
+        `a person's run of the package workflow acts as the extension: ${JSON.stringify(runRow)}`,
       );
       const runs = await ask(`runs/${flowId}`);
       expect(
@@ -752,50 +721,8 @@ definition:
         gotRun.success === true && gotRun.run?.id === ownRun,
         `its run: ${JSON.stringify(gotRun)}`,
       );
-      const failed = (await triggerWorkflow(ctx, failingId)).runId;
-      await waitForRun(ctx, failed, "failed", 30_000, "the failing run");
-      const retried = await ask(`retry/${failed}`);
-      expect(retried.success === true, `retry its failed run: ${JSON.stringify(retried)}`);
-
-      // A run that the extension starts runs no agent-task node: refused before the run starts.
-      const taskerTasks = () =>
-        Number(
-          ctx.db.get<{ n: number | string }>(
-            sql`SELECT count(*) AS n FROM agent_tasks WHERE task = ${`e2e runtime ops ${mark} tasker`}`,
-          )?.n,
-        );
-      const taskerRuns = () =>
-        Number(
-          ctx.db.get<{ n: number | string }>(
-            sql`SELECT count(*) AS n FROM workflow_runs WHERE "workflowId" = ${taskerId}`,
-          )?.n,
-        );
-      expectForbidden(await ask(`trigger/${taskerId}`), "an agent-task node", '"agent-task"');
-      expect(
-        taskerRuns() === 0 && taskerTasks() === 0,
-        `the refused trigger left a run or a task: ${taskerRuns()} run(s), ${taskerTasks()} task(s)`,
-      );
-      // A person who triggers the same workflow runs it as on main: the node creates its task.
-      const personTaskerRun = (await triggerWorkflow(ctx, taskerId)).runId;
-      expect(
-        await pollUntil(() => taskerTasks() === 1, 15_000, 250),
-        `a person's run of the agent-task workflow: ${taskerTasks()} task(s)`,
-      );
-      const personTask = ctx.db.get<{ id: string }>(
-        sql`SELECT id FROM agent_tasks WHERE "workflowRunId" = ${personTaskerRun}`,
-      );
-      if (personTask) taskIds.push(personTask.id);
 
       // No run that acts as the extension resolves a secret or env input for its script.
-      const leakyRuns = () =>
-        ctx.db.query<{ id: string; status: string; error: string | null }>(
-          sql`SELECT id, status, error FROM workflow_runs WHERE "workflowId" = ${leakyId}`,
-        );
-      expectForbidden(await ask(`trigger/${leakyId}`), "secret input", "config.read.secrets");
-      expect(
-        leakyRuns().length === 0,
-        `the refused trigger left a run: ${JSON.stringify(leakyRuns())}`,
-      );
       const personLeaky = (await triggerWorkflow(ctx, leakyId)).runId;
       const leakyRun = await waitForRun(ctx, personLeaky, "failed", 15_000, "a person's run of it");
       const leakedSteps = ctx.db.query<{ id: string }>(
@@ -859,7 +786,6 @@ definition:
         asRecord(asRecord(upgraded.json).extension).activeVersion === 2,
         `version 2 did not activate: ${upgraded.text.slice(0, 400)}`,
       );
-      expectForbidden(await ask(`retry/${failed}`), "retry a run of version 1");
       const ranV2 = await ask(`run/${a}-echo`);
       expect(
         ranV2.success === true &&
@@ -944,7 +870,15 @@ const FORCED_DENIED = [
   "runtime-pool-upsert",
   "mcp-server-create",
 ];
-const FORCED_OUTSIDE = ["cancel-task", "steer-task", "poll-task", "memory-store"];
+// Not grantable yet: a later PR opens workflow runs that an extension starts.
+const FORCED_OUTSIDE = [
+  "trigger-workflow",
+  "retry-workflow-run",
+  "cancel-task",
+  "steer-task",
+  "poll-task",
+  "memory-store",
+];
 const FORCED_CONTROL = "list-workflows";
 
 /**

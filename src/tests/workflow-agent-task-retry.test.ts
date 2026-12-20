@@ -145,43 +145,6 @@ async function waitForRedrive(stepId: string, previous: AgentTask): Promise<Agen
 
 const RETRY_ONCE = { maxRetries: 1, strategy: "static" as const, baseDelayMs: 0, maxDelayMs: 0 };
 
-describe("a run that an extension started", () => {
-  // trigger-workflow refuses such a definition before a run starts, so no black-box path
-  // reaches this wall: it guards definition shapes, retries and every other executor call.
-  test("refuses its agent-task node, also on a retry, and creates no task", async () => {
-    const workflow = await createWorkflow({
-      name: `extension-started-${Date.now()}`,
-      definition: { nodes: [{ id: "synthesize", type: "agent-task", config: { template: "X" } }] },
-    });
-    const runId = await startWorkflowExecution(workflow, {}, registry, {
-      triggeredByAgentId: "extension:ext-1@1",
-    });
-    // Each attempt that ran was refused before it created a task. A retry resets the old row.
-    const expectRefused = async (rows: number) => {
-      const steps = (await getWorkflowRunStepsByRunId(runId)).filter(
-        (s) => s.nodeId === "synthesize",
-      );
-      const ran = steps.filter((step) => step.status !== "pending");
-      expect([steps.length, ran.length]).toEqual([rows, 1]);
-      for (const step of ran) {
-        expect(step.status).toBe("failed");
-        expect(step.error).toContain('cannot run "agent-task" nodes');
-      }
-      for (const step of steps) expect(await getTaskByWorkflowRunStepId(step.id)).toBeNull();
-      expect((await getWorkflowRun(runId))!.status).toBe("failed");
-    };
-    await expectRefused(1);
-    await retryFailedRun(runId, registry);
-    await waitFor(
-      async () =>
-        (await getWorkflowRunStepsByRunId(runId)).filter((s) => s.status === "failed").length ===
-          1 && (await getWorkflowRun(runId))?.status === "failed",
-      "the retried run to fail",
-    );
-    await expectRefused(2);
-  });
-});
-
 describe("agent-task node.retry on task failure", () => {
   test("a superseded task with retry {maxRetries:1} is redriven once and the run continues", async () => {
     const runId = await startRun({ retry: RETRY_ONCE });

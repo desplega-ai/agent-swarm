@@ -527,7 +527,7 @@ A principal-mode installation can use only its own state and its granted operati
 Taras approved this model on 2026-12-20:
 
 1. A grant for a tool is consent for the RBAC checks inside that tool. The MCP bridge sets `tool` on the principal for each call. `can()` then lets a verb pass only inside that granted tool, and only for a verb in `EXTENSION_TOOL_VERBS` (`src/rbac/can.ts`). The resource must be in the extension's scope: a task must have the extension as its creator. Any other verb or resource fails, so a new check in a tool stays closed until someone adds it.
-2. The extension is the actor. `extensionActorId` (`extension:<id>@<version>`) is the creator of a task it sends, the `agentId` of its script runs, and `workflow_runs.triggeredByAgentId` of a run it triggers. It is never a synthetic agent, the operator key or the installer.
+2. The extension is the actor. `extensionActorId` (`extension:<id>@<version>`) is the creator of a task it sends and the `agentId` of its script runs. It is never a synthetic agent, the operator key or the installer.
 3. A deny-list never opens (`EXTENSION_DENIED_OPERATIONS` and `EXTENSION_DENIED_PREFIXES` in `@desplega/extensions/runtime-operations`).
 
 The deny-list holds:
@@ -548,9 +548,7 @@ Scope of each task, workflow and script tool:
 | `get-task-details` | `task.read.own` | A task that the extension created | none (a read) |
 | `list-workflows` | none | The workflows that its package manages (`extension_assets` state `managed`) | none |
 | `get-workflow`, `list-workflow-runs` | none | A workflow that its package manages | none |
-| `get-workflow-run` | none | A run of such a workflow whose stored principal is the extension | none |
-| `trigger-workflow` | none | A workflow that its package manages. The run pins the extension (`decideWorkflowRunPrincipal`). If the workflow leaves the package before the run starts, the run's nodes refuse (`triggeredByExtensionId`). | `triggeredByAgentId` |
-| `retry-workflow-run` | none | A run of such a workflow whose stored principal is the extension at its running version, so a retry never runs nodes as an agent, the Lead, the operator key or an older version | the run keeps its principal |
+| `get-workflow-run` | none | A run of such a workflow whose stored principal is the extension: a run that a person, a schedule or a webhook started | none |
 | `script-run` | none | By `name` only: a global script that its package manages, unchanged since install (`ownScriptBinding` in `src/extensions/managed-run.ts`). No `source`, `object`, `executor`, `idempotencyKey`, other `scope` or `fsMode`. From a hook only: a call from inside a script run (a credential with run provenance) is refused, so runs never nest. The run gets a new credential of the active version. | `script_runs.agentId` |
 
 `poll-task`, `store-progress`, `defer-task` and `task-action` stay closed: they act for the calling agent as assignee or claimant, and an extension has no agent. `cancel-task` and `steer-task` stay closed too.
@@ -566,13 +564,13 @@ The actor ID is a security identity, so only the principal path writes it (`clai
 
 With that, the dispatcher skips the creating extension as it does for a legacy `ext:` agent (`extensionIdForCreator`): on the post events of its own tasks and on `pre.heartbeat.remediate` for them. Other skips still read only legacy agents.
 
-A run that an extension triggered (its `triggeredByAgentId` is the extension's actor ID) runs only `swarm-script`, `property-match`, `code-match`, `foreach` and time-mode `wait` nodes (`src/workflows/extension-run-nodes.ts`). `BaseExecutor.run` refuses every other node with a step failure, so steps, foreach bodies, validations and retries all pass the same check. `trigger-workflow` refuses such a definition before a run starts. A run that a person, a schedule or a webhook starts runs every node, as before. A follow-up PR lets `agent-task` nodes run as the extension under the `send-task` rules.
+An extension cannot start or retry a workflow run yet. `trigger-workflow` and `retry-workflow-run` are on neither list, so a grant row for them opens nothing. A later PR opens them, with limits on the resources of a run.
 
-A principal-mode package must take secrets from its operator settings, not from workflow input. A workflow input value `secret.NAME` or `${ENV_VAR}` is resolved with the server's authority, and an extension cannot hold `config.read.secrets`. So a run that acts as an extension (its package manages the workflow, whoever starts it) fails at start when its stored input holds such a value (`serverRefInputKeys`), and `trigger-workflow` and `retry-workflow-run` refuse it first. Legacy-mode packages and other workflows resolve it as before. Trigger data is never resolved as a server reference.
+A principal-mode package must take secrets from its operator settings, not from workflow input. A workflow input value `secret.NAME` or `${ENV_VAR}` is resolved with the server's authority, and an extension cannot hold `config.read.secrets`. So a run that acts as an extension (its package manages the workflow, whoever starts it: a person, a schedule or a webhook) fails at start when its stored input holds such a value (`serverRefInputKeys`). Legacy-mode packages and other workflows resolve it as before. Trigger data is never resolved as a server reference.
 
-An installation may make at most 60 `send-task`, `trigger-workflow` and `retry-workflow-run` calls per minute (`EXTENSION_CREATE_CALLS_PER_MINUTE`). The bridge answers the next call with 429. The count is in memory, per API process: with several replicas, each counts its own calls. It bounds a hook that starts work from the events of its own work. `script-run` has its own budget: at most 60 calls per minute (`EXTENSION_SCRIPT_RUNS_PER_MINUTE`, 429 after that) and at most 8 runs in progress per installation (`EXTENSION_CONCURRENT_SCRIPT_RUNS`). The next run is refused until one ends. Each run keeps the script limits (30 s wall clock), so a hook that does not wait for its runs cannot pile up processes. Both counts are in memory, per API process.
+An installation may make at most 60 `send-task` calls per minute (`EXTENSION_CREATE_CALLS_PER_MINUTE`). The bridge answers the next call with 429. The count is in memory, per API process: with several replicas, each counts its own calls. It bounds a hook that starts work from the events of its own work. `script-run` has its own budget: at most 60 calls per minute (`EXTENSION_SCRIPT_RUNS_PER_MINUTE`, 429 after that) and at most 8 runs in progress per installation (`EXTENSION_CONCURRENT_SCRIPT_RUNS`). The next run is refused until one ends. Each run keeps the script limits (30 s wall clock), so a hook that does not wait for its runs cannot pile up processes. Both counts are in memory, per API process.
 
-The SDK sends `workflow_retryRun`'s `id` as the tool's `runId`. The new methods answer the tool result, not a REST shape: `data.task` for `task_get`, `data.runId` for `workflow_trigger`, `data.data.result` for `script_run`.
+The new methods answer the tool result, not a REST shape: `data.task` for `task_get`, `data.data.result` for `script_run`.
 
 A denied call is recorded in the run log and audited as `principalType` `extension`, `principalId` `<id>@<version>`. One `ctx.state` call writes one audit row. A denial fails the run and counts toward auto-disable. Exceptions for a `pre` handler, so that a gate never auto-disables itself into letting everything pass:
 
@@ -589,7 +587,7 @@ The grantable operations are in `packages/extensions/src/runtime-operations.ts`:
 | `slack-post` | `ctx.swarm.slack_post` | `notify-on-complete` |
 | `system-one-decide` | `ctx.swarm.systemOne_decide` | `slack-reply-gate` |
 | `send-task`, `get-task-details` | `ctx.swarm.task_send`, `ctx.swarm.task_get` | none |
-| `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run` | `ctx.swarm.workflow_list`, `workflow_get`, `workflow_listRuns`, `workflow_getRun`, `workflow_trigger`, `workflow_retryRun` | none |
+| `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run` | `ctx.swarm.workflow_list`, `workflow_get`, `workflow_listRuns`, `workflow_getRun` | none |
 | `script-run` | `ctx.swarm.script_run` | none |
 | `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` with that exact namespace | `comms-adherence-gate` (`ext:comms-gate`), `slack-reply-gate` (`ext:slack-reply-gate`) |
 
