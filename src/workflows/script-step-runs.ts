@@ -4,6 +4,7 @@ import {
   getWorkflowRunStep,
   recordInlineScriptRun,
 } from "../be/db";
+import { extensionActorId } from "../extensions/principal";
 import type { ScriptRunCapture } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { resolveWorkflowRunPrincipal } from "./run-principal";
@@ -90,11 +91,13 @@ async function writeScriptStepRow(
   const run = await getWorkflowRun(attempt.runId);
   const workflow = run ? await getRunWorkflow(run) : null;
   const principal = await resolveWorkflowRunPrincipal(workflow, attempt.runId);
-  const agentId = principal.ok ? principal.agentId : undefined;
   const configName = attempt.config.scriptName;
   await writeRow({
     id: crypto.randomUUID(),
-    agentId: agentId ?? "workflow",
+    agentId:
+      principal.ok === "extension"
+        ? extensionActorId(principal)
+        : ((principal.ok ? principal.agentId : undefined) ?? "workflow"),
     // What the executor resolved while it ran; never re-read from the catalog.
     // An attempt that never reached the executor falls back to the config.
     scriptName:

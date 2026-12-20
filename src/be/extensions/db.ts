@@ -112,6 +112,7 @@ export async function installExtension(
         changedByAgentId: args.agentId ?? null,
         changedAt: now,
         changeReason: args.changeReason ?? "Initial installation",
+        identityMode: row.identityMode,
         actor,
       });
 
@@ -131,6 +132,23 @@ export async function installExtension(
     }
 
     const newVersion = existing.version + 1;
+    // Store the snapshot before the row names it active: the repository reads its
+    // identityMode to move a legacy installation to principal mode.
+    await extensions.insertVersion({
+      id: crypto.randomUUID(),
+      extensionId: existing.id,
+      version: newVersion,
+      manifestJson,
+      filesJson,
+      contentHash,
+      changedByAgentId: args.agentId ?? null,
+      changedAt: now,
+      changeReason: args.changeReason ?? null,
+      // A version stored now runs as the extension: activating it moves a legacy installation
+      // to principal mode.
+      identityMode: "principal",
+      actor,
+    });
     const row = await extensions.updateContent(existing.id, {
       description: args.manifest.description,
       runtime: args.manifest.runtime,
@@ -147,18 +165,6 @@ export async function installExtension(
 
     await extensions.deleteFiles(existing.id);
     await insertFiles(existing.id);
-    await extensions.insertVersion({
-      id: crypto.randomUUID(),
-      extensionId: existing.id,
-      version: newVersion,
-      manifestJson,
-      filesJson,
-      contentHash,
-      changedByAgentId: args.agentId ?? null,
-      changedAt: now,
-      changeReason: args.changeReason ?? null,
-      actor,
-    });
 
     return { extension: rowToExtension(row), isNew: false, contentDeduped: false };
   });

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import {
   EXTENSION_RUNTIME_OPERATIONS,
   MAX_RUNTIME_GRANTS,
@@ -24,6 +25,7 @@ import {
   activateVersion,
   disableExtension,
   ExtensionAssetsInvalidError,
+  ExtensionGrantsMissingError,
   ExtensionLifecycleError,
   enableExtension,
   type InstallWithAssetsResult,
@@ -34,9 +36,13 @@ import {
 import { ExtensionConfigError } from "../extensions/loader";
 import {
   activeRuntimeGrants,
+  extensionRuntimeOperations,
+  missingRuntimeGrants,
   RuntimeGrantError,
   replaceRuntimeGrants,
   revokeRuntimeGrants,
+  scanRuntimeOperations,
+  versionRuntimeOperations,
 } from "../extensions/runtime-grants";
 import {
   can,
@@ -101,6 +107,29 @@ const ExtensionAssetsReconcileSchema = z
     "Asset changes made by this install. Null when the installed version is staged, not active.",
   );
 
+const VersionRuntimeOperationsSchema = z
+  .object({
+    version: z.number().int(),
+    contentHash: z.string(),
+    used: z
+      .array(z.string())
+      .describe(
+        "Grantable runtime operations that the version's hook and script code names (a scan of its source). Advice only: the grants decide each call at run time.",
+      ),
+    granted: z.array(z.string()).describe("Operations granted to this version and content hash"),
+    ungranted: z
+      .array(z.string())
+      .describe(
+        "Used operations without a grant. In principal mode each call to one is denied, and the denial counts toward auto-disable. Grant them with PUT /api/extensions/{id}/runtime-grants, also before activating a version.",
+      ),
+    unsupported: z
+      .array(z.string())
+      .describe(
+        "Operations that the code names and no grant allows. They are always denied in principal mode.",
+      ),
+  })
+  .openapi("ExtensionVersionRuntimeOperations");
+
 const installRoute = route({
   method: "post",
   path: "/api/extensions/install",
@@ -108,7 +137,7 @@ const installRoute = route({
   operationId: "extensions_install",
   summary: "Install an extension from the catalog or an inline bundle",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only the runtime operations an admin grants. An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once, unless it would run as the extension with operations it is not granted (`runtimeOperations.ungranted` or `.unsupported`): then it stays staged, the current version keeps running, and an admin can grant the staged version before `POST /api/extensions/{id}/activate-version`.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -119,6 +148,9 @@ const installRoute = route({
         manifest: ExtensionManifestSchema,
         contentDeduped: z.boolean(),
         assets: ExtensionAssetsReconcileSchema.nullable(),
+        runtimeOperations: VersionRuntimeOperationsSchema.nullable().describe(
+          "What the newest stored version uses and is granted. Null when its snapshot is missing.",
+        ),
       }),
     },
     400: {
@@ -227,6 +259,14 @@ const getRoute = route({
           .describe(
             "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
           ),
+        runtimeOperations: z
+          .object({
+            active: VersionRuntimeOperationsSchema.nullable(),
+            staged: VersionRuntimeOperationsSchema.nullable().describe(
+              "The newest version above the active one (installed, not active yet), or null",
+            ),
+          })
+          .describe("What the active and a staged version use and are granted"),
       }),
     },
     404: { description: "Extension not found" },
@@ -369,18 +409,46 @@ const activateVersionRoute = route({
   pattern: ["api", "extensions", null, "activate-version"],
   operationId: "extensions_activate_version",
   summary: "Activate an extension version",
-  description: "Activates a stored version. Available to leads, operators, and dashboard users.",
+  description:
+    "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. A version that would run as the extension with operations it is not granted is refused with 409 `runtime_grants_missing`, which lists them: grant them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
   tags: ["Extensions"],
   params: idParamsSchema,
-  body: z.object({ version: z.number().int().min(1) }).strict(),
+  body: z
+    .object({
+      version: z.number().int().min(1),
+      force: z
+        .boolean()
+        .optional()
+        .describe(
+          "Activate even when the version would run as the extension without a grant for operations its code uses. Each call to one is then denied.",
+        ),
+    })
+    .strict(),
   responses: {
-    200: { description: "Activated extension", schema: z.object({ extension: ExtensionSchema }) },
+    200: {
+      description: "Activated extension",
+      schema: z.object({
+        extension: ExtensionSchema,
+        runtimeOperations: VersionRuntimeOperationsSchema.nullable().describe(
+          "What the activated version uses and is granted",
+        ),
+      }),
+    },
     400: { description: "Extension load or config validation failed" },
     403: { description: "Permission denied" },
     404: { description: "Extension or version not found" },
     409: {
       description:
-        "The ext:<name> agent name is held by an agent that is not an extension identity",
+        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, and `force` is not set. Nothing changed. Or the ext:<name> agent name is held by an agent that is not an extension identity",
+      schema: z.object({
+        error: z.string(),
+        message: z.string().optional(),
+        version: z.number().int().optional(),
+        operations: z
+          .array(z.string())
+          .optional()
+          .describe("The ungranted and unsupported operations that the version's code uses"),
+      }),
     },
   },
   rbac: { permission: "extension.activate" },
@@ -404,10 +472,20 @@ const ExtensionRuntimeGrantsSchema = z
       .nullable()
       .describe("User who set the grants. Null for the operator key or without grants."),
     grantedAt: z.string().nullable().describe("When the grants were set. Null without grants."),
+    staged: z
+      .object({
+        version: z.number().int(),
+        contentHash: z.string(),
+        operations: z.array(z.string()),
+      })
+      .nullable()
+      .describe(
+        "The newest version above the active one (installed, not active yet) and the grants prepared for it. They apply when it becomes active. Null without a staged version.",
+      ),
   })
   .openapi("ExtensionRuntimeGrants");
 
-const RUNTIME_GRANTS_NOTE = `Supported operations: ${EXTENSION_RUNTIME_OPERATIONS.map((op) => `\`${op}\``).join(", ")}, and \`kv-namespace:ext:<namespace>\` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its \`ext:\` agent.`;
+const RUNTIME_GRANTS_NOTE = `Supported operations: ${EXTENSION_RUNTIME_OPERATIONS.map((op) => `\`${op}\``).join(", ")}, and \`kv-namespace:ext:<namespace>\` for one exact shared KV namespace. An extension in principal mode (\`identityMode: principal\`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its \`ext:\` agent and ignores them, until a version stored since the extension principal becomes active.`;
 
 /** Who may change grants (the `extension.grant` rule in src/rbac/legacy-policy.ts). */
 const RUNTIME_GRANTS_WRITERS =
@@ -419,7 +497,7 @@ const runtimeGrantsGetRoute = route({
   pattern: ["api", "extensions", null, "runtime-grants"],
   operationId: "extensions_runtime_grants_get",
   summary: "List the runtime grants of an extension",
-  description: `Returns the operations granted to the active version and its content hash. Readable like the other extension routes. ${RUNTIME_GRANTS_NOTE}`,
+  description: `Returns the operations granted to the active version and its content hash, and those prepared for a staged version. Readable like the other extension routes. ${RUNTIME_GRANTS_NOTE}`,
   tags: ["Extensions"],
   params: idParamsSchema,
   responses: {
@@ -434,12 +512,16 @@ const runtimeGrantsPutRoute = route({
   pattern: ["api", "extensions", null, "runtime-grants"],
   operationId: "extensions_runtime_grants_replace",
   summary: "Replace the runtime grants of an extension",
-  description: `Replaces every grant of the installation with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). An empty list revokes every grant. Send \`version\` and \`contentHash\` from \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`: the grants bind to that version and content. When another version becomes active (an upgrade or a rollback), every grant is deleted. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
+  description: `Replaces the grants of one stored version with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). An empty list revokes that version's grants. Send \`version\` and \`contentHash\` of the version you reviewed: \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`, its \`staged\` version before an upgrade, or any other stored version from \`GET /api/extensions/{id}/versions\` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
   tags: ["Extensions"],
   params: idParamsSchema,
   body: z
     .object({
-      version: z.number().int().min(1).describe("The active version that the caller reviewed"),
+      version: z
+        .number()
+        .int()
+        .min(1)
+        .describe("The stored version that the caller reviewed: the active one or another one"),
       contentHash: z.string().min(1).describe("The content hash of that version"),
       operations: z
         .array(z.string())
@@ -455,7 +537,7 @@ const runtimeGrantsPutRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
-    409: { description: "The version or content hash is not the active one" },
+    409: { description: "The version is not stored, or the content hash is not its content hash" },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -545,6 +627,29 @@ async function extensionPrincipal(
   return agentFirstPrincipal(req, callerAgentId, { unauthenticatedFallback: "anonymous-agent" });
 }
 
+/**
+ * The operations that an install over `existing` would activate without a grant: the install
+ * then stays staged, an admin grants the staged version and activates it, and the current
+ * version keeps running meanwhile (a legacy installation through its `ext:` agent). Empty when
+ * the install activates nothing new.
+ */
+async function installGrantsMissing(
+  existing: Extension,
+  manifest: ExtensionManifest,
+  files: Record<string, string>,
+): Promise<string[]> {
+  // Same content as the newest stored version: the install activates that version (see
+  // installExtension), with the grants prepared for it.
+  if (bundleContentHash(manifest, canonicalFiles(files)) === existing.contentHash) {
+    if (existing.version === existing.activeVersion) return [];
+    return (await missingRuntimeGrants(existing, existing.version)) ?? [];
+  }
+  // New content becomes a new version, stored since the extension principal: it runs as the
+  // extension, and it has no grants yet.
+  const scanned = scanRuntimeOperations(files);
+  return [...scanned.used, ...scanned.unsupported].sort();
+}
+
 /** Restrict ordinary agents; retain the existing blanket access for elevated writers. */
 function ownerOnlyAgentId(principal: RbacPrincipal): string | undefined {
   return principal.kind === "agent" &&
@@ -571,6 +676,19 @@ async function requirePermission(
 }
 
 function respondLifecycleError(res: ServerResponse, error: unknown): void {
+  if (error instanceof ExtensionGrantsMissingError) {
+    json(
+      res,
+      {
+        error: "runtime_grants_missing",
+        message: error.message,
+        version: error.version,
+        operations: error.operations,
+      },
+      409,
+    );
+    return;
+  }
   if (
     error instanceof ExtensionAssetsInvalidError ||
     error instanceof ExtensionAssetConflictError
@@ -646,7 +764,10 @@ export async function handleExtensions(
     }
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     const updatedBy = await resolveHttpAuditUserId(req, writerAgentId);
-    const shouldActivate = principal.kind !== "agent" && existing?.enabled === true;
+    const shouldActivate =
+      principal.kind !== "agent" &&
+      existing?.enabled === true &&
+      (await installGrantsMissing(existing, validation.manifest, source.files)).length === 0;
     // Enforce ownership again inside the upsert transaction: validation can yield
     // while another agent installs the same name.
     const ownerOnly = ownerOnlyAgentId(principal);
@@ -692,6 +813,7 @@ export async function handleExtensions(
       manifest: validation.manifest,
       contentDeduped: result.contentDeduped,
       assets: result.assets,
+      runtimeOperations: await versionRuntimeOperations(extension.id, extension.version),
     });
     return true;
   }
@@ -773,6 +895,7 @@ export async function handleExtensions(
       manifest: ExtensionManifestSchema.parse(JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
+      runtimeOperations: await extensionRuntimeOperations(extension),
     });
     return true;
   }
@@ -901,7 +1024,10 @@ export async function handleExtensions(
     }
     let assets: Awaited<ReturnType<typeof uninstallExtension>>;
     try {
-      assets = await uninstallExtension(extension.id, ownerOnlyAgentId(principal));
+      assets = await uninstallExtension(extension.id, {
+        ownerOnly: ownerOnlyAgentId(principal),
+        agentId: principal.kind === "agent" ? principal.agentId : null,
+      });
     } catch (error) {
       respondLifecycleError(res, error);
       return true;
@@ -956,8 +1082,12 @@ export async function handleExtensions(
       const extension = await activateVersion(parsed.params.id, parsed.body.version, {
         by: await resolveHttpAuditUserId(req, writerAgentId),
         agentId: writerAgentId,
+        force: parsed.body.force,
       });
-      activateVersionRoute.respond(res, 200, { extension: redactExtension(extension) });
+      activateVersionRoute.respond(res, 200, {
+        extension: redactExtension(extension),
+        runtimeOperations: await versionRuntimeOperations(extension.id, extension.activeVersion),
+      });
     } catch (error) {
       respondLifecycleError(res, error);
     }

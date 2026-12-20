@@ -3,7 +3,13 @@ import * as z from "zod";
 import { getAgentById, getResolvedConfig, maskSecrets } from "@/be/db";
 import { isHiddenFromConfigReads } from "@/be/swarm-config-guard";
 import { can } from "@/rbac";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { SwarmConfigScopeSchema } from "@/types";
 import { registerVolatileSecret } from "@/utils/secret-scrubber";
 
@@ -57,7 +63,9 @@ export const registerGetConfigTool = (server: McpServer) => {
       }),
     },
     async ({ agentId, repoId, key, includeSecrets }, requestInfo) => {
-      if (!requestInfo.agentId) {
+      // A principal-mode extension reads with its `get-config` grant (checked at the bridge).
+      const extension = requestExtension(requestInfo);
+      if (!requestInfo.agentId && !extension) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.', {
           data: { configs: [], count: 0 },
         });
@@ -77,11 +85,12 @@ export const registerGetConfigTool = (server: McpServer) => {
         let effectiveIncludeSecrets = includeSecrets ?? false;
         let secretsNote = "";
         if (includeSecrets) {
-          const agent = await getAgentById(requestInfo.agentId);
+          const agent = requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
           const decision = can({
-            principal: {
+            // No grant gives an extension unmasked secrets: can() refuses this verb to it.
+            principal: extension ?? {
               kind: "agent",
-              agentId: requestInfo.agentId,
+              agentId: requestInfo.agentId ?? "",
               isLead: agent?.isLead ?? false,
             },
             verb: "config.read.secrets",

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.21.1] - 2026-12-20
+
+### Added
+- Extensions: extension-managed scripts, schedules, workflows and skills are locked against package-field writes (`managed_by_extension`), and the new `extension-asset-detach` tool frees one asset from its extension (#4310).
+- OpenCode: native tasks can use an isolated, read-only worker config directory via `OPENCODE_NATIVE_CONFIG_DIR`, `OPENCODE_NATIVE_SKILLS_DIR` and `OPENCODE_NATIVE_SUBAGENT_DEPTH` (#4296).
+
+### Changed
+- Resources: skill writes (create, update, delete, files, install, uninstall, remote install and sync) go through one resource operation (#4286).
+- Worker image: claude-code, anthropic sdk, fx, grok, kiro, copilot, antigravity and amp (#4306); amp (#4309).
+- Docs: TLA+ heartbeat and workflow specs synced with main (#4305).
+
+### Fixed
+- Attachments: a `shared-fs` attachment renders as a plain worker-volume path instead of a broken drive link, and `store-progress` refuses an `agent-fs` citation whose path is not in the drive (#4300).
+- Chat SDK: `[citation:N]` markers render in Chat SDK answers and replies instead of showing raw (#4308).
+- Apps: the app shell sidebar toggle has its own accessible name (#4301).
+- Tests: the Slack mode lifecycle boot skips the script catalog seed (#4307).
+
 ## [2.21.0] - 2026-12-19
 
 ### Added

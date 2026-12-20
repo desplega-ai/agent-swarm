@@ -1,7 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { deleteKv } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { KvKeySchema, KvNamespaceSchema } from "@/types";
 import { kvWriteAuthError } from "./kv-write-auth";
 import { resolveNamespace } from "./resolve-namespace";
@@ -32,7 +38,7 @@ export const registerKvDeleteTool = (server: McpServer) => {
       }
       const authErr = await kvWriteAuthError(
         resolved.namespace,
-        { agentId: requestInfo.agentId },
+        { agentId: requestInfo.agentId, extension: requestExtension(requestInfo) },
         key,
       );
       if (authErr) {

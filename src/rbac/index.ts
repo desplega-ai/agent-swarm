@@ -12,4 +12,10 @@ export type { LegacyRule } from "./legacy-policy";
 export { LEGACY_POLICY, LEGACY_RULES } from "./legacy-policy";
 export type { PermissionVerb } from "./permissions";
 export { PERMISSION_VERBS, PERMISSIONS, PermissionVerbSchema } from "./permissions";
-export type { RbacCheck, RbacDecision, RbacPrincipal, RbacResource } from "./types";
+export type {
+  ExtensionPrincipal,
+  RbacCheck,
+  RbacDecision,
+  RbacPrincipal,
+  RbacResource,
+} from "./types";

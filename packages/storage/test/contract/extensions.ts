@@ -144,6 +144,7 @@ export function extensionsContract(engine: ContractEngine): void {
           changedByAgentId: null,
           changedAt: T0,
           changeReason: null,
+          identityMode: "principal",
           actor: null,
         });
       }
@@ -345,11 +346,13 @@ export function extensionsContract(engine: ContractEngine): void {
       ]);
       // Another content hash of the same version reads nothing.
       expect(await repo.listPermissions("e1", 1, "other")).toEqual([]);
-      // Only the active version takes grants, and a missing extension takes none.
-      expect(await grant("e1", 2, ["db-query"])).toBe(false);
+      // A missing extension takes none. Another version takes its own, and the active ones stay.
       expect(await grant("missing", 1, ["db-query"])).toBe(false);
-      expect(await operations("e1", 2)).toEqual([]);
+      expect(await grant("e1", 2, ["db-query"])).toBe(true);
+      expect(await operations("e1", 2)).toEqual(["db-query"]);
       expect(await operations("e1", 1)).toEqual(["db-query", "get-config"]);
+      expect(await grant("e1", 2, [])).toBe(true);
+      expect(await operations("e1", 2)).toEqual([]);
 
       // Writes that keep the active version keep its grants: a deduped reinstall, a staged draft.
       await repo.updateMetadata("e1", {
@@ -376,15 +379,24 @@ export function extensionsContract(engine: ContractEngine): void {
       });
       await repo.updateColumns("e1", { priority: 2 }, { actor: null, now: T0 });
       expect(await operations("e1", 1)).toHaveLength(2);
+      // Grants prepared for the staged version stay through writes that keep the active one.
+      expect(await grant("e1", 2, ["get-tasks"])).toBe(true);
+      await repo.updateColumns("e1", { priority: 3 }, { actor: null, now: T0 });
+      expect(await operations("e1", 2)).toEqual(["get-tasks"]);
 
-      // An upgrade drops them.
+      // An upgrade drops the old version's grants and keeps the prepared ones.
       await repo.activateSnapshot("e1", { ...content, activeVersion: 2 });
       expect(await operations("e1", 1)).toEqual([]);
-      // A rollback to the old version does not bring them back.
-      expect(await grant("e1", 2, ["db-query"])).toBe(true);
+      expect(await operations("e1", 2)).toEqual(["get-tasks"]);
+      // A rollback to the old version does not bring its old grants back.
       await repo.activateSnapshot("e1", { ...content, contentHash: "h1", activeVersion: 1 });
       expect(await operations("e1", 2)).toEqual([]);
       expect(await operations("e1", 1)).toEqual([]);
+      // An admin prepares the grants of a version below the active one, then rolls back to it.
+      await repo.updateColumns("e1", { activeVersion: 2 }, { actor: null, now: T0 });
+      expect(await grant("e1", 1, ["db-query"])).toBe(true);
+      await repo.updateColumns("e1", { activeVersion: 1 }, { actor: null, now: T0 });
+      expect(await operations("e1", 1)).toEqual(["db-query"]);
       expect(await grant("e1", 1, ["db-query"])).toBe(true);
       await repo.updateMetadata("e1", {
         priority: 1,
@@ -428,6 +440,250 @@ export function extensionsContract(engine: ContractEngine): void {
       // Uninstall deletes them through the foreign key.
       await repo.delete("e2");
       expect(await operations("e2", 1)).toEqual([]);
+    });
+
+    test("identity mode: new rows are principal, a row from before migration 463 stays legacy", async () => {
+      expect((await repo.insert(newExtension({ id: "e1" })))?.identityMode).toBe("principal");
+      // A row from before migration 463: the column default applies.
+      await storage.executor.run(sql`
+        INSERT INTO extensions (id, name, description, runtime, "manifestJson", "contentHash", version,
+          "activeVersion", enabled, priority, "configJson", status, "consecutiveFailures",
+          "createdAt", "updatedAt")
+        VALUES ('old', 'old', 'd', 'api', '{}', 'h1', 2, 1, ${true}, 100, '{}', 'enabled', 0, ${T0}, ${T0})`);
+      expect((await repo.findById("old"))?.identityMode).toBe("legacy");
+      // No write changes the mode, an activation of another version included.
+      await repo.updateColumns("old", { priority: 2 }, { actor: null, now: T0 });
+      const activated = await repo.activateSnapshot("old", {
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: "h2",
+        activeVersion: 2,
+        actor: null,
+        now: T0,
+      });
+      expect(activated).toMatchObject({ activeVersion: 2, identityMode: "legacy" });
+      await repo.updateColumns("old", { activeVersion: 1 }, { actor: null, now: T0 });
+      expect((await repo.findById("old"))?.identityMode).toBe("legacy");
+    });
+
+    test("identity mode of a version: the mode it was stored with, legacy from before migration 463", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      const version = (n: number, identityMode: "legacy" | "principal") => ({
+        id: `v${n}`,
+        extensionId: "e1",
+        version: n,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: `h${n}`,
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode,
+        actor: null,
+      });
+      await repo.insertVersion(version(1, "principal"));
+      await repo.insertVersion(version(2, "legacy"));
+      expect((await repo.getVersion("e1", 1))?.identityMode).toBe("principal");
+      expect((await repo.getVersion("e1", 2))?.identityMode).toBe("legacy");
+      // A version row from before migration 463: the column default applies.
+      await storage.executor.run(sql`
+        INSERT INTO extension_versions (id, "extensionId", version, "manifestJson", "filesJson",
+          "contentHash", "changedAt")
+        VALUES ('v0', 'e1', 3, '{}', '{}', 'h3', ${T0})`);
+      expect((await repo.getVersion("e1", 3))?.identityMode).toBe("legacy");
+    });
+
+    test("identity mode: a legacy row moves to principal only when a version stored as principal becomes active", async () => {
+      const legacyRow = (id: string) =>
+        storage.executor.run(sql`
+        INSERT INTO extensions (id, name, description, runtime, "manifestJson", "contentHash", version,
+          "activeVersion", enabled, priority, "configJson", status, "consecutiveFailures",
+          "createdAt", "updatedAt")
+        VALUES (${id}, ${id}, 'd', 'api', '{}', 'h2', 2, 2, ${true}, 100, '{}', 'enabled', 0, ${T0}, ${T0})`);
+      const oldVersion = (extensionId: string, version: number) =>
+        storage.executor.run(sql`
+        INSERT INTO extension_versions (id, "extensionId", version, "manifestJson", "filesJson",
+          "contentHash", "changedAt")
+        VALUES (${`${extensionId}-v${version}`}, ${extensionId}, ${version}, '{}', '{}', ${`h${version}`}, ${T0})`);
+      const content = (version: number) => ({
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: `h${version}`,
+        activeVersion: version,
+        actor: null,
+        now: T0,
+      });
+
+      // Two versions from before migration 463: a rollback between them stays legacy.
+      await legacyRow("old");
+      await oldVersion("old", 1);
+      await oldVersion("old", 2);
+      expect(await repo.activateSnapshot("old", content(1))).toMatchObject({
+        activeVersion: 1,
+        identityMode: "legacy",
+      });
+
+      // A version that a legacy installation stored as legacy, before it could move: no move.
+      await legacyRow("kept");
+      await oldVersion("kept", 1);
+      await oldVersion("kept", 2);
+      await repo.insertVersion({
+        id: "kept-v3",
+        extensionId: "kept",
+        version: 3,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: "h3",
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode: "legacy",
+        actor: null,
+      });
+      expect(await repo.activateSnapshot("kept", content(3))).toMatchObject({
+        activeVersion: 3,
+        identityMode: "legacy",
+      });
+
+      // A version stored now: activating it moves the row, and a rollback never moves it back.
+      await legacyRow("up");
+      await oldVersion("up", 1);
+      await oldVersion("up", 2);
+      await repo.insertVersion({
+        id: "up-v3",
+        extensionId: "up",
+        version: 3,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: "h3",
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode: "principal",
+        actor: null,
+      });
+      // Stored, not active yet: no move.
+      expect((await repo.findById("up"))?.identityMode).toBe("legacy");
+      expect(await repo.activateSnapshot("up", content(3))).toMatchObject({
+        activeVersion: 3,
+        identityMode: "principal",
+      });
+      expect(await repo.activateSnapshot("up", content(1))).toMatchObject({
+        activeVersion: 1,
+        identityMode: "principal",
+      });
+
+      // An install that activates new content: the version row is stored first, then the
+      // content write names it active and moves the row.
+      await legacyRow("inst");
+      await oldVersion("inst", 1);
+      await oldVersion("inst", 2);
+      await repo.insertVersion({
+        id: "inst-v3",
+        extensionId: "inst",
+        version: 3,
+        manifestJson: "{}",
+        filesJson: "{}",
+        contentHash: "h3",
+        changedByAgentId: null,
+        changedAt: T0,
+        changeReason: null,
+        identityMode: "principal",
+        actor: null,
+      });
+      expect(
+        await repo.updateContent("inst", {
+          ...content(3),
+          version: 3,
+          priority: 100,
+          configJson: "{}",
+        }),
+      ).toMatchObject({ version: 3, activeVersion: 3, identityMode: "principal" });
+    });
+
+    test("findAssetByAssetId finds the provenance row of one live asset", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await repo.upsertAsset({
+        id: "as1",
+        extensionId: "e1",
+        kind: "schedule",
+        name: "daily",
+        assetId: "live-1",
+        seededHash: "h1",
+        state: "managed",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      });
+      expect(await repo.findAssetByAssetId("schedule", "live-1")).toMatchObject({
+        id: "as1",
+        extensionId: "e1",
+        state: "managed",
+      });
+      expect(await repo.findAssetByAssetId("workflow", "live-1")).toBeNull();
+      expect(await repo.findAssetByAssetId("schedule", "other")).toBeNull();
+    });
+
+    test("run credentials: found until they expire, and deleted with their run, version or extension", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await repo.insert(newExtension({ id: "e2", name: "other" }));
+      const T1 = "2026-11-21T10:15:00.000Z";
+      const credential = (id: string, extensionId: string, version: number, expiresAt = T1) => ({
+        id,
+        tokenHash: `hash-${id}`,
+        extensionId,
+        version,
+        contentHash: `h${version}`,
+        sourceStepId: null,
+        sourceScriptRunId: null,
+        objectChain: null,
+        expiresAt,
+        createdAt: T0,
+      });
+      // A run's provenance comes back as stored.
+      const withProvenance = {
+        ...credential("c2", "e1", 1),
+        sourceStepId: "step-1",
+        sourceScriptRunId: "run-1",
+        objectChain: '["workflow:w1"]',
+      };
+      await repo.insertRunCredential(credential("c1", "e1", 1));
+      await repo.insertRunCredential(withProvenance);
+      expect(await repo.findRunCredential("hash-c2", T0)).toEqual(withProvenance);
+      await repo.insertRunCredential(credential("c3", "e2", 1));
+      await repo.insertRunCredential(credential("old", "e1", 1, T0));
+      expect(await repo.findRunCredential("hash-c1", T0)).toEqual(credential("c1", "e1", 1));
+      // Expired at `now`: not found, and the purge removes it.
+      expect(await repo.findRunCredential("hash-old", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c1", T1)).toBeNull();
+      expect(await repo.purgeExpiredRunCredentials(T0)).toBe(1);
+      expect(await repo.findRunCredential("missing", T0)).toBeNull();
+      // One run ends.
+      await repo.deleteRunCredential("c1");
+      expect(await repo.findRunCredential("hash-c1", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c2", T0)).not.toBeNull();
+      // Another version becomes active: the credentials of every other version go.
+      await repo.insertRunCredential(credential("c4", "e1", 2));
+      await repo.activateSnapshot("e1", {
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: "h2",
+        activeVersion: 2,
+        actor: null,
+        now: T0,
+      });
+      expect(await repo.findRunCredential("hash-c2", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c4", T0)).not.toBeNull();
+      // Disable or auto-disable: every credential of the installation goes.
+      await repo.deleteRunCredentials("e1");
+      expect(await repo.findRunCredential("hash-c4", T0)).toBeNull();
+      expect(await repo.findRunCredential("hash-c3", T0)).not.toBeNull();
+      // Uninstall: the foreign key deletes them.
+      await repo.delete("e2");
+      expect(await repo.findRunCredential("hash-c3", T0)).toBeNull();
     });
 
     test("statements inside a rolled-back transaction leave no row", async () => {

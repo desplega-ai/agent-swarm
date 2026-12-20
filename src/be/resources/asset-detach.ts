@@ -6,7 +6,7 @@
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
 import type { RbacPrincipal } from "../../rbac";
 import type { ManagedBy } from "../../types";
-import { liveAssetById, markAssetReplaced } from "../extensions/assets";
+import { liveAssetById, markAssetReplaced, takeOverAsset } from "../extensions/assets";
 import { insertExtensionRun } from "../extensions/db";
 import { getStorage } from "../storage";
 import { assetLabel, ResourceForbiddenError, ResourceNotFoundError } from "./errors";
@@ -28,6 +28,13 @@ export type DetachResult = {
  * on the owning extension (its installer, a lead, the operator or a user). An asset that is
  * missing or that no extension owns needs an elevated caller to learn so. Audited: the RBAC
  * decision, the actor on the tracking row, and an `asset.detach` run of the extension.
+ *
+ * A detached schedule or workflow runs as whoever took it over, never with the operator key
+ * because it has no creator. A principal-mode installation writes them with no creator, so when
+ * an agent detaches one, that agent becomes its creator in the same transaction
+ * (`takeOverAsset`). When a person or the operator key detaches it, it stays creator-less: the
+ * same as an asset that this person makes in the dashboard, which runs with the operator key.
+ * An asset that already has a creator keeps it.
  */
 export async function detachAsset(
   principal: RbacPrincipal,
@@ -68,6 +75,7 @@ export async function detachAsset(
     const detached = owner.state === "managed";
     if (detached) {
       await markAssetReplaced(owner, audit.userId);
+      await takeOverAsset(kind, id, principal.kind === "agent" ? principal.agentId : null);
       await insertExtensionRun({
         extensionId: owner.extensionId,
         version: extension?.activeVersion ?? 1,

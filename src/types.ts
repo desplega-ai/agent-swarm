@@ -4466,6 +4466,11 @@ export const ExtensionSchema = z
     lastError: z.string().nullable(),
     agentId: z.string().nullable(),
     createdByAgentId: z.string().nullable(),
+    identityMode: z
+      .enum(["legacy", "principal"])
+      .describe(
+        "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
+      ),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
@@ -4494,6 +4499,11 @@ export const ExtensionVersionSchema = z
     changedByAgentId: z.string().nullable(),
     changedAt: z.string(),
     changeReason: z.string().nullable(),
+    identityMode: z
+      .enum(["legacy", "principal"])
+      .describe(
+        "`principal` for a version stored since the extension principal: activating it runs the installation as the extension itself. `legacy` for an older version: activating it keeps a legacy installation on its `ext:<name>` agent.",
+      ),
   })
   .openapi("ExtensionVersion");
 export type ExtensionVersion = z.infer<typeof ExtensionVersionSchema>;

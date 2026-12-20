@@ -89,6 +89,10 @@ const BLOCKED_WAITING_MIN_ELAPSED_MS = 3 * 60 * 1000;
 
 const AGENT_FS_UPLOAD_HINT =
   "Upload the file with `agent-fs write <path> --file <local>` and attach or cite that drive path as kind agent-fs.";
+// A citation can point at a file that lives on another drive. Copying it into
+// this drive would fork the document, so name the link form instead.
+const AGENT_FS_OTHER_DRIVE_HINT =
+  'To cite a file that lives on another drive, use kind "url" with its full link.';
 
 type AgentFsPointer = {
   name: string;
@@ -97,6 +101,8 @@ type AgentFsPointer = {
   driveId?: string;
   source: object;
   what: string;
+  /** Extra guidance appended to a failed lookup's refusal. */
+  hint?: string;
 };
 
 /**
@@ -422,6 +428,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
                   path: c.ref,
                   source: c,
                   what: `citation ${c.index}`,
+                  hint: AGENT_FS_OTHER_DRIVE_HINT,
                 },
               ]
             : [],
@@ -507,7 +514,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
               return undefined;
             } catch (error) {
               const detail = scrubSecrets(error instanceof Error ? error.message : String(error));
-              return `Agent-fs ${pointer.what} does not resolve at orgId=${scope.orgId}, driveId=${scope.driveId}, path=${pointer.path}: ${detail}. ${AGENT_FS_UPLOAD_HINT}`;
+              return `Agent-fs ${pointer.what} does not resolve at orgId=${scope.orgId}, driveId=${scope.driveId}, path=${pointer.path}: ${detail}. ${AGENT_FS_UPLOAD_HINT}${pointer.hint ? ` ${pointer.hint}` : ""}`;
             }
           }),
         );

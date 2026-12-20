@@ -272,16 +272,19 @@ Heartbeat actions are `supersede-resume`, `fail`, and `record`.
 
 Each handler receives a context with these fields:
 
-- `ctx.swarm` exposes the script SDK through loopback HTTP. Calls resolve with `{ success, status, data }` and do not throw on a tool error. `success` is false when the tool refused the call. The `ext:<name>` identity acts with lead privileges while the extension is enabled, so hooks can post to Slack and use other lead-only tools. Method names follow the SDK (`slack_post`, `task_send`, ...). The `script-query-types` tool or `GET /api/scripts/type-defs` returns `swarm-sdk.d.ts` with the full surface.
-- `ctx.state` exposes extension-scoped `get`, `set`, `incr`, and `del` operations.
+- `ctx.swarm` exposes the script SDK through loopback HTTP. Calls resolve with `{ success, status, data }` and do not throw on a tool error. `success` is false when the tool refused the call. The extension can call only the operations an admin granted (see [Runtime grants](#runtime-grants)). Method names follow the SDK (`slack_post`, `task_send`, ...). The `script-query-types` tool or `GET /api/scripts/type-defs` returns `swarm-sdk.d.ts` with the full surface.
+- `ctx.state` exposes extension-scoped `get`, `set`, `incr`, and `del` operations. They need no grant.
 - `ctx.config` contains the validated operator configuration.
 - `ctx.log` writes scrubbed log messages.
 - `ctx.signal` aborts when the handler reaches its time limit.
 - `ctx.event` identifies the event, extension, version, and dispatch time.
 
-The extension runs as the system agent `ext:<name>`.
-Its `ctx.swarm` calls use `callOrigin: "extension"`, authenticated by a per-process token that only the in-process SDK holds.
+The extension runs as itself: the installation and its active version, with no agent behind it.
+Its `ctx.swarm` calls use `callOrigin: "extension"`, authenticated by a short-lived credential that only the in-process SDK holds and that works only on the SDK bridge.
 These calls bypass `pre.tool.call` to prevent recursion.
+An installation from before this identity (`identityMode: legacy`) still runs as its system agent `ext:<name>`, with lead privileges, until a later release converts it, or until you activate a version stored since this identity.
+That activation runs the installation as the extension from then on, with the grants of that version, and copies the state of its system agent into the extension's own state. A rollback never moves it back.
+A rollback of a legacy installation to another version from before this identity keeps it legacy.
 Tasks created by an extension also skip that extension's own handlers.
 
 ## Ordering and failures
@@ -304,19 +307,18 @@ A lead, operator, or dashboard user must enable it again, which restores them.
 
 The run log also records denied operations, also when the hook catches the error or ignores `success: false`.
 After the handler finishes, an extra `error` row names the denied operations, without arguments or values.
-For now this is a record only: the handler's result applies as before, and the denial does not count toward auto-disable.
-That changes when extensions run under their own identity: then a denial fails the run.
+A denial fails the run: the handler's result is ignored and the run counts toward auto-disable.
+A `pre` handler is the exception, so a gate never auto-disables itself into letting everything pass: a block or a modify returned after a denial applies and counts no failure, and a handler that throws after a denial fails open for that event and counts no failure.
+For a legacy installation the row is a record only, and the handler's result applies.
 A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission` or `not_exposed`, or a tool refusal that carries `code: "forbidden"`.
 
 ## Runtime grants
 
-An administrator can grant runtime operations to the active version of an installed extension.
+An administrator can grant runtime operations to one stored version of an installed extension: the active version, or another version before you activate it.
 A grant binds to that version and its content hash.
 
-Grants are not enforced yet: an extension still acts as its `ext:<name>` agent with lead privileges.
-A later release runs each extension under its own identity.
-From then on, a hook can use only its own `ctx.state` and the operations it was granted.
-Grant what your hooks need before that upgrade, or their calls are denied.
+A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
+Grant what the hooks need before you enable a new install, or their calls are denied.
 
 | Operation | What it allows |
 |---|---|
@@ -333,7 +335,8 @@ With RBAC off, the operator key can change them too.
 Agents, leads included, always get 403.
 
 ```bash
-# Read the active version, its content hash, and the current grants.
+# Read the active version, its content hash, and the current grants,
+# and the staged version with the grants prepared for it.
 curl "$API/api/extensions/<id>/runtime-grants" \
   -H "Authorization: Bearer $KEY"
 
@@ -348,10 +351,24 @@ curl -X DELETE "$API/api/extensions/<id>/runtime-grants" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
-A version or content hash that is not active returns 409. An unknown operation returns 400.
-When another version becomes active, by an upgrade or a rollback, the extension loses all its grants.
-An older version never gets its old grants back. Review the new active version and grant again.
+A version that is not stored, or another content hash, returns 409. An unknown operation returns 400.
+When another version becomes active, by an upgrade or a rollback, the extension loses the grants of every other version, and the grants prepared for the new version apply.
+An older version never gets its old grants back. Before a rollback, review that version (`GET /api/extensions/{id}/versions`) and prepare its grants.
 Uninstall deletes the grants.
+
+`GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
+`activate-version` refuses a version that would run with operations it is not granted. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+Grant them to that version first, or send `"force": true` to activate it without them:
+
+```bash
+curl -X POST "$API/api/extensions/<id>/activate-version" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"version":3,"force":true}'
+```
+
+A new version that you install over an enabled extension becomes active at once only when its code uses no operation without a grant.
+Otherwise it stays staged and the current version keeps running: grant the staged version, then activate it.
 
 ## Install and operate
 
@@ -441,10 +458,13 @@ To keep a human in the loop, also set `EXTENSION_ALLOW_LEAD_ACTIVATION=false`: a
 
 Install writes the assets in the same transaction as the extension, when the installed version is active.
 It writes scripts first, so schedules and workflow `swarm-script` nodes can call them.
-Every asset belongs to the `ext:<name>` agent.
+Assets record no agent (a legacy installation records its `ext:<name>` agent).
 
 - Scripts are global. They have no enabled state: they are callable from install, whether or not the extension is enabled.
-- Schedules run their script as the `ext:<name>` agent.
+- Schedules run their script as the extension, with its grants, while the schedule and the script are unchanged package content.
+- Workflow `swarm-script` nodes run the extension's own scripts as the extension, with the version that was active when the run started.
+- The extension's scripts run only that way. Any other schedule or workflow (one that a person made, or one that an upgrade detached after a user edit) cannot run them: the run fails with an error that names the script and the extension. Detach the script too, or use another script. A direct `script-run` runs as its caller.
+- Caller data runs with the extension's grants: a workflow's `params` and `input` and its trigger data reach the package script while it acts as the extension. Anyone who can trigger the workflow uses those grants through it.
 - Workflows are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 - Skills are created disabled with global scope.
 
@@ -473,6 +493,7 @@ Settings are not edits. On a schedule, you can change its cron, interval and tim
 An upgrade merges each setting. A setting you did not change takes the new version's value. A setting you changed keeps your value. A schedule's cron, interval and timezone count as one setting, so a new timezone never moves the hour of your cron. A workflow input gets the keys a new version adds, keeps the keys you removed removed, and keeps the values you set.
 Any other change is an edit: the script source or executor, a schedule's name, description, args, target, task type or schedule type, a workflow's name or definition, a skill field, owner or file, or a delete. A schedule's tags stay editable. The extension owns these package fields, so the API refuses the edit with 409 `managed_by_extension` (MCP tools return the same reason), even for a Lead or the operator.
 To edit the package fields yourself, detach the asset first: `POST /api/assets/{kind}/{id}/detach`, or the `extension-asset-detach` tool with `{ "kind": "schedule", "id": "<id>" }`. The agent that installed the extension, a Lead, the operator or a dashboard user can detach (with RBAC on, an admin). A detach deletes and copies nothing, and a second one changes nothing. From then on the asset is yours: you can edit it freely, upgrades skip it, and extension enable and disable leave it alone. A detach while the extension is disabled leaves the asset off, so turn it on yourself. This does not reverse on its own.
+A detached schedule or workflow runs as whoever took it over. When an agent detaches it, that agent becomes its creator, and its runs act as that agent. When a person or the operator detaches it, it has no creator, the same as a schedule or workflow that you make in the dashboard. An upgrade or an uninstall that keeps a changed schedule or workflow applies the same rule to the agent or person that runs it.
 Reads of schedules, workflows, scripts and skills show the owner as `managedBy: { extensionId, extensionName, state }`. `state` is `managed`, or `replaced` after a detach. `GET /api/extensions/{id}` lists the live assets of the extension with their state in `assets`.
 In the dashboard, the schedule, workflow, script and skill lists show a chip with the name of the extension that manages each asset. The asset page shows a notice that names the extension, lists the settings that stay editable, and has a **Detach** button. The edit forms show the package fields read-only and send only the fields that you change. The extension page lists its assets as managed or detached.
 A file import never overwrites a managed asset. It skips the asset and logs a conflict that names the extension.

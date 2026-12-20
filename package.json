@@ -1,6 +1,6 @@
 {
   "name": "@desplega.ai/agent-swarm",
-  "version": "2.21.0",
+  "version": "2.21.1",
   "description": "agent-swarm.dev — an open-source operating system for AI work: a lead agent breaks goals into tasks, routes them to specialized workers such as Claude Code or Codex, runs each worker in an isolated container, and preserves shared memory, tools, schedules, and review gates so delegated work compounds across sessions.",
   "keywords": [
     "agent-swarm.dev",
@@ -109,7 +109,7 @@
     "mono:dev": "turbo run dev",
     "test:root": "bash scripts/run-bun-tests.sh",
     "test:storage": "bun test packages/storage-sqlite/test && bun run test:storage:postgres",
-    "test:storage:postgres": "bun test --path-ignore-patterns='' packages/storage-postgres/test src/tests/request-memo-postgres.test.ts src/tests/task-dependencies-postgres.test.ts src/tests/await-tasks-postgres.test.ts src/tests/resource-schedules.test.ts src/tests/resource-workflows.test.ts src/tests/resource-scripts.test.ts src/tests/extensions-runtime-grants.test.ts src/tests/extensions-asset-hash-upgrade.test.ts src/tests/resource-skills.test.ts --timeout 30000",
+    "test:storage:postgres": "bun test --path-ignore-patterns='' packages/storage-postgres/test src/tests/request-memo-postgres.test.ts src/tests/task-dependencies-postgres.test.ts src/tests/await-tasks-postgres.test.ts src/tests/resource-schedules.test.ts src/tests/resource-workflows.test.ts src/tests/resource-scripts.test.ts src/tests/extensions-runtime-grants.test.ts src/tests/extensions-asset-hash-upgrade.test.ts src/tests/extensions-asset-takeover.test.ts src/tests/resource-skills.test.ts --timeout 30000",
     "e2e": "bun scripts/e2e/run.ts",
     "e2e:strict": "bun scripts/e2e/run.ts --strict",
     "e2e:bench": "bun scripts/e2e/bench.ts",
@@ -208,8 +208,8 @@
     "@desplega/storage-postgres": "workspace:*",
     "@desplega/storage-sqlite": "workspace:*",
     "@faker-js/faker": "^10.6.0",
-    "@opencode/plugin": "2.6.4",
-    "@opencode/sdk": "2.6.4",
+    "@opencode/plugin": "2.6.5",
+    "@opencode/sdk": "2.6.5",
     "@opentelemetry/context-async-hooks": "^3.1.2",
     "@opentelemetry/sdk-trace": "^3.1.2",
     "@oxlint/plugins": "1.97.0",

@@ -15,7 +15,7 @@ import { installExtension, listExtensionRuns } from "../be/extensions/db";
 import { validateBundle } from "../be/extensions/validate";
 import { disableExtension, enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { codeLevelTriage } from "../heartbeat/heartbeat";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-heartbeat.sqlite";
 
@@ -27,10 +27,14 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
-async function enableBundle(bundle: ExtensionInstallBody) {
+/** `legacy`: an installation from before migration 463, which acts through its `ext:` agent. */
+async function enableBundle(bundle: ExtensionInstallBody, legacy = false) {
   const validation = await validateBundle(bundle);
   if (!validation.ok) throw new Error(validation.diagnostics.join("\n"));
   const installed = await installExtension(bundle);
+  if (legacy) {
+    await markLegacyInstallation(installed.extension.id);
+  }
   return await enableExtension(installed.extension.id);
 }
 
@@ -235,7 +239,7 @@ export default extension;
   test("skips the extension that created the stalled task", async () => {
     const bundle = await loadBundleFixture("record-only-on-tag");
     bundle.manifest = { ...bundle.manifest, name: "skip-own-heartbeat" };
-    const extension = await enableBundle({ ...bundle, config: { tag: "manual" } });
+    const extension = await enableBundle({ ...bundle, config: { tag: "manual" } }, true);
     const { task } = await createStalledTask({
       minutes: 10,
       tags: ["manual"],

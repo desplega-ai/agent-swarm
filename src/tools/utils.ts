@@ -32,6 +32,7 @@ import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "..
 import { withSpan } from "../otel";
 import { COLOR_LITERAL_THRESHOLD } from "../pages/color-literals";
 import type { PermissionVerb } from "../rbac/permissions";
+import type { ExtensionPrincipal } from "../rbac/types";
 import { SCRIPT_LONG_TIMEOUT_HINT_MS } from "../scripts-runtime/executors/types";
 import {
   DEFAULT_MODEL_TIER_MAP,
@@ -50,14 +51,20 @@ type Meta = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 const scriptSdkRequestOrigins = new WeakSet<object>();
 const extensionRequestOrigins = new WeakSet<object>();
+const extensionRequestPrincipals = new WeakMap<object, ExtensionPrincipal>();
 
 export function markScriptSdkRequestOrigin<T extends object>(meta: T): T {
   scriptSdkRequestOrigins.add(meta);
   return meta;
 }
 
-export function markExtensionRequestOrigin<T extends object>(meta: T): T {
+/** `principal`: the extension acts as itself (principal mode); absent for a legacy `ext:` agent. */
+export function markExtensionRequestOrigin<T extends object>(
+  meta: T,
+  principal?: ExtensionPrincipal,
+): T {
   extensionRequestOrigins.add(meta);
+  if (principal) extensionRequestPrincipals.set(meta, principal);
   return meta;
 }
 
@@ -82,6 +89,18 @@ export type RequestInfo = {
   /** The worker harness (`claude`, `codex`, `opencode`, `pi`); set on native calls. */
   harness?: string;
 };
+
+const requestInfoExtensions = new WeakMap<RequestInfo, ExtensionPrincipal>();
+
+/**
+ * The extension principal of a call from a principal-mode extension (src/extensions/principal.ts),
+ * or undefined. Such a call has no `agentId`: a tool that checks its caller asks `can()` with
+ * this principal. Kept off `RequestInfo` itself, so a hook payload never carries it; a copy of
+ * the object has none and is refused like any call without an agent.
+ */
+export function requestExtension(info: RequestInfo): ExtensionPrincipal | undefined {
+  return requestInfoExtensions.get(info);
+}
 
 export const getRequestInfo = (req: Meta): RequestInfo => {
   const agentIdHeader = req.requestInfo?.headers?.["x-agent-id"];
@@ -124,7 +143,7 @@ export const getRequestInfo = (req: Meta): RequestInfo => {
     }
   }
 
-  return {
+  const info: RequestInfo = {
     sessionId: req.sessionId || undefined,
     agentId,
     runtimeInstanceId: typeof runtimeInstanceId === "string" ? runtimeInstanceId : undefined,
@@ -144,6 +163,9 @@ export const getRequestInfo = (req: Meta): RequestInfo => {
         ? "script-sdk"
         : "mcp",
   };
+  const extension = extensionRequestPrincipals.get(req);
+  if (extension) requestInfoExtensions.set(info, extension);
+  return info;
 };
 
 const PREVIEW_LIMIT = 500;

@@ -17,6 +17,7 @@ import {
   touchScratchScriptLastUsed,
 } from "../be/scripts/db";
 import { runScriptWithRunCredential } from "../be/scripts/run-credential";
+import { principalScriptRefusal } from "../extensions/principal";
 import {
   MAX_SCRIPT_WALL_CLOCK_MS,
   MIN_SCRIPT_WALL_CLOCK_MS,
@@ -225,6 +226,17 @@ export async function handleX(
   }
   if (script.fsMode === "workspace-rw") {
     jsonError(res, "workspace-rw scripts are not supported", 501);
+    return true;
+  }
+  // An external call runs as the endpoint's agent, never as the extension that owns the script.
+  const refusal = await principalScriptRefusal(script);
+  if (refusal) {
+    scriptApiRoute.respond(res, 200, {
+      ok: false,
+      result: null,
+      error: { type: "extension_script", message: refusal },
+      durationMs: 0,
+    });
     return true;
   }
 

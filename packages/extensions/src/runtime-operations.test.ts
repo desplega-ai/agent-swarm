@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { EXTENSION_RUNTIME_OPERATIONS, isGrantableRuntimeOperation } from "./runtime-operations";
+import {
+  EXTENSION_RUNTIME_OPERATIONS,
+  EXTENSION_STATE_OPERATIONS,
+  extensionStateNamespace,
+  isGrantableRuntimeOperation,
+} from "./runtime-operations";
 
 describe("isGrantableRuntimeOperation", () => {
   test("accepts every named operation", () => {
@@ -33,5 +38,17 @@ describe("isGrantableRuntimeOperation", () => {
     ]) {
       expect(isGrantableRuntimeOperation(operation)).toBe(false);
     }
+  });
+});
+
+describe("extension state", () => {
+  test("state operations are never grantable and the private namespace is not either", () => {
+    for (const operation of EXTENSION_STATE_OPERATIONS) {
+      expect(isGrantableRuntimeOperation(operation)).toBe(false);
+    }
+    expect(extensionStateNamespace("abc")).toBe("extension:abc");
+    expect(isGrantableRuntimeOperation(`kv-namespace:${extensionStateNamespace("abc")}`)).toBe(
+      false,
+    );
   });
 });

@@ -1,5 +1,6 @@
 import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
+import { adminToken, grantActiveVersion } from "./extension-helpers";
 import {
   ask,
   claim,
@@ -9,7 +10,6 @@ import {
   waitForEyes,
   waitForReaction,
 } from "./slack-helpers";
-
 import { setGlobalConfig } from "./workflow-helpers";
 
 async function setAdditiveSlack(ctx: ScenarioContext, enabled: boolean): Promise<void> {
@@ -55,6 +55,7 @@ export const slackPreTaskCreateBlock: Scenario = {
   order: 175,
   async run(ctx) {
     let extensionId: string | undefined;
+    let adminId: string | undefined;
     const cleanups: Array<() => Promise<void>> = [];
     let restoreAdditiveSlack = false;
     try {
@@ -117,6 +118,13 @@ export const slackPreTaskCreateBlock: Scenario = {
       });
       expectStatus(gate, [200], "install the Slack reply gate");
       extensionId = String(asRecord(asRecord(gate.json).extension).id);
+      // It runs as the extension itself: an admin grants what its code uses.
+      const admin = await adminToken(ctx.api, `Reply gate admin ${ctx.nonce}`);
+      adminId = admin.userId;
+      await grantActiveVersion(ctx.api, admin, extensionId, [
+        "kv-namespace:ext:slack-reply-gate",
+        "system-one-decide",
+      ]);
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/enable`),
         [200],
@@ -141,6 +149,10 @@ export const slackPreTaskCreateBlock: Scenario = {
       } finally {
         if (extensionId) await cleanupExtension(ctx, extensionId);
         for (const cleanup of cleanups.reverse()) await cleanup();
+        // People cannot be deleted: leave the extra admin without admin rights.
+        if (adminId) {
+          await ctx.api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["viewer"] } });
+        }
       }
     }
   },
