@@ -1,10 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { AppNodePatchSchema, applyAppNodePatch } from "@/apps/definition-edit";
-import { commitAppDefinitionWrite } from "@/apps/write";
-import { getAgentById } from "@/be/db";
-import { can } from "@/rbac";
-import { appWriteOutputShape, appWriteToolResult } from "@/tools/app-write-response";
+import { patchAppFor } from "@/be/resources/apps";
+import { appManager, appWriteOutputShape, appWriteToolResult } from "@/tools/app-write-response";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr } from "@/tools/utils";
 
 export const registerAppPatchNodeTool = (server: McpServer) => {
@@ -34,22 +32,15 @@ export const registerAppPatchNodeTool = (server: McpServer) => {
       if (!requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
-      const agent = await getAgentById(requestInfo.agentId);
-      const decision = can({
-        principal: { kind: "agent", agentId: requestInfo.agentId, isLead: agent?.isLead ?? false },
-        verb: "app.manage",
-        resource: { kind: "app", appId },
-        source: "mcp",
-      });
-      if (!decision.allow) return toolErr(decision.reason);
+      const manager = await appManager(requestInfo.agentId, appId);
+      if ("refused" in manager) return manager.refused;
 
       const startedAt = performance.now();
-      const result = await commitAppDefinitionWrite({
-        appId,
-        writerAgentId: requestInfo.agentId,
-        nextDefinition: (stored) => applyAppNodePatch(stored, patch),
-        dryRun,
-      });
+      const result = await patchAppFor(
+        manager.principal,
+        { appId, nextDefinition: (stored) => applyAppNodePatch(stored, patch), dryRun },
+        { source: "mcp", writer: { agentId: requestInfo.agentId } },
+      );
       return appWriteToolResult(result, {
         startedAt,
         includeApp,

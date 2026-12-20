@@ -145,6 +145,28 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
     repository: "agents",
     allowedCallers: {},
   },
+  {
+    // The app definition: the `apps` row, its versions and the schema migration that writes
+    // rows with it. Row, user-config, sync and action writes are not the definition.
+    resource: "swarm app",
+    operations: "src/be/resources/apps.ts",
+    mutations: [
+      "createApp",
+      "updateApp",
+      "deleteApp",
+      "snapshotApp",
+      "rollbackApp",
+      "migrateAppSchema",
+      "commitAppDefinitionWrite",
+      "importAppBundle",
+      "createAppVersion",
+      "insertApp",
+      "deleteAppFavorites",
+      "insertAppVersion",
+    ],
+    repository: "pages",
+    allowedCallers: {},
+  },
 ];
 
 /** The repo path of an import specifier without its extension, or null for a package. */

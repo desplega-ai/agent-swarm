@@ -333,6 +333,7 @@
       "scenarios": [
         "app-actions-typed",
         "apps-export-import",
+        "apps-resource-writes",
         "knowledge-apps",
         "knowledge-apps-action-runs",
         "knowledge-apps-app-context",
