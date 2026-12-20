@@ -156,7 +156,9 @@ export const ExtensionManifestSchema = z
     runtime: z.enum(["api", "worker"]),
     assets: z
       .object({
-        hooks: ExtensionBundlePathSchema,
+        hooks: ExtensionBundlePathSchema.optional().describe(
+          "Bundle path of the hooks file. Optional: a package can ship only assets.",
+        ),
         // Readonly so a hooks file's `const manifest = {...} as const` satisfies the type.
         scripts: z.array(ExtensionScriptAssetSchema).readonly().optional(),
         schedules: z.array(ExtensionScheduleAssetSchema).readonly().optional(),
@@ -184,6 +186,15 @@ export const ExtensionManifestSchema = z
   })
   .strict()
   .superRefine((manifest, ctx) => {
+    // Every list besides `hooks` is an asset kind, so a new kind counts here too.
+    const { hooks, ...assetLists } = manifest.assets;
+    if (hooks === undefined && !Object.values(assetLists).some((list) => list?.length)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assets"],
+        message: "An extension needs hooks or at least one asset",
+      });
+    }
     const prefix = `${manifest.name}-`;
     const scriptNames = new Set<string>();
     const seen = new Set<string>();

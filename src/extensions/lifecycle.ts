@@ -155,10 +155,14 @@ export async function enableExtension(
     record = identified;
   }
 
+  // Unregister first: the version that was loaded before may have hooks and this one none.
   await removeRegistered(id);
   attemptedFingerprints.set(id, extensionFingerprint(record));
-  const loaded = await loadExtension(await loadableExtension(record));
-  registerLoaded(loaded);
+  const loadable = await loadableExtension(record);
+  // A package without hooks has no handlers: enabling it turns on its assets only.
+  const loaded =
+    loadable.manifest.assets.hooks === undefined ? null : await loadExtension(loadable);
+  if (loaded) registerLoaded(loaded);
   try {
     // After the hooks load: a load error leaves the assets paused.
     await setAssetsEnabled(id, true, opts.by);
@@ -171,7 +175,9 @@ export async function enableExtension(
       updatedBy: opts.by,
     });
     if (!enabled) throw new ExtensionLifecycleError("Extension not found", 404);
-    loaded.record = enabled;
+    if (loaded) loaded.record = enabled;
+    // Also for a package without hooks: the reload poll skips an enabled extension that is not
+    // registered only when this fingerprint matches.
     attemptedFingerprints.set(id, extensionFingerprint(enabled));
     return enabled;
   } catch (error) {

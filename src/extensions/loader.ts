@@ -120,8 +120,11 @@ export async function removeExtensionTmpRoot(): Promise<void> {
   successfulDirectoryByName.clear();
 }
 
+/** Import the hooks file of a package that has one. A package without hooks is never loaded. */
 export async function loadExtension(input: LoadableExtension): Promise<LoadedExtension> {
   const { record } = input;
+  const hooksFile = input.manifest.assets.hooks;
+  if (hooksFile === undefined) throw new Error(`Extension ${record.name} has no hooks file`);
   const directory = resolve(EXTENSIONS_TMP_ROOT, record.name, record.contentHash);
 
   try {
@@ -138,7 +141,7 @@ export async function loadExtension(input: LoadableExtension): Promise<LoadedExt
       }
       return filePath;
     };
-    const sourcePath = bundlePath(input.manifest.assets.hooks);
+    const sourcePath = bundlePath(hooksFile);
     const files = Object.entries(input.files).map(
       ([path, content]) => [bundlePath(path), content] as const,
     );

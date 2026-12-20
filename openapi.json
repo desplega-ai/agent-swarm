@@ -2584,7 +2584,8 @@
             "properties": {
               "hooks": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Bundle path of the hooks file. Optional: a package can ship only assets."
               },
               "scripts": {
                 "type": "array",
@@ -2725,9 +2726,6 @@
                 "description": "Reusable worker profiles. Installing one creates no agent and runs no setup script."
               }
             },
-            "required": [
-              "hooks"
-            ],
             "additionalProperties": false
           },
           "homepage": {

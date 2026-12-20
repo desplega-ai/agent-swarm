@@ -4,7 +4,8 @@ Operator guide: [docs-site guides/extensions.mdx](../docs-site/content/docs/(doc
 
 Extensions are trusted TypeScript hooks that run inside the API server.
 Each extension bundle contains a manifest and the files it references.
-A bundle has one API runtime hooks file (`assets.hooks`) and can also ship scripts, schedules, workflows, and skills.
+A bundle can have one API runtime hooks file (`assets.hooks`) and can ship scripts, schedules, workflows, and skills.
+It needs a hooks file, at least one asset, or both.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install from an inline bundle.
 
 ## Lead activation and trust
@@ -78,7 +79,7 @@ The install route performs these checks:
 2. Authorize the creator or owner.
 3. Parse the manifest with `ExtensionManifestSchema`. Reject unsafe bundle paths, missing referenced files, and unreferenced files. A skill directory may hold only `SKILL.md` and `files/**`.
 4. Reject the worker runtime.
-5. Reject relative, unapproved, and computed imports in the hooks file.
+5. Reject relative, unapproved, and computed imports in the hooks file. A bundle without hooks skips steps 5 and 6.
 6. Typecheck the hooks file against `swarm-extension.d.ts`.
 7. Preflight every asset outside any transaction. Scripts: import allowlist, typecheck, signature, and args schema. Schedules: timing. Workflows: parse with `ExtensionWorkflowFileSchema`, check the name prefix, and run `validateDefinition` against the executor registry. Skills: parse the `SKILL.md` frontmatter and check the name prefix.
 8. In one transaction, recheck worker ownership, store the bundle and an immutable version snapshot, and ensure the `ext:<name>` agent of a legacy installation only. Write the assets in the same transaction when the installed version is active.
@@ -137,7 +138,7 @@ The catalog generator and install enforce them.
 
 ### Add a predefined extension
 
-1. Create `templates/extensions/<name>/` with one manifest, the hooks file, any script, workflow, and skill files, and a `README.md`.
+1. Create `templates/extensions/<name>/` with one manifest, the hooks file if it has one, any script, workflow, and skill files, and a `README.md`.
 2. Add the `$schema` reference to the manifest.
 3. Start every script, schedule, workflow, and skill name with `<name>-`.
 4. Run `bun scripts/extensions/install-template.ts <name> --validate-only` to check the working-tree template.
@@ -342,6 +343,9 @@ It creates runtime shims and imports the TypeScript module in process.
 It validates `configJson` against the optional exported Zod schema.
 It then registers the module's handlers.
 Enable turns the schedules, workflows, and skills on only after the hooks load, so a load error leaves them off.
+A bundle without hooks has nothing to load: enable registers no handlers and turns its assets on.
+Its `configJson` is stored, but nothing reads it.
+Enable always removes the handlers of the version that was loaded before, so an upgrade to a version without hooks leaves none.
 
 Enable and disable update the local registry immediately.
 An operator install reloads an enabled extension immediately.
@@ -650,7 +654,7 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline bundles are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is still required.
+- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is optional, but a bundle needs hooks or at least one asset.
 - No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - No marketplace or remote install.
