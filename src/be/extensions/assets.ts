@@ -1482,6 +1482,8 @@ async function removeTrackedAssets(
     if (row.kind === "schedule" && outcome !== "deleted") keptSchedules.push(row.assetId);
     if (row.kind === "workflow" && outcome === "deleted") deletedWorkflows.add(row.assetId);
   }
+  // No workflow went, so no schedule can target one that is gone.
+  if (deletedWorkflows.size === 0) return;
   for (const id of keptSchedules) {
     const schedule = await getScheduledTaskById(id);
     if (
