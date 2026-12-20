@@ -19,11 +19,9 @@ test("the editable fields of a managed asset are the server's operator fields", 
 });
 
 test("the UI leaves no field editable that the server locks", () => {
-  // The server also leaves the schedule tags editable (LOCK_ONLY_FIELDS).
-  const extras: Partial<Record<keyof typeof EDITABLE_FIELDS, string[]>> = { schedule: ["tags"] };
   for (const key of Object.keys(EDITABLE_FIELDS) as (keyof typeof EDITABLE_FIELDS)[]) {
     const fields = OPERATOR_FIELDS[key].filter((field) => field !== "nextRunAt");
-    expect([...EDITABLE_FIELDS[key]].sort()).toEqual([...fields, ...(extras[key] ?? [])].sort());
+    expect([...EDITABLE_FIELDS[key]].sort()).toEqual([...fields].sort());
   }
   // Every other server kind has no operator field: nothing of it is editable anywhere.
   for (const [kind, fields] of Object.entries(OPERATOR_FIELDS)) {

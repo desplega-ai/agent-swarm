@@ -14,8 +14,8 @@ export function isManaged(managedBy: ManagedBy | null | undefined): managedBy is
 /**
  * The fields that a user can still change on a managed asset. Mirrors
  * `OPERATOR_FIELDS` in packages/extensions/src/operator-fields.ts (without the
- * scheduler's `nextRunAt`), plus the schedule `tags`, which the server also
- * leaves editable. Every other field is package content.
+ * scheduler's `nextRunAt`). Every other field is package content, or locked like it
+ * (`LOCK_ONLY_FIELDS` in src/be/resources/gates.ts).
  */
 export const EDITABLE_FIELDS: Record<ExtensionAssetKind, readonly string[]> = {
   script: ["key"],
