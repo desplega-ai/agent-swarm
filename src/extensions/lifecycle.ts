@@ -1,3 +1,4 @@
+import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import { extensionStateNamespace } from "@desplega/extensions/runtime-operations";
 import { getStorage } from "@/be/storage";
 import {
@@ -36,7 +37,16 @@ import {
 } from "./loader";
 import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bridge";
 import { revokeExtensionCredentials } from "./principal";
-import { missingRuntimeGrants } from "./runtime-grants";
+import {
+  addRuntimeGrants,
+  type ConsentedGrant,
+  grantConsent,
+  grantedRuntimeOperations,
+  missingRuntimeGrants,
+  plannedRuntimeGrants,
+  storedVersionWithContent,
+  versionRuntimeOperations,
+} from "./runtime-grants";
 
 const EXTENSION_RELOAD_INTERVAL_MS = 30_000;
 
@@ -194,25 +204,62 @@ export async function disableExtension(
 
 /**
  * An activation refused because the version would run as the extension without a grant for
- * runtime operations its code uses. Nothing changed. Grant them, or activate with `force`.
+ * runtime operations its code uses, and nobody consented to grant them: the code names an
+ * operation that no grant allows (`unsupported`), or the caller may not grant and the version
+ * is not catalog content. Nothing changed. An admin grants them, or activate with `force`.
  */
 export class ExtensionGrantsMissingError extends Error {
   constructor(
     readonly version: number,
     readonly operations: string[],
+    detail?: string | null,
   ) {
     super(
-      `Version ${version} would run as the extension without a grant for: ${operations.join(", ")}. Grant them to version ${version} with PUT /api/extensions/{id}/runtime-grants first, or activate with force: true to run it without them (each call to one is then denied).`,
+      `Version ${version} would run as the extension without a grant for: ${operations.join(", ")}. An admin activates it to grant the supported ones in the same step, or grants them to version ${version} with PUT /api/extensions/{id}/runtime-grants first. An unsupported operation is never granted. Activate with force: true to run it without them (each call to one is then denied).${detail ? ` ${detail}` : ""}`,
     );
     this.name = "ExtensionGrantsMissingError";
   }
 }
+
+/**
+ * Consent to grant at activation. `callerMayGrant` asks whether the caller has
+ * `extension.grant`. It runs only when the version is not catalog content and needs a grant.
+ */
+export type ActivationGrant = Omit<ConsentedGrant, "consent"> & { callerMayGrant: () => boolean };
 
 export async function activateVersion(
   id: string,
   version: number,
   opts: { by?: string | null; agentId?: string; force?: boolean } = {},
 ): Promise<Extension> {
+  return (await activateVersionWithGrants(id, version, opts)).extension;
+}
+
+/** The content hash of a stored snapshot, computed from its manifest and files. Null when it does not match the stored hash. */
+function snapshotContentHash(snapshot: {
+  manifestJson: string;
+  filesJson: string;
+  contentHash: string;
+}): string | null {
+  const manifest = ExtensionManifestSchema.safeParse(JSON.parse(snapshot.manifestJson));
+  if (!manifest.success) return null;
+  const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+  const computed = bundleContentHash(manifest.data, canonicalFiles(files));
+  return computed === snapshot.contentHash ? computed : null;
+}
+
+/**
+ * Activate a stored version. Without `force`, and with `opts.grant`, the version first gets the
+ * grantable operations its code uses and is not granted yet, when someone consents
+ * (`grantConsent`: catalog content, or a caller who may grant), in the activation transaction.
+ * `autoGranted` lists the operations it added, sorted. `autoGrantSkipped` says why it granted
+ * nothing although someone consents (the grant limit), or is null.
+ */
+export async function activateVersionWithGrants(
+  id: string,
+  version: number,
+  opts: { by?: string | null; agentId?: string; force?: boolean; grant?: ActivationGrant } = {},
+): Promise<{ extension: Extension; autoGranted: string[]; autoGrantSkipped: string | null }> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
   const snapshot = await getExtensionVersion(id, version);
@@ -223,20 +270,53 @@ export async function activateVersion(
     ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
   );
+  const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
+  // The operations to grant: the ungranted ones, never an unsupported one.
+  const ungranted = missing.length
+    ? ((await versionRuntimeOperations(id, version))?.ungranted ?? [])
+    : [];
+  // The catalog check reads the content itself, not only the hash stored next to it.
+  const consent =
+    opts.grant && ungranted.length > 0
+      ? grantConsent(current.name, snapshotContentHash(snapshot), opts.grant.callerMayGrant)
+      : null;
+  const grantPlan = consent
+    ? plannedRuntimeGrants(
+        version,
+        await grantedRuntimeOperations(id, version, snapshot.contentHash),
+        ungranted,
+      )
+    : { operations: [], skipped: null };
+  const toGrant = grantPlan.operations;
   // Another version would run as the extension: refuse while its code uses operations that it
-  // is not granted, before anything changes. The active version keeps running.
-  if (version !== current.activeVersion && !opts.force) {
-    const missing = (await missingRuntimeGrants(current, version)) ?? [];
-    if (missing.length > 0) throw new ExtensionGrantsMissingError(version, missing);
+  // would not be granted, before anything changes. The active version keeps running.
+  if (version !== current.activeVersion) {
+    const left = missing.filter((operation) => !toGrant.includes(operation));
+    if (left.length > 0) throw new ExtensionGrantsMissingError(version, left, grantPlan.skipped);
   }
 
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
   const wasEnabled = current.enabled;
   if (wasEnabled) await disableExtension(id, opts);
-  let activated: Extension | null;
+  let activated: {
+    extension: Extension;
+    autoGranted: string[];
+    autoGrantSkipped: string | null;
+  } | null;
   try {
     activated = await getStorage().transaction(async () => {
       const before = await getExtensionById(id);
+      // Before the activation: it keeps the grants of the version that becomes active.
+      const autoGranted =
+        consent && opts.grant && toGrant.length > 0
+          ? await addRuntimeGrants({
+              extension: current,
+              version,
+              contentHash: snapshot.contentHash,
+              operations: toGrant,
+              grant: { consent, actor: opts.grant.actor, agentId: opts.grant.agentId },
+            })
+          : [];
       const row = await activateExtensionVersionSnapshot(id, version, opts.by);
       if (!row) return null;
       await carryLegacyState(before, row);
@@ -249,7 +329,7 @@ export async function activateVersion(
         actor: opts.by,
         actorAgentId: opts.agentId,
       });
-      return row;
+      return { extension: row, autoGranted, autoGrantSkipped: grantPlan.skipped };
     });
     if (!activated)
       throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
@@ -258,7 +338,7 @@ export async function activateVersion(
     if (wasEnabled) await restoreEnabled(id, opts);
     throw error;
   }
-  return wasEnabled ? await enableExtension(id, opts) : activated;
+  return wasEnabled ? { ...activated, extension: await enableExtension(id, opts) } : activated;
 }
 
 async function restoreEnabled(
@@ -294,16 +374,24 @@ export class ExtensionAssetsInvalidError extends Error {
 
 export type InstallWithAssetsResult = InstallExtensionResult & {
   assets: ReconcileResult | null;
+  /** The operations that `grant` added to the installed version, sorted. */
+  autoGranted: string[];
 };
+
+/** Operations to grant to the installed version, with the consent for them. */
+export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
 
 /**
  * Install a validated bundle and the assets it declares in one transaction:
- * the extension rows, the `ext:<name>` agent of a legacy installation, then every asset
- * (created disabled). Asset checks run first, outside the transaction. Assets are written
- * only when the installed version is the active one; a staged version gets them on activation.
+ * the extension rows, the `ext:<name>` agent of a legacy installation, the grants of `grant`
+ * for the stored version that holds the installed content (the newest one, or the active one
+ * after a rollback), then every asset (created disabled).
+ * Asset checks run first, outside the transaction. Assets are written only when the installed
+ * version is the active one; a staged version gets them on activation. A failed grant write
+ * rolls back the install.
  */
 export async function installExtensionWithAssets(
-  args: InstallExtensionArgs,
+  args: InstallExtensionArgs & { grant?: InstallGrant },
 ): Promise<InstallWithAssetsResult> {
   const plan = await planAssets(args.manifest, args.files);
   return await getStorage().transaction(async () => {
@@ -312,6 +400,18 @@ export async function installExtensionWithAssets(
     // this install activates a version stored from migration 463 on.
     const installed = await installExtension(args);
     const extension = installed.extension;
+    const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
+    const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
+    const autoGranted =
+      args.grant && target !== null
+        ? await addRuntimeGrants({
+            extension,
+            version: target,
+            contentHash,
+            operations: args.grant.operations,
+            grant: args.grant,
+          })
+        : [];
     await carryLegacyState(before, extension);
     const previousVersion = before?.activeVersion ?? null;
     const agentId = await legacyAgentId(extension);
@@ -326,7 +426,7 @@ export async function installExtensionWithAssets(
             actorAgentId: args.agentId,
           })
         : null;
-    return { ...installed, assets };
+    return { ...installed, assets, autoGranted };
   });
 }
 

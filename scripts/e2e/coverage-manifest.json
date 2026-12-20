@@ -428,7 +428,7 @@
       ]
     },
     "extension-lead-gating": {
-      "description": "Install by catalog name, enable and disable by lead tool, hook blocks and unblocks, run log, version list, owner delete",
+      "description": "Install by catalog name (catalog content is granted the runtime operations its code uses at install, with no admin step), enable and disable by lead tool, hook blocks and unblocks, run log, version list, owner delete",
       "scenarios": ["extensions", "platformb-extensions"]
     },
     "extension-credential-select": {

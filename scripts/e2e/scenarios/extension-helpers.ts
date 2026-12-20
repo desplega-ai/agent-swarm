@@ -23,7 +23,8 @@ export async function adminToken(api: ApiClient, name: string) {
 
 /**
  * Grant `operations` to the active version of an extension, as an admin. A new install runs as
- * the extension itself and gets no runtime operation until an admin grants it.
+ * the extension itself. Without consent at install (an admin caller, or catalog content of this
+ * image) it gets no runtime operation until an admin grants it.
  */
 export async function grantActiveVersion(
   api: ApiClient,

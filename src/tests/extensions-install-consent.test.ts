@@ -1,0 +1,742 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { MAX_RUNTIME_GRANTS } from "@desplega/extensions/runtime-operations";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  closeDb,
+  createAgent,
+  createTaskExtended,
+  createUser,
+  getDbClient,
+  getKv,
+  initDb,
+  upsertKv,
+} from "../be/db";
+import {
+  getExtensionById,
+  getExtensionByName,
+  getExtensionVersion,
+  listExtensionRuns,
+} from "../be/extensions/db";
+import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import { getStorage } from "../be/storage";
+import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
+import { activeRunBinding, resolveExtensionPrincipal } from "../extensions/principal";
+import { replaceRuntimeGrants } from "../extensions/runtime-grants";
+import { handleCore } from "../http/core";
+import { handleExtensions } from "../http/extensions";
+import { getPathSegments, parseQueryParams } from "../http/utils";
+import { decide, type PermissionVerb } from "../rbac";
+import { registerExtensionActivateVersionTool } from "../tools/extension-activate-version";
+import { registerExtensionInstallTool } from "../tools/extension-install";
+import type { User } from "../types";
+import { setRequestAuth } from "../utils/request-auth-context";
+import { refreshSecretScrubberCache } from "../utils/secret-scrubber";
+import {
+  type BundleFixture,
+  loadBundleFixture,
+  markLegacyInstallation,
+  resetFixtureCatalog,
+  useFixtureCatalog,
+} from "./fixtures/extensions/load";
+
+/**
+ * Install is consent: an install, an upgrade or an activation grants the operations that the
+ * version's code uses when the caller may grant (`extension.grant`), or when the version is
+ * exactly the catalog entry of its name in this image. Any other caller keeps today's
+ * behaviour: no grant, an upgrade stays staged, an activation answers 409.
+ */
+
+const TEST_DB_PATH = "./test-extensions-install-consent.sqlite";
+const API_KEY = "test-extensions-install-consent-key-1234567890";
+const ADMIN = "admin-user-1";
+const EDITOR = "editor-user-1";
+const EDITOR_VERBS: PermissionVerb[] = [
+  "extension.write",
+  "extension.activate",
+  "extension.install.inline",
+];
+
+type Caller =
+  | { kind: "operator" }
+  | { kind: "agent"; agentId: string; sourceTaskId?: string }
+  | { kind: "user"; userId: string; verbs?: PermissionVerb[] };
+
+const OPERATOR: Caller = { kind: "operator" };
+const admin: Caller = { kind: "user", userId: ADMIN };
+const editor: Caller = { kind: "user", userId: EDITOR, verbs: EDITOR_VERBS };
+
+type TestResponse = { status: number; body: Record<string, unknown> };
+
+async function removeDbFiles(): Promise<void> {
+  for (const suffix of ["", "-wal", "-shm"]) {
+    await Bun.file(TEST_DB_PATH + suffix)
+      .delete()
+      .catch(() => {});
+  }
+}
+
+async function dispatch(caller: Caller, path: string, body?: unknown): Promise<TestResponse> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${API_KEY}`,
+    "content-type": "application/json",
+  };
+  if (caller.kind === "agent") headers["x-agent-id"] = caller.agentId;
+  if (caller.kind === "agent" && caller.sourceTaskId) {
+    headers["x-source-task-id"] = caller.sourceTaskId;
+  }
+  const req = Readable.from(
+    body === undefined ? [] : [Buffer.from(JSON.stringify(body))],
+  ) as IncomingMessage;
+  req.method = body === undefined ? "GET" : "POST";
+  req.url = path;
+  req.headers = headers;
+  let status = 200;
+  let text = "";
+  const res = {
+    headersSent: false,
+    writableEnded: false,
+    setHeader() {},
+    writeHead(code: number) {
+      status = code;
+      this.headersSent = true;
+      return this;
+    },
+    end(chunk?: unknown) {
+      if (chunk !== undefined) text += String(chunk);
+      this.writableEnded = true;
+      return this;
+    },
+  } as unknown as ServerResponse;
+  const agentId = caller.kind === "agent" ? caller.agentId : undefined;
+  if (!(await handleCore(req, res, agentId, API_KEY))) {
+    if (caller.kind === "user") {
+      setRequestAuth(req, {
+        kind: "user",
+        userId: caller.userId,
+        user: { id: caller.userId } as User,
+        grant: caller.verbs
+          ? { grantsAll: false, verbs: new Set(caller.verbs) }
+          : { grantsAll: true, verbs: new Set() },
+      });
+    }
+    if (
+      !(await handleExtensions(req, res, getPathSegments(path), parseQueryParams(path), agentId))
+    ) {
+      throw new Error(`no route for ${path}`);
+    }
+  }
+  return { status, body: text ? (JSON.parse(text) as Record<string, unknown>) : {} };
+}
+
+/** `useFixtureCatalog` under a name that lint does not read as a React hook, for use inside `try`. */
+const setCatalog = useFixtureCatalog;
+
+const installInline = (caller: Caller, bundle: BundleFixture) =>
+  dispatch(caller, "/api/extensions/install", { manifest: bundle.manifest, files: bundle.files });
+const installTemplate = (caller: Caller, template: string) =>
+  dispatch(caller, "/api/extensions/install", { template });
+const activate = (caller: Caller, id: string, version: number) =>
+  dispatch(caller, `/api/extensions/${id}/activate-version`, { version });
+
+/** A bundle named `name` whose hook calls the given `ctx.swarm` statements. */
+async function bundle(name: string, calls: string[] = [], version = "1.0.0") {
+  const base = await loadBundleFixture("minimal");
+  return {
+    manifest: { ...base.manifest, name, version },
+    files: {
+      "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", async (_event, ctx) => {
+${calls.map((call) => `    await ${call};`).join("\n")}
+    return { action: "continue" };
+  });
+};
+
+export default extension;
+`,
+    },
+  } satisfies BundleFixture;
+}
+
+const DB_QUERY = 'ctx.swarm.db_query({ sql: "SELECT 1" })';
+const CONFIG_GET = 'ctx.swarm.config_get({ key: "X" })';
+const UNSUPPORTED = 'ctx.swarm.task_cancel({ taskId: "t" })';
+
+async function grantRows(id: string, version: number) {
+  const snapshot = await getExtensionVersion(id, version);
+  if (!snapshot) return [];
+  return await getStorage().repos.extensions.listPermissions(id, version, snapshot.contentHash);
+}
+
+async function grantEvents(id: string) {
+  return (await listExtensionRuns(id))
+    .filter((run) => run.event.startsWith("lifecycle.runtime-grants."))
+    .map((run) => ({ event: run.event, agentId: run.agentId, version: run.version }));
+}
+
+/** An enabled legacy installation of `v1` with one entry in its `ext:` agent's KV state. */
+async function enabledLegacy(v1: BundleFixture, install: () => Promise<TestResponse>) {
+  const installed = await install();
+  expect(installed.status).toBe(200);
+  const id = (installed.body.extension as { id: string }).id;
+  await markLegacyInstallation(id);
+  const enabled = await enableExtension(id);
+  expect(enabled.agentId).toBeString();
+  await upsertKv({
+    namespace: `task:agent:${enabled.agentId}`,
+    key: `ext:${v1.manifest.name}:count`,
+    value: 7,
+    valueType: "integer",
+  });
+  return id;
+}
+
+async function expectCarriedState(id: string, name: string) {
+  expect((await getKv(`extension:${id}`, `ext:${name}:count`))?.value).toBe(7);
+}
+
+let leadId: string;
+
+beforeAll(async () => {
+  await removeDbFiles();
+  initDb(TEST_DB_PATH);
+  setScriptEmbeddingProviderForTests({
+    name: "test/noop-install-consent",
+    dimensions: 1,
+    async embed() {
+      return null;
+    },
+    async embedBatch(texts: string[]) {
+      return texts.map(() => null);
+    },
+  });
+  process.env.AGENT_SWARM_API_KEY = API_KEY;
+  delete process.env.API_KEY;
+  refreshSecretScrubberCache();
+  leadId = (await createAgent({ name: "consent-lead", isLead: true, status: "idle" })).id;
+});
+
+afterAll(async () => {
+  resetFixtureCatalog();
+  await stopExtensionRuntime();
+  setScriptEmbeddingProviderForTests(null);
+  closeDb();
+  await removeDbFiles();
+  delete process.env.EXTENSION_ALLOW_INLINE_INSTALL;
+  delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+  delete process.env.RBAC_ENABLED;
+});
+
+beforeEach(async () => {
+  await stopExtensionRuntime();
+  await getDbClient().run("DELETE FROM extensions");
+  await useFixtureCatalog(["minimal"]);
+  process.env.EXTENSION_ALLOW_INLINE_INSTALL = "true";
+  delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+  delete process.env.RBAC_ENABLED;
+});
+
+describe("install is consent: a caller who may grant", () => {
+  test("an admin upgrades an enabled legacy install: it activates as the extension with its grant", async () => {
+    const v1 = await bundle("consent-legacy");
+    const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+    const upgraded = await installInline(
+      admin,
+      await bundle("consent-legacy", [DB_QUERY], "1.1.0"),
+    );
+    expect(upgraded.status).toBe(200);
+    expect(upgraded.body.autoGranted).toEqual(["db-query"]);
+    expect(upgraded.body.extension).toMatchObject({
+      version: 2,
+      activeVersion: 2,
+      enabled: true,
+      identityMode: "principal",
+    });
+    expect(await grantRows(id, 2)).toEqual([
+      expect.objectContaining({ operation: "db-query", created_by: ADMIN }),
+    ]);
+    await expectCarriedState(id, "consent-legacy");
+    expect(await grantEvents(id)).toEqual([
+      { event: "lifecycle.runtime-grants.consented", agentId: null, version: 2 },
+    ]);
+  });
+
+  test("the operator key with RBAC off does the same", async () => {
+    process.env.RBAC_ENABLED = "false";
+    const v1 = await bundle("consent-rbac-off");
+    const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+    const upgraded = await installInline(
+      OPERATOR,
+      await bundle("consent-rbac-off", [DB_QUERY], "1.1.0"),
+    );
+    expect(upgraded.status).toBe(200);
+    expect(upgraded.body.autoGranted).toEqual(["db-query"]);
+    expect(upgraded.body.extension).toMatchObject({
+      activeVersion: 2,
+      identityMode: "principal",
+    });
+    expect(await grantRows(id, 2)).toEqual([
+      expect.objectContaining({ operation: "db-query", created_by: null }),
+    ]);
+    await expectCarriedState(id, "consent-rbac-off");
+  });
+
+  test("a user without extension.grant, or the operator key with RBAC on, stays staged with no grant", async () => {
+    for (const caller of [editor, OPERATOR]) {
+      await getDbClient().run("DELETE FROM extensions");
+      const v1 = await bundle("consent-editor");
+      const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+      const upgraded = await installInline(
+        caller,
+        await bundle("consent-editor", [DB_QUERY], "1.1.0"),
+      );
+      expect(upgraded.status).toBe(200);
+      expect(upgraded.body.autoGranted).toEqual([]);
+      expect(upgraded.body.extension).toMatchObject({
+        version: 2,
+        activeVersion: 1,
+        identityMode: "legacy",
+      });
+      expect(await grantRows(id, 2)).toEqual([]);
+      expect(await grantEvents(id)).toEqual([]);
+    }
+  });
+
+  test("a new install by an admin is granted while disabled, and the grant applies once enabled", async () => {
+    const installed = await installInline(admin, await bundle("consent-new", [DB_QUERY]));
+    expect(installed.status).toBe(200);
+    expect(installed.body.autoGranted).toEqual(["db-query"]);
+    const id = (installed.body.extension as { id: string }).id;
+    expect(installed.body.extension).toMatchObject({ enabled: false, activeVersion: 1 });
+    expect(await grantRows(id, 1)).toEqual([
+      expect.objectContaining({ operation: "db-query", created_by: ADMIN }),
+    ]);
+    const enabled = await enableExtension(id);
+    const binding = await activeRunBinding(enabled);
+    const principal = await resolveExtensionPrincipal(binding!);
+    const runtime = (operation: string) =>
+      decide({
+        principal: principal!,
+        verb: "extension.runtime",
+        resource: { kind: "extension-operation", operation },
+        source: "mcp",
+      }).allow;
+    expect(runtime("db-query")).toBe(true);
+    expect(runtime("get-tasks")).toBe(false);
+  });
+
+  test("code with an unsupported operation stays staged, even for an admin", async () => {
+    const v1 = await bundle("consent-unsupported");
+    const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+    const upgraded = await installInline(
+      admin,
+      await bundle("consent-unsupported", [DB_QUERY, UNSUPPORTED], "1.1.0"),
+    );
+    expect(upgraded.status).toBe(200);
+    expect(upgraded.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    // The supported operation is prepared for the staged version, the unsupported one never.
+    expect(upgraded.body.autoGranted).toEqual(["db-query"]);
+    expect(upgraded.body.runtimeOperations).toMatchObject({ unsupported: ["cancel-task"] });
+    const refused = await activate(admin, id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: "runtime_grants_missing",
+      operations: ["cancel-task"],
+    });
+  });
+
+  test("activate-version: an admin grants and activates, a user without extension.grant gets 409", async () => {
+    const v1 = await bundle("consent-activate");
+    const installed = await installInline(OPERATOR, v1);
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    const staged = await installInline(
+      editor,
+      await bundle("consent-activate", [DB_QUERY, CONFIG_GET], "1.1.0"),
+    );
+    expect(staged.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    const refused = await activate(editor, id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: "runtime_grants_missing",
+      operations: ["db-query", "get-config"],
+    });
+    expect(await grantRows(id, 2)).toEqual([]);
+    const activated = await activate(admin, id, 2);
+    expect(activated.status).toBe(200);
+    expect(activated.body.autoGranted).toEqual(["db-query", "get-config"]);
+    expect(activated.body.extension).toMatchObject({ activeVersion: 2, enabled: true });
+    expect((await grantRows(id, 2)).map((row) => [row.operation, row.created_by])).toEqual([
+      ["db-query", ADMIN],
+      ["get-config", ADMIN],
+    ]);
+    // Activating it again grants nothing new.
+    expect((await activate(admin, id, 2)).body.autoGranted).toEqual([]);
+  });
+
+  test("a re-install keeps an admin's manual grant and adds only what is missing", async () => {
+    const code = await bundle("consent-dedupe", [DB_QUERY]);
+    const installed = await installInline(OPERATOR, code);
+    const id = (installed.body.extension as { id: string }).id;
+    expect(installed.body.autoGranted).toEqual([]);
+    const snapshot = await getExtensionVersion(id, 1);
+    // An admin's manual grant (the code behind PUT /runtime-grants), of an operation the code
+    // does not use.
+    await replaceRuntimeGrants({
+      extensionId: id,
+      version: 1,
+      contentHash: snapshot!.contentHash,
+      operations: ["get-tasks"],
+      actor: "manual-admin",
+    });
+    const [manual] = await grantRows(id, 1);
+    expect(manual).toMatchObject({ operation: "get-tasks", created_by: "manual-admin" });
+    await Bun.sleep(5);
+    const again = await installInline(admin, code);
+    expect(again.body).toMatchObject({ contentDeduped: true, autoGranted: ["db-query"] });
+    const rows = await grantRows(id, 1);
+    expect(rows.map((row) => row.operation)).toEqual(["db-query", "get-tasks"]);
+    // The manual row is untouched: who set it, and when.
+    expect(rows.find((row) => row.operation === "get-tasks")).toEqual(manual!);
+    expect(rows.find((row) => row.operation === "db-query")?.created_by).toBe(ADMIN);
+    const third = await installInline(admin, code);
+    expect(third.body.autoGranted).toEqual([]);
+    expect(await grantRows(id, 1)).toEqual(rows);
+  });
+
+  test("force: true activates without a grant and grants nothing", async () => {
+    const installed = await installInline(OPERATOR, await bundle("consent-force"));
+    const id = (installed.body.extension as { id: string }).id;
+    await installInline(editor, await bundle("consent-force", [DB_QUERY], "1.1.0"));
+    const forced = await dispatch(admin, `/api/extensions/${id}/activate-version`, {
+      version: 2,
+      force: true,
+    });
+    expect(forced.status).toBe(200);
+    expect(forced.body).toMatchObject({ autoGranted: [], extension: { activeVersion: 2 } });
+    expect(await grantRows(id, 2)).toEqual([]);
+    expect(await grantEvents(id)).toEqual([]);
+  });
+
+  test("over the grant limit nothing is granted automatically: the upgrade stays staged and says why", async () => {
+    const v1 = await bundle("consent-limit");
+    const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+    const namespaces = Array.from(
+      { length: MAX_RUNTIME_GRANTS + 1 },
+      (_, i) => `ctx.swarm.kv_get({ namespace: "ext:limit-${i}", key: "k" })`,
+    );
+    const upgraded = await installInline(admin, await bundle("consent-limit", namespaces, "1.1.0"));
+    expect(upgraded.status).toBe(200);
+    expect(upgraded.body).toMatchObject({
+      autoGranted: [],
+      extension: { version: 2, activeVersion: 1 },
+    });
+    expect(String(upgraded.body.autoGrantSkipped)).toContain(
+      `more than the limit of ${MAX_RUNTIME_GRANTS}`,
+    );
+    expect(await grantRows(id, 2)).toEqual([]);
+    const refused = await activate(admin, id, 2);
+    expect(refused.status).toBe(409);
+    expect(String(refused.body.message)).toContain("more than the limit");
+  });
+
+  test("a failed grant write rolls back the install and the activation", async () => {
+    const repo = getStorage().repos.extensions;
+    const original = repo.addPermissions.bind(repo);
+    const failing = async () => {
+      throw new Error("grant write failed");
+    };
+    try {
+      repo.addPermissions = failing;
+      await expect(
+        installInline(admin, await bundle("consent-rollback", [DB_QUERY])),
+      ).rejects.toThrow("grant write failed");
+      expect(await getExtensionByName("consent-rollback")).toBeNull();
+
+      repo.addPermissions = original;
+      const v1 = await bundle("consent-rollback");
+      const installed = await installInline(OPERATOR, v1);
+      const id = (installed.body.extension as { id: string }).id;
+      await enableExtension(id);
+      repo.addPermissions = failing;
+      await expect(
+        installInline(admin, await bundle("consent-rollback", [DB_QUERY], "1.1.0")),
+      ).rejects.toThrow("grant write failed");
+      expect(await getExtensionById(id)).toMatchObject({ version: 1, activeVersion: 1 });
+
+      repo.addPermissions = original;
+      await installInline(editor, await bundle("consent-rollback", [DB_QUERY], "1.1.0"));
+      repo.addPermissions = failing;
+      const failed = await activate(admin, id, 2);
+      expect(failed.status).toBe(500);
+      expect(await getExtensionById(id)).toMatchObject({
+        version: 2,
+        activeVersion: 1,
+        enabled: true,
+      });
+      expect(await grantRows(id, 2)).toEqual([]);
+    } finally {
+      repo.addPermissions = original;
+    }
+  });
+});
+
+describe("catalog content is trusted", () => {
+  test("a worker's catalog install is granted, and a Lead's task requester is not the grantor", async () => {
+    const workerId = (await createAgent({ name: "consent-worker", isLead: false, status: "idle" }))
+      .id;
+    await useFixtureCatalog({ "catalog-worker": await bundle("catalog-worker", [DB_QUERY]) });
+    const byWorker = await installTemplate({ kind: "agent", agentId: workerId }, "catalog-worker");
+    expect(byWorker.status).toBe(200);
+    expect(byWorker.body).toMatchObject({
+      autoGranted: ["db-query"],
+      extension: { createdByAgentId: workerId, enabled: false },
+    });
+
+    const requester = await createUser({ name: "Consent requester", email: "req@example.com" });
+    const task = await createTaskExtended("install the gate", {
+      agentId: leadId,
+      requestedByUserId: requester.id,
+    });
+    await useFixtureCatalog({ "catalog-requester": await bundle("catalog-requester", [DB_QUERY]) });
+    const byLead = await installTemplate(
+      { kind: "agent", agentId: leadId, sourceTaskId: task.id },
+      "catalog-requester",
+    );
+    const id = (byLead.body.extension as { id: string }).id;
+    // The requester is the audit user of the install, but it never consents.
+    expect(await grantRows(id, 1)).toEqual([
+      expect.objectContaining({ operation: "db-query", created_by: null }),
+    ]);
+  });
+
+  test("a catalog reinstall after a rollback keeps the rolled-back version active", async () => {
+    const v1 = await bundle("catalog-rollback", [DB_QUERY]);
+    await useFixtureCatalog({ "catalog-rollback": v1 });
+    const installed = await installTemplate(OPERATOR, "catalog-rollback");
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    expect(
+      (await installInline(admin, await bundle("catalog-rollback", [], "2.0.0"))).body,
+    ).toMatchObject({ extension: { version: 2, activeVersion: 2 } });
+    // Roll back to version 1 without its grant: the row now holds version 1's content.
+    const rolledBack = await dispatch(admin, `/api/extensions/${id}/activate-version`, {
+      version: 1,
+      force: true,
+    });
+    expect(rolledBack.body).toMatchObject({ extension: { version: 2, activeVersion: 1 } });
+    expect(await grantRows(id, 1)).toEqual([]);
+
+    const again = await installTemplate({ kind: "agent", agentId: leadId }, "catalog-rollback");
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({
+      contentDeduped: true,
+      autoGranted: ["db-query"],
+      extension: { version: 2, activeVersion: 1 },
+    });
+    const v1Hash = (await getExtensionVersion(id, 1))!.contentHash;
+    expect((await getExtensionById(id))?.contentHash).toBe(v1Hash);
+    // The grant lands on version 1, the version that holds this content.
+    expect((await grantRows(id, 1)).map((row) => row.operation)).toEqual(["db-query"]);
+    expect(await grantRows(id, 2)).toEqual([]);
+  });
+
+  test("the MCP tools report what they granted and why an upgrade stays staged", async () => {
+    const server = new McpServer({ name: "consent-tools", version: "1" });
+    registerExtensionInstallTool(server);
+    registerExtensionActivateVersionTool(server);
+    type Tool = { handler: (args: unknown, extra: unknown) => Promise<unknown> };
+    type Result = { content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+    const tools = (server as unknown as { _registeredTools: Record<string, Tool> })
+      ._registeredTools;
+    const meta = { sessionId: "consent-tools", requestInfo: { headers: { "x-agent-id": leadId } } };
+    const savedFetch = globalThis.fetch;
+    const savedBase = process.env.MCP_BASE_URL;
+    process.env.MCP_BASE_URL = "http://consent-tools.test";
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input : input.url,
+      );
+      const caller: Caller = { kind: "agent", agentId: leadId };
+      const response = await dispatch(
+        caller,
+        url.pathname,
+        init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      );
+      return new Response(JSON.stringify(response.body), {
+        status: response.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof globalThis.fetch;
+    try {
+      const v1 = await bundle("catalog-tools");
+      await setCatalog({ "catalog-tools": v1 });
+      const id = await enabledLegacy(v1, () => installTemplate(OPERATOR, "catalog-tools"));
+
+      // Other content from a Lead: staged, with the reason.
+      const staged = (await tools["extension-install"]!.handler(
+        {
+          manifest: (await bundle("catalog-tools", [DB_QUERY, UNSUPPORTED], "1.1.0")).manifest,
+          files: (await bundle("catalog-tools", [DB_QUERY, UNSUPPORTED], "1.1.0")).files,
+        },
+        meta,
+      )) as Result;
+      expect(staged.structuredContent).toMatchObject({
+        success: true,
+        autoGranted: [],
+        staged: true,
+        ungranted: ["db-query"],
+        unsupported: ["cancel-task"],
+      });
+      expect(staged.content[0]?.text).toContain(
+        "Version 2 is staged and version 1 stays active: no grant for db-query; unsupported: cancel-task.",
+      );
+
+      // Catalog content from a Lead: granted and active.
+      await setCatalog({
+        "catalog-tools": await bundle("catalog-tools", [DB_QUERY], "1.2.0"),
+      });
+      const upgraded = (await tools["extension-install"]!.handler(
+        { template: "catalog-tools" },
+        meta,
+      )) as Result;
+      expect(upgraded.structuredContent).toMatchObject({
+        success: true,
+        autoGranted: ["db-query"],
+        staged: false,
+        activeVersion: 3,
+      });
+      expect(upgraded.content[0]?.text).toContain("Granted: db-query.");
+
+      // A rollback by activation, then the catalog version again: the activate tool reports it.
+      await dispatch(admin, `/api/extensions/${id}/activate-version`, { version: 1, force: true });
+      const activated = (await tools["extension-activate-version"]!.handler(
+        { id, version: 3 },
+        meta,
+      )) as Result;
+      expect(activated.structuredContent).toMatchObject({
+        success: true,
+        activeVersion: 3,
+        autoGranted: ["db-query"],
+      });
+      expect(activated.content[0]?.text).toStartWith(
+        "Extension activated. Version 3 is active. Granted: db-query.",
+      );
+    } finally {
+      globalThis.fetch = savedFetch;
+      if (savedBase === undefined) delete process.env.MCP_BASE_URL;
+      else process.env.MCP_BASE_URL = savedBase;
+    }
+  });
+
+  test("a Lead installs a catalog template: granted, and an upgrade of an enabled legacy install activates", async () => {
+    const v1 = await bundle("catalog-lead");
+    await useFixtureCatalog({ "catalog-lead": v1 });
+    const id = await enabledLegacy(v1, () =>
+      installTemplate({ kind: "agent", agentId: leadId }, "catalog-lead"),
+    );
+    expect(await grantRows(id, 1)).toEqual([]);
+
+    const v2 = await bundle("catalog-lead", [DB_QUERY], "1.1.0");
+    await useFixtureCatalog({ "catalog-lead": v2 });
+    const upgraded = await installTemplate({ kind: "agent", agentId: leadId }, "catalog-lead");
+    expect(upgraded.status).toBe(200);
+    expect(upgraded.body.autoGranted).toEqual(["db-query"]);
+    expect(upgraded.body.extension).toMatchObject({
+      version: 2,
+      activeVersion: 2,
+      enabled: true,
+      identityMode: "principal",
+    });
+    expect(await grantRows(id, 2)).toEqual([
+      expect.objectContaining({ operation: "db-query", created_by: null }),
+    ]);
+    await expectCarriedState(id, "catalog-lead");
+    expect(await grantEvents(id)).toEqual([
+      { event: "lifecycle.runtime-grants.catalog", agentId: leadId, version: 2 },
+    ]);
+  });
+
+  test("a new catalog install by a Lead is granted while disabled", async () => {
+    await useFixtureCatalog({ "catalog-new": await bundle("catalog-new", [DB_QUERY]) });
+    const installed = await installTemplate({ kind: "agent", agentId: leadId }, "catalog-new");
+    expect(installed.status).toBe(200);
+    expect(installed.body.autoGranted).toEqual(["db-query"]);
+    expect(installed.body.extension).toMatchObject({ enabled: false, activeVersion: 1 });
+    const id = (installed.body.extension as { id: string }).id;
+    expect((await grantRows(id, 1)).map((row) => row.operation)).toEqual(["db-query"]);
+  });
+
+  test("a Lead with other content gets no grant and no activation: an inline bundle or a changed copy", async () => {
+    const v1 = await bundle("catalog-copy");
+    await useFixtureCatalog({ "catalog-copy": v1 });
+    const id = await enabledLegacy(v1, () => installTemplate(OPERATOR, "catalog-copy"));
+    // Same name as the catalog entry, other content.
+    const changed = await installInline(
+      { kind: "agent", agentId: leadId },
+      await bundle("catalog-copy", [DB_QUERY], "1.1.0"),
+    );
+    expect(changed.status).toBe(200);
+    expect(changed.body.autoGranted).toEqual([]);
+    expect(changed.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    expect(await grantRows(id, 2)).toEqual([]);
+
+    const inline = await installInline(
+      { kind: "agent", agentId: leadId },
+      await bundle("not-in-catalog", [DB_QUERY]),
+    );
+    expect(inline.body.autoGranted).toEqual([]);
+    const inlineId = (inline.body.extension as { id: string }).id;
+    expect(await grantRows(inlineId, 1)).toEqual([]);
+  });
+
+  test("a Lead that may not activate leaves a catalog upgrade staged, with its grants prepared", async () => {
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    const v1 = await bundle("catalog-no-activate");
+    await useFixtureCatalog({ "catalog-no-activate": v1 });
+    const id = await enabledLegacy(v1, () => installTemplate(OPERATOR, "catalog-no-activate"));
+    await useFixtureCatalog({
+      "catalog-no-activate": await bundle("catalog-no-activate", [DB_QUERY], "1.1.0"),
+    });
+    const upgraded = await installTemplate(
+      { kind: "agent", agentId: leadId },
+      "catalog-no-activate",
+    );
+    expect(upgraded.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    expect(upgraded.body.autoGranted).toEqual(["db-query"]);
+    expect((await grantRows(id, 2)).map((row) => row.operation)).toEqual(["db-query"]);
+  });
+
+  test("a Lead activates a staged version: granted when it is catalog content, 409 otherwise", async () => {
+    const v1 = await bundle("catalog-activate");
+    await useFixtureCatalog({ "catalog-activate": v1 });
+    const installed = await installTemplate(OPERATOR, "catalog-activate");
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    const v2 = await bundle("catalog-activate", [DB_QUERY], "1.1.0");
+    // Staged by a user who may not grant, while the catalog still holds version 1.
+    const staged = await installInline(editor, v2);
+    expect(staged.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    const lead: Caller = { kind: "agent", agentId: leadId };
+    const refused = await activate(lead, id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: "runtime_grants_missing",
+      operations: ["db-query"],
+    });
+    // The image now ships version 2 as the catalog entry.
+    await useFixtureCatalog({ "catalog-activate": v2 });
+    const activated = await activate(lead, id, 2);
+    expect(activated.status).toBe(200);
+    expect(activated.body.autoGranted).toEqual(["db-query"]);
+    expect(activated.body.extension).toMatchObject({ activeVersion: 2, enabled: true });
+    expect(await grantEvents(id)).toEqual([
+      { event: "lifecycle.runtime-grants.catalog", agentId: leadId, version: 2 },
+    ]);
+    expect((await getExtensionById(id))?.identityMode).toBe("principal");
+    expect((await getExtensionByName("catalog-activate"))?.activeVersion).toBe(2);
+  });
+});

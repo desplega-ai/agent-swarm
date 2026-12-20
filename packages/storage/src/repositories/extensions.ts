@@ -344,6 +344,13 @@ export interface ExtensionsRepository {
    * and writes nothing (returns false) when the extension is missing.
    */
   replacePermissions(grant: ExtensionPermissionsReplace): Promise<boolean>;
+  /**
+   * Adds `operations` to the runtime grants of one version and content hash, in one
+   * transaction. Locks the extension row first. A grant that already exists keeps its row as it
+   * is (its `created_by` and `createdAt`). Returns the operations it inserted, sorted, or null
+   * when the extension is missing (then it writes nothing).
+   */
+  addPermissions(grant: ExtensionPermissionsReplace): Promise<string[] | null>;
   /** Deletes every runtime grant of the installation. */
   deletePermissions(extensionId: string): Promise<void>;
 
@@ -697,6 +704,29 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
           )`);
       }
       return true;
+    });
+  }
+
+  addPermissions(g: ExtensionPermissionsReplace): Promise<string[] | null> {
+    return this.db.transaction(async () => {
+      // The same row lock as replacePermissions: an activation or a replace runs before or after.
+      const locked = await this.db.get<{ activeVersion: number }>(
+        sql`SELECT "activeVersion" FROM extensions WHERE id = ${g.extensionId}${forUpdate}`,
+      );
+      if (!locked) return null;
+      const inserted: string[] = [];
+      for (const operation of new Set(g.operations)) {
+        const row = await this.db.get<{ operation: string }>(sql`
+          INSERT INTO extension_permissions (
+            "extensionId", version, operation, "contentHash", created_by, updated_by, "createdAt"
+          ) VALUES (
+            ${g.extensionId}, ${g.version}, ${operation}, ${g.contentHash}, ${g.actor}, ${g.actor}, ${g.now}
+          )
+          ON CONFLICT ("extensionId", version, operation) DO NOTHING
+          RETURNING operation`);
+        if (row) inserted.push(row.operation);
+      }
+      return inserted.sort();
     });
   }
 

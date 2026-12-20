@@ -315,10 +315,24 @@ A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission`
 ## Runtime grants
 
 An administrator can grant runtime operations to one stored version of an installed extension: the active version, or another version before you activate it.
+An install or an activation can also grant them (see below).
 A grant binds to that version and its content hash.
 
 A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
-Grant what the hooks need before you enable a new install, or their calls are denied.
+
+Install is consent.
+An install, an upgrade, or an `activate-version` call grants the version the supported operations that its code uses, in the same step, when one of these is true:
+
+- The caller may grant: an admin user with RBAC on, or the operator key or a dashboard user with RBAC off.
+- The version has exactly the content of the catalog entry with its name in this image. That code ships in the image and is reviewed in the repository, so a lead or a worker gets the grants too.
+
+The response lists what the call granted in `autoGranted`.
+Grants that the version already has stay as they are.
+A grant from catalog content records no person: the run log names the catalog as the reason.
+When the version would hold more than 64 grants, the call grants nothing and says why in `autoGrantSkipped`.
+The configuration (`config`) is not part of the catalog content: whoever installs a template chooses it.
+Any other caller, for example a lead that installs an inline bundle or a changed copy of a template, grants nothing: an admin grants what the hooks need, or their calls are denied.
+The task requester is never consent, because a lead can name any requester on a task that it creates.
 
 | Operation | What it allows |
 |---|---|
@@ -357,8 +371,8 @@ An older version never gets its old grants back. Before a rollback, review that 
 Uninstall deletes the grants.
 
 `GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
-`activate-version` refuses a version that would run with operations it is not granted. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
-Grant them to that version first, or send `"force": true` to activate it without them:
+`activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or a caller that may not grant with content that is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+An admin activates it or grants them to that version first, or send `"force": true` to activate it without them (`force` grants nothing):
 
 ```bash
 curl -X POST "$API/api/extensions/<id>/activate-version" \
@@ -367,8 +381,10 @@ curl -X POST "$API/api/extensions/<id>/activate-version" \
   -d '{"version":3,"force":true}'
 ```
 
-A new version that you install over an enabled extension becomes active at once only when its code uses no operation without a grant.
-Otherwise it stays staged and the current version keeps running: grant the staged version, then activate it.
+A new version that the operator key or a dashboard user installs over an enabled extension becomes active at once, when its code uses no operation without a grant after the grants of the install.
+A lead that may activate does the same for catalog content.
+Otherwise the new version stays staged and the current version keeps running: an admin activates it, or grants the staged version first.
+Code that uses an unsupported operation always stays staged.
 
 ## Install and operate
 

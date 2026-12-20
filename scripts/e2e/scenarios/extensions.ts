@@ -1,7 +1,7 @@
 import { asRecord, expect, expectStatus } from "../http";
 import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
-import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
+import { legacyExtensionsFixture } from "./extension-helpers";
 import { ask, registerLead, registerWorker } from "./slack-helpers";
 
 /**
@@ -128,7 +128,6 @@ export const extensions: Scenario = {
     const leftoverTaskIds: string[] = [];
     let leadConnection: McpConnection | undefined;
     let workerConnection: McpConnection | undefined;
-    let adminId: string | undefined;
 
     try {
       const leadId = await registerLead(ctx, `e2e-extension-lead-${ctx.nonce}`);
@@ -324,10 +323,12 @@ export const extensions: Scenario = {
       });
       const notifyId = extensionId(asRecord(notifyInstall.extension), "notify-on-complete");
       installedIds.add(notifyId);
-      // It runs as the extension itself: an admin grants its Slack post.
-      const admin = await adminToken(ctx.api, `Extensions admin ${ctx.nonce}`);
-      adminId = admin.userId;
-      await grantActiveVersion(ctx.api, admin, notifyId, ["slack-post"]);
+      // It runs as the extension itself. Its content is the catalog entry of this image, so the
+      // install grants its Slack post (install is consent), with no admin step.
+      expect(
+        JSON.stringify(notifyInstall.autoGranted) === JSON.stringify(["slack-post"]),
+        `the catalog install was not granted its Slack post: ${JSON.stringify(notifyInstall)}`,
+      );
       await enable(ctx, notifyId);
       await enable(ctx, verificationId);
 
@@ -396,10 +397,6 @@ export const extensions: Scenario = {
       await cleanupExtensions(ctx, installedIds);
       for (const taskId of leftoverTaskIds) {
         await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
-      }
-      // People cannot be deleted: leave the extra admin without admin rights.
-      if (adminId) {
-        await ctx.api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["viewer"] } });
       }
     }
   },
