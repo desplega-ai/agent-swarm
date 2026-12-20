@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   createCallLimiter,
+  createConcurrencyGate,
   EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_DENIED_OPERATIONS,
   EXTENSION_RUNTIME_OPERATIONS,
@@ -95,5 +96,23 @@ describe("createCallLimiter", () => {
     }
     expect(limiter.take("a", 59_999)).toBe(false);
     expect(limiter.take("a", 61_000)).toBe(true);
+  });
+});
+
+describe("createConcurrencyGate", () => {
+  test("refuses a run past the limit and admits one again after a release", () => {
+    const gate = createConcurrencyGate(2);
+    const first = gate.enter("a");
+    const second = gate.enter("a");
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(gate.enter("a")).toBeNull();
+    // Another installation has its own count.
+    expect(gate.enter("b")).not.toBeNull();
+    first?.();
+    // A second release of the same run frees nothing more.
+    first?.();
+    expect(gate.enter("a")).not.toBeNull();
+    expect(gate.enter("a")).toBeNull();
   });
 });

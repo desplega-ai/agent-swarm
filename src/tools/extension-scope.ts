@@ -1,3 +1,7 @@
+import {
+  createConcurrencyGate,
+  EXTENSION_CONCURRENT_SCRIPT_RUNS,
+} from "@desplega/extensions/runtime-operations";
 import { recordInlineScriptRun } from "@/be/db";
 import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
 import { getScript } from "@/be/scripts/db";
@@ -62,6 +66,8 @@ export async function extensionOwnsRun(
   );
 }
 
+const ownScriptRuns = createConcurrencyGate();
+
 type ScriptRunArgs = {
   name?: string;
   source?: string;
@@ -113,6 +119,14 @@ export async function runOwnScript(
     return toolErr(`script "${script.name}" changed while the run started. Run it again.`);
   }
 
+  // Each run is a process: a hook that does not wait for its runs cannot pile them up.
+  const release = ownScriptRuns.enter(extension.extensionId);
+  if (!release) {
+    return toolErr(
+      `Too many runs: an extension may have at most ${EXTENSION_CONCURRENT_SCRIPT_RUNS} script-run runs in progress. Wait for a run to end.`,
+      { data: { code: "too_many_runs" } },
+    );
+  }
   const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const output = await runScriptAsExtensionWithRunCredential(
@@ -120,7 +134,7 @@ export async function runOwnScript(
     verified.binding,
     { sourceScriptRunId: runId },
     "inline",
-  );
+  ).finally(release);
   const ok = output.exitCode === 0 && !output.error && !output.runtimeError;
   // Observability only: a failed write never changes the answer.
   await recordInlineScriptRun({

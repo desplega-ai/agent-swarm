@@ -3,6 +3,7 @@ import {
   createCallLimiter,
   EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_CREATE_OPERATIONS,
+  EXTENSION_SCRIPT_RUNS_PER_MINUTE,
   EXTENSION_STATE_OPERATIONS,
   isGrantableRuntimeOperation,
 } from "@desplega/extensions/runtime-operations";
@@ -96,6 +97,7 @@ const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
 
 /** Creating calls per extension in the last minute, per API process (each replica counts its own). */
 const extensionCreateCalls = createCallLimiter();
+const extensionScriptRuns = createCallLimiter(EXTENSION_SCRIPT_RUNS_PER_MINUTE);
 
 export class InProcessToolInvocationError extends Error {
   constructor(
@@ -151,6 +153,13 @@ export async function invokeToolInProcess(args: {
     ) {
       throw new InProcessToolInvocationError(
         `Too many requests: an extension may make at most ${EXTENSION_CREATE_CALLS_PER_MINUTE} ${EXTENSION_CREATE_OPERATIONS.join(", ")} calls per minute.`,
+        429,
+      );
+    }
+    // Each run is a process: its own budget, so a hook cannot start runs without limit.
+    if (args.toolName === "script-run" && !extensionScriptRuns.take(extension.extensionId)) {
+      throw new InProcessToolInvocationError(
+        `Too many requests: an extension may make at most ${EXTENSION_SCRIPT_RUNS_PER_MINUTE} script-run calls per minute.`,
         429,
       );
     }

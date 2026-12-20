@@ -82,6 +82,35 @@ export function createCallLimiter(limit = EXTENSION_CREATE_CALLS_PER_MINUTE, win
   };
 }
 
+/** The most `script-run` calls one installation may make per minute. */
+export const EXTENSION_SCRIPT_RUNS_PER_MINUTE = 60;
+
+/** The most `script-run` runs of one installation that may be in progress at once. */
+export const EXTENSION_CONCURRENT_SCRIPT_RUNS = 8;
+
+/**
+ * A count of the runs in progress per installation, in one process. `enter` returns a release
+ * function, or null (and counts nothing) while `limit` runs of that installation are in progress.
+ */
+export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) {
+  const running = new Map<string, number>();
+  return {
+    enter(extensionId: string): (() => void) | null {
+      const count = running.get(extensionId) ?? 0;
+      if (count >= limit) return null;
+      running.set(extensionId, count + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const left = (running.get(extensionId) ?? 1) - 1;
+        if (left > 0) running.set(extensionId, left);
+        else running.delete(extensionId);
+      };
+    },
+  };
+}
+
 /**
  * Tools that no grant ever opens to an extension, also when a grant row exists: configuration
  * and secrets, people, roles and credentials, the extension lifecycle, runtime pools, and every
