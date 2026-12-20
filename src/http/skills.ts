@@ -11,6 +11,7 @@ import {
   listSkills,
   searchSkills,
 } from "../be/db";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
 import {
   assertCanCreateSkill,
   assertCanInstallRemoteSkill,
@@ -40,6 +41,7 @@ import { fetchRemoteSkillFile } from "../github/skill-file";
 import type { RbacPrincipal } from "../rbac";
 import {
   AgentSkillSchema,
+  ManagedBySchema,
   SkillFileSchema,
   SkillSchema,
   SkillWithInstallInfoSchema,
@@ -47,7 +49,7 @@ import {
 import { getRequestAuth } from "../utils/request-auth-context";
 import { resolvePrincipalFromAuth, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { jsonError, respondResourceError } from "./utils";
+import { jsonError, MANAGED_ASSET_CONFLICT, respondResourceError } from "./utils";
 
 const skillFileBodySchema = z.object({
   content: z.string(),
@@ -65,8 +67,11 @@ const skillFileWithPathSchema = skillFileBodySchema.extend({
 /** Bundled-file manifest entry — `SkillFile` minus the heavy `content` field. */
 const skillFileManifestEntrySchema = SkillFileSchema.omit({ content: true });
 
+/** A skill read: `managedBy` names the extension that owns it. */
+const SkillWithManagedBySchema = SkillSchema.extend({ managedBy: ManagedBySchema.optional() });
+
 const skillsListResponseSchema = z.object({
-  skills: z.array(SkillSchema),
+  skills: z.array(SkillWithManagedBySchema),
   total: z.number(),
 });
 
@@ -324,7 +329,7 @@ const getSkillRoute = route({
   auth: { apiKey: true },
   params: z.object({ id: z.string() }),
   responses: {
-    200: { description: "Skill details", schema: SkillSchema },
+    200: { description: "Skill details", schema: SkillWithManagedBySchema },
     404: { description: "Skill not found" },
   },
 });
@@ -360,6 +365,7 @@ const bulkUpsertSkillFilesRoute = route({
     200: { description: "Skill files upserted", schema: bulkUpsertSkillFilesResponseSchema },
     400: { description: "Validation error" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -393,6 +399,7 @@ const upsertSkillFileRoute = route({
     200: { description: "Skill file upserted", schema: skillFileWithSkillResponseSchema },
     400: { description: "Validation error" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -409,6 +416,7 @@ const deleteSkillFileRoute = route({
   responses: {
     200: { description: "Skill file deleted", schema: deleteSkillFileResponseSchema },
     404: { description: "Skill or file not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -444,9 +452,13 @@ const updateSkillRoute = route({
   params: z.object({ id: z.string() }),
   body: z.record(z.string(), z.unknown()),
   responses: {
-    200: { description: "Skill updated", schema: skillWrapperResponseSchema },
+    200: {
+      description: "Skill updated",
+      schema: z.object({ skill: SkillWithManagedBySchema }),
+    },
     403: { description: "System-managed skills cannot be edited" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -463,6 +475,7 @@ const deleteSkillRoute = route({
     200: { description: "Skill deleted", schema: deleteSuccessResponseSchema },
     403: { description: "System-managed skills cannot be deleted" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -920,7 +933,10 @@ export async function handleSkills(
           includeContent,
         });
 
-    listSkillsRoute.respond(res, 200, { skills, total: skills.length });
+    listSkillsRoute.respond(res, 200, {
+      skills: await withManagedBy("skill", skills),
+      total: skills.length,
+    });
     return true;
   }
 
@@ -1071,7 +1087,7 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    getSkillRoute.respond(res, 200, skill);
+    getSkillRoute.respond(res, 200, await oneWithManagedBy("skill", skill));
     return true;
   }
 
@@ -1171,7 +1187,7 @@ export async function handleSkills(
       const skill = await updateSkillFor(writer, parsed.params.id, updates as SkillUpdateData, {
         source: "http",
       });
-      updateSkillRoute.respond(res, 200, { skill });
+      updateSkillRoute.respond(res, 200, { skill: await oneWithManagedBy("skill", skill) });
     } catch (err) {
       if (respondResourceError(res, err)) return true;
       throw err;

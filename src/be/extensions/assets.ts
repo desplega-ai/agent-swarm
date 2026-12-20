@@ -80,7 +80,7 @@ import {
   updateWorkflow,
   upsertSkillFiles,
 } from "../db";
-import { deleteScript, getScript, upsertScriptByName } from "../scripts/db";
+import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../scripts/db";
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
@@ -843,6 +843,24 @@ export async function trackedAssetLive(row: ExtensionAssetRow): Promise<Live | n
   return live && live.id === row.assetId ? live : null;
 }
 
+const BY_ID: Record<
+  ExtensionAssetKind,
+  (id: string) => Promise<{ id: string; name: string } | null>
+> = {
+  script: getScriptById,
+  schedule: getScheduledTaskById,
+  workflow: getWorkflow,
+  skill: getSkillById,
+};
+
+/** The live asset with this ID, under any name. */
+export async function liveAssetById(
+  kind: ExtensionAssetKind,
+  id: string,
+): Promise<{ id: string; name: string } | null> {
+  return BY_ID[kind](id);
+}
+
 async function setEnabledBefore(row: ExtensionAssetRow, value: number | null, actor: Actor) {
   await getStorage().repos.extensions.setAssetEnabledBefore(
     row.id,
@@ -948,6 +966,13 @@ export async function reconcileAssets(args: {
       continue;
     }
 
+    // A user renamed the managed asset: it is theirs now. Recreating the old name would run
+    // two copies.
+    if (row && (await liveAssetById(item.kind, row.assetId))) {
+      await markAssetReplaced(row, actor);
+      result.skipped.push(ref);
+      continue;
+    }
     const assetId = await adapter.create(item, args.agentId, actor);
     await upsertAssetRow({
       extensionId: args.extensionId,
@@ -1003,7 +1028,8 @@ async function removeTrackedAsset(
 /**
  * Pause or resume the extension's schedules, workflows and skills. Disable records each
  * asset's live state, so one a user turned off stays off after the next enable. Scripts
- * have no enabled state and are skipped.
+ * have no enabled state and are skipped. A replaced or renamed asset is the user's: it is
+ * skipped too.
  */
 export async function setAssetsEnabled(
   extensionId: string,
@@ -1014,7 +1040,9 @@ export async function setAssetsEnabled(
   await getStorage().transaction(async () => {
     for (const row of await listAssetRows(extensionId)) {
       const toggle = adapterFor(row.kind).enabled;
-      if (!toggle) continue;
+      if (!toggle || row.state === "replaced") continue;
+      // Renamed since install: the user's too, though no upgrade has marked it replaced yet.
+      if ((await liveAssetById(row.kind, row.assetId))?.name !== row.name) continue;
       const current = await toggle.get(row.assetId);
       if (current === null) continue;
       if (on) {

@@ -17,8 +17,9 @@ import { triggerWorkflow, waitForRun } from "./workflow-helpers";
  * now come from the newer version 2) moves the untouched fields back and keeps the
  * operator's.
  *
- * Then a user edits the schedule's script args (package content). Version 3 keeps that
- * edit, and the schedule row becomes replaced. Uninstall deletes only the asset that is
+ * Then a user detaches the schedule (the managed lock refuses a package edit before that)
+ * and edits its script args. Version 3 keeps that edit, and the schedule row stays
+ * replaced. Uninstall deletes only the asset that is
  * unchanged in every field, and keeps the replaced schedule and the workflow whose
  * cooldown the operator changed. A second installation shows that any other setting
  * (schedule target worker, workflow params, script key) also keeps its asset on uninstall.
@@ -302,7 +303,19 @@ export const extensionsOperatorFields: Scenario = {
         "after the rollback",
       );
 
-      // A user edits package content. Version 3 keeps it, and the schedule is replaced.
+      // A user detaches the schedule and edits package content. Version 3 keeps the edit.
+      expectStatus(
+        await ctx.api("PUT", `/api/schedules/${scheduleId}`, {
+          body: { scriptArgs: { hours: 1 } },
+        }),
+        [409],
+        "the lock refuses a schedule args edit",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/assets/schedule/${scheduleId}/detach`),
+        [200],
+        "user detaches the schedule",
+      );
       expectStatus(
         await ctx.api("PUT", `/api/schedules/${scheduleId}`, {
           body: { scriptArgs: { hours: 1 } },

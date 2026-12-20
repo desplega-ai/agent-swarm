@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { hashOf, scheduleHash, scriptHash, skillHash, workflowHash } from "./hashes";
 import {
+  changedFields,
   mergeSettings,
   OPERATOR_FIELDS,
   PACKAGE_FIELDS,
@@ -58,6 +59,23 @@ describe("operator fields", () => {
       definition: workflow.definition,
       triggerSchema: null,
     });
+  });
+
+  test("changedFields lists only the fields that differ", () => {
+    const fields = PACKAGE_FIELDS.schedule;
+    const before = packageContent("schedule", schedule);
+    expect(changedFields(fields, before, { ...before })).toEqual([]);
+    expect(
+      changedFields(fields, before, {
+        ...before,
+        description: "Edited",
+        scriptArgs: { hours: 24 },
+        workflowId: undefined,
+      }),
+    ).toEqual(["description"]);
+    expect(changedFields(fields, before, { ...before, scriptArgs: { hours: 1 } })).toEqual([
+      "scriptArgs",
+    ]);
   });
 
   test("the script and skill hashes already cover exactly their package fields", () => {

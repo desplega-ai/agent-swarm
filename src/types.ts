@@ -4514,6 +4514,23 @@ export const ExtensionRunSchema = z
   .openapi("ExtensionRun");
 export type ExtensionRun = z.infer<typeof ExtensionRunSchema>;
 
+/** The extension asset kinds that a tracking row (`extension_assets`) can hold. */
+export const ExtensionAssetKindSchema = z.enum(["script", "schedule", "workflow", "skill"]);
+
+/**
+ * The extension that owns an asset. `managed`: the package fields are read-only and upgrades
+ * update them. Operator settings stay editable. `replaced`: the asset was edited or detached.
+ * It is freely editable, and upgrades skip it. Absent when no extension owns the asset.
+ */
+export const ManagedBySchema = z
+  .object({
+    extensionId: z.string(),
+    extensionName: z.string(),
+    state: z.enum(["managed", "replaced"]),
+  })
+  .openapi("ManagedBy");
+export type ManagedBy = z.infer<typeof ManagedBySchema>;
+
 /**
  * An extension install names exactly one source: a catalog `template`, or an inline
  * `manifest` with its `files`. Shared by the HTTP body and the `extension-install` tool input.
@@ -4565,12 +4582,13 @@ export type ExtensionInstallBody = z.infer<typeof ExtensionInstallBodySchema>;
 export type ScriptListItem = Omit<
   ScriptRecord,
   "source" | "signatureJson" | "argsJsonSchema" | "contentHash"
-> & { kind: "function" | "durable" };
+> & { kind: "function" | "durable"; managedBy?: ManagedBy };
 
 /** Full record served by `GET /api/scripts/{id}` — includes `source` plus parsed `signature`/`argsJsonSchema`. */
 export type ScriptDetail = Omit<ScriptRecord, "argsJsonSchema"> & {
   signature: unknown;
   argsJsonSchema: unknown;
+  managedBy?: ManagedBy;
 };
 
 // ─── External script APIs (POST /api/x/script/<id>) ──────────────────────────

@@ -56,6 +56,7 @@ import { registerDeleteChannelTool } from "./tools/delete-channel";
 import { registerDeletePageTool } from "./tools/delete-page";
 import { registerDesignSystemTools } from "./tools/design-system";
 import { registerExtensionActivateVersionTool } from "./tools/extension-activate-version";
+import { registerExtensionAssetDetachTool } from "./tools/extension-asset-detach";
 import { registerExtensionCatalogTool } from "./tools/extension-catalog";
 import { registerExtensionDeleteTool } from "./tools/extension-delete";
 import { registerExtensionDisableTool } from "./tools/extension-disable";
@@ -519,6 +520,7 @@ export async function createServer(
     registerExtensionEnableTool(server);
     registerExtensionDisableTool(server);
     registerExtensionActivateVersionTool(server);
+    registerExtensionAssetDetachTool(server);
     registerExtensionCatalogTool(server);
     registerExtensionInstallTool(server);
     registerExtensionListTool(server);
@@ -602,6 +604,7 @@ export async function createServer(
     registerExtensionEnableTool(server);
     registerExtensionDisableTool(server);
     registerExtensionActivateVersionTool(server);
+    registerExtensionAssetDetachTool(server);
     registerExtensionCatalogTool(server);
     registerExtensionInstallTool(server);
     registerExtensionListTool(server);

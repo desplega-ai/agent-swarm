@@ -1,9 +1,20 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { ResourceForbiddenError, ResourceNotFoundError } from "@/be/resources/errors";
+import {
+  ResourceForbiddenError,
+  ResourceManagedError,
+  ResourceNotFoundError,
+} from "@/be/resources/errors";
 import { deleteSkillFor } from "@/be/resources/skills";
 import { agentPrincipal } from "@/http/request-principal";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  managedRefusal,
+  managedToolErr,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 export const registerSkillDeleteTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -32,6 +43,9 @@ export const registerSkillDeleteTool = (server: McpServer) => {
           data: { yourAgentId: requestInfo.agentId },
         });
       } catch (error) {
+        if (error instanceof ResourceManagedError) {
+          return managedToolErr(managedRefusal(error), { yourAgentId: requestInfo.agentId });
+        }
         // Mapped here: resourceErrorToToolErr drops the data.yourAgentId and details main returned.
         if (error instanceof ResourceNotFoundError || error instanceof ResourceForbiddenError) {
           return toolErr(error.toolMessage, { data: { yourAgentId: requestInfo.agentId } });

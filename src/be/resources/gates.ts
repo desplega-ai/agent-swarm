@@ -3,10 +3,17 @@
  * messages. Call `precheck` before validation, and `authorize` in the write transaction. If the
  * operation can fail after the check, call `enforce` first and `auditOnCommit` after the last
  * failure point. Then that failure adds no allow row.
+ *
+ * The managed lock (`lockPackageFields`, `lockManagedAsset`) is the gate after `authorize`
+ * and before the write. It applies to every caller.
  */
+import { changedFields, PACKAGE_FIELDS } from "@desplega/extensions/operator-fields";
+import type { ExtensionAssetKind } from "@desplega/extensions/specs";
 import { can, decide, type RbacCheck } from "../../rbac";
+import type { ScheduledTask, ScriptRecord, Skill, Workflow } from "../../types";
+import { managedOwner } from "../extensions/ownership";
 import { getStorage } from "../storage";
-import type { ResourceForbiddenError } from "./errors";
+import { type ResourceForbiddenError, ResourceManagedError } from "./errors";
 
 /** One RBAC check of a write, with the refusal to throw when it denies. */
 export type Gate = { check: RbacCheck; refuse: (reason: string) => ResourceForbiddenError };
@@ -46,4 +53,81 @@ export function auditOnCommit(gates: Gate[]): void {
 /** The check inside the write transaction: audits after the commit, or the refusal after the rollback. */
 export function authorize(gates: Gate[]): void {
   auditOnCommit(enforce(gates));
+}
+
+// ─── Managed lock ───────────────────────────────────────────────────────────
+
+/**
+ * Fields that no package declares yet, but that a user may not change on a managed asset
+ * either: the lock treats them as package content. They stay out of `PACKAGE_FIELDS`, which
+ * the stored seed hashes cover, so the hashes of installed assets keep matching. A schedule's
+ * `tags` stay an editable operator setting.
+ */
+export const LOCK_ONLY_FIELDS = {
+  script: ["executor"],
+  schedule: ["taskType", "scheduleType", "requires", "requiredParams"],
+  workflow: ["requires", "requiredParams"],
+  skill: ["type", "ownerAgentId"],
+} as const satisfies Record<ExtensionAssetKind, readonly string[]>;
+
+/** The full live row of each kind: the lock compares every locked field against it. */
+type AssetRow = { script: ScriptRecord; schedule: ScheduledTask; workflow: Workflow; skill: Skill };
+
+/** Absent, null, "" and {} are one empty value: a write from one to another changes nothing. */
+function packageValue(value: unknown): unknown {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)
+    return null;
+  return value;
+}
+
+/**
+ * The managed lock for an update. The package fields (`@desplega/extensions/operator-fields`)
+ * and `LOCK_ONLY_FIELDS` of an asset that an extension manages are read-only. Its operator
+ * settings stay editable. Throws ResourceManagedError when `changes` (undefined = unchanged)
+ * changes a locked field. For a managed asset it returns `changes` without the locked fields
+ * that keep their value, so the stored package content stays the same. Any other asset gets
+ * `changes` back as is.
+ */
+export async function lockPackageFields<K extends ExtensionAssetKind, T extends object>(
+  kind: K,
+  asset: AssetRow[K],
+  changes: T,
+): Promise<Partial<T>> {
+  const owner = await managedOwner(kind, asset);
+  if (!owner) return changes;
+  const written = { ...changes } as Record<string, unknown>;
+  const live: Record<string, unknown> = { ...asset };
+  const fields = [...PACKAGE_FIELDS[kind], ...LOCK_ONLY_FIELDS[kind]].filter(
+    (field) => written[field] !== undefined,
+  );
+  const project = (source: Record<string, unknown>) =>
+    Object.fromEntries(fields.map((field) => [field, packageValue(source[field])]));
+  const changed = changedFields(fields, project(live), project(written));
+  if (changed.length > 0) {
+    throw new ResourceManagedError(
+      kind,
+      asset,
+      { id: owner.extensionId, name: owner.extensionName },
+      changed,
+    );
+  }
+  for (const field of fields) delete written[field];
+  return written as Partial<T>;
+}
+
+/** The managed lock for a delete, or a write of a skill's bundled files (a package field). */
+export async function lockManagedAsset(
+  kind: ExtensionAssetKind,
+  asset: { id: string; name: string },
+  action: "delete" | "files",
+): Promise<void> {
+  const owner = await managedOwner(kind, asset);
+  if (!owner) return;
+  throw new ResourceManagedError(
+    kind,
+    asset,
+    { id: owner.extensionId, name: owner.extensionName },
+    action === "files" ? ["files"] : [],
+  );
 }

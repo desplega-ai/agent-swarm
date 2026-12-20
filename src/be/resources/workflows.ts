@@ -11,6 +11,9 @@
  * commit, or its refusal after the rollback, so a Postgres retry or
  * `--tx-replay` does not add rows.
  *
+ * After the RBAC check, the managed lock (gates.ts) refuses a change to the
+ * package fields of a workflow that an extension manages, and its delete.
+ *
  * Internal writers (seeders, import, extension asset adapters) call the raw db
  * functions or `src/workflows/` helpers directly. scripts/check-resource-writes.ts
  * keeps src/http/ and src/tools/ off them.
@@ -35,7 +38,15 @@ import {
 import { getStorage } from "../storage";
 import { workerWritesRestricted } from "../worker-write-restriction";
 import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
-import { auditOnCommit, authorize, enforce, type Gate, precheck } from "./gates";
+import {
+  auditOnCommit,
+  authorize,
+  enforce,
+  type Gate,
+  lockManagedAsset,
+  lockPackageFields,
+  precheck,
+} from "./gates";
 
 type Source = "http" | "mcp";
 
@@ -128,7 +139,11 @@ export async function updateWorkflowFor(
     authorize(writeGates(principal, options.source));
     const existing = await getWorkflow(id);
     if (!existing) throw notFound(id);
-    const { workflow, version } = await snapshotAndUpdateWorkflowInTx(id, updates, options);
+    const { workflow, version } = await snapshotAndUpdateWorkflowInTx(
+      id,
+      await lockPackageFields("workflow", existing, updates),
+      options,
+    );
     if (!workflow) throw notFound(id);
     return { workflow, version };
   });
@@ -156,7 +171,10 @@ export async function patchWorkflowFor(
 
     const { workflow, version } = await snapshotAndUpdateWorkflowInTx(
       options.id,
-      { ...options.updates, definition: prepared.definition },
+      await lockPackageFields("workflow", existing, {
+        ...options.updates,
+        definition: prepared.definition,
+      }),
       { changedByAgentId: options.snapshotAgentId, snapshotOptional: options.snapshotOptional },
     );
     if (!workflow) throw notFound(options.id);
@@ -180,6 +198,7 @@ export async function deleteWorkflowFor(
     authorize(writeGates(principal, source));
     const existing = await getWorkflow(id);
     if (!existing) throw notFound(id);
+    await lockManagedAsset("workflow", existing, "delete");
     if (!(await deleteWorkflow(id, telemetrySource(source)))) throw notFound(id);
     return existing;
   });

@@ -216,6 +216,63 @@ export function extensionsContract(engine: ContractEngine): void {
       ]);
     });
 
+    test("asset owners match kind, asset ID and name, managed rows first", async () => {
+      await repo.insert(newExtension({ id: "e1", name: "alpha" }));
+      await repo.insert(newExtension({ id: "e2", name: "beta" }));
+      const asset = {
+        kind: "schedule",
+        seededHash: "h",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      };
+      await repo.upsertAsset({
+        ...asset,
+        id: "r1",
+        extensionId: "e1",
+        assetId: "a1",
+        name: "daily",
+        state: "replaced",
+      });
+      await repo.upsertAsset({
+        ...asset,
+        id: "r2",
+        extensionId: "e2",
+        assetId: "a1",
+        name: "daily",
+        state: "managed",
+      });
+      await repo.upsertAsset({
+        ...asset,
+        id: "r3",
+        extensionId: "e1",
+        assetId: "a2",
+        name: "weekly",
+        state: "managed",
+      });
+
+      expect(await repo.findAssetOwner("schedule", "a1", "daily")).toMatchObject({
+        id: "r2",
+        extensionId: "e2",
+        extensionName: "beta",
+        state: "managed",
+      });
+      // A renamed asset, another kind and an unknown ID have no owner.
+      expect(await repo.findAssetOwner("schedule", "a2", "renamed")).toBeNull();
+      expect(await repo.findAssetOwner("workflow", "a2", "weekly")).toBeNull();
+      expect(await repo.findAssetOwner("schedule", "missing", "daily")).toBeNull();
+
+      expect(await repo.listAssetOwners("schedule", [])).toEqual([]);
+      const owners = await repo.listAssetOwners("schedule", ["a2", "a1", "a1", "missing"]);
+      expect(owners.map((row) => [row.id, row.extensionName, row.name, row.state])).toEqual([
+        ["r2", "beta", "daily", "managed"],
+        ["r3", "alpha", "weekly", "managed"],
+        ["r1", "alpha", "daily", "replaced"],
+      ]);
+      const many = Array.from({ length: 1_200 }, (_, index) => `x${index}`);
+      expect(await repo.listAssetOwners("schedule", [...many, "a2"])).toHaveLength(1);
+    });
+
     test("runs: newest first, ties in reverse insertion order, prune keeps the newest", async () => {
       await repo.insert(newExtension({ id: "e1" }));
       const ids: string[] = [];

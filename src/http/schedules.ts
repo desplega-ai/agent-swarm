@@ -21,6 +21,7 @@ import {
   scheduleProfileUpdate,
   taskProfileError,
 } from "../be/db/model-profiles";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import {
   assertCanCreateSchedule,
@@ -41,6 +42,7 @@ import {
   AgentTaskSchema,
   AssetKeySchema,
   AutomationIntegrationIdSchema,
+  ManagedBySchema,
   ModelTierSchema,
   type ScheduledTask,
   ScheduledTaskSchema,
@@ -52,7 +54,7 @@ import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
 import { agentFirstPrincipal, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { jsonError, respondResourceError } from "./utils";
+import { jsonError, MANAGED_ASSET_CONFLICT, respondResourceError } from "./utils";
 
 /**
  * The caller of a schedule write, as each check resolved it before the checks moved to
@@ -108,7 +110,10 @@ const scheduleUpdateBodySchema = z.object({
 // and build the taskTemplate-dropping summary shape from `.shape` directly.
 
 /** Full schedule row decorated with the caller's favorite flag (full-mode `listSchedules`). */
-const scheduleWithFavoriteSchema = ScheduledTaskSchema.safeExtend({ favorite: z.boolean() });
+const scheduleWithFavoriteSchema = ScheduledTaskSchema.safeExtend({
+  favorite: z.boolean(),
+  managedBy: ManagedBySchema.optional(),
+});
 
 /**
  * `getSchedule` response: `favorite` is optional because the handler falls
@@ -118,6 +123,12 @@ const scheduleWithFavoriteSchema = ScheduledTaskSchema.safeExtend({ favorite: z.
  */
 const scheduleWithOptionalFavoriteSchema = ScheduledTaskSchema.safeExtend({
   favorite: z.boolean().optional(),
+  managedBy: ManagedBySchema.optional(),
+});
+
+/** A saved schedule (PUT, PATCH), with the extension that owns it. */
+const scheduleWithManagedBySchema = ScheduledTaskSchema.safeExtend({
+  managedBy: ManagedBySchema.optional(),
 });
 
 /** Slim list row — `taskTemplate` swapped for a bounded preview (see `ScheduledTaskSummary`). */
@@ -127,6 +138,7 @@ export const scheduleSummaryWithFavoriteSchema = z.object({
   ...scheduleShapeWithoutTemplate,
   taskTemplatePreview: z.string(),
   favorite: z.boolean(),
+  managedBy: ManagedBySchema.optional(),
 });
 
 const createSchedule = route({
@@ -170,7 +182,7 @@ const createSchedule = route({
   responses: {
     201: { description: "Schedule created", schema: ScheduledTaskSchema },
     400: { description: "Validation error" },
-    409: { description: "Duplicate name" },
+    409: { description: `Duplicate name. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: {
     ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
@@ -265,11 +277,11 @@ const updateSchedule = route({
   params: z.object({ id: z.string() }),
   body: scheduleUpdateBodySchema,
   responses: {
-    200: { description: "Schedule updated", schema: ScheduledTaskSchema.nullable() },
+    200: { description: "Schedule updated", schema: scheduleWithManagedBySchema.nullable() },
     400: { description: "Validation error" },
     403: { description: "Deferral or target owned by another agent" },
     404: { description: "Schedule not found" },
-    409: { description: "Duplicate name" },
+    409: { description: `Duplicate name. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: {
     ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
@@ -287,11 +299,11 @@ const patchSchedule = route({
   params: z.object({ id: z.string() }),
   body: scheduleUpdateBodySchema,
   responses: {
-    200: { description: "Schedule patched", schema: ScheduledTaskSchema.nullable() },
+    200: { description: "Schedule patched", schema: scheduleWithManagedBySchema.nullable() },
     400: { description: "Validation error" },
     403: { description: "Deferral or target owned by another agent" },
     404: { description: "Schedule not found" },
-    409: { description: "Duplicate name" },
+    409: { description: `Duplicate name. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: {
     ungated:
@@ -309,6 +321,7 @@ const deleteSchedule = route({
   responses: {
     200: { description: "Schedule deleted", schema: z.object({ success: z.literal(true) }) },
     404: { description: "Schedule not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
@@ -346,10 +359,10 @@ export async function handleSchedules(
         ? await getScheduledTasks(filters)
         : await getScheduledTasks(filters, { slim: true });
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
-    const decoratedSchedules = await withFavoriteFlags(schedules, {
-      favoriteScope,
-      itemType: "schedule",
-    });
+    const decoratedSchedules = await withManagedBy(
+      "schedule",
+      await withFavoriteFlags(schedules, { favoriteScope, itemType: "schedule" }),
+    );
     listSchedules.respond(res, 200, {
       schedules: decoratedSchedules,
       count: decoratedSchedules.length,
@@ -637,7 +650,7 @@ export async function handleSchedules(
       favoriteScope,
       itemType: "schedule",
     });
-    getSchedule.respond(res, 200, decorated ?? schedule);
+    getSchedule.respond(res, 200, await oneWithManagedBy("schedule", decorated ?? schedule));
     return true;
   }
 
@@ -877,7 +890,7 @@ export async function handleSchedules(
       jsonError(res, `Unknown model profile "${body.profile}".`, 400);
       return true;
     }
-    routeHandle.respond(res, 200, schedule);
+    routeHandle.respond(res, 200, await oneWithManagedBy("schedule", schedule));
     return true;
   }
 

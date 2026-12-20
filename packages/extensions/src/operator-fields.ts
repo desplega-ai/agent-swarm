@@ -87,6 +87,18 @@ export function packageContent<K extends ExtensionAssetKind>(
 }
 
 /**
+ * The `fields` whose values differ between `before` and `after`. JSON equality, key order
+ * ignored, absent and null the same value.
+ */
+export function changedFields(
+  fields: readonly string[],
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): string[] {
+  return fields.filter((field) => !same(before[field], after[field]));
+}
+
+/**
  * Operator fields that extension enable and disable manage (and, for `nextRunAt`, the
  * scheduler). They are lifecycle state, not settings: no merge and no change check.
  */
