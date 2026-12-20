@@ -2918,7 +2918,8 @@
               "script",
               "schedule",
               "workflow",
-              "skill"
+              "skill",
+              "agent-profile"
             ]
           },
           "id": {

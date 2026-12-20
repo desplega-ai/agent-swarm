@@ -35843,7 +35843,7 @@ export interface components {
         };
         ExtensionLiveAsset: {
             /** @enum {string} */
-            kind: "script" | "schedule" | "workflow" | "skill";
+            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
             id: string;
             /** @description The live name */
             name: string;
