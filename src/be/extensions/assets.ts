@@ -914,6 +914,16 @@ async function upsertAssetRow(args: {
   });
 }
 
+/**
+ * No route edits, renames or detaches an agent profile (asset-detach.ts refuses it), so its
+ * extension owns it to the end. A changed profile is overwritten on upgrade and deleted on
+ * uninstall, never kept as the user's: a profile out of management has no owner, reads as
+ * available forever, and no route deletes it.
+ */
+export function neverUserChanged(kind: ExtensionAssetKind): boolean {
+  return kind === "agent-profile";
+}
+
 /** A user edited the package content. Keep the asset, its ID and its pause bookkeeping. */
 export async function markAssetReplaced(row: ExtensionAssetRow, actor: Actor): Promise<void> {
   await upsertAssetRow({ ...row, state: "replaced", actor });
@@ -1100,7 +1110,7 @@ export async function reconcileAssets(args: {
     if (row && live) {
       const base = await baseOf(row);
       const contentChanged = live.hash !== item.hash;
-      if (contentChanged && !isPristine(row, live, base)) {
+      if (contentChanged && !neverUserChanged(item.kind) && !isPristine(row, live, base)) {
         // A user edited the package content: keep it, now and on every later update.
         await markAssetReplaced(row, actor);
         await takeOver(row);
@@ -1130,12 +1140,16 @@ export async function reconcileAssets(args: {
     }
 
     // A user renamed the managed asset: it is theirs now. Recreating the old name would run
-    // two copies.
+    // two copies. A renamed profile is not the user's: delete it, and create it again below.
     if (row && (await liveAssetById(item.kind, row.assetId))) {
-      await markAssetReplaced(row, actor);
-      await takeOver(row);
-      result.skipped.push(ref);
-      continue;
+      if (neverUserChanged(item.kind)) {
+        await adapter.remove(row);
+      } else {
+        await markAssetReplaced(row, actor);
+        await takeOver(row);
+        result.skipped.push(ref);
+        continue;
+      }
     }
     const assetId = await adapter.create(item, args.agentId, actor);
     await upsertAssetRow({
@@ -1179,6 +1193,12 @@ async function removeTrackedAsset(
 ): Promise<"deleted" | "detached" | null> {
   const live = await adapterFor(row.kind).find(row.name);
   await deleteAssetRow(row.id);
+  if (neverUserChanged(row.kind)) {
+    // Changed or renamed, it goes with its extension.
+    if (!(await liveAssetById(row.kind, row.assetId))) return null;
+    await adapterFor(row.kind).remove(row);
+    return "deleted";
+  }
   const keep = async () => {
     if (row.state === "managed") await takeOverAsset(row.kind, row.assetId, actorAgentId);
   };

@@ -6,7 +6,11 @@
  */
 import { z } from "zod";
 import { isSafeBundlePath } from "./bundle-path";
-import { type AgentProfilePayload, AgentProfilePayloadSchema } from "./schemas";
+import {
+  AGENT_PROFILE_FILE_BUDGETS,
+  type AgentProfilePayload,
+  AgentProfilePayloadSchema,
+} from "./schemas";
 
 /** The profile file fields, in the order of the template format. */
 export const PROFILE_FILE_KEYS = [
@@ -92,8 +96,8 @@ export function profileFilePaths(dir: string, config: ProfileConfig): string[] {
 
 // ─── Heartbeat rule of a new worker ─────────────────────────────────────────
 // Mirrors validateHeartbeatExpiry in src/utils/heartbeat-expiry.ts for an empty current value,
-// which is what a new worker has. The src test extensions-catalog-build-profiles.test.ts runs
-// both on the same inputs.
+// which is what a new worker has. src/tests/extensions-agent-profiles.test.ts runs both on the
+// same inputs.
 
 const EXPIRY = /delete\s+(on\s+)?\d{2}-\d{2}/i;
 
@@ -119,11 +123,51 @@ export function undatedTrackedItem(heartbeatMd: string): string | undefined {
   return trackedLines(heartbeatMd).find((line) => !line.startsWith("📌") && !EXPIRY.test(line));
 }
 
+// ─── Rendering for a new worker ─────────────────────────────────────────────
+// Worker creation renders each file with interpolate() (src/utils/template.ts) and an `agent`
+// context (copyProfileFiles in src/be/runtime-pools/db.ts), then applies the budgets. Install
+// checks the text rendered for the longest worker this profile can make. Role, description and
+// capabilities come from the profile. The ID is a UUID and maxTasks is at most 100. Agent names
+// have no length limit, so each {{agent.name}} reserves AGENT_PROFILE_NAME_RESERVE characters:
+// a longer name can still exceed a budget, and that creation answers 400 and creates nothing.
+// src/tests/extensions-agent-profiles.test.ts runs both renderers on the same inputs.
+
+/** Characters that install reserves for each `{{agent.name}}` in a budgeted file. */
+export const AGENT_PROFILE_NAME_RESERVE = 100;
+
+const TOKEN = /\{\{([^}]+)\}\}/g;
+
+/** The `agent` render context of the longest worker that this profile can make. */
+export function longestAgentContext(payload: AgentProfilePayload) {
+  return {
+    id: "x".repeat(36),
+    name: "x".repeat(AGENT_PROFILE_NAME_RESERVE),
+    role: payload.agentDefaults.role,
+    description: payload.description,
+    capabilities: payload.agentDefaults.capabilities.join(", "),
+    maxTasks: 100,
+  };
+}
+
+/** Render `{{path}}` tokens against `{ agent }` exactly as interpolate() does. */
+export function renderForWorker(text: string, agent: Record<string, unknown>): string {
+  return text.replace(TOKEN, (_match, path: string) => {
+    let value: unknown = { agent };
+    for (const key of path.trim().split(".")) {
+      if (value == null || typeof value !== "object") return "";
+      value = (value as Record<string, unknown>)[key];
+    }
+    if (value == null) return "";
+    return typeof value === "object" ? JSON.stringify(value) : String(value);
+  });
+}
+
 /**
  * Parse the profile in bundle directory `dir`. Throws when the config is missing or
  * invalid, a declared file is missing, or a value breaks the payload limits or a rule that
- * worker creation enforces (the identity budgets and the heartbeat expiry dates). A profile
- * that installs then makes workers: the text is checked before `{{agent.*}}` rendering.
+ * worker creation enforces (the identity budgets and the heartbeat expiry dates). The budgets
+ * apply to the text rendered for the longest worker (see above), the heartbeat rule to the
+ * text before and after rendering.
  */
 export function parseAgentProfile(
   dir: string,
@@ -157,7 +201,18 @@ export function parseAgentProfile(
         .join("; "),
     );
   }
-  const undated = undatedTrackedItem(parsed.data.files.heartbeatMd);
+  const agent = longestAgentContext(parsed.data);
+  for (const [field, budget] of Object.entries(AGENT_PROFILE_FILE_BUDGETS)) {
+    const rendered = renderForWorker(parsed.data.files[field as ProfileFileKey], agent).length;
+    if (rendered > budget) {
+      throw new Error(
+        `files.${field}: at most ${budget} characters once rendered for a new worker (each {{agent.name}} counts as ${AGENT_PROFILE_NAME_RESERVE}), got ${rendered}`,
+      );
+    }
+  }
+  const heartbeat = parsed.data.files.heartbeatMd;
+  const undated =
+    undatedTrackedItem(heartbeat) ?? undatedTrackedItem(renderForWorker(heartbeat, agent));
   if (undated !== undefined) {
     throw new Error(
       `files.heartbeatMd: a new worker requires DELETE <MM-DD> (or DELETE on <MM-DD>) on each tracked item: ${undated}`,

@@ -587,6 +587,22 @@ async function refusePendingInstructions(agentId: string, name: string): Promise
 }
 
 /**
+ * The `agent` context that renders profile files for a new worker. Install budgets the files
+ * rendered with longestAgentContext (packages/extensions/src/agent-profiles.ts), which must
+ * have the same fields.
+ */
+export function profileRenderContext(agent: Agent) {
+  return {
+    id: agent.id,
+    name: agent.name,
+    role: agent.role ?? "worker",
+    description: agent.description ?? "",
+    capabilities: (agent.capabilities ?? []).join(", "),
+    maxTasks: agent.maxTasks,
+  };
+}
+
+/**
  * Write the profile files into the new worker, rendered for it as the runner renders a
  * template (`{{agent.name}}` and the other agent fields). An empty file stays unset. The
  * setup script only on request. A failure rolls back the whole creation.
@@ -596,16 +612,7 @@ async function copyProfileFiles(
   profile: AgentProfilePayload,
   selection: { id: string; revision: number; includeSetupScript?: boolean },
 ): Promise<void> {
-  const context = {
-    agent: {
-      id: agent.id,
-      name: agent.name,
-      role: agent.role ?? "worker",
-      description: agent.description ?? "",
-      capabilities: (agent.capabilities ?? []).join(", "),
-      maxTasks: agent.maxTasks,
-    },
-  };
+  const context = { agent: profileRenderContext(agent) };
   const render = (text: string) => (text ? interpolate(text, context).result : undefined);
   const { setupScript, ...instructions } = profile.files;
   const files = {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseAgentProfile } from "./agent-profiles";
+import { AGENT_PROFILE_NAME_RESERVE, parseAgentProfile } from "./agent-profiles";
 import { agentProfileHash } from "./hashes";
 import { AGENT_PROFILE_FILE_BUDGETS, type ExtensionManifest } from "./schemas";
 import { validateBundleStructure } from "./validate";
@@ -111,12 +111,27 @@ describe("parseAgentProfile", () => {
         `files.${field}: at most ${budget} characters`,
       );
     }
+    // The budget counts the text rendered for the longest worker: {{agent.name}} reserves
+    // AGENT_PROFILE_NAME_RESERVE characters, a token that renders nothing counts nothing.
+    const name = "{{agent.name}}";
+    const fits = name + "a".repeat(20_000 - AGENT_PROFILE_NAME_RESERVE);
+    expect(parse({ "profiles/coder/CLAUDE.md": fits }).payload.files.claudeMd).toBe(fits);
+    expect(() =>
+      parse({ "profiles/coder/CLAUDE.md": `${name}${"a".repeat(20_000 - name.length)}` }),
+    ).toThrow("files.claudeMd: at most 20000 characters once rendered for a new worker");
+    expect(() =>
+      parse({ "profiles/coder/SOUL.md": `{{ agent.name }}${"a".repeat(9_950)}` }),
+    ).toThrow("files.soulMd: at most 10000 characters once rendered");
+    expect(
+      parse({ "profiles/coder/CLAUDE.md": `{{task.id}}${"a".repeat(19_989)}` }).payload,
+    ).toBeDefined();
     // A heartbeat file: each tracked item needs a pin or a DELETE date.
-    const withHeartbeat = (text: string) =>
+    const withHeartbeat = (text: string, description = config.description) =>
       parseAgentProfile("profiles/coder", {
         ...files,
         "profiles/coder/config.json": JSON.stringify({
           ...config,
+          description,
           files: { ...config.files, heartbeatMd: "HEARTBEAT.md" },
         }),
         "profiles/coder/HEARTBEAT.md": text,
@@ -127,6 +142,12 @@ describe("parseAgentProfile", () => {
     expect(() =>
       withHeartbeat("## Tracked Items\n- **Report** DELETE 01-31\n- **Undated** follow up\n"),
     ).toThrow("files.heartbeatMd: a new worker requires DELETE <MM-DD>");
+    // The rendered text counts too: here the description adds an undated item.
+    const rendered = "## Tracked Items\n- **Report** DELETE 01-31 {{agent.description}}\n";
+    expect(withHeartbeat(rendered, "Coder").payload.files.heartbeatMd).toBe(rendered);
+    expect(() => withHeartbeat(rendered, "Coder\n- **Undated** follow up")).toThrow(
+      "files.heartbeatMd: a new worker requires DELETE <MM-DD>",
+    );
   });
 });
 

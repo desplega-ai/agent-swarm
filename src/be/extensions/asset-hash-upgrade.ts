@@ -26,6 +26,7 @@ import {
   isPristine,
   listAssetRows,
   markAssetReplaced,
+  neverUserChanged,
   setAssetBaseline,
   trackedAssetLive,
 } from "./assets";
@@ -62,7 +63,7 @@ async function convert(): Promise<void> {
         if (!live) continue;
         if (live.hash === row.seededHash) {
           managed++;
-        } else if (isPristine(row, live, await baseOf(row))) {
+        } else if (neverUserChanged(row.kind) || isPristine(row, live, await baseOf(row))) {
           await setAssetBaseline(row, live.hash, ACTOR);
           managed++;
         } else {

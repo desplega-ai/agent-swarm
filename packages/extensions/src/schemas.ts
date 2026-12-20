@@ -84,8 +84,9 @@ export const MAX_AGENT_PROFILE_FILE_LENGTH = 256 * 1024;
 /**
  * The character budgets that a new worker enforces on these files. Equal to
  * IDENTITY_FIELD_BUDGETS in src/utils/identity-field-budget.ts (the src test
- * extensions-catalog-build-profiles.test.ts compares them): a longer file installs, but every
- * worker created from it fails.
+ * src/tests/extensions-agent-profiles.test.ts compares them). A longer file is refused: every
+ * worker created from it would fail. Install also applies them to the text rendered for a new
+ * worker (parseAgentProfile in agent-profiles.ts).
  */
 export const AGENT_PROFILE_FILE_BUDGETS = {
   soulMd: 10_000,
