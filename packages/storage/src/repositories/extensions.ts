@@ -277,9 +277,14 @@ export interface ExtensionsRepository {
     audit: { actor: string | null; now: string },
     ownerOnly?: string,
   ): Promise<ExtensionRow | null>;
-  /** Counts one failure; disables the extension at `maxConsecutiveFailures`. */
+  /**
+   * Counts one failure of version `activeVersion`; disables the extension at
+   * `maxConsecutiveFailures`. Changes nothing and returns null when another version is active:
+   * the failure of a stale version never counts against the version that runs now.
+   */
   recordFailure(
     id: string,
+    activeVersion: number,
     lastError: string,
     maxConsecutiveFailures: number,
     now: string,
@@ -517,6 +522,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   recordFailure(
     id: string,
+    activeVersion: number,
     lastError: string,
     maxConsecutiveFailures: number,
     now: string,
@@ -531,7 +537,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
           ELSE status
         END,
         "updatedAt" = ${now}
-      WHERE id = ${id}
+      WHERE id = ${id} AND "activeVersion" = ${activeVersion}
       RETURNING *`);
   }
 

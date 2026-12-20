@@ -307,13 +307,16 @@ export async function setExtensionState(
   return row ? rowToExtension(row) : null;
 }
 
+/** Null when the extension is gone or `activeVersion` is no longer active: nothing counts then. */
 export async function recordExtensionFailure(
   id: string,
+  activeVersion: number,
   lastError: string,
   maxConsecutiveFailures: number,
 ): Promise<Extension | null> {
   const row = await repo().recordFailure(
     id,
+    activeVersion,
     lastError,
     maxConsecutiveFailures,
     new Date().toISOString(),
