@@ -2611,7 +2611,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Grantable runtime operations that the version's hook and script code names (a scan of its source). Advice only: the grants decide each call at run time."
+            "description": "Grantable runtime operations that the version's hook and script code calls on a `swarm` receiver (`ctx.swarm.<method>(` or `swarm.<method>(`), from a syntax scan of its source: comments and strings name nothing. A shared `kv-namespace:ext:<namespace>` counts only as the `namespace` argument of a KV call, as a string literal or a `const` with one. An install or activation with consent grants these operations. The grants decide each call at run time: a call that the scan misses is denied."
           },
           "granted": {
             "type": "array",

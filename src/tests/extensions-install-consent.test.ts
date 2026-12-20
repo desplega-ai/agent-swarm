@@ -23,7 +23,7 @@ import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { getStorage } from "../be/storage";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { activeRunBinding, resolveExtensionPrincipal } from "../extensions/principal";
-import { replaceRuntimeGrants } from "../extensions/runtime-grants";
+import { replaceRuntimeGrants, scanRuntimeOperations } from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
 import { handleExtensions } from "../http/extensions";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -239,6 +239,82 @@ beforeEach(async () => {
   delete process.env.RBAC_ENABLED;
 });
 
+describe("the scan that decides automatic grants reads the syntax, not the text", () => {
+  const scan = (source: string) => scanRuntimeOperations({ "hooks.ts": source });
+  const none = { used: [], unsupported: [] };
+
+  test("a comment names nothing", () => {
+    expect(scan("// await ctx.swarm.db_query({ sql: 'SELECT 1' })")).toEqual(none);
+    expect(scan("/* ctx.swarm.slack_post({ channelId: 'C1' }); swarm.task_cancel({}) */")).toEqual(
+      none,
+    );
+  });
+
+  test("a string names nothing", () => {
+    expect(
+      scan(
+        [
+          `const a = "ctx.swarm.db_query({ sql: 'x' })";`,
+          `const b = \`swarm.slack_post(\${a})\`;`,
+          `const c = 'ctx.swarm.task_cancel()';`,
+        ].join("\n"),
+      ),
+    ).toEqual(none);
+  });
+
+  test("a method of another receiver names nothing", () => {
+    expect(
+      scan(
+        'foo.db_query({ sql: "x" });\nctx.db_query({ sql: "x" });\nswarmy.config_get({ key: "k" });\nctx.swarmy.slack_post({});',
+      ),
+    ).toEqual(none);
+  });
+
+  test("a call on ctx.swarm or swarm counts, also across lines and through ! and parentheses", () => {
+    expect(
+      scan(`export default (api, swarm) => {
+  api.on("pre.task.create", async (_event, ctx) => {
+    await ctx.swarm.db_query({ sql: "SELECT 1" });
+    await swarm
+      .task_list({ limit: 1 });
+    await (ctx.swarm)!.config_get({ key: "X" });
+    await ctx?.swarm?.task_cancel({ taskId: "t" });
+  });
+};`),
+    ).toEqual({ used: ["db-query", "get-config", "get-tasks"], unsupported: ["cancel-task"] });
+  });
+
+  test("a shared KV namespace counts only as the namespace argument of a KV call", () => {
+    expect(
+      scan(`const NS = "ext:by-const";
+const namespace = "ext:shorthand";
+await ctx.swarm.kv_get({ namespace: "ext:literal", key: "k" });
+await swarm.kv_set({ namespace: NS, key: "k", value: 1 });
+await ctx.swarm.kv_incr({ namespace, key: "k" });`),
+    ).toEqual({
+      used: ["kv-namespace:ext:by-const", "kv-namespace:ext:literal", "kv-namespace:ext:shorthand"],
+      unsupported: [],
+    });
+    // No KV call, a literal outside the namespace argument, or a KV call on another receiver.
+    expect(
+      scan(`const NS = "ext:unused";
+await ctx.swarm.db_query({ sql: NS });
+await ctx.swarm.kv_get({ namespace: \`ext:\${NS}\`, key: "ext:in-key" });
+await foo.kv_set({ namespace: "ext:other-receiver", key: "k", value: 1 });
+// await ctx.swarm.kv_get({ namespace: "ext:commented", key: "k" });`),
+    ).toEqual({ used: ["db-query"], unsupported: [] });
+  });
+
+  test("an admin install of a hook that only mentions a call in a comment grants nothing", async () => {
+    const commented = await bundle("consent-comment");
+    commented.files["hooks.ts"] += "\n// await ctx.swarm.db_query({ sql: 'SELECT 1' })\n";
+    const installed = await installInline(admin, commented);
+    expect(installed.status).toBe(200);
+    expect(installed.body).toMatchObject({ autoGranted: [], runtimeOperations: { used: [] } });
+    expect(await grantRows((installed.body.extension as { id: string }).id, 1)).toEqual([]);
+  });
+});
+
 describe("install is consent: a caller who may grant", () => {
   test("an admin upgrades an enabled legacy install: it activates as the extension with its grant", async () => {
     const v1 = await bundle("consent-legacy");
@@ -405,6 +481,31 @@ describe("install is consent: a caller who may grant", () => {
     const third = await installInline(admin, code);
     expect(third.body.autoGranted).toEqual([]);
     expect(await grantRows(id, 1)).toEqual(rows);
+  });
+
+  test("reinstalling older content after a staged version makes a new version with its own grants", async () => {
+    const v1 = await bundle("consent-replan", [DB_QUERY]);
+    const installed = await installInline(admin, v1);
+    expect(installed.body.autoGranted).toEqual(["db-query"]);
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    const staged = await installInline(
+      editor,
+      await bundle("consent-replan", [DB_QUERY, CONFIG_GET], "1.1.0"),
+    );
+    expect(staged.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    // Version 1's content again: other content than the newest version, so a new version 3.
+    const again = await installInline(admin, v1);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({
+      contentDeduped: false,
+      autoGranted: ["db-query"],
+      extension: { version: 3, activeVersion: 3, enabled: true },
+      runtimeOperations: { version: 3, granted: ["db-query"], ungranted: [] },
+    });
+    expect((await grantRows(id, 3)).map((row) => [row.operation, row.created_by])).toEqual([
+      ["db-query", ADMIN],
+    ]);
   });
 
   test("force: true activates without a grant and grants nothing", async () => {

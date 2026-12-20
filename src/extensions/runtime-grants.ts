@@ -5,6 +5,7 @@ import {
   MAX_RUNTIME_GRANTS,
   SHARED_STATE_GRANT_PREFIX,
 } from "@desplega/extensions/runtime-operations";
+import ts from "typescript";
 import {
   getExtensionById,
   getExtensionVersion,
@@ -112,25 +113,48 @@ export async function activeRuntimeGrants(
 export type VersionRuntimeOperations = {
   version: number;
   contentHash: string;
-  /** Grantable operations that the code names, from a scan of its source files. */
+  /**
+   * Grantable operations that the code calls on a `swarm` receiver, from a syntax scan of its
+   * source files (`scanRuntimeOperations`). Install and activation grant them with consent.
+   */
   used: string[];
   /** Operations granted to this version and content hash. */
   granted: string[];
   /** `used` operations without a grant: denied until someone grants them. */
   ungranted: string[];
-  /** SDK operations that the code names and no grant allows: always denied. */
+  /** SDK operations that the code calls and no grant allows: always denied. */
   unsupported: string[];
 };
 
-const SDK_CALL = /\b([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)\s*\(/g;
-const SHARED_NAMESPACE_LITERAL = /["'`](ext:[A-Za-z0-9][A-Za-z0-9._:-]*)["'`]/g;
 const SOURCE_FILE = /\.(?:ts|mts|js|mjs)$/;
 
+/** `swarm` or `<anything>.swarm`, through parentheses and `!`: the receiver of an SDK call. */
+function isSwarmReceiver(node: ts.Expression): boolean {
+  let receiver = node;
+  while (ts.isParenthesizedExpression(receiver) || ts.isNonNullExpression(receiver)) {
+    receiver = receiver.expression;
+  }
+  if (ts.isIdentifier(receiver)) return receiver.text === "swarm";
+  return ts.isPropertyAccessExpression(receiver) && receiver.name.text === "swarm";
+}
+
+/** The text of a string literal without substitutions. */
+function literalText(node: ts.Node): string | null {
+  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : null;
+}
+
 /**
- * The runtime operations that a bundle's hook and script code names: each `ctx.swarm` method
- * call it contains, and each `ext:` namespace literal when it calls a KV method. An install or an
- * activation with consent grants the `used` operations, and an admin can grant them before
- * activation. A call the scan misses is still denied at run time.
+ * The runtime operations that a bundle's hook and script code calls: each `ctx.swarm.<method>(`
+ * or `swarm.<method>(` call, and for each KV call (`ctx.swarm.kv_*`) the `ext:` namespace of
+ * its `namespace` argument, written as a string literal or as a `const` initialized with one.
+ * Install and activation grant the `used` operations automatically when someone consents
+ * (`grantConsent`), and an admin can grant them before activation.
+ *
+ * The scan reads the syntax tree (TypeScript's parser, as the import allowlist does), not the
+ * text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing.
+ * It finds only calls written out on a `swarm` receiver. A call that it misses (a computed
+ * method name, an aliased receiver, a namespace built at run time) gets no automatic grant, and
+ * the runtime check still denies it.
  */
 export function scanRuntimeOperations(files: Record<string, string>): {
   used: string[];
@@ -141,24 +165,65 @@ export function scanRuntimeOperations(files: Record<string, string>): {
   const state = EXTENSION_STATE_OPERATIONS as readonly string[];
   const used = new Set<string>();
   const unsupported = new Set<string>();
-  const sources = Object.entries(files)
-    .filter(([path]) => SOURCE_FILE.test(path))
-    .map(([, content]) => content);
-  let usesState = false;
-  for (const content of sources) {
-    for (const [, method] of content.matchAll(SDK_CALL)) {
-      const tool = method ? methods[method] : undefined;
-      if (!tool) continue;
-      if (state.includes(tool)) usesState = true;
-      else if (grantable.includes(tool)) used.add(tool);
-      else unsupported.add(tool);
-    }
-  }
-  if (usesState) {
-    for (const content of sources) {
-      for (const [, namespace] of content.matchAll(SHARED_NAMESPACE_LITERAL)) {
-        const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
-        if (isGrantableRuntimeOperation(grant)) used.add(grant);
+  for (const [path, content] of Object.entries(files)) {
+    if (!SOURCE_FILE.test(path)) continue;
+    const source = ts.createSourceFile(
+      path,
+      content,
+      ts.ScriptTarget.Latest,
+      false,
+      /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS,
+    );
+    // `const NS = "ext:..."` anywhere in the file: the values a namespace identifier can hold.
+    const constants = new Map<string, Set<string>>();
+    const kvArguments: ts.Expression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0) {
+        for (const declaration of node.declarations) {
+          const value = declaration.initializer ? literalText(declaration.initializer) : null;
+          if (!ts.isIdentifier(declaration.name) || value === null) continue;
+          const values = constants.get(declaration.name.text) ?? new Set<string>();
+          constants.set(declaration.name.text, values.add(value));
+        }
+      }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        isSwarmReceiver(node.expression.expression)
+      ) {
+        const tool = methods[node.expression.name.text];
+        if (tool && state.includes(tool)) {
+          if (node.arguments[0]) kvArguments.push(node.arguments[0]);
+        } else if (tool && grantable.includes(tool)) used.add(tool);
+        else if (tool) unsupported.add(tool);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    for (const argument of kvArguments) {
+      if (!ts.isObjectLiteralExpression(argument)) continue;
+      for (const property of argument.properties) {
+        let value: ts.Expression | null = null;
+        if (ts.isPropertyAssignment(property) && property.name.getText(source) === "namespace") {
+          value = property.initializer;
+        } else if (
+          ts.isShorthandPropertyAssignment(property) &&
+          property.name.text === "namespace"
+        ) {
+          value = property.name;
+        }
+        if (!value) continue;
+        const literal = literalText(value);
+        const candidates =
+          literal !== null
+            ? [literal]
+            : ts.isIdentifier(value)
+              ? [...(constants.get(value.text) ?? [])]
+              : [];
+        for (const namespace of candidates) {
+          const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
+          if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
+        }
       }
     }
   }

@@ -119,7 +119,7 @@ const VersionRuntimeOperationsSchema = z
     used: z
       .array(z.string())
       .describe(
-        "Grantable runtime operations that the version's hook and script code names (a scan of its source). Advice only: the grants decide each call at run time.",
+        "Grantable runtime operations that the version's hook and script code calls on a `swarm` receiver (`ctx.swarm.<method>(` or `swarm.<method>(`), from a syntax scan of its source: comments and strings name nothing. A shared `kv-namespace:ext:<namespace>` counts only as the `namespace` argument of a KV call, as a string literal or a `const` with one. An install or activation with consent grants these operations. The grants decide each call at run time: a call that the scan misses is denied.",
       ),
     granted: z.array(z.string()).describe("Operations granted to this version and content hash"),
     ungranted: z
@@ -805,10 +805,15 @@ export async function handleExtensions(
               }).allow,
           )
         : null;
-    // A stored version with this content keeps its grants: add only what it lacks, within the
-    // grant limit. Over the limit, nothing is granted automatically and the install goes on as
-    // without consent.
-    const storedTarget = existing ? await storedVersionWithContent(existing, contentHash) : null;
+    // Only a deduplicated install (the content of the row: the newest version, or the active
+    // one after a rollback) writes to a stored version, which keeps its grants: add only what it
+    // lacks. Any other content becomes a new version with no grants, also when an older version
+    // holds the same content. Over the grant limit, nothing is granted automatically and the
+    // install goes on as without consent.
+    const storedTarget =
+      existing && contentHash === existing.contentHash
+        ? await storedVersionWithContent(existing, contentHash)
+        : null;
     const plan = consent
       ? plannedRuntimeGrants(
           storedTarget ?? (existing ? existing.version + 1 : 1),
