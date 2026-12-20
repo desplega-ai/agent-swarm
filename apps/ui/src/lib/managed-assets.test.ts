@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { OPERATOR_FIELDS } from "../../../../packages/extensions/src/operator-fields";
-import { canEditField, changedEntries, EDITABLE_FIELDS } from "./managed-assets";
+import { canEditField, changedEntries, EDITABLE_FIELDS, refusalFor } from "./managed-assets";
 
 const managed = { extensionId: "e1", extensionName: "digest", state: "managed" as const };
 
@@ -40,4 +40,17 @@ test("changedEntries keeps only changed fields, and a changed pair travels whole
       ["cronExpression", "intervalMs"],
     ]),
   ).toEqual({ cronExpression: "0 2 * * *", intervalMs: null });
+});
+
+test("refusalFor keeps only a refusal of this asset that no detach has outdated", () => {
+  const refusal = { kind: "skill" as const, assetId: "a", extensionId: "e1" };
+  expect(refusalFor(refusal, "skill", "a", managed)).toBe(refusal);
+  // The page loaded before the extension took the asset: the refusal still names the owner.
+  expect(refusalFor(refusal, "skill", "a", null)).toBe(refusal);
+  // The page stays mounted when the user opens skill b: a's refusal does not follow.
+  expect(refusalFor(refusal, "skill", "b", null)).toBeNull();
+  expect(refusalFor(refusal, "workflow", "a", managed)).toBeNull();
+  // A refreshed detach wins over the old refusal.
+  expect(refusalFor(refusal, "skill", "a", { ...managed, state: "replaced" })).toBeNull();
+  expect(refusalFor(null, "skill", "a", managed)).toBeNull();
 });

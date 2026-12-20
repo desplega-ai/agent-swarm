@@ -41,6 +41,14 @@ const STUBS: Record<string, Record<string, unknown>> = {
     DialogHeader: Box,
     DialogTitle: Box,
   },
+  // The Radix select does not open in happy-dom: a button picks None.
+  "@/components/schedules/model-pick-select": {
+    ModelPickSelect: ({ onChange }: { onChange: (pick: Record<string, string>) => void }) => (
+      <button type="button" onClick={() => onChange({ profile: "", modelGroup: "" })}>
+        Pick none
+      </button>
+    ),
+  },
 };
 const SRC = join(import.meta.dir, "../..");
 for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(SRC)) {
@@ -58,6 +66,9 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { ScheduleDialog } = await import("./schedule-dialog");
 const { EditScheduleDialog } = await import("../../pages/schedules/[id]/page");
+const { ManagedNotice } = await import("../shared/managed-notice");
+const { ManagedAssetError } = await import("../../api/client");
+const { MemoryRouter } = await import("react-router-dom");
 
 afterAll(() => GlobalRegistrator.unregister());
 
@@ -214,6 +225,48 @@ test("Edit without a change closes with no request", async () => {
   expect(dialog.openChanges).toEqual([false]);
 });
 
+for (const [field, saved] of [
+  ["profile", "fast-claude"],
+  ["modelGroup", "cheap"],
+] as const) {
+  test(`Edit sends an explicit null when the user clears a saved ${field}`, async () => {
+    const schedule = {
+      id: `s-${field}`,
+      key: `shared/s-${field}/`,
+      name: "Nightly",
+      targetType: "agent-task",
+      taskTemplate: "Run the report",
+      cronExpression: "0 2 * * *",
+      tags: [],
+      priority: 50,
+      enabled: true,
+      timezone: "UTC",
+      [field]: saved,
+      createdAt: "2026-12-01T00:00:00Z",
+      lastUpdatedAt: "2026-12-01T00:00:00Z",
+    } as unknown as ScheduledTask;
+    const dialog = await mountDelayedSave((onOpenChange, onSubmit) => (
+      <EditScheduleDialog
+        schedule={schedule}
+        agents={[]}
+        open
+        onOpenChange={onOpenChange}
+        onSubmit={onSubmit}
+      />
+    ));
+    await act(async () => dialog.button("Pick none")?.click());
+    await act(async () => {
+      dialog.container
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await dialog.release();
+    // The clear travels: the dialog does not close with no request.
+    expect(dialog.submitted).toEqual([{ [field]: null }]);
+    expect(dialog.openChanges).toEqual([]);
+  });
+}
+
 test("Edit of a managed schedule sends only the changed operator field", async () => {
   const schedule = {
     id: "s2",
@@ -260,4 +313,40 @@ test("Edit of a managed schedule sends only the changed operator field", async (
   });
   await dialog.release();
   expect(dialog.submitted).toEqual([{ cronExpression: "15 7 * * *", intervalMs: null }]);
+});
+
+test("ManagedNotice shows a refusal only on the asset that it refused", async () => {
+  // The schedule page stays mounted when the user opens schedule b: a's refusal stays in state.
+  const refusal = new ManagedAssetError({
+    error: "managed",
+    kind: "schedule",
+    id: "a",
+    extensionId: "e1",
+    extensionName: "digest",
+    fields: ["name"],
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  unmount = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  const render = (id: string) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <ManagedNotice kind="schedule" id={id} name={id} managedBy={null} refusal={refusal} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+  await render("a");
+  expect(container.querySelector('[data-testid="managed-notice"]')?.textContent).toContain(
+    "Not saved",
+  );
+  // Unmanaged schedule b gets no owner and no Detach from a's refusal.
+  await render("b");
+  expect(container.innerHTML).toBe("");
 });

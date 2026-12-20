@@ -1946,8 +1946,6 @@ export function EditScheduleDialog({
       timezone,
       model: model || null,
       modelTier: modelTier || null,
-      // Only an agent task uses a pick; another target clears a stored one.
-      ...modelPickPatch(storedPick, target.targetType === "agent-task" ? pick : NO_MODEL_PICK),
       params,
     };
     return data;
@@ -1958,10 +1956,16 @@ export function EditScheduleDialog({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const changes = changedEntries(initialData.current ?? {}, formData(), [
-      ["cronExpression", "intervalMs"],
-      ["targetType", "taskTemplate", "workflowId", "scriptName", "scriptArgs"],
-    ]);
+    const changes = {
+      ...changedEntries(initialData.current ?? {}, formData(), [
+        ["cronExpression", "intervalMs"],
+        ["targetType", "taskTemplate", "workflowId", "scriptName", "scriptArgs"],
+      ]),
+      // The pick diffs against the stored one by itself: its clear is an explicit
+      // null, which changedEntries reads as no change. Only an agent task uses a
+      // pick; another target clears a stored one.
+      ...modelPickPatch(storedPick, target.targetType === "agent-task" ? pick : NO_MODEL_PICK),
+    };
     if (Object.keys(changes).length === 0) {
       close(false);
       return;

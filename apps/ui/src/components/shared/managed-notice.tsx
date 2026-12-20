@@ -6,7 +6,13 @@ import type { ManagedAssetError } from "../../api/client";
 import { useDetachAsset } from "../../api/hooks/use-assets";
 import type { ExtensionAssetKind, ManagedBy } from "../../api/types";
 import { useCanSeeHref } from "../../lib/command-palette/routes-context";
-import { assetKindNoun, editableSummary, extensionHref, isManaged } from "../../lib/managed-assets";
+import {
+  assetKindNoun,
+  editableSummary,
+  extensionHref,
+  isManaged,
+  refusalFor,
+} from "../../lib/managed-assets";
 import { useCan } from "../../lib/use-can";
 import { AlertCallout } from "../ui/alert-callout";
 import {
@@ -35,15 +41,15 @@ function ExtensionLink({ extensionId, name }: { extensionId: string; name: strin
 /**
  * Says which extension manages an asset, what stays editable, and offers
  * Detach. A detached asset gets a one-line note. `refusal` is a write that the
- * managed lock refused: the notice then says what was not saved. Renders nothing
- * for an asset that no extension owns.
+ * managed lock refused: the notice then says what was not saved. A refusal of
+ * another asset does not show. Renders nothing for an asset that no extension owns.
  */
 export function ManagedNotice({
   kind,
   id,
   name,
   managedBy,
-  refusal,
+  refusal: refusalState,
   onDetached,
   className,
 }: {
@@ -60,6 +66,8 @@ export function ManagedNotice({
   const detach = useDetachAsset();
   const canDetach = useCan("extension.asset.detach");
   const noun = assetKindNoun(kind);
+  // Only a refusal of this asset shows, and a detach since then outdates it.
+  const refusal = refusalFor(refusalState, kind, id, managedBy);
   // A refusal names the extension even when the loaded asset is out of date.
   const owner = isManaged(managedBy)
     ? { extensionId: managedBy.extensionId, extensionName: managedBy.extensionName }

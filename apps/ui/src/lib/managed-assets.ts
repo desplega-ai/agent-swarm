@@ -113,10 +113,28 @@ function stableJson(value: unknown): string {
 }
 
 /**
+ * The refusal that the notice of this asset shows. A page stays mounted when
+ * the user opens another asset of the same kind, so its refusal state can hold
+ * a write of another asset: that refusal is dropped. A refreshed `replaced`
+ * state wins over an old refusal: the asset is detached now.
+ */
+export function refusalFor<T extends { kind: ExtensionAssetKind; assetId: string }>(
+  refusal: T | null | undefined,
+  kind: ExtensionAssetKind,
+  id: string,
+  managedBy: ManagedBy | null | undefined,
+): T | null {
+  if (!refusal || refusal.kind !== kind || refusal.assetId !== id) return null;
+  return managedBy?.state === "replaced" ? null : refusal;
+}
+
+/**
  * The entries of `next` whose values differ from `initial`. An edit form sends
  * only these: the lock refuses a write that names a package field with a new
  * value, and an unchanged field never has to travel. Fields listed together in
- * `pairs` travel together (a schedule's cron and interval).
+ * `pairs` travel together (a schedule's cron and interval). A key that is absent
+ * from `initial` compares as null, so an explicit null clear of such a key is no
+ * change: send those clears outside this diff.
  */
 export function changedEntries(
   initial: Record<string, unknown>,
