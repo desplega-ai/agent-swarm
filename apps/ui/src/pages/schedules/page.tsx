@@ -44,6 +44,8 @@ import { modelTierLabel } from "@/lib/model-tiers";
 import { cronTimezone, describeCron, formatInterval, scheduleCadence } from "@/lib/schedule-format";
 import { formatSmartTime, formatUTCTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
+import { ManagedByBadge } from "../../components/shared/managed-by-badge";
+import { isManaged } from "../../lib/managed-assets";
 
 export default function SchedulesPage() {
   const navigate = useNavigate();
@@ -143,8 +145,11 @@ export default function SchedulesPage() {
         headerName: "Name",
         flex: 1,
         minWidth: 200,
-        cellRenderer: (params: { value: string }) => (
-          <span className="font-semibold">{params.value}</span>
+        cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="max-w-full shrink-0 truncate font-semibold">{params.value}</span>
+            <ManagedByBadge managedBy={params.data?.managedBy} />
+          </span>
         ),
       },
       {
@@ -480,6 +485,9 @@ export default function SchedulesPage() {
                   schedule.enabled && schedule.nextRunAt
                     ? `next ${formatSmartTime(schedule.nextRunAt)}`
                     : null,
+                  isManaged(schedule.managedBy) ? (
+                    <ManagedByBadge key="managed" managedBy={schedule.managedBy} asLink={false} />
+                  ) : null,
                 ]}
               />
             );

@@ -21,7 +21,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { api, TriggerSchemaApiError } from "@/api/client";
+import { api, ManagedAssetError, TriggerSchemaApiError } from "@/api/client";
 import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useScheduledTasks } from "@/api/hooks/use-schedules";
@@ -104,6 +104,9 @@ import { getConfig } from "@/lib/config";
 import { modelTierLabel } from "@/lib/model-tiers";
 import { defineGithubThemes, MONACO_GITHUB_THEME } from "@/lib/monaco-themes";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
+import { ManagedNotice } from "../../../components/shared/managed-notice";
+import { canEditField, isManaged } from "../../../lib/managed-assets";
 import { PhoneDefinition, PhoneGraphDialog, PhoneNodeSheet } from "./phone-definition";
 import { PhoneRunsList } from "./phone-runs";
 import { ScrollTabsList } from "./scroll-tabs-list";
@@ -199,6 +202,8 @@ export default function WorkflowDetailPage() {
     [setParam],
   );
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // A write that the managed lock refused: the notice shows it with Detach.
+  const [refusal, setRefusal] = useState<ManagedAssetError | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selectedNodeId));
   const prevSelectedNodeIdRef = useRef(selectedNodeId);
 
@@ -316,6 +321,18 @@ export default function WorkflowDetailPage() {
     return <p className="text-muted-foreground">Workflow not found.</p>;
   }
 
+  // An extension manages it: no Delete, and the trigger schema is read-only.
+  const managed = isManaged(workflow.managedBy);
+  const onWriteError = (error: Error) => {
+    if (error instanceof ManagedAssetError) setRefusal(error);
+    else toast.error(error.message);
+  };
+  const toggleEnabled = (checked: boolean) =>
+    updateWorkflow.mutate(
+      { id: workflow.id, data: { enabled: checked } },
+      { onError: onWriteError },
+    );
+
   const tabTriggers = (
     <>
       <TabsTrigger value="definition">Definition</TabsTrigger>
@@ -382,9 +399,11 @@ export default function WorkflowDetailPage() {
                     <Star className={workflow.favorite ? "fill-current" : undefined} />
                     {workflow.favorite ? "Remove favorite" : "Add favorite"}
                   </DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                    <Trash2 className="h-4 w-4" /> Delete workflow
-                  </DropdownMenuItem>
+                  {!managed && (
+                    <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                      <Trash2 className="h-4 w-4" /> Delete workflow
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -392,16 +411,12 @@ export default function WorkflowDetailPage() {
               <Switch
                 checked={workflow.enabled}
                 aria-label={workflow.enabled ? "Disable workflow" : "Enable workflow"}
-                onCheckedChange={(checked) =>
-                  updateWorkflow.mutate({
-                    id: workflow.id,
-                    data: { enabled: checked },
-                  })
-                }
+                onCheckedChange={toggleEnabled}
               />
               <span className="text-xs text-muted-foreground">
                 {workflow.enabled ? "Enabled" : "Disabled"}
               </span>
+              <ManagedByBadge managedBy={workflow.managedBy} />
               <Badge variant="outline" size="tag">
                 {workflow.definition.nodes.length} nodes · {workflow.definition.edges?.length ?? 0}{" "}
                 edges
@@ -437,6 +452,7 @@ export default function WorkflowDetailPage() {
                 <TooltipContent side="bottom">Back to Workflows</TooltipContent>
               </Tooltip>
               <h1 className="text-xl font-semibold min-w-0 truncate">{workflow.name}</h1>
+              <ManagedByBadge managedBy={workflow.managedBy} />
               <WorkflowInfoPopover
                 description={workflow.description}
                 createdByAgentId={workflow.createdByAgentId}
@@ -448,12 +464,7 @@ export default function WorkflowDetailPage() {
               <Switch
                 checked={workflow.enabled}
                 aria-label={workflow.enabled ? "Disable workflow" : "Enable workflow"}
-                onCheckedChange={(checked) =>
-                  updateWorkflow.mutate({
-                    id: workflow.id,
-                    data: { enabled: checked },
-                  })
-                }
+                onCheckedChange={toggleEnabled}
               />
               <span className="text-xs text-muted-foreground">
                 {workflow.enabled ? "Enabled" : "Disabled"}
@@ -487,12 +498,23 @@ export default function WorkflowDetailPage() {
                 triggerWorkflow={triggerWorkflow}
                 onSchemaRequired={() => setActiveTab("triggers")}
               />
-              <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
-                <Trash2 className="h-3 w-3 mr-1" /> Delete
-              </Button>
+              {!managed && (
+                <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 className="h-3 w-3 mr-1" /> Delete
+                </Button>
+              )}
             </div>
           </div>
         )}
+        <ManagedNotice
+          className="mt-3"
+          kind="workflow"
+          id={workflow.id}
+          name={workflow.name}
+          managedBy={workflow.managedBy}
+          refusal={refusal}
+          onDetached={() => setRefusal(null)}
+        />
       </div>
 
       {/* Tabs */}
@@ -638,6 +660,7 @@ export default function WorkflowDetailPage() {
             workflow={workflow}
             focusParam={focusedParam}
             onDraftChange={setParamsDraft}
+            onWriteError={onWriteError}
           />
         </TabsContent>
 
@@ -649,6 +672,8 @@ export default function WorkflowDetailPage() {
             cooldown={workflow.cooldown}
             input={workflow.input}
             triggerSchema={workflow.triggerSchema}
+            schemaEditable={canEditField("workflow", workflow.managedBy, "triggerSchema")}
+            onWriteError={onWriteError}
           />
         </TabsContent>
 
@@ -694,8 +719,8 @@ export default function WorkflowDetailPage() {
         </TabsContent>
       </Tabs>
 
-      {/* Delete dialog */}
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      {/* Delete dialog. A managed workflow has no Delete. */}
+      <AlertDialog open={deleteOpen && !managed} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Workflow</AlertDialogTitle>
@@ -711,6 +736,7 @@ export default function WorkflowDetailPage() {
               onClick={() => {
                 deleteWorkflow.mutate(workflow.id, {
                   onSuccess: () => navigate("/workflows"),
+                  onError: onWriteError,
                 });
               }}
             >
@@ -768,6 +794,7 @@ function WorkflowSetupPanel({
   workflow,
   focusParam,
   onDraftChange,
+  onWriteError,
 }: {
   workflow: {
     id: string;
@@ -776,6 +803,8 @@ function WorkflowSetupPanel({
   };
   focusParam?: string;
   onDraftChange?: (dirty: boolean) => void;
+  /** A refused save: the page shows a managed-lock refusal as its notice. */
+  onWriteError: (error: Error) => void;
 }) {
   const updateWorkflow = useUpdateWorkflow();
   const [params, setParams] = useState<Record<string, unknown>>(workflow.params ?? {});
@@ -842,10 +871,7 @@ function WorkflowSetupPanel({
                       setDirty(false);
                     toast.success("Workflow parameters saved");
                   },
-                  onError: (error) =>
-                    toast.error(
-                      error instanceof Error ? error.message : "Failed to save parameters",
-                    ),
+                  onError: onWriteError,
                 },
               )
             }
@@ -1675,12 +1701,17 @@ function TriggersDetailPanel({
   cooldown,
   input,
   triggerSchema,
+  schemaEditable,
+  onWriteError,
 }: {
   workflowId: string;
   triggers: TriggerConfig[];
   cooldown?: CooldownConfig;
   input?: Record<string, string>;
   triggerSchema?: Record<string, unknown>;
+  /** False on a managed workflow: the extension owns the schema. */
+  schemaEditable: boolean;
+  onWriteError: (error: Error) => void;
 }) {
   return (
     <ScrollArea className="flex-1 min-h-0">
@@ -1721,7 +1752,12 @@ function TriggersDetailPanel({
           </section>
         )}
 
-        <TriggerSchemaSection workflowId={workflowId} triggerSchema={triggerSchema} />
+        <TriggerSchemaSection
+          workflowId={workflowId}
+          triggerSchema={triggerSchema}
+          editable={schemaEditable}
+          onWriteError={onWriteError}
+        />
       </div>
     </ScrollArea>
   );
@@ -1831,9 +1867,14 @@ function sampleFromSchema(schema: unknown): unknown {
 function TriggerSchemaSection({
   workflowId,
   triggerSchema,
+  editable,
+  onWriteError,
 }: {
   workflowId: string;
   triggerSchema?: Record<string, unknown>;
+  /** False shows the schema read-only, with no Edit and no Clear schema. */
+  editable: boolean;
+  onWriteError: (error: Error) => void;
 }) {
   const updateWorkflow = useUpdateWorkflow();
   const triggerWorkflow = useTriggerWorkflow();
@@ -1930,9 +1971,7 @@ function TriggerSchemaSection({
           toast.success("Trigger schema saved");
           setEditing(false);
         },
-        onError: (err) => {
-          toast.error(err instanceof Error ? err.message : "Failed to save trigger schema");
-        },
+        onError: onWriteError,
       },
     );
   }
@@ -1947,7 +1986,8 @@ function TriggerSchemaSection({
           setEditing(false);
         },
         onError: (err) => {
-          toast.error(err instanceof Error ? err.message : "Failed to clear trigger schema");
+          setConfirmClear(false);
+          onWriteError(err);
         },
       },
     );
@@ -1993,7 +2033,7 @@ function TriggerSchemaSection({
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Trigger schema</h3>
-        {!editing && (
+        {!editing && editable && (
           <div className="flex items-center gap-1.5">
             <Button variant="outline" size="sm" onClick={startEdit}>
               Edit
@@ -2014,7 +2054,7 @@ function TriggerSchemaSection({
         JSON-Schema keywords are silently ignored.
       </p>
 
-      {editing ? (
+      {editing && editable ? (
         <div className="space-y-2">
           <JsonMonacoEditor
             value={draft}
@@ -2048,8 +2088,13 @@ function TriggerSchemaSection({
         </div>
       ) : (
         <div className="rounded-lg border border-dashed bg-card p-3 text-xs text-muted-foreground">
-          No trigger schema set — this workflow accepts any payload. Click{" "}
-          <span className="font-medium">Edit</span> to add one.
+          No trigger schema set. This workflow accepts any payload.
+          {editable && (
+            <>
+              {" "}
+              Click <span className="font-medium">Edit</span> to add one.
+            </>
+          )}
         </div>
       )}
 

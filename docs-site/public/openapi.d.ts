@@ -28837,6 +28837,7 @@ export interface paths {
                                 createdBy?: string;
                                 updatedBy?: string;
                                 favorite?: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[] | {
                                 /** Format: uuid */
                                 id: string;
@@ -35743,6 +35744,18 @@ export interface components {
                 enabled: boolean;
             } | null;
         };
+        ExtensionLiveAsset: {
+            /** @enum {string} */
+            kind: "script" | "schedule" | "workflow" | "skill";
+            id: string;
+            /** @description The live name */
+            name: string;
+            /**
+             * @description `managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.
+             * @enum {string}
+             */
+            state: "managed" | "replaced";
+        };
         ExtensionVersion: {
             id: string;
             extensionId: string;
@@ -37455,6 +37468,8 @@ export interface operations {
                         files: {
                             [key: string]: string;
                         };
+                        /** @description The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out. */
+                        assets: components["schemas"]["ExtensionLiveAsset"][];
                     };
                 };
             };

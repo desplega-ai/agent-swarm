@@ -2683,6 +2683,41 @@
           "installed"
         ]
       },
+      "ExtensionLiveAsset": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "script",
+              "schedule",
+              "workflow",
+              "skill"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The live name"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "replaced"
+            ],
+            "description": "`managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it."
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "state"
+        ]
+      },
       "ExtensionVersion": {
         "type": "object",
         "properties": {
@@ -28160,12 +28195,20 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "assets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExtensionLiveAsset"
+                      },
+                      "description": "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out."
                     }
                   },
                   "required": [
                     "extension",
                     "manifest",
-                    "files"
+                    "files",
+                    "assets"
                   ]
                 }
               }
@@ -73825,6 +73868,9 @@
                               },
                               "favorite": {
                                 "type": "boolean"
+                              },
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
                               }
                             },
                             "required": [

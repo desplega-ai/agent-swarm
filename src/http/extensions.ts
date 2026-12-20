@@ -5,7 +5,7 @@ import {
 } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
-import { ExtensionAssetConflictError } from "../be/extensions/assets";
+import { ExtensionAssetConflictError, listLiveAssets } from "../be/extensions/assets";
 import {
   ExtensionOwnershipError,
   getExtensionById,
@@ -47,6 +47,7 @@ import {
 } from "../rbac";
 import {
   type Extension,
+  ExtensionAssetKindSchema,
   ExtensionInstallBodySchema,
   type ExtensionManifest,
   ExtensionManifestSchema,
@@ -193,6 +194,19 @@ const typeDefsRoute = route({
   },
 });
 
+const ExtensionLiveAssetSchema = z
+  .object({
+    kind: ExtensionAssetKindSchema,
+    id: z.string(),
+    name: z.string().describe("The live name"),
+    state: z
+      .enum(["managed", "replaced"])
+      .describe(
+        "`managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.",
+      ),
+  })
+  .openapi("ExtensionLiveAsset");
+
 const getRoute = route({
   method: "get",
   path: "/api/extensions/{id}",
@@ -208,6 +222,11 @@ const getRoute = route({
         extension: ExtensionSchema,
         manifest: ExtensionManifestSchema,
         files: z.record(z.string(), z.string()),
+        assets: z
+          .array(ExtensionLiveAssetSchema)
+          .describe(
+            "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
+          ),
       }),
     },
     404: { description: "Extension not found" },
@@ -753,6 +772,7 @@ export async function handleExtensions(
       extension: redactExtension(extension),
       manifest: ExtensionManifestSchema.parse(JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
+      assets: await listLiveAssets(extension.id),
     });
     return true;
   }

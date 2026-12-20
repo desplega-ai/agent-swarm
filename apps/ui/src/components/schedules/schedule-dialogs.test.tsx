@@ -67,11 +67,27 @@ afterEach(async () => {
   unmount = async () => {};
 });
 
+/** Types `value` into the input labelled `label`, as React sees a user edit. */
+async function typeInto(container: HTMLElement, label: string, value: string) {
+  const target = [...container.querySelectorAll("label")].find((l) => l.textContent === label);
+  const input = container.querySelector(`#${CSS.escape(target?.htmlFor ?? "")}`);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no input labelled ${label}`);
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 /** Mounts a dialog whose save resolves only when the test calls `release`. */
 async function mountDelayedSave(
-  render: (onOpenChange: (open: boolean) => void, onSubmit: () => Promise<void>) => ReactNode,
+  render: (
+    onOpenChange: (open: boolean) => void,
+    onSubmit: (data?: Record<string, unknown>) => Promise<void>,
+  ) => ReactNode,
 ) {
   const openChanges: boolean[] = [];
+  const submitted: unknown[] = [];
   let release = () => {};
   const saved = new Promise<void>((resolve) => {
     release = resolve;
@@ -84,7 +100,10 @@ async function mountDelayedSave(
       <QueryClientProvider client={new QueryClient()}>
         {render(
           (open) => openChanges.push(open),
-          () => saved,
+          (data) => {
+            submitted.push(data);
+            return saved;
+          },
         )}
       </QueryClientProvider>,
     ),
@@ -95,7 +114,13 @@ async function mountDelayedSave(
   };
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((b) => b.textContent === label);
-  return { container, openChanges, button, release: async () => act(async () => release()) };
+  return {
+    container,
+    openChanges,
+    submitted,
+    button,
+    release: async () => act(async () => release()),
+  };
 }
 
 /** Sends the save, tries every way out while it is in flight, then lets it land. */
@@ -148,7 +173,91 @@ test("Edit holds the dialog open until a delayed save lands", async () => {
       onSubmit={onSubmit}
     />
   ));
+  // A save sends only changed fields, and a form without a change closes with no request.
+  await typeInto(dialog.container, "Cron Expression *", "0 3 * * *");
   // The page's own onSubmit closes Edit after the save; the dialog never closes itself.
   await expectSaveHoldsDialog(dialog);
   expect(dialog.openChanges).toEqual([]);
+  expect(dialog.submitted).toEqual([{ cronExpression: "0 3 * * *", intervalMs: null }]);
+});
+
+test("Edit without a change closes with no request", async () => {
+  const schedule = {
+    id: "s3",
+    key: "shared/s3/",
+    name: "Hourly",
+    targetType: "agent-task",
+    taskTemplate: "Check the queue",
+    cronExpression: "0 * * * *",
+    tags: [],
+    priority: 50,
+    enabled: true,
+    timezone: "UTC",
+    createdAt: "2026-12-01T00:00:00Z",
+    lastUpdatedAt: "2026-12-01T00:00:00Z",
+  } as unknown as ScheduledTask;
+  const dialog = await mountDelayedSave((onOpenChange, onSubmit) => (
+    <EditScheduleDialog
+      schedule={schedule}
+      agents={[]}
+      open
+      onOpenChange={onOpenChange}
+      onSubmit={onSubmit}
+    />
+  ));
+  await act(async () => {
+    dialog.container
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(dialog.submitted).toEqual([]);
+  expect(dialog.openChanges).toEqual([false]);
+});
+
+test("Edit of a managed schedule sends only the changed operator field", async () => {
+  const schedule = {
+    id: "s2",
+    key: "shared/s2/",
+    name: "digest-daily",
+    targetType: "script",
+    scriptName: "digest-collect",
+    scriptArgs: { hours: 24 },
+    cronExpression: "0 2 * * *",
+    tags: [],
+    priority: 50,
+    enabled: true,
+    timezone: "UTC",
+    managedBy: { extensionId: "e1", extensionName: "digest", state: "managed" },
+    createdAt: "2026-12-01T00:00:00Z",
+    lastUpdatedAt: "2026-12-01T00:00:00Z",
+  } as unknown as ScheduledTask;
+  const dialog = await mountDelayedSave((onOpenChange, onSubmit) => (
+    <EditScheduleDialog
+      schedule={schedule}
+      agents={[]}
+      open
+      onOpenChange={onOpenChange}
+      onSubmit={onSubmit}
+    />
+  ));
+  const field = (label: string) => {
+    const target = [...dialog.container.querySelectorAll("label")].find(
+      (l) => l.textContent === label,
+    );
+    return dialog.container.querySelector(`#${CSS.escape(target?.htmlFor ?? "")}`) as
+      | HTMLInputElement
+      | HTMLTextAreaElement;
+  };
+  // The package fields show read-only: name, target script and its arguments.
+  expect((field("Name *") as HTMLInputElement).readOnly).toBe(true);
+  expect(field("Script").readOnly).toBe(true);
+  expect(field("Script Args (JSON)").readOnly).toBe(true);
+  await typeInto(dialog.container, "Cron Expression *", "15 7 * * *");
+  await act(async () => {
+    dialog.container
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await dialog.release();
+  expect(dialog.submitted).toEqual([{ cronExpression: "15 7 * * *", intervalMs: null }]);
 });
