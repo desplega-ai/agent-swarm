@@ -253,7 +253,6 @@ describe("manifest schema diagnostics", () => {
       withAssets({ hooks: "hooks.ts", scripts, schedules: [schedule] });
     const badPath =
       "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters";
-    const missingString = "Invalid input: expected string, received undefined";
     const noHooksNoAssets = "An extension needs hooks or at least one asset";
 
     const cases: Array<[label: string, manifest: unknown, diagnostics: string[]]> = [
