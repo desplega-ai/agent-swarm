@@ -6,10 +6,8 @@ import {
   applyAppDefinitionPatch,
 } from "@/apps/definition";
 import { AppMigrationSchema, ForceElementBreakSchema } from "@/apps/schema-migrate";
-import { commitAppDefinitionWrite } from "@/apps/write";
-import { getAgentById } from "@/be/db";
-import { can } from "@/rbac";
-import { appWriteOutputShape, appWriteToolResult } from "@/tools/app-write-response";
+import { patchAppFor } from "@/be/resources/apps";
+import { appManager, appWriteOutputShape, appWriteToolResult } from "@/tools/app-write-response";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr } from "@/tools/utils";
 
 export const registerAppPatchTool = (server: McpServer) => {
@@ -65,37 +63,30 @@ export const registerAppPatchTool = (server: McpServer) => {
       if (!requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
-      const agent = await getAgentById(requestInfo.agentId);
-      const decision = can({
-        principal: {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: agent?.isLead ?? false,
-        },
-        verb: "app.manage",
-        resource: { kind: "app", appId: input.appId },
-        source: "mcp",
-      });
-      if (!decision.allow) return toolErr(decision.reason);
+      const manager = await appManager(requestInfo.agentId, input.appId);
+      if ("refused" in manager) return manager.refused;
 
       if (input.definition !== undefined && input.ops !== undefined) {
         return toolErr("Give definition or ops, not both.");
       }
       const startedAt = performance.now();
       const ops = input.ops;
-      const result = await commitAppDefinitionWrite({
-        appId: input.appId,
-        writerAgentId: requestInfo.agentId,
-        name: input.name,
-        description: input.description,
-        nextDefinition: (stored) =>
-          ops
-            ? applyAppDefinitionOps(stored, ops)
-            : applyAppDefinitionPatch(stored, input.definition ?? {}),
-        migration: input.migration,
-        forceElementBreak: input.forceElementBreak,
-        dryRun: input.dryRun,
-      });
+      const result = await patchAppFor(
+        manager.principal,
+        {
+          appId: input.appId,
+          name: input.name,
+          description: input.description,
+          nextDefinition: (stored) =>
+            ops
+              ? applyAppDefinitionOps(stored, ops)
+              : applyAppDefinitionPatch(stored, input.definition ?? {}),
+          migration: input.migration,
+          forceElementBreak: input.forceElementBreak,
+          dryRun: input.dryRun,
+        },
+        { source: "mcp", writer: { agentId: requestInfo.agentId } },
+      );
       return appWriteToolResult(result, {
         startedAt,
         includeApp: input.includeApp,
