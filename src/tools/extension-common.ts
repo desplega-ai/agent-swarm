@@ -28,6 +28,12 @@ export const extensionToolOutputSchema = swarmToolOutputSchema({
   priority: z.number().optional(),
   consecutiveFailures: z.number().optional(),
   contentDeduped: z.boolean().optional(),
+  installedVersion: z
+    .number()
+    .optional()
+    .describe(
+      "Install only: the stored version that holds the installed content and gets its grants. That is the newest one, or the active one when the install repeats its content after a rollback. `version` stays the newest stored version.",
+    ),
   autoGranted: z
     .array(z.string())
     .optional()
@@ -71,7 +77,14 @@ export function grantSummary(body: unknown, install: boolean) {
   const autoGranted = stringList(record.autoGranted);
   const autoGrantSkipped =
     typeof record.autoGrantSkipped === "string" ? record.autoGrantSkipped : undefined;
-  const version = typeof extension.version === "number" ? extension.version : undefined;
+  // An install names the version that holds its content (`runtimeOperations.version`). After a
+  // rollback that is the active version, not the newest stored one.
+  const version =
+    install && typeof operations.version === "number"
+      ? operations.version
+      : typeof extension.version === "number"
+        ? extension.version
+        : undefined;
   const activeVersion =
     typeof extension.activeVersion === "number" ? extension.activeVersion : undefined;
   const staged =
@@ -95,6 +108,7 @@ export function grantSummary(body: unknown, install: boolean) {
   return {
     data: {
       autoGranted,
+      ...(install && version !== undefined ? { installedVersion: version } : {}),
       ...(autoGrantSkipped ? { autoGrantSkipped } : {}),
       ...(staged === undefined ? {} : { staged }),
       ...(staged ? { ungranted, unsupported } : {}),

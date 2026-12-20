@@ -35798,7 +35798,7 @@ export interface components {
             /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
             toolSources?: ("mcp" | "native")[];
         };
-        /** @description What the newest stored version uses and is granted. Null when its snapshot is missing. */
+        /** @description What the installed version uses and is granted (`runtimeOperations.version`): the stored version that holds the installed content. That is the newest one, or the active one when the install repeats its content after a rollback. Null when its snapshot is missing. */
         ExtensionVersionRuntimeOperations: {
             version: number;
             contentHash: string;

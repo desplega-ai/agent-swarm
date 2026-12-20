@@ -41,9 +41,10 @@ function extensionInstallResult(data: unknown, fallbackName: string) {
   };
   const extension = coerceExtensionSummary(body.extension);
   const name = extension.name ?? fallbackName;
-  const version = typeof extension.version === "number" ? ` v${extension.version}` : "";
-  const deduped = body.contentDeduped === true ? " Content was unchanged." : "";
   const grants = grantSummary(data, true);
+  const installed = grants.data.installedVersion;
+  const version = installed === undefined ? "" : ` v${installed}`;
+  const deduped = body.contentDeduped === true ? " Content was unchanged." : "";
   const enableInstruction =
     extension.enabled === true
       ? ""

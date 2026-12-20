@@ -168,7 +168,7 @@ const installRoute = route({
         contentDeduped: z.boolean(),
         assets: ExtensionAssetsReconcileSchema.nullable(),
         runtimeOperations: VersionRuntimeOperationsSchema.nullable().describe(
-          "What the newest stored version uses and is granted. Null when its snapshot is missing.",
+          "What the installed version uses and is granted (`runtimeOperations.version`): the stored version that holds the installed content. That is the newest one, or the active one when the install repeats its content after a rollback. Null when its snapshot is missing.",
         ),
         autoGranted: AutoGrantedSchema,
         autoGrantSkipped: AutoGrantSkippedSchema,
@@ -901,12 +901,16 @@ export async function handleExtensions(
         return true;
       }
     }
+    // The version that holds the installed content: the newest one, or the active one when the
+    // install repeats its content after a rollback. Not a newer stored version.
+    const installedVersion =
+      (await storedVersionWithContent(extension, contentHash)) ?? extension.version;
     installRoute.respond(res, 200, {
       extension: redactExtension(extension),
       manifest: validation.manifest,
       contentDeduped: result.contentDeduped,
       assets: result.assets,
-      runtimeOperations: await versionRuntimeOperations(extension.id, extension.version),
+      runtimeOperations: await versionRuntimeOperations(extension.id, installedVersion),
       autoGranted: result.autoGranted,
       autoGrantSkipped: plan.skipped,
     });
