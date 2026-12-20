@@ -93,13 +93,23 @@ export function draftSelection(granted: readonly string[], draft: GrantDraft): s
   );
 }
 
-/** The draft after a tick or an untick. */
-export function toggleDraft(draft: GrantDraft, operation: string, checked: boolean): GrantDraft {
+/**
+ * The draft after a tick or an untick, against the grants that the server reports now
+ * (`granted`). A box that returns to its saved state leaves no entry, and neither does an entry
+ * that the server now holds: a grant that another admin revokes later is never sent again.
+ */
+export function toggleDraft(
+  draft: GrantDraft,
+  operation: string,
+  checked: boolean,
+  granted: readonly string[],
+): GrantDraft {
   const add = draft.add.filter((op) => op !== operation);
   const remove = draft.remove.filter((op) => op !== operation);
-  return checked
+  const next = checked
     ? { add: unionOperations(add, [operation]), remove }
     : { add, remove: unionOperations(remove, [operation]) };
+  return draftChange(granted, next);
 }
 
 /** What a save sends: only the draft operations that change the server's grants now. */

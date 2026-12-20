@@ -238,9 +238,19 @@ test("an admin's grant changes keep another admin's changes, and an admin's acti
     await expect(row("get-config")).toContainText("not granted");
     await expect(row("slack-post")).toContainText("granted, not used");
 
-    // A save sends only the tick. The other tab revokes slack-post first: it stays revoked.
+    // A save sends only the ticks that changed something. The admin ticks get-tasks, and unticks
+    // and reticks slack-post: that undo leaves nothing to send.
     await row("get-tasks").getByRole("checkbox", { name: "Grant get-tasks to v2" }).check();
+    const slackPost = row("slack-post").getByRole("checkbox", { name: "Grant slack-post to v2" });
+    await slackPost.uncheck();
+    await slackPost.check();
+    // The other tab revokes slack-post, and a refetch (a focus) shows it: its row goes away.
     await admin.api.patch(grantsPath, v2({ remove: ["slack-post"] }));
+    await expect(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(rows).toHaveCount(2, { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+    // The save keeps slack-post revoked.
     const saved = waitFor(page, grantsPath, "PATCH");
     await card.getByRole("button", { name: "Save grants" }).click();
     expect((await saved).request().postDataJSON()).toEqual(v2({ add: ["get-tasks"], remove: [] }));

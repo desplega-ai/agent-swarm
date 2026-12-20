@@ -348,6 +348,19 @@ export const extensionRuntimeGrants: Scenario = {
           storedGrants() === 0,
         `the rollback brought grants back: ${JSON.stringify(rolledBack)}`,
       );
+      // A reinstall of version 1's content matches the active version 1, not the newest version 2,
+      // and the response reports the version that holds that content.
+      const reinstalled = await install("Runtime grants v1");
+      expectStatus(reinstalled, [200], "reinstall version 1's content after the rollback");
+      const again = asRecord(reinstalled.json);
+      const againOps = asRecord(again.runtimeOperations);
+      expect(
+        again.contentDeduped === true &&
+          asRecord(again.extension).activeVersion === 1 &&
+          againOps.version === 1 &&
+          againOps.contentHash === hash1,
+        `the reinstall reported another version: ${JSON.stringify(again)}`,
+      );
 
       // ------------------------------------------------------------ add and remove without a replace
       const change = (body: Json, auth: { apiKey?: string } = asAdmin) =>
@@ -372,6 +385,25 @@ export const extensionRuntimeGrants: Scenario = {
         JSON.stringify(asRecord(changed.json).operations) ===
           JSON.stringify(["get-tasks", "slack-post"]) && storedGrants() === 2,
         `the change touched more than it named: ${JSON.stringify(changed.json)}`,
+      );
+      // A retry changes no row, so it logs nothing.
+      expectStatus(
+        await change({ ...v1, add: ["slack-post"], remove: ["db-query"] }),
+        [200],
+        "the same change again",
+      );
+      const changeLog = (
+        asRecord((await ctx.api("GET", `/api/extensions/${extensionId}/runs?limit=50`)).json)
+          .runs as Json[]
+      ).filter((row) => row.event === "lifecycle.runtime-grants.changed");
+      expect(
+        changeLog.length === 2 &&
+          changeLog.some(
+            (row) =>
+              String(row.message) ===
+              "Runtime grants added: slack-post. Removed: db-query. Now: get-tasks, slack-post.",
+          ),
+        `the run log names more than the changed rows: ${JSON.stringify(changeLog)}`,
       );
       for (const [body, status, label] of [
         [{ ...v1 }, 400, "a change that names no operation"],

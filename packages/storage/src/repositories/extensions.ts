@@ -367,9 +367,12 @@ export interface ExtensionsRepository {
    * in one transaction. Locks the extension row first. A grant that it adds and that exists
    * keeps its row. A grant that it does not name stays as it is, also one written since the
    * caller read the grants. Returns the operations granted to that version and content hash
-   * after the change, sorted, or null when the extension is missing (then it writes nothing).
+   * after the change, and the rows it inserted (`added`) and deleted (`removed`), each sorted.
+   * Null when the extension is missing (then it writes nothing).
    */
-  changePermissions(change: ExtensionPermissionsChange): Promise<string[] | null>;
+  changePermissions(
+    change: ExtensionPermissionsChange,
+  ): Promise<{ operations: string[]; added: string[]; removed: string[] } | null>;
   /** Deletes every runtime grant of the installation. */
   deletePermissions(extensionId: string): Promise<void>;
 
@@ -749,29 +752,40 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     });
   }
 
-  changePermissions(c: ExtensionPermissionsChange): Promise<string[] | null> {
+  changePermissions(
+    c: ExtensionPermissionsChange,
+  ): Promise<{ operations: string[]; added: string[]; removed: string[] } | null> {
     return this.db.transaction(async () => {
       // The same row lock as replacePermissions: an activation or another change runs before or after.
       const locked = await this.db.get<{ activeVersion: number }>(
         sql`SELECT "activeVersion" FROM extensions WHERE id = ${c.extensionId}${forUpdate}`,
       );
       if (!locked) return null;
+      const removed: string[] = [];
       for (const operation of new Set(c.remove)) {
-        await this.db.run(
+        const { changes } = await this.db.run(
           sql`DELETE FROM extension_permissions WHERE "extensionId" = ${c.extensionId} AND version = ${c.version} AND operation = ${operation}`,
         );
+        if (changes > 0) removed.push(operation);
       }
+      const added: string[] = [];
       for (const operation of new Set(c.add)) {
-        await this.db.run(sql`
+        const row = await this.db.get<{ operation: string }>(sql`
           INSERT INTO extension_permissions (
             "extensionId", version, operation, "contentHash", created_by, updated_by, "createdAt"
           ) VALUES (
             ${c.extensionId}, ${c.version}, ${operation}, ${c.contentHash}, ${c.actor}, ${c.actor}, ${c.now}
           )
-          ON CONFLICT ("extensionId", version, operation) DO NOTHING`);
+          ON CONFLICT ("extensionId", version, operation) DO NOTHING
+          RETURNING operation`);
+        if (row) added.push(row.operation);
       }
       const rows = await this.listPermissions(c.extensionId, c.version, c.contentHash);
-      return rows.map((row) => row.operation).sort();
+      return {
+        operations: rows.map((row) => row.operation).sort(),
+        added: added.sort(),
+        removed: removed.sort(),
+      };
     });
   }
 

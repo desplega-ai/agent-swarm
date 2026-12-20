@@ -588,7 +588,7 @@ export async function changeRuntimeGrants(input: {
         409,
       );
     if (snapshot?.contentHash !== input.contentHash) throw stale();
-    const granted = await storage.repos.extensions.changePermissions({
+    const changed = await storage.repos.extensions.changePermissions({
       extensionId: extension.id,
       version: input.version,
       contentHash: input.contentHash,
@@ -597,7 +597,8 @@ export async function changeRuntimeGrants(input: {
       actor: input.actor,
       now: new Date().toISOString(),
     });
-    if (granted === null) throw stale();
+    if (changed === null) throw stale();
+    const { operations: granted, added, removed } = changed;
     // Under the row lock, so two changes cannot pass the limit together. The throw rolls back.
     if (granted.length > MAX_RUNTIME_GRANTS) {
       throw new RuntimeGrantError(
@@ -605,14 +606,17 @@ export async function changeRuntimeGrants(input: {
         400,
       );
     }
-    await insertExtensionRun({
-      extensionId: extension.id,
-      version: input.version,
-      event: "lifecycle.runtime-grants.changed",
-      action: "continue",
-      message: `Runtime grants added: ${add.length > 0 ? add.join(", ") : "none"}. Removed: ${remove.length > 0 ? remove.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
-      subject: extension.name,
-    });
+    // The log names only the rows that changed. A change that changed nothing (a retry) logs nothing.
+    if (added.length > 0 || removed.length > 0) {
+      await insertExtensionRun({
+        extensionId: extension.id,
+        version: input.version,
+        event: "lifecycle.runtime-grants.changed",
+        action: "continue",
+        message: `Runtime grants added: ${added.length > 0 ? added.join(", ") : "none"}. Removed: ${removed.length > 0 ? removed.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
+        subject: extension.name,
+      });
+    }
     return await activeRuntimeGrants(extension);
   });
 }

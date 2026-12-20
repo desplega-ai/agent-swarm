@@ -121,7 +121,7 @@ function VersionGrants({
       : "No grant allows this call. Each call is denied once this version is active.";
 
   function toggle(operation: string, checked: boolean) {
-    setDraft(toggleDraft(draft, operation, checked));
+    setDraft(toggleDraft(draft, operation, checked, ops.granted));
   }
 
   function submit({ add, remove }: GrantDraft) {

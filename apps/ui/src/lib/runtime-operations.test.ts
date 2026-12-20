@@ -261,14 +261,14 @@ describe("grantAndActivatePlan", () => {
 describe("grant drafts", () => {
   test("a save sends only the ticks, and keeps a grant that another admin revoked revoked", () => {
     // The admin saw db-query granted and ticked get-tasks.
-    const draft = toggleDraft(EMPTY_DRAFT, "get-tasks", true);
+    const draft = toggleDraft(EMPTY_DRAFT, "get-tasks", true, ["db-query"]);
     // Another tab revoked db-query: the refetched grants are empty.
     expect(draftSelection([], draft)).toEqual(["get-tasks"]);
     expect(draftChange([], draft)).toEqual({ add: ["get-tasks"], remove: [] });
   });
 
   test("an untick removes only that grant, and a grant set meanwhile stays", () => {
-    const draft = toggleDraft(EMPTY_DRAFT, "db-query", false);
+    const draft = toggleDraft(EMPTY_DRAFT, "db-query", false, ["db-query", "slack-post"]);
     expect(draftSelection(["db-query", "slack-post"], draft)).toEqual(["slack-post"]);
     expect(draftChange(["db-query", "slack-post"], draft)).toEqual({
       add: [],
@@ -277,21 +277,40 @@ describe("grant drafts", () => {
   });
 
   test("a tick and an untick of one operation cancel out, and a change that already holds sends nothing", () => {
-    const back = toggleDraft(toggleDraft(EMPTY_DRAFT, "get-tasks", true), "get-tasks", false);
-    expect(draftChange([], back)).toEqual({ add: [], remove: [] });
+    const back = toggleDraft(
+      toggleDraft(EMPTY_DRAFT, "get-tasks", true, []),
+      "get-tasks",
+      false,
+      [],
+    );
+    expect(back).toEqual({ add: [], remove: [] });
     // The admin ticked get-tasks, and another admin granted it meanwhile.
-    expect(draftChange(["get-tasks"], toggleDraft(EMPTY_DRAFT, "get-tasks", true))).toEqual({
+    expect(draftChange(["get-tasks"], toggleDraft(EMPTY_DRAFT, "get-tasks", true, []))).toEqual({
       add: [],
       remove: [],
     });
   });
 
+  test("an undone untick leaves nothing, so a revoke in another tab is not undone by a later save", () => {
+    // slack-post is granted and unused. The admin unticks it, then ticks it again.
+    const undone = toggleDraft(
+      toggleDraft(EMPTY_DRAFT, "slack-post", false, ["slack-post"]),
+      "slack-post",
+      true,
+      ["slack-post"],
+    );
+    expect(undone).toEqual({ add: [], remove: [] });
+    // Another admin revokes slack-post, the grants refetch, and the admin ticks get-tasks.
+    const draft = toggleDraft(undone, "get-tasks", true, []);
+    expect(draftChange([], draft)).toEqual({ add: ["get-tasks"], remove: [] });
+  });
+
   test("the grant limit counts the selection", () => {
     const many = Array.from({ length: 64 }, (_, i) => `kv-namespace:ext:n${i}`);
     expect(overGrantLimit(many)).toBe(false);
-    expect(overGrantLimit(draftSelection(many, toggleDraft(EMPTY_DRAFT, "db-query", true)))).toBe(
-      true,
-    );
+    expect(
+      overGrantLimit(draftSelection(many, toggleDraft(EMPTY_DRAFT, "db-query", true, many))),
+    ).toBe(true);
   });
 });
 
