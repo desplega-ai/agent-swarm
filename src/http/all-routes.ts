@@ -10,6 +10,7 @@
  */
 import "./active-sessions";
 import "./agent-lifecycle";
+import "./agent-profiles";
 import "./agents";
 import "./approval-requests";
 import "./apps";

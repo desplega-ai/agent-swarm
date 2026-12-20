@@ -884,11 +884,11 @@ Activate a stored extension version, reloading it if enabled. Requires a lead, o
 
 **Extension Asset Detach**
 
-Detach a script, schedule, workflow or skill from the extension that manages it. The package fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.
+Detach a script, schedule, workflow or skill from the extension that manages it. The package fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. An agent profile cannot be detached: only its extension updates or removes it. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `kind` | `script \| schedule \| workflow \| skill` | Yes | - | The asset kind. |
+| `kind` | `script \| schedule \| workflow \| skill \| agent-profile` | Yes | - | The asset kind. |
 | `id` | `string` | Yes | - | The asset ID. |
 
 ### extension-catalog

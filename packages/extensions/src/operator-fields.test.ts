@@ -11,7 +11,7 @@ import {
 } from "./operator-fields";
 import type { ExtensionAssetKind, ScheduleSpec, ScriptSpec, SkillSpec } from "./specs";
 
-const KINDS: ExtensionAssetKind[] = ["script", "schedule", "workflow", "skill"];
+const KINDS: ExtensionAssetKind[] = ["script", "schedule", "workflow", "skill", "agent-profile"];
 
 const schedule: ScheduleSpec = {
   name: "digest-daily",

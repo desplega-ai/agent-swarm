@@ -146,6 +146,15 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
     allowedCallers: {},
   },
   {
+    // The extension installer (src/be/extensions/assets.ts) is the only writer of a profile.
+    // No HTTP or MCP route writes one: they read through the operations module.
+    resource: "agent profile",
+    operations: "src/be/resources/agent-profiles.ts",
+    mutations: ["insertProfile", "updateProfileContent", "deleteProfile"],
+    repository: "agentProfiles",
+    allowedCallers: {},
+  },
+  {
     // The app definition: the `apps` row, its versions and the schema migration that writes
     // rows with it. Row, user-config, sync and action writes are not the definition.
     resource: "swarm app",

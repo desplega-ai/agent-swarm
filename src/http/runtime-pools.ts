@@ -20,7 +20,7 @@ import {
   updateRuntimePool,
 } from "../be/runtime-pools/db";
 import { mintControllerToken } from "../be/runtime-pools/tokens";
-import { can } from "../rbac";
+import { can, type RbacPrincipal } from "../rbac";
 import {
   AgentSchema,
   RuntimeControllerCreateSchema,
@@ -32,6 +32,7 @@ import {
   RuntimePoolSchema,
   RuntimePoolUpdateSchema,
 } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { scrubJson, scrubSecrets } from "../utils/secret-scrubber";
 import { agentFirstPrincipal, requireAuthKind } from "./request-principal";
@@ -159,6 +160,8 @@ const createAgentRoute = route({
   pattern: ["api", "runtime-pools", null, "agents"],
   operationId: "runtime_createAgent",
   summary: "Create an offline agent in a pool",
+  description:
+    "With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read or from a page session, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.",
   tags: ["Runtime pools"],
   params: idParams,
   body: RuntimePoolCreateAgentSchema,
@@ -169,6 +172,7 @@ const createAgentRoute = route({
     403: { description: "Permission denied" },
     404: { description: "Not found or runtime pools disabled" },
     409: { description: "Entity is in use or already exists" },
+    422: { description: "The stored agent profile content is invalid" },
   },
   rbac: { permission: "runtime_pool.bind" },
 });
@@ -359,8 +363,10 @@ export async function handleRuntimePools(
         : undefined;
     if (matched === bindAgentRoute && !binding) return true;
     const rbac = matched.def.rbac;
+    // Resolved only behind a permission gate. createAgentRoute has one and passes the caller on.
+    let caller: RbacPrincipal | undefined;
     if (rbac && "permission" in rbac) {
-      const caller = await agentFirstPrincipal(req, agentId);
+      caller = await agentFirstPrincipal(req, agentId);
       const poolId = binding
         ? (binding.body.poolId ??
           (await getAgentById(binding.params.id))?.runtimePoolId ??
@@ -454,10 +460,18 @@ export async function handleRuntimePools(
     if (matched === createAgentRoute) {
       const parsed = await createAgentRoute.parse(req, res, pathSegments, queryParams);
       if (!parsed) return true;
+      // The caller above is the page's viewer, but page code acts as its agent (writePrincipal).
+      // Refuse the profile copy before any profile read. Plain creation keeps its behavior.
+      if (parsed.body.agentProfile && getRequestAuth(req)?.page) {
+        jsonError(res, "A page cannot create a worker from an agent profile", 403);
+        return true;
+      }
       createAgentRoute.respond(
         res,
         200,
-        scrubResponse({ agent: await createPoolAgent(parsed.params.id, parsed.body, actor) }),
+        scrubResponse({
+          agent: await createPoolAgent(parsed.params.id, parsed.body, actor, caller),
+        }),
       );
       return true;
     }

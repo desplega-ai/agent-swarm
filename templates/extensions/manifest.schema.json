@@ -151,6 +151,32 @@
             ],
             "additionalProperties": false
           }
+        },
+        "agentProfiles": {
+          "description": "Reusable worker profiles. Installing one creates no agent and runs no setup script.",
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name."
+              },
+              "dir": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+              }
+            },
+            "required": [
+              "name",
+              "dir"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

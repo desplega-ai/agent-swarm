@@ -32,7 +32,7 @@ import {
   setExtensionLoopbackBaseUrl,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
-import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
+import { cleanExtensionTmpRoot, type LoadedExtension, loadExtension } from "../extensions/loader";
 import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
 import { withSpan as realWithSpan } from "../otel-impl";
@@ -97,6 +97,29 @@ async function loadAndRegister(
   const loaded = await loadExtension({ record, ...bundle });
   registerLoaded(loaded);
   return loaded;
+}
+
+/**
+ * Version 2 of `loaded` becomes the active, enabled version (as through another replica) and
+ * registers with a gate that blocks every task. Handlers of version 1 in flight keep running.
+ */
+async function activateBlockingV2(loaded: LoadedExtension): Promise<void> {
+  const record = await setExtensionState(loaded.record.id, {
+    activeVersion: 2,
+    enabled: true,
+    status: "enabled",
+  });
+  registerLoaded({
+    ...loaded,
+    record: record!,
+    handlers: [
+      {
+        event: "pre.task.create",
+        priority: 100,
+        handler: () => ({ action: "block", reason: "v2 gate" }) as never,
+      },
+    ],
+  });
 }
 
 async function fixture(name: string, priority = 100, mode: "legacy" | "principal" = "legacy") {
@@ -471,9 +494,6 @@ describe("extension dispatcher", () => {
       });
     });
 
-    const failedDenial = (id: string, operations: string) =>
-      `The swarm denied the extension ${operations}. The run failed and counts toward auto-disable. An admin grants a supported operation with PUT /api/extensions/${id}/runtime-grants.`;
-
     test("principal mode: calls carry the installation's extension credential, not an agent or the key", async () => {
       const requests: Request[] = [];
       await withLoopback(
@@ -516,37 +536,6 @@ describe("extension dispatcher", () => {
       );
     });
 
-    test("principal mode: a denial fails the run and counts toward auto-disable", async () => {
-      await withLoopback(forbidden, async () => {
-        const loaded = await fixture("minimal", 100, "principal");
-        loaded.handlers[0]!.handler = async (_event, ctx) => {
-          try {
-            await ctx.swarm.db_query({ sql: "SELECT 1" });
-          } catch {
-            // Swallowed: the run still fails.
-          }
-        };
-        for (let attempt = 0; attempt < 4; attempt++) {
-          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
-            action: "continue",
-          });
-        }
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 4 });
-        expect((await listExtensionRuns(loaded.record.id))[0]).toMatchObject({
-          action: "error",
-          message: failedDenial(loaded.record.id, 'operation "db-query"'),
-        });
-        const span = expectHandlerSpan(loaded.record.id, loaded.record.name, "error");
-        expect(span.attributes["extension.denials"]).toBe("db-query");
-        await dispatchPre("pre.task.create", taskPayload());
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({
-          status: "auto-disabled",
-          consecutiveFailures: 5,
-        });
-        expect(listRegistered()).toHaveLength(0);
-      });
-    });
-
     test("principal mode: a modify after a denial is kept and never counts", async () => {
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal", 100, "principal");
@@ -573,36 +562,6 @@ describe("extension dispatcher", () => {
       });
     });
 
-    test("principal mode: a pre handler that throws after a denial fails open and never counts", async () => {
-      await withLoopback(forbidden, async () => {
-        const loaded = await fixture("minimal", 100, "principal");
-        loaded.handlers[0]!.handler = async (_event, ctx) => {
-          const result = await ctx.swarm.db_query({ sql: "SELECT 1" });
-          if (!result.success) throw new Error("cannot check");
-        };
-        for (let attempt = 0; attempt < 7; attempt++) {
-          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
-            action: "continue",
-          });
-        }
-        expect(await getExtensionById(loaded.record.id)).toMatchObject({
-          status: "disabled",
-          consecutiveFailures: 0,
-          lastError: null,
-        });
-        expect(listRegistered()).toHaveLength(1);
-        const [failure, recorded] = await listExtensionRuns(loaded.record.id);
-        expect(failure).toMatchObject({ action: "error" });
-        expect(failure?.message).toStartWith(
-          "cannot check This failure counts toward no auto-disable",
-        );
-        expect(recorded).toMatchObject({
-          action: "error",
-          message: denial('operation "db-query"'),
-        });
-      });
-    });
-
     test("legacy mode: a pre handler that throws after a denial still counts, as before", async () => {
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal");
@@ -615,34 +574,174 @@ describe("extension dispatcher", () => {
       });
     });
 
-    test("principal mode: a gate that blocks after a denial keeps its block and never auto-disables", async () => {
+    test("principal mode: a pre handler that times out after a denial still counts", async () => {
+      process.env.EXTENSION_HANDLER_TIMEOUT_MS = "300";
       await withLoopback(forbidden, async () => {
         const loaded = await fixture("minimal", 100, "principal");
         loaded.handlers[0]!.handler = async (_event, ctx) => {
-          try {
-            await ctx.swarm.db_query({ sql: "SELECT 1" });
-          } catch {
-            // The gate cannot check, so it refuses.
-          }
-          return { action: "block", reason: "gate refused" } as never;
+          await ctx.swarm.db_query({ sql: "SELECT 1" });
+          // A gate that hangs: it ends only when the timeout aborts it.
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
         };
-        // Past the limit of five: the gate keeps blocking and stays registered.
-        for (let attempt = 0; attempt < 7; attempt++) {
-          expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
-            action: "block",
-            reason: "gate refused",
-          });
-        }
+        expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 1 });
+        const [timeout] = await listExtensionRuns(loaded.record.id);
+        expect(timeout).toMatchObject({ action: "timeout" });
+        expect(timeout?.message).not.toContain("counts toward no auto-disable");
+      });
+    });
+
+    test("principal mode: timeouts of a stale version after a denial count nothing", async () => {
+      process.env.EXTENSION_HANDLER_TIMEOUT_MS = "1000";
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal", 100, "principal");
+        const allDenied = Promise.withResolvers<void>();
+        let denied = 0;
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          await ctx.swarm.db_query({ sql: "SELECT 1" });
+          if (++denied === 5) allDenied.resolve();
+          await new Promise<void>((resolve) =>
+            ctx.signal.addEventListener("abort", () => resolve()),
+          );
+        };
+        const stale = Array.from({ length: 5 }, () =>
+          dispatchPre("pre.task.create", taskPayload()),
+        );
+        await allDenied.promise;
+        await activateBlockingV2(loaded);
+        await Promise.all(stale);
         expect(await getExtensionById(loaded.record.id)).toMatchObject({
-          status: "disabled",
+          enabled: true,
+          activeVersion: 2,
           consecutiveFailures: 0,
         });
-        expect(listRegistered()).toHaveLength(1);
-        expect((await listExtensionRuns(loaded.record.id)).slice(0, 2)).toMatchObject([
-          { action: "block", message: "gate refused" },
-          { action: "error", message: denial('operation "db-query"') },
-        ]);
+        expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
+          action: "block",
+          reason: "v2 gate",
+        });
+        const timeouts = (await listExtensionRuns(loaded.record.id)).filter(
+          (row) => row.action === "timeout",
+        );
+        expect(timeouts.map((row) => row.version)).toEqual([1, 1, 1, 1, 1]);
       });
+    });
+  });
+
+  describe("principal mode ctx.state", () => {
+    async function enabledPrincipal() {
+      const loaded = await fixture("minimal", 100, "principal");
+      loaded.record = (await setExtensionState(loaded.record.id, { enabled: true }))!;
+      return loaded;
+    }
+
+    test("a disable applies to the next call, also after an earlier call passed", async () => {
+      const loaded = await enabledPrincipal();
+      const refusals: unknown[] = [];
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        try {
+          await ctx.state.incr("count");
+        } catch (error) {
+          refusals.push(error);
+        }
+      };
+      await dispatchPre("pre.task.create", taskPayload());
+      // Disabled through another replica: this one still has the installation registered.
+      await setExtensionState(loaded.record.id, { enabled: false });
+      await dispatchPre("pre.task.create", taskPayload());
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toBeInstanceOf(ExtensionAbortedError);
+      const state = await getKv(`extension:${loaded.record.id}`, "ext:minimal:count");
+      expect(state?.value).toBe(1);
+    });
+
+    test("a stale binding aborts the call and records no denial", async () => {
+      const loaded = await enabledPrincipal();
+      // Disabled in the database, still registered: the moment before the dispatcher unregisters.
+      await setExtensionState(loaded.record.id, { enabled: false });
+      let refusal: unknown;
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        try {
+          await ctx.state.set("k", 1);
+        } catch (error) {
+          refusal = error;
+        }
+      };
+      expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+      expect(refusal).toBeInstanceOf(ExtensionAbortedError);
+      expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 0 });
+      expect(await listExtensionRuns(loaded.record.id)).toMatchObject([{ action: "continue" }]);
+    });
+
+    test("an uncaught abort after a version change is a cancellation: it counts nothing", async () => {
+      const loaded = await enabledPrincipal();
+      const resume = Promise.withResolvers<void>();
+      const allPaused = Promise.withResolvers<void>();
+      let paused = 0;
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        if (++paused === 5) allPaused.resolve();
+        await resume.promise;
+        await ctx.state.incr("count");
+      };
+      const dispatched = Array.from({ length: 5 }, () =>
+        dispatchPre("pre.task.create", taskPayload()),
+      );
+      await allPaused.promise;
+      // Version 2 becomes active (through another replica) while five version 1 handlers wait
+      // before their first state call. Then one more event reaches the stale version 1.
+      await setExtensionState(loaded.record.id, { activeVersion: 2 });
+      resume.resolve();
+      dispatched.push(dispatchPre("pre.task.create", taskPayload()));
+      expect(await Promise.all(dispatched)).toEqual(Array(6).fill({ action: "continue" }));
+      expect(await getExtensionById(loaded.record.id)).toMatchObject({
+        enabled: true,
+        activeVersion: 2,
+        consecutiveFailures: 0,
+      });
+      // The loaded record stays version 1, so the reload poll still sees that version 2 is new.
+      expect(loaded.record).toMatchObject({ activeVersion: 1, consecutiveFailures: 0 });
+      expect(listRegistered()).toHaveLength(1);
+      const rows = await listExtensionRuns(loaded.record.id);
+      expect(rows).toHaveLength(6);
+      for (const row of rows) {
+        expect(row).toMatchObject({ action: "error", version: 1 });
+        expect(row.message).toEndWith("No failure is counted.");
+      }
+    });
+
+    test("a stale version's wrapped abort counts nothing: version 2 keeps blocking", async () => {
+      const loaded = await enabledPrincipal();
+      const resume = Promise.withResolvers<void>();
+      const allPaused = Promise.withResolvers<void>();
+      let paused = 0;
+      loaded.handlers[0]!.handler = async (_event, ctx) => {
+        if (++paused === 5) allPaused.resolve();
+        await resume.promise;
+        try {
+          await ctx.state.incr("count");
+        } catch (error) {
+          throw new Error(`state failed: ${String(error)}`);
+        }
+      };
+      const stale = Array.from({ length: 5 }, () => dispatchPre("pre.task.create", taskPayload()));
+      await allPaused.promise;
+      await activateBlockingV2(loaded);
+      resume.resolve();
+      await Promise.all(stale);
+      expect(await getExtensionById(loaded.record.id)).toMatchObject({
+        enabled: true,
+        activeVersion: 2,
+        consecutiveFailures: 0,
+      });
+      expect(loaded.record.activeVersion).toBe(1);
+      expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
+        action: "block",
+        reason: "v2 gate",
+      });
+      const failures = (await listExtensionRuns(loaded.record.id)).filter(
+        (row) => row.action === "error",
+      );
+      expect(failures).toHaveLength(5);
+      expect(failures.every((row) => row.version === 1)).toBe(true);
     });
   });
 

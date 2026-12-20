@@ -3,6 +3,7 @@ import { gzip } from "node:zlib";
 import { getActiveTaskCount } from "../be/db";
 import {
   ResourceForbiddenError,
+  ResourceInvalidError,
   ResourceManagedError,
   ResourceNotFoundError,
 } from "../be/resources/errors";
@@ -625,6 +626,7 @@ export function jsonError(res: ServerResponse, error: string, status = 400) {
  */
 export function respondResourceError(res: ServerResponse, error: unknown): boolean {
   if (error instanceof ResourceNotFoundError) jsonError(res, error.message, 404);
+  else if (error instanceof ResourceInvalidError) jsonError(res, error.message, 400);
   else if (error instanceof ResourceForbiddenError) jsonError(res, error.message, 403);
   else if (error instanceof ResourceManagedError) json(res, managedErrorBody(error), 409);
   else return false;
