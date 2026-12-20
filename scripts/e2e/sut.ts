@@ -381,13 +381,15 @@ export async function startSut(
  * operator path of the runbook: an API of this build starts once on the SQLite file (it
  * applies the newer migrations) and stops, then `agent-swarm db-copy` (decision D11)
  * copies the file into the SUT's new database, and the SUT boots on the copy with the
- * same encryption key.
+ * same encryption key. With `coverageDir`, the fixture API writes lcov like the main one (the
+ * Postgres staging API does not: it only migrates the file).
  */
 export async function startFixtureSut(
   keep: boolean,
   source: string | DbFixture,
   extraEnv: Record<string, string>,
   engine: Engine,
+  coverageDir?: string,
 ): Promise<{ sut: Sut; fixture: DbFixture }> {
   const fixture = typeof source === "string" ? await loadDbFixture(source) : source;
   const restore = async (prepared: Sut) => {
@@ -401,7 +403,7 @@ export async function startFixtureSut(
       keep,
       { SLACK_DISABLE: "true" },
       extraEnv,
-      undefined,
+      coverageDir,
       engine,
       restore,
     );
@@ -421,7 +423,7 @@ export async function startFixtureSut(
       keep,
       { SLACK_DISABLE: "true" },
       extraEnv,
-      undefined,
+      coverageDir,
       engine,
       async (prepared) => {
         await copySutKey(staging, prepared);

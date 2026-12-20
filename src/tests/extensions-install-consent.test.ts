@@ -23,7 +23,11 @@ import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { getStorage } from "../be/storage";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { activeRunBinding, resolveExtensionPrincipal } from "../extensions/principal";
-import { replaceRuntimeGrants, scanRuntimeOperations } from "../extensions/runtime-grants";
+import {
+  addRuntimeGrants,
+  replaceRuntimeGrants,
+  scanRuntimeOperations,
+} from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
 import { handleExtensions } from "../http/extensions";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -335,6 +339,34 @@ async function byFunction() { function NS() {} await ctx.swarm.kv_get({ namespac
     ).toEqual(none);
   });
 
+  test("a var in a block binds its whole function or module, so it hides an outer const", () => {
+    // The review case: the call reads the hook's var, so ext:other gets no grant.
+    expect(
+      scan(`const NS = "ext:other" as const;
+export default (api) => {
+  api.on("pre.task.create", async (_event, ctx) => {
+    if (true) { var NS = "ext:mine"; }
+    await ctx.swarm.kv_get({ 'namespace': NS, key: 'x' });
+  });
+};`),
+    ).toEqual(none);
+    // At module level too. A var inside another function or a class static block hides nothing here.
+    expect(
+      scan(
+        `const NS = "ext:other";\nif (true) { var NS = "ext:mine"; }\nawait ctx.swarm.kv_get({ namespace: NS, key: "x" });`,
+      ),
+    ).toEqual(none);
+    expect(
+      scan(`function f() { if (true) { var NS = "ext:inner"; } }
+const NS = "ext:mine";
+await ctx.swarm.kv_get({ namespace: NS, key: "x" });`),
+    ).toEqual({ used: ["kv-namespace:ext:mine"], unsupported: [] });
+    expect(
+      scan(`const NS = 'ext:mine'; class A { static { var NS = 1; } }
+ctx.swarm.kv_get({ namespace: NS, key: 'x' });`),
+    ).toEqual({ used: ["kv-namespace:ext:mine"], unsupported: [] });
+  });
+
   test("a quoted property name, a type assertion or parentheses do not hide a namespace", () => {
     expect(
       scan(`const A = "ext:as-const" as const;
@@ -597,6 +629,37 @@ describe("install is consent: a caller who may grant", () => {
     expect(String(refused.body.message)).toContain("more than the limit");
   });
 
+  test("a grant change between the plan and the write cannot push a version past the limit", async () => {
+    const installed = await installInline(editor, await bundle("consent-race", [DB_QUERY]));
+    const id = (installed.body.extension as { id: string }).id;
+    const extension = (await getExtensionById(id))!;
+    const { contentHash } = (await getExtensionVersion(id, 1))!;
+    // An admin PUT lands after the plan read no grants, and fills the limit.
+    const operations = Array.from(
+      { length: MAX_RUNTIME_GRANTS },
+      (_, i) => `kv-namespace:ext:race-${i}`,
+    );
+    await replaceRuntimeGrants({
+      extensionId: id,
+      version: 1,
+      contentHash,
+      operations,
+      actor: ADMIN,
+    });
+    // The planned write then refuses under the row lock, and its transaction rolls back.
+    const write = getStorage().transaction(() =>
+      addRuntimeGrants({
+        extension,
+        version: 1,
+        contentHash,
+        operations: ["db-query"],
+        grant: { consent: "admin", actor: ADMIN },
+      }),
+    );
+    await expect(write).rejects.toMatchObject({ status: 409 });
+    expect((await grantRows(id, 1)).map((row) => row.operation)).toEqual([...operations].sort());
+  });
+
   test("a failed grant write rolls back the install and the activation", async () => {
     const repo = getStorage().repos.extensions;
     const original = repo.addPermissions.bind(repo);
@@ -767,6 +830,20 @@ describe("catalog content is trusted", () => {
 
       // A rollback by activation, then the catalog version again: the activate tool reports it.
       await dispatch(admin, `/api/extensions/${id}/activate-version`, { version: 1, force: true });
+      // Reinstalling the rolled-back content names version 1, the active one: nothing is staged.
+      const repeated = (await tools["extension-install"]!.handler(
+        { manifest: v1.manifest, files: v1.files },
+        meta,
+      )) as Result;
+      expect(repeated.structuredContent).toMatchObject({
+        version: 3,
+        installedVersion: 1,
+        activeVersion: 1,
+        staged: false,
+      });
+      expect(repeated.content[0]?.text).toStartWith(
+        "Extension `catalog-tools` v1 installed. Content was unchanged.\n",
+      );
       const activated = (await tools["extension-activate-version"]!.handler(
         { id, version: 3 },
         meta,

@@ -519,6 +519,11 @@ export const PERMISSIONS = {
     description: "Bind an agent to an existing runtime pool, or create an agent in one.",
     namespace: "runtime_pool",
   },
+  "agent_profile.read": {
+    description:
+      "List and preview installed agent profiles, and select one to create a worker from (creating the worker also needs runtime_pool.bind). A role with runtime_pool.bind and this verb can create a worker that carries the instruction text of a profile that an administrator installed. It cannot choose or change that text.",
+    namespace: "agent_profile",
+  },
   "runtime_controller.write": {
     description: "Create, update, or delete runtime controllers.",
     namespace: "runtime_controller",

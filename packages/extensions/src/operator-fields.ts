@@ -33,6 +33,8 @@ export const OPERATOR_FIELDS = {
     "key",
   ],
   skill: ["isEnabled"],
+  // A managed profile has no operator setting. Its workers are independent copies.
+  "agent-profile": [],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /**
@@ -73,6 +75,7 @@ export const PACKAGE_FIELDS = {
     "isComplex",
     "files",
   ],
+  "agent-profile": ["name", "description", "payload"],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 export type PackageField<K extends ExtensionAssetKind> = (typeof PACKAGE_FIELDS)[K][number];

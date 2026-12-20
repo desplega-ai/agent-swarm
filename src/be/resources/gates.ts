@@ -9,6 +9,7 @@
  */
 import { changedFields, PACKAGE_FIELDS } from "@desplega/extensions/operator-fields";
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
+import type { AgentProfileRow } from "@desplega/storage";
 import { can, decide, type RbacCheck } from "../../rbac";
 import type { ScheduledTask, ScriptRecord, Skill, Workflow } from "../../types";
 import { managedOwner } from "../extensions/ownership";
@@ -68,10 +69,18 @@ export const LOCK_ONLY_FIELDS = {
   schedule: ["taskType", "scheduleType", "requires", "requiredParams"],
   workflow: ["requires", "requiredParams"],
   skill: ["type", "ownerAgentId"],
+  // Every profile field is package content already (PACKAGE_FIELDS): a profile has no setting.
+  "agent-profile": [],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /** The full live row of each kind: the lock compares every locked field against it. */
-type AssetRow = { script: ScriptRecord; schedule: ScheduledTask; workflow: Workflow; skill: Skill };
+type AssetRow = {
+  script: ScriptRecord;
+  schedule: ScheduledTask;
+  workflow: Workflow;
+  skill: Skill;
+  "agent-profile": AgentProfileRow;
+};
 
 /** Absent, null, "" and {} are one empty value: a write from one to another changes nothing. */
 function packageValue(value: unknown): unknown {

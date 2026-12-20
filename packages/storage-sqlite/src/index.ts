@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
+  AgentProfilesRepository,
   type Capabilities,
   type DbClient,
   type MemoryReadExecutor,
@@ -118,6 +119,7 @@ export function createSqliteStorage(client: DbClient, options: SqliteStorageOpti
       retention: new SqliteRetentionRepository(executor),
       messaging: new SqliteMessagingRepository(executor),
       promptTemplates: new SqlitePromptTemplatesRepository(executor),
+      agentProfiles: new AgentProfilesRepository(executor),
     },
     transaction: <T>(fn: () => Promise<T>, opts?: TransactionOptions) =>
       client.transaction(() => fn(), opts),

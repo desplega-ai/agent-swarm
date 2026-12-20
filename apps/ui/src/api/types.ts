@@ -2364,9 +2364,15 @@ export interface ManagedBy {
   state: "managed" | "replaced";
 }
 
+/**
+ * The kinds in an extension's asset list. An agent profile has no page and no edit form of its
+ * own here, so it is not an `ExtensionAssetKind`.
+ */
+export type ExtensionLiveAssetKind = ExtensionAssetKind | "agent-profile";
+
 /** One live asset of an extension, from `GET /api/extensions/{id}`. */
 export interface ExtensionLiveAsset {
-  kind: ExtensionAssetKind;
+  kind: ExtensionLiveAssetKind;
   id: string;
   name: string;
   state: "managed" | "replaced";

@@ -9,7 +9,12 @@ import type { ManagedBy } from "../../types";
 import { liveAssetById, markAssetReplaced, takeOverAsset } from "../extensions/assets";
 import { insertExtensionRun } from "../extensions/db";
 import { getStorage } from "../storage";
-import { assetLabel, ResourceForbiddenError, ResourceNotFoundError } from "./errors";
+import {
+  assetLabel,
+  ResourceForbiddenError,
+  ResourceInvalidError,
+  ResourceNotFoundError,
+} from "./errors";
 import { authorize } from "./gates";
 
 export type DetachResult = {
@@ -20,6 +25,13 @@ export type DetachResult = {
   detached: boolean;
   managedBy: ManagedBy;
 };
+
+/**
+ * Why an agent profile cannot be detached: a detached profile has no owner, stays available
+ * while its extension is disabled, and no route deletes it.
+ */
+export const AGENT_PROFILE_DETACH_REFUSAL =
+  "An agent profile cannot be detached from its extension: only the extension updates or removes it. Workers created from it keep their own copy, so edit the worker instead.";
 
 /**
  * Sets the asset's tracking row to `replaced`: the asset becomes freely editable, upgrades
@@ -35,6 +47,7 @@ export type DetachResult = {
  * (`takeOverAsset`). When a person or the operator key detaches it, it stays creator-less: the
  * same as an asset that this person makes in the dashboard, which runs with the operator key.
  * An asset that already has a creator keeps it.
+ * An agent profile is refused (ResourceInvalidError) before any read or check.
  */
 export async function detachAsset(
   principal: RbacPrincipal,
@@ -42,6 +55,7 @@ export async function detachAsset(
   id: string,
   audit: { userId: string | null; agentId: string | null },
 ): Promise<DetachResult> {
+  if (kind === "agent-profile") throw new ResourceInvalidError(AGENT_PROFILE_DETACH_REFUSAL);
   const storage = getStorage();
   return storage.transaction(async () => {
     const asset = await liveAssetById(kind, id);

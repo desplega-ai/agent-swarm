@@ -108,12 +108,13 @@ The generator embeds the directory's `README.md`.
 A YAML manifest references it with `# yaml-language-server: $schema=../manifest.schema.json`.
 A JSON manifest references it with `"$schema": "../manifest.schema.json"`.
 
-The manifest can declare four asset lists besides `hooks`:
+The manifest can declare five asset lists besides `hooks`:
 
 - `assets.scripts[]`: `name`, `file`, `description`, and optional `intent` (defaults to `description`).
 - `assets.schedules[]`: `name`, optional `description`, `script`, exactly one of `cronExpression` or `intervalMs`, optional `timezone` (default `UTC`), and optional `args`.
 - `assets.workflows[]`: `file`, the bundle path of a YAML or JSON workflow file.
 - `assets.skills[]`: `dir`, a bundle directory that holds `SKILL.md` and optional `files/**`.
+- `assets.agentProfiles[]`: `name` and `dir`, a bundle directory that holds a template `config.json` (the format of `templates/official/<name>/config.json`) and the files its `files` map declares. See [Agent profiles](#agent-profiles).
 
 A workflow file matches `ExtensionWorkflowFileSchema`: optional `$schema`, `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, and `triggerSchema`.
 The name comes from the file, not the manifest.
@@ -124,7 +125,7 @@ Optional `toolSources` picks which tool calls reach the extension's `pre.tool.ca
 
 `ExtensionManifestSchema` adds refinements on top of the shape:
 
-- Every script and schedule name starts with `<extension name>-`.
+- Every script, schedule and agent profile name starts with `<extension name>-`.
 - A schedule's `script` must be declared in `assets.scripts`.
 - A schedule sets exactly one of `cronExpression` or `intervalMs`.
 - Names do not repeat within a kind.
@@ -168,7 +169,7 @@ Migration `159_extension_assets.sql` adds the `extension_assets` provenance tabl
 `seededHash` is the hash of the package content that install wrote. It excludes operator settings (`@desplega/extensions/operator-fields`).
 A live asset whose package content still matches is pristine. An operator setting, such as a schedule's cron, does not make it edited.
 `state` (migration `461_extension_asset_state.sql`) is `managed` or `replaced`.
-The managed lock (below) refuses a package-content edit through the API, so a row becomes `replaced` by a detach, or by an upgrade that finds an edit made before the lock (an older release, a direct database write). From then on, no upgrade writes that asset, no uninstall deletes it, and extension enable and disable leave it alone.
+The managed lock (below) refuses a package-content edit through the API, so a row becomes `replaced` by a detach, or by an upgrade that finds an edit made before the lock (an older release, a direct database write). From then on, no upgrade writes that asset, no uninstall deletes it, and extension enable and disable leave it alone. An agent profile never becomes `replaced` (see [Agent profiles](#agent-profiles)).
 `replaced` never returns to `managed` automatically, not even when the content matches the package again.
 To give the asset back to the package today, delete or rename the copy, then delete its tracking row with SQL (`DELETE FROM extension_assets WHERE id = '<row id>'`) and activate the version again: the next activation creates a new managed asset. Uninstall and a new install also work: uninstall keeps the copy, so rename or delete it before the install.
 Assets are matched by name and then by `assetId`: a same-named asset with another id (the original was deleted and recreated) is not the extension's. An upgrade fails on it as a name collision, and uninstall leaves it alone.
@@ -183,6 +184,7 @@ Each kind is an adapter in `assets.ts`. The hash covers these fields:
 | Schedule | Name, description, target (`targetType`, workflow, task template, script), and args | Cron, interval and timezone (one timing setting), `params`, `priority`, `targetAgentId`, `model`, `modelTier`, `profile`, `modelGroup`, `key` |
 | Workflow | Name, definition, and `triggerSchema` | Description, triggers, cooldown, input, `params`, `dir`, `vcsRepo`, `key` |
 | Skill | Every field an update can change except the enabled flag, plus every bundled file | None |
+| Agent profile | Name, description, and the payload (defaults and file text) | None |
 
 The enabled flags (`enabled`, `isEnabled`) and the schedule's next run are lifecycle state, not settings (`LIFECYCLE_FIELDS`). Extension enable and disable manage them.
 
@@ -224,6 +226,35 @@ The boot hash conversion has no actor: a row that it marks `replaced` stays crea
 Read responses of schedules, workflows, scripts and skills (list and detail), and the update responses of schedules (`PUT`, `PATCH`), workflows (`PUT`, `PATCH`, node `PATCH`) and skills (`PUT`), carry `managedBy: { extensionId, extensionName, state }` when an extension tracks the asset under its live name. `state` is `replaced` after a detach. It is absent otherwise.
 
 A file import (`src/be/import/seeders.ts`) never writes a `managed` asset, under `overwrite` and on replay. It logs `[import:<source>] conflict <kind> <key>: extension "<name>" manages the <kind> "<asset>", so the import skips it.` Detach the asset to let the import write it.
+
+#### Agent profiles
+
+An agent profile is a reusable starting point for a new worker. It has no runtime identity.
+Installing, enabling, upgrading, disabling or uninstalling a package never creates, changes or deletes an agent, reserves no slot and runs no setup script.
+
+- The manifest names each profile (`assets.agentProfiles[].name`, with the `<extension name>-` prefix). The profile is stored under that name. The template config's `name` stays as `sourceTemplateName`.
+- `packages/extensions/src/agent-profiles.ts` reads `config.json` and only the files its `files` map declares (`claudeMd`, `soulMd`, `identityMd`, `toolsMd`, `heartbeatMd`, `setupScript`). An omitted or null key is an empty field. A missing declared file, an undeclared file in the directory, a path outside it, an unknown config key, `isLead: true` and the roles `lead` and `extension` fail validation. File text is stored as inert text (at most 256 KiB per file).
+- Validation also refuses a file that every worker created from the profile would refuse: `soulMd` and `identityMd` above 10,000 characters, `claudeMd` and `toolsMd` above 20,000 (the identity budgets of `src/utils/identity-field-budget.ts`), and a `heartbeatMd` item under `## Tracked Items` with no `DELETE <MM-DD>` date and no 📌 pin. The package mirrors these rules and the renderer, and `src/tests/extensions-agent-profiles.test.ts` keeps them equal. The budgets apply to the text rendered for the longest worker: the profile's role, description and capabilities, a 36-character ID, maxTasks 100, and 100 characters for each `{{agent.name}}`. Agent names have no length limit, so a worker name longer than 100 characters can still push a file past its budget at creation (400, nothing is created). The heartbeat rule applies to the text before and after that rendering.
+- Storage (migration `465_extension_agent_profiles.sql`): table `agent_profiles` (unique swarm name, JSON `payload`, `revision`), the `agent-profile` kind in `extension_assets`, and `agents.sourceAgentProfileId` and `sourceAgentProfileRevision`.
+- The installer is the only writer. A profile keeps its ID across updates. Its `revision` grows by one only when its content changes. A staged version changes nothing until it is activated. A name that another profile already holds is a collision: the install fails and writes nothing.
+- A profile has no enabled flag and no operator setting (`enabledBefore` stays null). It is available while its extension is enabled. A disabled extension makes it unavailable for new workers.
+- A profile never leaves its extension (`neverUserChanged` in `assets.ts`). An upgrade overwrites a profile that differs from the package (a direct database write), and recreates one that was renamed. The asset hash conversion keeps it `managed`. Uninstall, and a new version that drops it, delete it, changed or not. Workers created from it keep their copy and their source fields.
+- No route edits a profile in this release, so the installer is its only writer. The managed lock (`LOCK_ONLY_FIELDS` and `AssetRow` in `gates.ts` know the kind) applies when an edit route arrives: a profile has no operator field, so all of its fields are locked.
+- Detach refuses a profile (400 from the route and the `extension-asset-detach` tool). A detached profile would have no owner, would stay available while its extension is disabled, and no route could delete it.
+
+Read profiles with `GET /api/agent-profiles` (no file text) and `GET /api/agent-profiles/{id}` (the exact defaults and file text of the current revision). Both need `agent_profile.read`: the operator key, a person and a Lead without RBAC. With RBAC, the Agents & runtime area at the view level grants it, and the built-in viewer and requester roles do not. A page session gets 403 on both reads, whoever views the page: page code acts as the agent that owns the page.
+
+Create a worker from a profile with `POST /api/runtime-pools/{id}/agents` (or the `runtime-pool-create-agent` tool) and `agentProfile: { id, revision, includeSetupScript? }`:
+
+- The caller needs `runtime_pool.bind` and `agent_profile.read`. Not with `templateId` or `isLead: true` (400). A page session gets 403 before any profile read: page code acts as the agent that owns the page, not as its viewer.
+- In the create transaction the API checks the profile again: 404 for an unknown profile, 409 when `revision` is no longer the current revision or the extension is disabled, 422 when the stored content is not a valid profile (the preview answers 422 too).
+- The worker copies the role, description, capabilities and maxTasks (an explicit `maxTasks` wins), and the instruction files rendered for it (`{{agent.name}}` and the other agent fields, as the runner renders a template). The copy is recorded in the worker's context history (change source `api`, reason `Created from agent profile <id> revision <n>`).
+- The setup script is copied only with `includeSetupScript: true`, which needs the same right as writing a setup script: the operator key, a Lead, or a person (with RBAC, one with `agent.setup-script.write`). Any other caller gets 403, before the profile is read. Only a later worker boot runs it.
+- A custom role with `runtime_pool.bind` and `agent_profile.read` can create a worker that carries the instruction text of a profile that an administrator installed. It cannot choose or change that text.
+- `sourceAgentProfileId` and `sourceAgentProfileRevision` record the copied revision. Later package updates, a disable or the uninstall never change the worker.
+- A worker created from a profile never gets a `TEMPLATE_ID`: the supervisor and `GET /api/config/resolved` withhold it, so a template cannot fill the fields the copy left empty. Other agents keep it.
+- An agent-scope `TEMPLATE_ID` that someone sets later on such a worker is ignored too. The config row is stored, but the worker never gets it.
+- A pending file import with instructions for the same agent name refuses the creation (409): pick another name or create the worker without a profile.
 
 #### Hash conversion at boot
 
@@ -278,8 +309,8 @@ The operator enables the extension, then installs the skill on each agent with t
 An upgrade is `activate-version` or an install that activates the new version.
 It applies the seed runner's three-way rule (`src/be/seed/runner.ts`).
 Detach keeps the live asset and drops its `extension_assets` row.
-Writes run in dependency order: scripts, schedules, workflows, skills.
-Removal runs in reverse: skills, workflows, schedules, scripts.
+Writes run in dependency order: scripts, schedules, workflows, skills, agent profiles.
+Removal runs in reverse: agent profiles, skills, workflows, schedules, scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
 
 ### Inline install
@@ -474,6 +505,8 @@ Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 An image from before migration 463 (main before step 6a) has no identity mode. Its enable, `activate-version` and install call `ensureExtensionAgent` for every installation. So one enable, activation or reinstall on that image gives a principal-mode installation an `ext:<name>` agent, with Lead equivalence. Before you roll the image back past this release, disable or uninstall every principal-mode installation (`identityMode: principal` in `GET /api/extensions`). Or accept the trust model of that image for them.
 
 An image from before migration 464 (migration 463 only, or main) does not run the scripts of a principal-mode installation as the extension. It runs an enabled schedule of the package as `"schedule"`, and a script node of a workflow that an event triggers as `"workflow"`, both with the operator key. Before you roll the image back past this release, disable each principal-mode installation that manages schedules or workflows. A disable turns off its schedules and workflows.
+
+An image from before migration 465 does not know agent profiles. Its strict manifest schema refuses `assets.agentProfiles`, and it has no asset adapter for the `agent-profile` kind, so it cannot load, update or uninstall an installation that ships profiles. Its supervisor also gives a worker created from a profile the global `TEMPLATE_ID` again. Before you roll the image back past this release, uninstall every extension that ships agent profiles (an `agent-profile` row in its assets). Workers created from a profile keep their copy.
 
 ## Runtime grants
 

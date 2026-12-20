@@ -394,6 +394,7 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
           source,
           { ...options.sutEnv, ...env },
           options.engine,
+          options.coverageDir,
         );
         fixtureStack.sut = fixtureSut;
         const fixtureDb = openReadOnlyDb(sutDbTarget(fixtureSut));

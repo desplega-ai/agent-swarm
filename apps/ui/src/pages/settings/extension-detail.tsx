@@ -17,8 +17,8 @@ import {
   usePatchExtension,
 } from "@/api/hooks/use-extensions";
 import type {
-  ExtensionAssetKind,
   ExtensionLiveAsset,
+  ExtensionLiveAssetKind,
   ExtensionManifest,
   ExtensionRun,
   ExtensionStatus,
@@ -412,12 +412,19 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   );
 }
 
-const ASSET_KIND_ORDER: ExtensionAssetKind[] = ["script", "schedule", "workflow", "skill"];
-const ASSET_KIND_HEADING: Record<ExtensionAssetKind, string> = {
+const ASSET_KIND_ORDER: ExtensionLiveAssetKind[] = [
+  "script",
+  "schedule",
+  "workflow",
+  "skill",
+  "agent-profile",
+];
+const ASSET_KIND_HEADING: Record<ExtensionLiveAssetKind, string> = {
   script: "Scripts",
   schedule: "Schedules",
   workflow: "Workflows",
   skill: "Skills",
+  "agent-profile": "Agent profiles",
 };
 
 /**
@@ -443,14 +450,16 @@ function LiveAssets({ assets }: { assets: ExtensionLiveAsset[] }) {
             </h4>
             <ul className="flex flex-col gap-1.5">
               {ofKind.map((asset) => {
-                const href = assetHref(asset.kind, asset.id);
+                // An agent profile has no page of its own yet.
+                const href =
+                  asset.kind === "agent-profile" ? null : assetHref(asset.kind, asset.id);
                 return (
                   <li
                     key={asset.id}
                     data-testid="extension-asset"
                     className="flex min-w-0 items-center gap-2 text-sm"
                   >
-                    {canSeeHref(href) ? (
+                    {href && canSeeHref(href) ? (
                       <Link
                         to={href}
                         className="min-w-0 truncate font-mono underline-offset-2 hover:underline"

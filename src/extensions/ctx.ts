@@ -2,6 +2,7 @@ import { extensionStateNamespace } from "@desplega/extensions/runtime-operations
 import type { SwarmSdk } from "swarm-sdk";
 import { insertExtensionRun } from "../be/extensions/db";
 import { InProcessToolInvocationError, invokeToolInProcess } from "../http/mcp-bridge";
+import type { ExtensionPrincipal } from "../rbac/types";
 import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
 import { SwarmConfig } from "../scripts-runtime/swarm-config";
 import { createSwarmSdk } from "../scripts-runtime/swarm-sdk";
@@ -82,6 +83,19 @@ function unregisteredRun(): ExtensionRunCredential {
   return { binding: refuse, token: refuse, release: () => {} };
 }
 
+/**
+ * The principal of a `ctx.state` call, read again on every call: a disable or a version change
+ * made through another API replica must stop the old code at once, before this replica's reload
+ * poll unregisters it.
+ */
+async function statePrincipal(run: ExtensionRunCredential): Promise<ExtensionPrincipal> {
+  const principal = await resolveExtensionPrincipal(await run.binding());
+  // Stale: the installation was disabled or another version became active while this handler
+  // ran. The dispatcher unregisters it, so this is an abort, not a denial.
+  if (!principal) throw new ExtensionAbortedError();
+  return principal;
+}
+
 async function callExtensionTool(
   loaded: LoadedExtension,
   toolName: string,
@@ -92,13 +106,7 @@ async function callExtensionTool(
   try {
     if (run) {
       // Principal mode: the grants of the active version decide (src/http/mcp-bridge.ts).
-      const extension = await resolveExtensionPrincipal(await run.binding());
-      if (!extension) {
-        throw new InProcessToolInvocationError(
-          "Forbidden: this extension version is no longer the enabled, active version",
-          403,
-        );
-      }
+      const extension = await statePrincipal(run);
       return wireResult(
         await invokeToolInProcess({ toolName, args, callOrigin: "extension", extension }),
       );
