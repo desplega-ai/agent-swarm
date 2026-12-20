@@ -21,7 +21,7 @@ Both paths run the same validation and both land disabled.
 
 `extension-catalog` lists the predefined extensions, the assets each declares, and whether it is installed. `extension-install` takes `{ template: "<name>" }` or, for an inline bundle, `{ manifest, files }` (plus optional `priority` and `config`). `template` and `manifest`/`files` are mutually exclusive. It validates the bundle (manifest, imports, typecheck against the hook contract, script typecheck) and stores it. Any authenticated agent, including a worker, can install a catalog template. Your agent is recorded as its owner in `createdByAgentId`; `extension-list` exposes that field. Always send your `X-Agent-ID` when using REST so ownership is attributed to you.
 
-Install also creates every asset the extension declares (and no agent: the extension runs as itself). Its schedules and workflow script nodes run the package scripts as the extension, with its grants. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
+Install also creates every asset the extension declares (and no agent: the extension runs as itself). Its schedules and workflow script nodes run the package scripts as the extension, with its grants. A workflow-target schedule starts a run of the package's own workflow as the extension. An agent-task schedule creates its task as the extension (no creator agent, no requester); a worker then runs it as itself. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 
 An extension skill is global, not swarm-wide, so no agent sees it until someone installs it on that agent. The extension never does this. After the extension is enabled, install the skill on each agent that needs it with `skill-install`. `skill-install` refuses a disabled skill, so enable the extension first.
 
@@ -95,7 +95,7 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 }
 ```
 
-`files` must hold `assets.hooks`, each script `file`, each workflow `file`, for each skill `dir` its `SKILL.md` plus any `files/**`, and for each agent profile `dir` its `config.json` plus the files that config declares. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, schedule scripts declared in `assets.scripts`) are the same as for a template. To change an inline extension, send the full bundle again under the same name; it adds a new version.
+`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, and for each agent profile `dir` its `config.json` plus the files that config declares. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full bundle again under the same name; it adds a new version.
 
 ### Catalog template reference (promotion only)
 
@@ -115,16 +115,27 @@ assets:
       description: Count tasks finished in the last 24 hours
   schedules:
     - name: task-digest-daily            # must start with "<name>-"
-      script: task-digest-collect        # a script declared above
+      script: task-digest-collect        # target: a script declared above (args: optional)
       cronExpression: "0 9 * * *"        # or intervalMs, exactly one
       timezone: UTC
+    - name: task-digest-review           # target: an agent task
+      task: prompts/review.md            # Markdown prompt in the bundle; {{REPO_URL}} renders the param
+      taskType: digest                   # optional; not a reserved type (deferred, resume, ...)
+      tags: [digest]                     # optional
+      modelTier: smol                    # optional start value; the operator picks agent, model, profile
+      placeholders: [REPO_URL]           # params the operator must set; it stays off until then
+      requires: [github]                 # integrations that must be set up
+      cronExpression: "0 9 * * 1"
+    - name: task-digest-weekly           # target: a workflow of this bundle, by its name
+      workflow: task-digest-report
+      cronExpression: "0 9 * * 1"
   workflows:
     - file: workflows/report.yaml        # YAML or JSON; its `name` must start with "<name>-"
   skills:
     - dir: skills/task-digest-guide      # SKILL.md + optional files/**; frontmatter `name` must start with "<name>-"
 ```
 
-A workflow file holds `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, and `triggerSchema`. Install validates the definition. A `swarm-script` node can call the extension's own scripts. A skill directory holds only `SKILL.md` and `files/**`; each file under `files/` becomes a skill file.
+A workflow file holds `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`. Install validates the definition. A schedule or workflow with `placeholders` or `requires` stays off at enable: the operator sets its `params` and turns it on. A package never names an agent ID or a model profile. A `swarm-script` node can call the extension's own scripts. A skill directory holds only `SKILL.md` and `files/**`; each file under `files/` becomes a skill file.
 
 A JSON manifest carries `"$schema": "../manifest.schema.json"` instead. After changing a template, run `bun run build:extension-catalog` and commit `src/extensions/catalog.generated.json`.
 

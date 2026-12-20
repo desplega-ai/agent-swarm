@@ -35767,14 +35767,32 @@ export interface components {
                     /** @description Schedule name. Must start with `<extension name>-`. */
                     name: string;
                     description?: string;
-                    /** @description Name of a script declared in `assets.scripts`. */
-                    script: string;
+                    /** @description Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`. */
+                    script?: string;
+                    /** @description Target: the `name` of a workflow file declared in `assets.workflows`. */
+                    workflow?: string;
+                    /** @description Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
+                    task?: string;
+                    /** @description `task` targets only: the type of the task the schedule creates. */
+                    taskType?: string;
+                    /** @description `task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them. */
+                    tags?: string[];
+                    /**
+                     * @description `task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.
+                     * @enum {string}
+                     */
+                    modelTier?: "smol" | "regular" | "smart" | "ultra";
                     cronExpression?: string;
                     intervalMs?: number;
                     timezone?: string;
+                    /** @description `script` targets only: the script arguments. */
                     args?: {
                         [key: string]: unknown;
                     };
+                    /** @description Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value. */
+                    placeholders?: string[];
+                    /** @description Integrations that must be set up before it runs. */
+                    requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
                 }[];
                 workflows?: {
                     /** @description Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */

@@ -57,7 +57,7 @@ export function scheduleHash(spec: ScheduleSpec): string {
 }
 
 /** The stored seed hash of a workflow: package content only. The older format is `hashOf(spec)`. */
-export function workflowHash(spec: Record<PackageField<"workflow">, unknown>): string {
+export function workflowHash(spec: { [F in PackageField<"workflow">]?: unknown }): string {
   return hashOf(packageContent("workflow", spec));
 }
 

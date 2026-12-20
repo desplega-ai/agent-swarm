@@ -330,8 +330,8 @@ for (const engine of [sqlite(), postgres()])
         ).toEqual({
           deleted: [{ kind: "script", name: "digest-collect" }],
           detached: [
-            { kind: "workflow", name: "digest-report" },
             { kind: "schedule", name: "digest-daily" },
+            { kind: "workflow", name: "digest-report" },
           ],
         });
         expect((await getScheduledTaskById(scheduleId))?.createdByAgentId).toBe(workerId);

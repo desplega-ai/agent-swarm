@@ -21,6 +21,10 @@ export type ScheduleSpec = {
   description: string | null;
   /** The target: a user who points the schedule elsewhere has edited it. */
   targetType: "agent-task" | "workflow" | "script";
+  /**
+   * Null for a workflow target: a package names its workflow by `workflowName`, and the ID of
+   * the installed workflow differs per deployment. The installer writes the resolved ID.
+   */
   workflowId: string | null;
   taskTemplate: string | null;
   scriptName: string;
@@ -28,6 +32,26 @@ export type ScheduleSpec = {
   intervalMs: number | null;
   timezone: string;
   scriptArgs: Record<string, unknown>;
+  // The fields below are absent (never null or empty) when the schedule does not declare them,
+  // so a schedule in the shape from before them keeps its hash.
+  /**
+   * A workflow target: the name of the workflow. On a live schedule, the name of the workflow
+   * its ID points at, or null when no workflow has that ID.
+   */
+  workflowName?: string | null;
+  /** An agent-task target: the type of its tasks. */
+  taskType?: string;
+  /** An agent-task target: the tags of its tasks. */
+  tags?: string[];
+  /** The parameters an operator must set before it runs (`placeholders` in the manifest). */
+  requiredParams?: string[];
+  /** The integrations that must be set up before it runs. */
+  requires?: string[];
+  /**
+   * An agent-task target: the model tier the package starts it with. An operator setting, so it
+   * is never package content and never in the hash.
+   */
+  modelTier?: string;
 };
 
 export type SkillFileSpec = { path: string; content: string };

@@ -83,10 +83,47 @@
                 "minLength": 1
               },
               "script": {
+                "description": "Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`.",
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200,
-                "description": "Name of a script declared in `assets.scripts`."
+                "maxLength": 200
+              },
+              "workflow": {
+                "description": "Target: the `name` of a workflow file declared in `assets.workflows`.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "task": {
+                "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
+                "type": "string",
+                "minLength": 1
+              },
+              "taskType": {
+                "description": "`task` targets only: the type of the task the schedule creates.",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,49}$"
+              },
+              "tags": {
+                "description": "`task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them.",
+                "readOnly": true,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              },
+              "modelTier": {
+                "description": "`task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.",
+                "type": "string",
+                "enum": [
+                  "smol",
+                  "regular",
+                  "smart",
+                  "ultra"
+                ]
               },
               "cronExpression": {
                 "type": "string",
@@ -102,18 +139,62 @@
                 "minLength": 1
               },
               "args": {
+                "description": "`script` targets only: the script arguments.",
                 "type": "object",
                 "propertyNames": {
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "placeholders": {
+                "readOnly": true,
+                "description": "Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value.",
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                }
+              },
+              "requires": {
+                "readOnly": true,
+                "description": "Integrations that must be set up before it runs.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "slack",
+                    "github",
+                    "linear",
+                    "jira",
+                    "gsc",
+                    "agentmail",
+                    "agentfs"
+                  ]
+                }
               }
             },
             "required": [
-              "name",
-              "script"
+              "name"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "script"
+                ]
+              },
+              {
+                "required": [
+                  "workflow"
+                ]
+              },
+              {
+                "required": [
+                  "task"
+                ]
+              }
+            ]
           }
         },
         "workflows": {
@@ -216,5 +297,5 @@
   "additionalProperties": false,
   "$id": "https://github.com/desplega-ai/agent-swarm/blob/main/templates/extensions/manifest.schema.json",
   "title": "Agent Swarm extension manifest",
-  "description": "Manifest for a predefined agent-swarm extension (templates/extensions/<name>/manifest.{yaml,yml,json}). Asset names must start with `<name>-`; schedules must reference a declared script and set exactly one of cronExpression or intervalMs. Those rules are enforced at build and install time, not by this schema."
+  "description": "Manifest for a predefined agent-swarm extension (templates/extensions/<name>/manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`: a declared script, `workflow`: a workflow of the bundle, or `task`: a Markdown task prompt), which this schema checks. A schedule also needs exactly one of cronExpression or intervalMs, and its target must exist in the bundle: build and install enforce those rules, not this schema."
 }

@@ -31,7 +31,8 @@ import {
 import { extensionCredentialBinding } from "../extensions/principal";
 import { dispatchScheduleTarget } from "../scheduler/scheduler";
 import * as scriptLoader from "../scripts-runtime/loader";
-import type { ExtensionManifest } from "../types";
+import type { ExtensionManifest, ScheduledTask } from "../types";
+import * as triggers from "../workflows/triggers";
 
 const TEST_DB_PATH = "./test-extensions-assets.sqlite";
 
@@ -76,12 +77,15 @@ function bundle(
     workflow?: string | false;
     skill?: string | false;
     scheduleDescription?: string;
+    /** An agent-task schedule `digest-ask`. */
+    taskSchedule?: boolean;
   } = {},
 ): Bundle {
   const files: Record<string, string> = {
     "hooks.ts": opts.hooks ?? HOOKS,
     "scripts/collect.ts": opts.script ?? SCRIPT,
   };
+  if (opts.taskSchedule) files["prompts/ask.md"] = "Summarize the digest.\n";
   if (opts.workflow) files["workflows/report.yaml"] = opts.workflow;
   if (opts.skill) {
     files["skills/digest-guide/SKILL.md"] = opts.skill;
@@ -107,6 +111,9 @@ function bundle(
                   cronExpression: "0 9 * * *",
                   args: { hours: 24 },
                 },
+                ...(opts.taskSchedule
+                  ? [{ name: "digest-ask", task: "prompts/ask.md", cronExpression: "0 9 * * *" }]
+                  : []),
                 ...(opts.weekly
                   ? [
                       {
@@ -504,10 +511,11 @@ describe("extension assets", () => {
 
   test("workflows and skills are created disabled and follow the extension's enabled state", async () => {
     const { extension, assets } = await install(bundle({ workflow: WORKFLOW, skill: SKILL }));
+    // Workflows before schedules: a schedule can target a workflow of the same package.
     expect(assets?.created).toEqual([
       { kind: "script", name: "digest-collect" },
-      { kind: "schedule", name: "digest-daily" },
       { kind: "workflow", name: "digest-report" },
+      { kind: "schedule", name: "digest-daily" },
       { kind: "skill", name: "digest-guide" },
     ]);
     const workflow = (await listWorkflows()).find((w) => w.name === "digest-report");
@@ -573,10 +581,11 @@ describe("extension assets", () => {
     expect(again.assets).toMatchObject({ created: [], updated: [], skipped: [] });
 
     expect(await uninstallExtension(extension.id)).toEqual({
+      // Dependents first: a schedule goes before the workflow it can target.
       deleted: [
         { kind: "skill", name: "digest-guide" },
-        { kind: "workflow", name: "digest-report" },
         { kind: "schedule", name: "digest-daily" },
+        { kind: "workflow", name: "digest-report" },
         { kind: "script", name: "digest-collect" },
       ],
       detached: [],
@@ -778,6 +787,55 @@ describe("extension assets", () => {
     } finally {
       if (saved === undefined) delete process.env.EXTENSION_MAX_CONSECUTIVE_FAILURES;
       else process.env.EXTENSION_MAX_CONSECUTIVE_FAILURES = saved;
+    }
+  });
+  test("a script-target schedule with a task type from before the managed lock stays pristine", async () => {
+    await install();
+    const schedule = (await getScheduledTaskByName("digest-daily"))!;
+    // The managed lock refuses this write (taskType is a package field), so only a row written
+    // before the lock holds it. A script target never hashes a task type.
+    await updateScheduledTask(schedule.id, { taskType: "ops-review" });
+
+    const upgraded = await install(
+      bundle({ script: SCRIPT.replace("ok: true", "ok: 2"), version: "2.0.0" }),
+      true,
+    );
+    expect(upgraded.assets).toMatchObject({ skipped: [] });
+    expect((await getScheduledTaskByName("digest-daily"))?.taskType).toBe("ops-review");
+    expect(
+      await getDbClient().get<{ state: string }>(
+        "SELECT state FROM extension_assets WHERE kind = 'schedule'",
+      ),
+    ).toEqual({ state: "managed" });
+  });
+
+  test("a workflow bound to an agent-task schedule never runs as a legacy ext: agent", async () => {
+    const { extension } = await install(bundle({ taskSchedule: true }));
+    await enableExtension(extension.id);
+    const schedule = (await getScheduledTaskByName("digest-ask"))!;
+    // A schedule that a legacy installation wrote keeps its `ext:` agent after the switch to
+    // principal mode. Legacy versions declare script targets only, so only a planted row is an
+    // agent-task schedule with that creator.
+    const extAgent = await createAgent({ name: "ext:digest", isLead: false, status: "idle" });
+    await getDbClient().run("UPDATE scheduled_tasks SET createdByAgentId = ? WHERE id = ?", [
+      extAgent.id,
+      schedule.id,
+    ]);
+    let bound: ScheduledTask | undefined;
+    const trigger = spyOn(triggers, "handleScheduleTrigger").mockImplementation(
+      async (_id, binding) => {
+        bound = binding;
+        return [];
+      },
+    );
+    try {
+      const fired = await dispatchScheduleTarget((await getScheduledTaskByName("digest-ask"))!);
+      expect(trigger).toHaveBeenCalledTimes(1);
+      expect(bound?.createdByAgentId).toBeUndefined();
+      // No bound workflow: the extension creates the task, with no creator agent.
+      expect(fired.task?.creatorAgentId).toBeFalsy();
+    } finally {
+      trigger.mockRestore();
     }
   });
 });

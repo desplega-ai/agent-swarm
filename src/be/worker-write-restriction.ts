@@ -36,7 +36,7 @@ export function scheduleWriteCheck(
   source: "mcp" | "http",
   change?: {
     targetType?: ScheduledTask["targetType"];
-    taskType?: string;
+    taskType?: string | null;
     targetAgentId?: string | null;
   },
 ): RbacCheck {

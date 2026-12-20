@@ -19,6 +19,7 @@ export const OPERATOR_FIELDS = {
     "modelTier",
     "profile",
     "modelGroup",
+    "tags",
     "key",
   ],
   workflow: [
@@ -52,8 +53,12 @@ export const PACKAGE_FIELDS = {
     "taskTemplate",
     "scriptName",
     "scriptArgs",
+    "workflowName",
+    "taskType",
+    "requiredParams",
+    "requires",
   ],
-  workflow: ["name", "definition", "triggerSchema"],
+  workflow: ["name", "definition", "triggerSchema", "requiredParams", "requires"],
   skill: [
     "name",
     "description",
@@ -80,13 +85,22 @@ export const PACKAGE_FIELDS = {
 
 export type PackageField<K extends ExtensionAssetKind> = (typeof PACKAGE_FIELDS)[K][number];
 
-/** The package content of an asset. Operator settings and bookkeeping never enter it. */
+/**
+ * The package content of an asset. Operator settings and bookkeeping never enter it. A field
+ * that `value` leaves out is absent from the result too, so a field added to the list later
+ * does not change the hash of an asset that does not declare it.
+ */
 export function packageContent<K extends ExtensionAssetKind>(
   kind: K,
-  value: Record<PackageField<K>, unknown>,
+  value: { [F in PackageField<K>]?: unknown },
 ): Record<string, unknown> {
   const fields: readonly string[] = PACKAGE_FIELDS[kind];
-  return Object.fromEntries(fields.map((field) => [field, Reflect.get(value, field)]));
+  return Object.fromEntries(
+    fields.flatMap((field) => {
+      const content = Reflect.get(value, field);
+      return content === undefined ? [] : [[field, content]];
+    }),
+  );
 }
 
 /**
@@ -110,6 +124,24 @@ export const LIFECYCLE_FIELDS: readonly string[] = ["enabled", "isEnabled", "nex
 /** A schedule's timing is one setting: its timezone sets the hour of its cron. */
 export const TIMING_FIELDS: readonly string[] = ["cronExpression", "intervalMs", "timezone"];
 
+/**
+ * A schedule's model selection is one setting: a task takes a model, a tier, a profile or a
+ * group, and a profile or a group excludes the others. So a tier that a new version seeds does
+ * not join a profile or a group that the operator chose.
+ */
+export const MODEL_SELECTION_FIELDS: readonly string[] = [
+  "model",
+  "modelTier",
+  "profile",
+  "modelGroup",
+];
+
+/** The schedule settings that merge as one: the timing and the model selection. */
+const SCHEDULE_SETTING_GROUPS: readonly (readonly string[])[] = [
+  TIMING_FIELDS,
+  MODEL_SELECTION_FIELDS,
+];
+
 /** Settings: the operator fields of a kind that hold values, not lifecycle state. */
 export function settingFields(kind: ExtensionAssetKind): string[] {
   return OPERATOR_FIELDS[kind].filter((field) => !LIFECYCLE_FIELDS.includes(field));
@@ -126,8 +158,9 @@ export function sameSettings(kind: ExtensionAssetKind, left: Settings, right: Se
  * The settings an upgrade writes: a three-way merge per setting. `base` is what the
  * package seeded before, `live` the current values, `next` what the new version seeds. A
  * setting whose live value still equals `base` takes `next`. A setting the operator
- * changed keeps its live value. The schedule timing merges as one setting. The workflow
- * input merges per key. Returns only the settings whose value changes.
+ * changed keeps its live value. The schedule timing merges as one setting, and so does the
+ * schedule model selection. The workflow input merges per key. Returns only the settings
+ * whose value changes.
  */
 export function mergeSettings(
   kind: ExtensionAssetKind,
@@ -136,10 +169,11 @@ export function mergeSettings(
   next: Settings,
 ): Settings {
   const fields = settingFields(kind);
-  const groups =
-    kind === "schedule"
-      ? [[...TIMING_FIELDS], ...fields.filter((f) => !TIMING_FIELDS.includes(f)).map((f) => [f])]
-      : fields.map((field) => [field]);
+  const grouped = kind === "schedule" ? SCHEDULE_SETTING_GROUPS : [];
+  const groups = [
+    ...grouped,
+    ...fields.filter((f) => !grouped.some((group) => group.includes(f))).map((f) => [f]),
+  ];
   const merged: Settings = {};
   for (const group of groups) {
     const untouched = group.every((field) => same(live[field], base[field]));

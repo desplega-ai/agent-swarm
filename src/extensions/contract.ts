@@ -5,7 +5,9 @@ import type { RequestInfo } from "../tools/utils";
 import type {
   ActiveSession,
   AgentTask,
+  AutomationIntegrationId,
   CreateTaskOptions,
+  ModelTier,
   SteeringSource,
   SteerMode,
 } from "../types";
@@ -19,14 +21,31 @@ export interface ExtensionScriptAsset {
   intent?: string;
 }
 
+/** A schedule has exactly one target: `script`, `workflow` or `task`. */
 export interface ExtensionScheduleAsset {
   name: string;
   description?: string;
-  script: string;
+  /** Target: a script declared in `assets.scripts`. */
+  script?: string;
+  /** Target: the name of a workflow declared in `assets.workflows`. */
+  workflow?: string;
+  /** Target: the bundle path of the Markdown prompt of the agent task it creates. */
+  task?: string;
+  /** `task` targets only. */
+  taskType?: string;
+  /** `task` targets only. */
+  tags?: readonly string[];
+  /** `task` targets only: the model tier it starts with. The operator can change it. */
+  modelTier?: ModelTier;
   cronExpression?: string;
   intervalMs?: number;
   timezone?: string;
+  /** `script` targets only. */
   args?: Record<string, unknown>;
+  /** Parameters an operator must set (in `params`) before it runs. */
+  placeholders?: readonly string[];
+  /** Integrations that must be set up before it runs. */
+  requires?: readonly AutomationIntegrationId[];
 }
 
 export interface ExtensionWorkflowAsset {
