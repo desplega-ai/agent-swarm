@@ -716,6 +716,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "457_runtime_pool_identity.sql");
       // 463 rebuilds permission_audit, which this fixture does not create.
       markMigrationApplied(database, "463_extension_identity_mode.sql");
+      // 465 alters agents and rebuilds extension_assets, which this fixture does not create.
+      markMigrationApplied(database, "465_extension_agent_profiles.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

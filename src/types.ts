@@ -2,7 +2,11 @@
 // OpenAPI components (`.openapi("AgentTask")`) so route response schemas that
 // reference them emit `$ref`s and SDK generators produce named types.
 
-import { ExtensionManifestSchema, ExtensionNameSchema } from "@desplega/extensions/schemas";
+import {
+  AgentProfilePayloadSchema,
+  ExtensionManifestSchema,
+  ExtensionNameSchema,
+} from "@desplega/extensions/schemas";
 import { normalizeAssetKey } from "./assets/key";
 import { THEME_IMPORT_FORMATS } from "./themes/import";
 import { MAX_PROFILE_FILE_LENGTH } from "./utils/constants";
@@ -1840,6 +1844,10 @@ export const AgentSchema = z
     runtimePoolId: z.string().nullable().optional(),
     runtimeProvisionAttempts: z.number().int().min(0).optional(),
     runtimeProvisionRetryAt: z.string().nullable().optional(),
+    // The agent profile this worker was created from, and the revision it copied. The values
+    // stay when the profile changes or goes: the worker's own fields are an independent copy.
+    sourceAgentProfileId: z.string().nullable().optional(),
+    sourceAgentProfileRevision: z.number().int().positive().nullable().optional(),
 
     // Profile fields
     description: z.string().optional(),
@@ -2952,10 +2960,76 @@ export const RuntimePoolCreateAgentSchema = z
     name: z.string().min(1),
     isLead: z.boolean().optional(),
     harnessProvider: ProviderNameSchema.optional(),
-    maxTasks: z.number().int().min(1).max(100).optional(),
+    maxTasks: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("With `agentProfile`, this value replaces the profile's maxTasks."),
     templateId: z.string().min(1).optional(),
+    agentProfile: z
+      .object({
+        id: z.string().min(1),
+        revision: z
+          .number()
+          .int()
+          .positive()
+          .describe(
+            "The revision you previewed with GET /api/agent-profiles/{id}. A different current revision answers 409.",
+          ),
+        includeSetupScript: z
+          .boolean()
+          .optional()
+          .describe(
+            "Copy the profile's setup script too. Default false. Needs the same right as writing a setup script.",
+          ),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "Create a worker from an installed agent profile: copy its role, description, capabilities, maxTasks and instruction files once. Later profile changes never change this worker. Not with templateId or isLead: true.",
+      ),
   })
   .strict();
+
+/**
+ * The extension that owns an asset. `managed`: the package fields are read-only and upgrades
+ * update them. Operator settings stay editable. `replaced`: the asset was edited or detached.
+ * It is freely editable, and upgrades skip it. Absent when no extension owns the asset.
+ */
+export const ManagedBySchema = z
+  .object({
+    extensionId: z.string(),
+    extensionName: z.string(),
+    state: z.enum(["managed", "replaced"]),
+  })
+  .openapi("ManagedBy");
+export type ManagedBy = z.infer<typeof ManagedBySchema>;
+
+export const AgentProfileSummarySchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string(),
+    revision: z.number().int().positive(),
+    /** False while the managing extension is disabled, or when the stored content is invalid. */
+    available: z.boolean(),
+    hasSetupScript: z.boolean(),
+    /** A profile is only ever `managed`: detach refuses the agent-profile kind. */
+    managedBy: ManagedBySchema.optional(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .openapi("AgentProfileSummary");
+export type AgentProfileSummary = z.infer<typeof AgentProfileSummarySchema>;
+
+export const AgentProfileSchema = AgentProfileSummarySchema.extend({
+  sourceTemplateName: z.string(),
+  agentDefaults: AgentProfilePayloadSchema.shape.agentDefaults,
+  files: AgentProfilePayloadSchema.shape.files,
+}).openapi("AgentProfile");
+export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 
 /**
  * One worker process serving a logical agent. The `agents` row (AGENT_ID /
@@ -4525,21 +4599,13 @@ export const ExtensionRunSchema = z
 export type ExtensionRun = z.infer<typeof ExtensionRunSchema>;
 
 /** The extension asset kinds that a tracking row (`extension_assets`) can hold. */
-export const ExtensionAssetKindSchema = z.enum(["script", "schedule", "workflow", "skill"]);
-
-/**
- * The extension that owns an asset. `managed`: the package fields are read-only and upgrades
- * update them. Operator settings stay editable. `replaced`: the asset was edited or detached.
- * It is freely editable, and upgrades skip it. Absent when no extension owns the asset.
- */
-export const ManagedBySchema = z
-  .object({
-    extensionId: z.string(),
-    extensionName: z.string(),
-    state: z.enum(["managed", "replaced"]),
-  })
-  .openapi("ManagedBy");
-export type ManagedBy = z.infer<typeof ManagedBySchema>;
+export const ExtensionAssetKindSchema = z.enum([
+  "script",
+  "schedule",
+  "workflow",
+  "skill",
+  "agent-profile",
+]);
 
 /**
  * An extension install names exactly one source: a catalog `template`, or an inline

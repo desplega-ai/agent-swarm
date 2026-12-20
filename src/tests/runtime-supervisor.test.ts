@@ -39,6 +39,7 @@ import {
   startRuntimeSupervisor,
   stopRuntimeSupervisor,
 } from "../be/runtime-pools/supervisor";
+import { getStorage } from "../be/storage";
 import { findOrCreateUserByEmail, resolveBySessionToken } from "../be/users";
 import type {
   ProvisionRequest,
@@ -722,6 +723,33 @@ test("flag off never starts the loop", async () => {
   await reconcileOnce();
   expect(runtimeSupervisorStatus()).toBe("disabled");
   expect(fake.requests).toHaveLength(0);
+});
+
+test("a worker created from an agent profile never gets a TEMPLATE_ID", async () => {
+  await upsertSwarmConfig({ scope: "global", key: "TEMPLATE_ID", value: "official/coder" });
+  const plain = await setup();
+  const fromProfile = await setup();
+  await getStorage().repos.agents.setWorkerSource(fromProfile.agent.id, "profile-1", 1);
+  // An agent-scope value set later on the profile worker is ignored too.
+  await upsertSwarmConfig({
+    scope: "agent",
+    scopeId: fromProfile.agent.id,
+    key: "TEMPLATE_ID",
+    value: "official/reviewer",
+  });
+  const controller = await getControllerCommands(controllerId);
+  const owner = await ensureRuntimeOwnerId();
+  await provisionRuntime(plain.pool, (await getAgentById(plain.agent.id))!, controller, owner);
+  await provisionRuntime(
+    fromProfile.pool,
+    (await getAgentById(fromProfile.agent.id))!,
+    controller,
+    owner,
+  );
+  expect(fake.requests).toHaveLength(2);
+  expect(fake.requests[0]?.env.TEMPLATE_ID).toBe("official/coder");
+  expect(fake.requests[1]?.env.AGENT_ID).toBe(fromProfile.agent.id);
+  expect(fake.requests[1]?.env).not.toHaveProperty("TEMPLATE_ID");
 });
 
 test("controller secrets stay outside runtime env and provision errors are scrubbed", async () => {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type PackageField, packageContent } from "./operator-fields";
 import type { ExtensionManifest } from "./schemas";
-import type { ScheduleSpec, ScriptSpec, SkillFileSpec, SkillSpec } from "./specs";
+import type { AgentProfileSpec, ScheduleSpec, ScriptSpec, SkillFileSpec, SkillSpec } from "./specs";
 
 function sortJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortJson);
@@ -66,4 +66,9 @@ export function skillHash(spec: SkillSpec, files: SkillFileSpec[]): string {
     ...spec,
     files: [...files].sort((a, b) => a.path.localeCompare(b.path)).map((f) => [f.path, f.content]),
   });
+}
+
+/** The stored seed hash of an agent profile: its name, description and payload. */
+export function agentProfileHash(spec: AgentProfileSpec): string {
+  return hashOf(packageContent("agent-profile", spec));
 }

@@ -5,10 +5,11 @@ import { canEditField, changedEntries, EDITABLE_FIELDS, refusalFor } from "./man
 const managed = { extensionId: "e1", extensionName: "digest", state: "managed" as const };
 
 test("the editable fields of a managed asset are the server's operator fields", () => {
-  for (const [kind, fields] of Object.entries(OPERATOR_FIELDS)) {
-    for (const field of fields) {
+  // An agent profile has no edit form in the dashboard, so it is not a kind here.
+  for (const kind of Object.keys(EDITABLE_FIELDS) as (keyof typeof EDITABLE_FIELDS)[]) {
+    for (const field of OPERATOR_FIELDS[kind]) {
       if (field === "nextRunAt") continue;
-      expect(canEditField(kind as keyof typeof OPERATOR_FIELDS, managed, field)).toBe(true);
+      expect(canEditField(kind, managed, field)).toBe(true);
     }
   }
   // Package content stays locked. A detached asset is the user's.
@@ -19,11 +20,14 @@ test("the editable fields of a managed asset are the server's operator fields", 
 
 test("the UI leaves no field editable that the server locks", () => {
   // The server also leaves the schedule tags editable (LOCK_ONLY_FIELDS).
-  const extras: Partial<Record<keyof typeof OPERATOR_FIELDS, string[]>> = { schedule: ["tags"] };
+  const extras: Partial<Record<keyof typeof EDITABLE_FIELDS, string[]>> = { schedule: ["tags"] };
+  for (const key of Object.keys(EDITABLE_FIELDS) as (keyof typeof EDITABLE_FIELDS)[]) {
+    const fields = OPERATOR_FIELDS[key].filter((field) => field !== "nextRunAt");
+    expect([...EDITABLE_FIELDS[key]].sort()).toEqual([...fields, ...(extras[key] ?? [])].sort());
+  }
+  // Every other server kind has no operator field: nothing of it is editable anywhere.
   for (const [kind, fields] of Object.entries(OPERATOR_FIELDS)) {
-    const key = kind as keyof typeof OPERATOR_FIELDS;
-    const expected = [...fields.filter((field) => field !== "nextRunAt"), ...(extras[key] ?? [])];
-    expect([...EDITABLE_FIELDS[key]].sort()).toEqual(expected.sort());
+    if (!(kind in EDITABLE_FIELDS)) expect(fields).toEqual([]);
   }
 });
 

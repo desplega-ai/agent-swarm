@@ -88,16 +88,22 @@ export function extensionsContract(engine: ContractEngine): void {
       ).toMatchObject({ priority: 1, enabled: 0 });
     });
 
-    test("recordFailure disables at the threshold", async () => {
+    test("recordFailure disables at the threshold, and counts only the active version", async () => {
       await repo.insert(newExtension({ id: "e1" }));
       await repo.updateColumns(
         "e1",
         { enabled: true, status: "enabled" },
         { actor: null, now: T0 },
       );
-      const first = await repo.recordFailure("e1", "boom", 2, T0);
+      const first = await repo.recordFailure("e1", 1, "boom", 2, T0);
       expect(first).toMatchObject({ consecutiveFailures: 1, enabled: 1, status: "enabled" });
-      const second = await repo.recordFailure("e1", "boom2", 2, T0);
+      // A failure of version 2, which is not active, changes nothing.
+      expect(await repo.recordFailure("e1", 2, "stale", 2, T0)).toBeNull();
+      expect(await repo.findById("e1")).toMatchObject({
+        consecutiveFailures: 1,
+        lastError: "boom",
+      });
+      const second = await repo.recordFailure("e1", 1, "boom2", 2, T0);
       expect(second).toMatchObject({
         consecutiveFailures: 2,
         enabled: 0,

@@ -253,7 +253,8 @@ no scenario runs. It is a comment only: nothing blocks.
 
 1. `bun run e2e --coverage` starts each API process as
    `bun --config=<toml> test ./scripts/e2e/coverage-sut.ts` with lcov on, and keeps one
-   `e2e-coverage/<process>/lcov.info` per process (boot, each restart, each rerun). The toml is
+   `e2e-coverage/<process>/lcov.info` per process (boot, each restart, each rerun, each
+   `ctx.startFixtureSut` API). The toml is
    its own: the repo `bunfig.toml` would preload the unit-test setup. If an API process does not
    boot under `bun test`, it boots plain and leaves a `.plain` marker, so coverage never fails
    the run.

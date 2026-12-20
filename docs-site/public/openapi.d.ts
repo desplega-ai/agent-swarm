@@ -643,6 +643,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List installed agent profiles
+         * @description Reusable worker profiles that extensions install. No file text: read one profile for its defaults and files. `available` is false while the managing extension is disabled.
+         */
+        get: operations["agentProfiles_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview an agent profile
+         * @description The exact defaults and file text of the current revision: what a worker created from it with this revision gets. The setup script is copied only when the creator asks for it.
+         */
+        get: operations["agentProfiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp-bridge": {
         parameters: {
             query?: never;
@@ -6254,7 +6294,7 @@ export interface paths {
         put?: never;
         /**
          * Detach an asset from its extension
-         * @description Takes a script, schedule, workflow or skill out of the extension that manages it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
+         * @description Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
          */
         post: operations["assets_detach_from_extension"];
         delete?: never;
@@ -34928,7 +34968,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create an offline agent in a pool */
+        /**
+         * Create an offline agent in a pool
+         * @description With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read or from a page session, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.
+         */
         post: operations["runtime_createAgent"];
         delete?: never;
         options?: never;
@@ -35307,6 +35350,8 @@ export interface components {
             runtimePoolId?: string | null;
             runtimeProvisionAttempts?: number;
             runtimeProvisionRetryAt?: string | null;
+            sourceAgentProfileId?: string | null;
+            sourceAgentProfileRevision?: number | null;
             description?: string;
             role?: string;
             /** @default [] */
@@ -35476,6 +35521,39 @@ export interface components {
             /** @enum {string} */
             type: "app";
         };
+        AgentProfileSummary: {
+            id: string;
+            name: string;
+            description: string;
+            revision: number;
+            available: boolean;
+            hasSetupScript: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
+            createdAt: string;
+            updatedAt: string;
+        };
+        ManagedBy: {
+            extensionId: string;
+            extensionName: string;
+            /** @enum {string} */
+            state: "managed" | "replaced";
+        };
+        AgentProfile: components["schemas"]["AgentProfileSummary"] & {
+            sourceTemplateName: string;
+            agentDefaults: {
+                role: string;
+                capabilities: string[];
+                maxTasks: number;
+            };
+            files: {
+                claudeMd: string;
+                soulMd: string;
+                identityMd: string;
+                toolsMd: string;
+                heartbeatMd: string;
+                setupScript: string;
+            };
+        };
         SwarmConfig: {
             /** Format: uuid */
             id: string;
@@ -35540,12 +35618,6 @@ export interface components {
             updatedAt: string;
             createdBy?: string;
             updatedBy?: string;
-        };
-        ManagedBy: {
-            extensionId: string;
-            extensionName: string;
-            /** @enum {string} */
-            state: "managed" | "replaced";
         };
         Budget: {
             /** @enum {string} */
@@ -35716,6 +35788,13 @@ export interface components {
                     /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
                     dir: string;
                 }[];
+                /** @description Reusable worker profiles. Installing one creates no agent and runs no setup script. */
+                agentProfiles?: {
+                    /** @description Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name. */
+                    name: string;
+                    /** @description Bundle directory holding the template `config.json` and the files that its `files` map declares. */
+                    dir: string;
+                }[];
             };
             /** Format: uri */
             homepage?: string;
@@ -35723,7 +35802,7 @@ export interface components {
             /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
             toolSources?: ("mcp" | "native")[];
         };
-        /** @description What the stored version that holds the installed content uses and is granted: the newest version, or the active one when a reinstall after a rollback matched it (`version` says which). Null when its snapshot is missing. */
+        /** @description What the installed version uses and is granted (`runtimeOperations.version`): the stored version that holds the installed content. That is the newest one, or the active one when the install repeats its content after a rollback. Null when its snapshot is missing. */
         ExtensionVersionRuntimeOperations: {
             version: number;
             contentHash: string;
@@ -35768,7 +35847,7 @@ export interface components {
         };
         ExtensionLiveAsset: {
             /** @enum {string} */
-            kind: "script" | "schedule" | "workflow" | "skill";
+            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
             id: string;
             /** @description The live name */
             name: string;
@@ -37276,12 +37355,92 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    agentProfiles_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Installed agent profiles, by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        profiles: components["schemas"]["AgentProfileSummary"][];
+                    };
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    agentProfiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current revision of the profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The stored profile content is invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     assets_detach_from_extension: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                kind: "script" | "schedule" | "workflow" | "skill";
+                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                 id: string;
             };
             cookie?: never;
@@ -37296,12 +37455,21 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        kind: "script" | "schedule" | "workflow" | "skill";
+                        kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                         id: string;
                         name: string;
                         detached: boolean;
                         managedBy: components["schemas"]["ManagedBy"];
                     };
+                };
+            };
+            /** @description The kind is agent-profile, which cannot be detached */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not the extension's owner, a lead, the operator or a user */
@@ -37351,27 +37519,27 @@ export interface operations {
                         assets: {
                             created: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             updated: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             skipped: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                         } | null;
@@ -37550,12 +37718,12 @@ export interface operations {
                         assets: {
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                         };
@@ -42359,8 +42527,17 @@ export interface operations {
                     isLead?: boolean;
                     /** @enum {string} */
                     harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                    /** @description With `agentProfile`, this value replaces the profile's maxTasks. */
                     maxTasks?: number;
                     templateId?: string;
+                    /** @description Create a worker from an installed agent profile: copy its role, description, capabilities, maxTasks and instruction files once. Later profile changes never change this worker. Not with templateId or isLead: true. */
+                    agentProfile?: {
+                        id: string;
+                        /** @description The revision you previewed with GET /api/agent-profiles/{id}. A different current revision answers 409. */
+                        revision: number;
+                        /** @description Copy the profile's setup script too. Default false. Needs the same right as writing a setup script. */
+                        includeSetupScript?: boolean;
+                    };
                 };
             };
         };
@@ -42405,6 +42582,15 @@ export interface operations {
             };
             /** @description Entity is in use or already exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The stored agent profile content is invalid */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

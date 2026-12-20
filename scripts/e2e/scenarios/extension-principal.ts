@@ -5,6 +5,7 @@ import type { FixtureSut, Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, createAssignedTask } from "./core-helpers";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool, expectToolError, expectToolOk } from "./knowledge-helpers";
+import { reloadConfig } from "./platform-helpers";
 import { getLead, upsertScript } from "./script-helpers";
 import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
@@ -17,6 +18,7 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  *   counts it, so it stays enabled past the auto-disable limit;
  * - a gate that throws after the denial fails open for that event, and counts nothing either;
  * - a hook that ignores the denial fails its run, and five such runs auto-disable it;
+ * - a gate that hangs after the denial times out, and five timeouts auto-disable it too;
  * - the denials leave a permission audit row that names the extension and its version.
  * After an admin grants `db-query` to that version, the same call works. Its own KV state
  * needs no grant, each state call writes one audit row, and no other worker can write that
@@ -33,6 +35,9 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * `slack_post` posts only with its grant, under the installation name, recorded as the
  * extension. `systemOne_decide` charges a task's assignee and records no cost on a task without
  * one.
+ *
+ * After a rollback from version 2 to version 1, a Lead's MCP reinstall of version 1's content
+ * reports `installedVersion` 1, `version` 2 and `staged: false`.
  *
  * A legacy install (from before migration 463, prepared in a fixture) behaves as before: it
  * acts through its `ext:` agent with Lead equivalence and only records denials, also after a
@@ -75,6 +80,11 @@ const extension: SwarmExtension = (api) => {
     if (args.key === "${mark}-open") {
       // A hook that ignores a denied call and lets the tool run.
       await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
+    }
+    if (args.key === "${mark}-hang") {
+      // A gate that hangs after a denied call: only the handler timeout ends it.
+      await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
+      await new Promise<void>((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
     }
     if (args.key === "${mark}-reserved") {
       // Denied for every extension: a reserved namespace.
@@ -373,6 +383,35 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
         String(row.message).includes("The run failed and counts toward auto-disable"),
     ),
     "a denied run did not name its failure",
+  );
+
+  // ---------------------------------------------------------------- no grant: a gate that hangs counts
+  // Each hang lets its event pass after the full handler timeout, so the timeouts count and five
+  // auto-disable the gate. A 1 s timeout for this step only keeps the scenario fast.
+  expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable for hangs");
+  const shortTimeout = await ctx.api("PUT", "/api/config", {
+    body: { scope: "global", key: "EXTENSION_HANDLER_TIMEOUT_MS", value: "1000", isSecret: false },
+  });
+  expectStatus(shortTimeout, [200, 201], "shorten the handler timeout");
+  try {
+    await reloadConfig(ctx);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expectToolOk(await probe(ctx.connectMcp, workerId, `${mark}-hang`), `hang call ${attempt}`);
+    }
+  } finally {
+    await ctx.api("DELETE", `/api/config/${asString(asRecord(shortTimeout.json).id, "config id")}`);
+    await reloadConfig(ctx);
+  }
+  record = await extensionRecord(ctx.api, id);
+  expect(
+    record.status === "auto-disabled" && record.consecutiveFailures === 5,
+    `five timeouts after a denial did not auto-disable: ${JSON.stringify(record)}`,
+  );
+  const hung = (await runs(ctx.api, id)).filter((row) => row.action === "timeout");
+  expect(
+    hung.length === 5 &&
+      hung.every((row) => !String(row.message).includes("counts toward no auto-disable")),
+    `timeout rows: ${JSON.stringify(hung)}`,
   );
 
   // ---------------------------------------------------------------- an admin grant makes it work
@@ -1502,6 +1541,48 @@ async function credentialGate(
   expect(missing.status === 404, `the stale credential wrote state: HTTP ${missing.status}`);
 }
 
+/**
+ * A Lead reinstalls over MCP the content of version 1 after a rollback from version 2. The install
+ * names version 1, the active version that holds the content, and nothing is staged.
+ */
+async function reinstallAfterRollback(ctx: ScenarioContext, mark: string): Promise<void> {
+  const name = `e2e-principal-rollback-${mark}`;
+  const bundle = (version: string) => ({
+    manifest: manifest(name, version),
+    files: { "hooks.ts": stateHooks(mark, `rollback-${version}`) },
+  });
+  const installed = await installInline(ctx, bundle("1.0.0"));
+  expectStatus(installed, [200], "install the rollback extension");
+  const id = asString(asRecord(asRecord(installed.json).extension).id, "rollback extension id");
+  try {
+    expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable it");
+    // State hooks need no grant: the operator key's install of version 2 activates it.
+    expectStatus(await installInline(ctx, bundle("2.0.0")), [200], "install version 2");
+    expectStatus(
+      await ctx.api("POST", `/api/extensions/${id}/activate-version`, { body: { version: 1 } }),
+      [200],
+      "roll back to version 1",
+    );
+    const session = await ctx.connectMcp(await getLead(ctx));
+    const outcome = await callTool(session, "extension-install", bundle("1.0.0")).finally(() =>
+      session.close(),
+    );
+    expectToolOk(outcome, "a Lead reinstalls version 1");
+    const { version, installedVersion, activeVersion, staged } = outcome.data;
+    expect(
+      version === 2 && installedVersion === 1 && activeVersion === 1 && staged === false,
+      `reinstall after a rollback: ${JSON.stringify(outcome.data)}`,
+    );
+    expect(
+      outcome.message.startsWith(`Extension \`${name}\` v1 installed. Content was unchanged.`),
+      `reinstall after a rollback: ${outcome.message}`,
+    );
+  } finally {
+    await ctx.api("POST", `/api/extensions/${id}/disable`);
+    await ctx.api("DELETE", `/api/extensions/${id}`);
+  }
+}
+
 async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
@@ -1820,6 +1901,7 @@ export const extensionPrincipal: Scenario = {
       managed = await managedRuns(ctx, mark, installed.admin);
       await unboundRuns(ctx, mark, cleanup);
       await refusedNodes(ctx, mark, cleanup);
+      await reinstallAfterRollback(ctx, mark);
       await legacyUpgrade(ctx, mark);
     } finally {
       for (const step of cleanup) await step();
