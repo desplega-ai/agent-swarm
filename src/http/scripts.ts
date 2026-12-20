@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { getScriptAppTypes } from "../apps/script-types";
 import { resolveHttpAuditUserId } from "../be/audit-user";
@@ -1317,6 +1318,11 @@ export async function handleScripts(
     const runAsAgentId = parsed.body.agentId ?? script.scopeId ?? script.createdByAgentId;
     if (!runAsAgentId) {
       jsonError(res, "agentId is required: this script has no owning agent to run as", 400);
+      return true;
+    }
+    // Runs record this ID: it can never name an extension (extensionActorId).
+    if (claimsExtensionActor(runAsAgentId)) {
+      jsonError(res, "agentId cannot name an extension", 400);
       return true;
     }
     const writer = await scriptApiWriter(req);

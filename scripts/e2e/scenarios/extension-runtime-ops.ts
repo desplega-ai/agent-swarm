@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type DbFixture, editDbFixture, sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, createAssignedTask } from "./core-helpers";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
@@ -74,7 +74,16 @@ const extension: SwarmExtension = (api) => {
     if (event.tool !== "kv-get" || typeof args.key !== "string") return;
     if (!args.key.startsWith("${mark}-")) return;
     const [op, first, second] = args.key.slice(${mark.length + 1}).split("/");
-    const task = "e2e runtime ops ${mark} " + args.key;
+    const task =
+      first === "rewrite"
+        ? "e2e runtime ops ${mark} rewrite=" + second
+        : "e2e runtime ops ${mark} " + args.key;
+    const fields: Record<string, Record<string, unknown>> = {
+      metadata: { metadata: { nativeAgent: "reviewer" } },
+      followUpConfig: { followUpConfig: { disabled: true } },
+      offerMode: { offerMode: true },
+      allowRedelegation: { allowRedelegation: true },
+    };
     let result: unknown;
     try {
       if (op === "send") {
@@ -83,8 +92,24 @@ const extension: SwarmExtension = (api) => {
           : first === "requester" ? { requestedByUserId: second }
           : first === "lead" ? { leadOnly: true }
           : first === "slack" ? { slackChannelId: "C0E2EOPS", slackThreadTs: "1700000000.000100" }
+          : first === "depends" ? { dependsOn: [second] }
+          : first === "field" ? (fields[second] ?? {})
           : {};
         result = await ctx.swarm.task_send({ task, allowDuplicate: true, ...extra });
+      } else if (op === "burst") {
+        // Send until the API refuses: the per-extension limit of creating calls per minute.
+        const ids: string[] = [];
+        let refusal: unknown;
+        for (let i = 0; i < Number(first) && refusal === undefined; i++) {
+          try {
+            const sent = (await ctx.swarm.task_send({ task: task + " " + i, allowDuplicate: true })) as Answer;
+            if (sent.success === true) ids.push(sent.data?.task?.id);
+            else refusal = sent.message ?? sent.data?.error ?? sent.status;
+          } catch (error) {
+            refusal = error instanceof Error ? error.message : String(error);
+          }
+        }
+        return block(JSON.stringify({ sent: ids.length, ids, refusal }));
       } else if (op === "get") {
         result = await ctx.swarm.task_get({ taskId: first });
       } else if (op === "list") {
@@ -111,6 +136,10 @@ const extension: SwarmExtension = (api) => {
     }
     return block(JSON.stringify(summary(result)));
   });
+  // Records every task it hears. It must never hear a task that it sent itself.
+  api.on("post.task.created", async (event, ctx) => {
+    await ctx.state.set("heard:" + event.task.id, true);
+  });
 };
 
 export default extension;
@@ -124,6 +153,28 @@ export default async function echo(args: { label?: string; fail?: string }, _ctx
   return { echo: args.label ?? "none" };
 }
 `;
+
+/** The script of version 2 of the package: it names its version. */
+const ECHO_SCRIPT_V2 = ECHO_SCRIPT.replace(
+  '{ echo: args.label ?? "none" }',
+  '{ echo: args.label ?? "none", v: 2 }',
+);
+
+/** A gate that rewrites the creator of a task whose text asks for it (`rewrite=<value>`). */
+function rewriteGate(mark: string): string {
+  return `import { modify, type SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", (event) => {
+    if (!event.description.includes("${mark}")) return;
+    const found = /rewrite=(\\S+)/.exec(event.description);
+    if (found) return modify({ creatorAgentId: found[1] });
+  });
+};
+
+export default extension;
+`;
+}
 
 /** A run that tries to start another run of its own package. */
 const NEST_SCRIPT = (echo: string) => `import type { ScriptContext } from "swarm-sdk";
@@ -289,32 +340,53 @@ export const extensionRuntimeOps: Scenario = {
       );
       taskIds.push(foreignTask);
 
-      // The extension under test.
-      const installedA = await installInline(ctx, {
+      // A gate of another extension that tries to rewrite task creators.
+      const installedGate = await installInline(ctx, {
         manifest: {
-          name: a,
-          description: "Runtime ops",
+          name: `e2e-ops-gate-${mark}`,
+          description: "Rewrite gate",
           version: "1.0.0",
           runtime: "api",
-          assets: {
-            hooks: "hooks.ts",
-            scripts: [
-              { name: `${a}-echo`, file: "scripts/echo.ts", description: "Echo" },
-              { name: `${a}-nest`, file: "scripts/nest.ts", description: "Nest" },
-            ],
-            workflows: [
-              { file: "workflows/flow.yaml" },
-              { file: "workflows/failing.yaml" },
-              { file: "workflows/nest.yaml" },
-            ],
-          },
+          assets: { hooks: "hooks.ts" },
         },
+        files: { "hooks.ts": rewriteGate(mark) },
+      });
+      const gateId = asString(asRecord(installedGate.extension).id, "gate extension id");
+      extensionIds.push(gateId);
+      expectStatus(await ctx.api("POST", `/api/extensions/${gateId}/enable`), [200], "enable it");
+
+      // The extension under test.
+      const aManifest = (version: string, withNest: boolean) => ({
+        name: a,
+        description: "Runtime ops",
+        version,
+        runtime: "api",
+        assets: {
+          hooks: "hooks.ts",
+          scripts: [
+            { name: `${a}-echo`, file: "scripts/echo.ts", description: "Echo" },
+            ...(withNest
+              ? [{ name: `${a}-nest`, file: "scripts/nest.ts", description: "Nest" }]
+              : []),
+          ],
+          workflows: [
+            { file: "workflows/flow.yaml" },
+            { file: "workflows/failing.yaml" },
+            ...(withNest ? [{ file: "workflows/nest.yaml" }] : []),
+          ],
+        },
+      });
+      const aFiles = {
+        "hooks.ts": opsHooks(mark),
+        "workflows/flow.yaml": workflowFile(`${a}-flow`, `${a}-echo`, { label: "flow" }),
+        "workflows/failing.yaml": workflowFile(`${a}-failing`, `${a}-echo`, { fail: "yes" }),
+      };
+      const installedA = await installInline(ctx, {
+        manifest: aManifest("1.0.0", true),
         files: {
-          "hooks.ts": opsHooks(mark),
+          ...aFiles,
           "scripts/echo.ts": ECHO_SCRIPT,
           "scripts/nest.ts": NEST_SCRIPT(`${a}-echo`),
-          "workflows/flow.yaml": workflowFile(`${a}-flow`, `${a}-echo`, { label: "flow" }),
-          "workflows/failing.yaml": workflowFile(`${a}-failing`, `${a}-echo`, { fail: "yes" }),
           "workflows/nest.yaml": workflowFile(`${a}-nest`, `${a}-nest`, {}),
         },
       });
@@ -335,7 +407,15 @@ export const extensionRuntimeOps: Scenario = {
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
       const bFlowId = idOf(ctx, "workflows", `${b}-flow`);
 
+      // Creating calls after the grant, for the per-minute limit at the end.
+      let granted = false;
+      let creating = 0;
+      let firstCreatingAt = 0;
       const ask = async (key: string): Promise<Report> => {
+        if (granted && /^(send|trigger|retry)\//.test(key)) {
+          creating += 1;
+          firstCreatingAt ||= Date.now();
+        }
         const session = await ctx.connectMcp(workerId);
         try {
           const outcome = expectToolError(
@@ -388,6 +468,7 @@ export const extensionRuntimeOps: Scenario = {
         `a denied tool was granted: HTTP ${denied.status} ${denied.text.slice(0, 300)}`,
       );
       await grantActiveVersion(ctx.api, admin, aId, OPENED);
+      granted = true;
 
       // ---------------------------------------------------------------- tasks
       const sent = await ask("send/plain");
@@ -427,6 +508,93 @@ export const extensionRuntimeOps: Scenario = {
         `read its task: ${JSON.stringify(own)}`,
       );
       expectForbidden(await ask(`get/${foreignTask}`), "read an agent's task");
+
+      // The assignee sees the sender in a first line, and only the allowed fields pass.
+      const text = ctx.db.get<{ task: string }>(
+        sql`SELECT task FROM agent_tasks WHERE id = ${ownTask}`,
+      );
+      expect(
+        String(text?.task).startsWith(
+          `Sent by extension ${a} (${aId}@1), not by a person or an agent.`,
+        ),
+        `the sender line: ${String(text?.task).slice(0, 200)}`,
+      );
+      for (const field of ["metadata", "followUpConfig", "offerMode", "allowRedelegation"]) {
+        expectForbidden(await ask(`send/field/${field}`), `the ${field} field`, field);
+      }
+      expectForbidden(await ask(`send/depends/${foreignTask}`), "a dependency on an agent's task");
+      const dependent = await ask(`send/depends/${ownTask}`);
+      expect(
+        dependent.success === true,
+        `a dependency on its own task: ${JSON.stringify(dependent)}`,
+      );
+      if (dependent.task) taskIds.push(dependent.task.id);
+
+      // A gate cannot move a task into the extension's scope, nor take one out of it.
+      const viaGate = async (rewrite: string) => {
+        const id = await createAssignedTask(
+          ctx,
+          workerId,
+          `e2e runtime ops ${mark} rewrite=${rewrite}`,
+        );
+        taskIds.push(id);
+        return {
+          id,
+          creator: ctx.db.get<{ creatorAgentId: string | null }>(
+            sql`SELECT "creatorAgentId" FROM agent_tasks WHERE id = ${id}`,
+          )?.creatorAgentId,
+        };
+      };
+      const claimed = await viaGate(actor);
+      expect(claimed.creator !== actor, `a gate set an extension creator: ${claimed.creator}`);
+      expectForbidden(await ask(`get/${claimed.id}`), "read a task that a gate rewrote");
+      expectForbidden(
+        await ask(`send/parent/${claimed.id}`),
+        "a child of a task that a gate rewrote",
+      );
+      const plain = await viaGate(workerId);
+      expect(plain.creator === workerId, `a gate still sets an agent creator: ${plain.creator}`);
+      const kept = await ask(`send/rewrite/${workerId}`);
+      const keptCreator = ctx.db.get<{ creatorAgentId: string | null }>(
+        sql`SELECT "creatorAgentId" FROM agent_tasks WHERE id = ${kept.task?.id ?? ""}`,
+      )?.creatorAgentId;
+      if (kept.task) taskIds.push(kept.task.id);
+      expect(keptCreator === actor, `a gate changed the extension's creator: ${keptCreator}`);
+
+      // It hears the tasks of others, never its own.
+      const heard = async (taskId: string) =>
+        (
+          await ctx.api(
+            "GET",
+            `/api/kv/_/${encodeURIComponent(`extension:${aId}`)}/${encodeURIComponent(`ext:${a}:heard:${taskId}`)}`,
+          )
+        ).status === 200;
+      expect(
+        await pollUntil(() => heard(plain.id), 15_000, 250),
+        "the extension did not hear a task that a person created",
+      );
+      expect(!(await heard(ownTask)), "the extension heard a task that it sent itself");
+
+      // No caller other than the extension can claim its actor ID.
+      const spoofed = await ctx.api("POST", "/api/tasks", {
+        agentId: actor,
+        body: { task: `e2e runtime ops ${mark} spoofed`, source: "api" },
+      });
+      expect(
+        spoofed.status === 403 && spoofed.text.includes("cannot name an extension"),
+        `X-Agent-ID claimed the extension: HTTP ${spoofed.status} ${spoofed.text.slice(0, 200)}`,
+      );
+      const endpoint = await ctx.api(
+        "POST",
+        `/api/scripts/${idOf(ctx, "scripts", `${person}-echo`)}/apis`,
+        {
+          body: { authMode: "none", label: `${person}-api`, agentId: actor },
+        },
+      );
+      expect(
+        endpoint.status === 400 && endpoint.text.includes("cannot name an extension"),
+        `a script endpoint runs as the extension: HTTP ${endpoint.status} ${endpoint.text.slice(0, 200)}`,
+      );
 
       // ---------------------------------------------------------------- workflows
       const listed = await ask("list");
@@ -498,6 +666,71 @@ export const extensionRuntimeOps: Scenario = {
       expect(
         JSON.stringify(nestedDetail.steps).includes("from a hook"),
         `a run started another run: ${JSON.stringify(nestedDetail.steps).slice(0, 600)}`,
+      );
+
+      // ---------------------------------------------------------------- after a version change
+      // Version 2 changes its script and drops the nesting script and workflow. An admin installs
+      // it, so it gets its grants and activates.
+      const upgraded = await ctx.api("POST", "/api/extensions/install", {
+        apiKey: admin.token,
+        body: {
+          manifest: aManifest("2.0.0", false),
+          files: { ...aFiles, "scripts/echo.ts": ECHO_SCRIPT_V2 },
+        },
+      });
+      expectStatus(upgraded, [200], "install version 2");
+      expect(
+        asRecord(asRecord(upgraded.json).extension).activeVersion === 2,
+        `version 2 did not activate: ${upgraded.text.slice(0, 400)}`,
+      );
+      expectForbidden(await ask(`retry/${failed}`), "retry a run of version 1");
+      const ranV2 = await ask(`run/${a}-echo`);
+      expect(
+        ranV2.success === true &&
+          JSON.stringify(ranV2.result) === JSON.stringify({ echo: "hook", v: 2 }),
+        `run its version 2 script: ${JSON.stringify(ranV2)}`,
+      );
+      expectForbidden(await ask(`run/${a}-nest`), "a script that version 2 dropped");
+      // A detached script is the user's, also after an edit.
+      const echoId = idOf(ctx, "scripts", `${a}-echo`);
+      expectStatus(
+        await ctx.api("POST", `/api/assets/script/${echoId}/detach`),
+        [200],
+        "detach its script",
+      );
+      expectForbidden(await ask(`run/${a}-echo`), "a detached script");
+      await upsertScript(ctx, leadId, {
+        name: `${a}-echo`,
+        scope: "global",
+        description: "Edited after detach",
+        source: ECHO_SCRIPT,
+      });
+      expectForbidden(await ask(`run/${a}-echo`), "a detached and edited script");
+
+      // ---------------------------------------------------------------- the per-minute limit
+      const burst = asRecord(
+        JSON.parse(
+          expectToolError(
+            await (async () => {
+              const session = await ctx.connectMcp(workerId);
+              try {
+                return await callTool(session, "kv-get", { key: `${mark}-burst/80` });
+              } finally {
+                await session.close();
+              }
+            })(),
+            "the burst probe",
+          ).message,
+        ),
+      );
+      const burstIds = (burst.ids as string[]) ?? [];
+      taskIds.push(...burstIds);
+      const withinOneMinute = Date.now() - firstCreatingAt < 50_000;
+      expect(
+        String(burst.refusal).includes("at most 60") &&
+          burstIds.length <= 60 &&
+          (!withinOneMinute || burstIds.length + creating === 60),
+        `the limit of creating calls: ${JSON.stringify({ sent: burstIds.length, creating, refusal: burst.refusal })}`,
       );
     } finally {
       for (const taskId of taskIds) await cancelQuietly(ctx, taskId);

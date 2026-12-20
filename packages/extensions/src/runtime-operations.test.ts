@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createCallLimiter,
+  EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_DENIED_OPERATIONS,
   EXTENSION_RUNTIME_OPERATIONS,
   EXTENSION_STATE_OPERATIONS,
@@ -70,5 +72,28 @@ describe("deny-list", () => {
     for (const operation of EXTENSION_RUNTIME_OPERATIONS) {
       expect(isDeniedRuntimeOperation(operation)).toBe(false);
     }
+  });
+});
+
+describe("createCallLimiter", () => {
+  test("allows the limit per window, refuses the next call, and frees a slot as the window moves", () => {
+    const limiter = createCallLimiter(3, 1_000);
+    expect([0, 10, 20].map((at) => limiter.take("a", at))).toEqual([true, true, true]);
+    expect(limiter.take("a", 30)).toBe(false);
+    // Each installation has its own window.
+    expect(limiter.take("b", 30)).toBe(true);
+    // A refused call is not recorded, and the call at 0 is still in the window at 999.
+    expect(limiter.take("a", 999)).toBe(false);
+    expect(limiter.take("a", 1_000)).toBe(true);
+    expect(limiter.take("a", 1_001)).toBe(false);
+  });
+
+  test("allows EXTENSION_CREATE_CALLS_PER_MINUTE calls per minute by default", () => {
+    const limiter = createCallLimiter();
+    for (let i = 0; i < EXTENSION_CREATE_CALLS_PER_MINUTE; i++) {
+      expect(limiter.take("a", 1_000 + i)).toBe(true);
+    }
+    expect(limiter.take("a", 59_999)).toBe(false);
+    expect(limiter.take("a", 61_000)).toBe(true);
   });
 });

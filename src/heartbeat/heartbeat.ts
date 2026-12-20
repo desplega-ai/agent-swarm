@@ -64,7 +64,7 @@ import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { carryUnhandledSteering, promotePendingSteeringForTask } from "../be/steering";
 import { getStorage } from "../be/storage";
 import type { HeartbeatAction, HeartbeatClassification } from "../extensions/contract";
-import { dispatchPre, extensionIdForAgent } from "../extensions/dispatcher";
+import { dispatchPre, extensionIdForCreator } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import {
   createPoolStarvationDecisionTask,
@@ -638,7 +638,7 @@ async function detectAndRemediateStalledTasks(findings: HeartbeatFindings): Prom
         taskAgeMs,
         ...(sessionHeartbeatAgeMs === null ? {} : { sessionHeartbeatAgeMs }),
       },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
     );
 
     if (dispatched.action === "block") {

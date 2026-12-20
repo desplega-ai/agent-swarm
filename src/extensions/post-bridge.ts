@@ -21,6 +21,7 @@ import type {
 import {
   dispatchPost,
   extensionIdForAgent,
+  extensionIdForCreator,
   hasHandlers,
   scheduleOwnerExtensionId,
 } from "./dispatcher";
@@ -53,7 +54,7 @@ const onTaskCreated = observed("task.created", async (data) => {
     await dispatchPost(
       "post.task.created",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
     );
 });
 
@@ -72,7 +73,7 @@ const onTaskCompleted = observed("task.completed", async (data) => {
       task,
       output: typeof output === "string" ? output : (task.output ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -86,7 +87,7 @@ const onTaskFailed = observed("task.failed", async (data) => {
       task,
       failureReason: typeof failureReason === "string" ? failureReason : (task.failureReason ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -96,7 +97,7 @@ const onTaskCancelled = observed("task.cancelled", async (data) => {
     await dispatchPost(
       "post.task.cancelled",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
     );
 });
 
@@ -113,7 +114,7 @@ const onTaskSuperseded = observed("task.superseded", async (data) => {
   await dispatchPost(
     "post.task.superseded",
     { task, supersededBy },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -127,7 +128,7 @@ const onTaskProgress = observed("task.progress", async (data) => {
       task,
       progress: typeof progress === "string" ? progress : (task.progress ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -138,7 +139,7 @@ const onTaskSkipped = observed("task.skipped", async (data) => {
   await dispatchPost(
     "post.task.skipped",
     { task, reason: typeof reason === "string" ? reason : (task.failureReason ?? "") },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -148,7 +149,7 @@ const onTaskUnassigned = observed("task.unassigned", async (data) => {
     await dispatchPost(
       "post.task.unassigned",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
     );
 });
 
@@ -238,7 +239,7 @@ const onTaskReopened = observed("task.reopened", async (data) => {
       previousFailureReason: text(source.previousFailureReason),
       reason: text(source.reason),
     }),
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -286,7 +287,7 @@ const onTaskBudgetRefused = observed("task.budget_refused", async (data) => {
       userBudgetUsd: count(source.userBudgetUsd),
       resetAt,
     }),
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 

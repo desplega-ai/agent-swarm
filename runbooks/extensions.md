@@ -511,18 +511,29 @@ Scope of each task, workflow and script tool:
 
 | Tool | RBAC verbs the grant covers | Scope | Actor recorded |
 |---|---|---|---|
-| `send-task` | `task.parent.attach` | A new task. Refused: `requestedByUserId`, `startSession`, `leadOnly`, `slackChannelId`, `slackThreadTs`, `slackUserId`, `overrideSlackContext`. A parent must be a task that the extension created. A personal asset key needs a user, so only `shared/` keys pass. | `creatorAgentId` |
+| `send-task` | `task.parent.attach` | A new task. Only the fields in `EXTENSION_SEND_TASK_FIELDS` (below). A parent and each `dependsOn` task must be tasks that the extension created. A personal asset key needs a user, so only `shared/` keys pass. | `creatorAgentId` |
 | `get-task-details` | `task.read.own` | A task that the extension created | none (a read) |
 | `list-workflows` | none | The workflows that its package manages (`extension_assets` state `managed`) | none |
 | `get-workflow`, `list-workflow-runs` | none | A workflow that its package manages | none |
 | `get-workflow-run` | none | A run of such a workflow whose stored principal is the extension | none |
 | `trigger-workflow` | none | A workflow that its package manages. The run pins the extension (`decideWorkflowRunPrincipal`). If the workflow leaves the package before the run starts, the run's nodes refuse (`triggeredByExtensionId`). | `triggeredByAgentId` |
-| `retry-workflow-run` | none | A run of such a workflow whose stored principal is the extension, so a retry never runs nodes as an agent, the Lead or the operator key | the run keeps its principal |
+| `retry-workflow-run` | none | A run of such a workflow whose stored principal is the extension at its running version, so a retry never runs nodes as an agent, the Lead, the operator key or an older version | the run keeps its principal |
 | `script-run` | none | By `name` only: a global script that its package manages, unchanged since install (`ownScriptBinding` in `src/extensions/managed-run.ts`). No `source`, `object`, `executor`, `idempotencyKey`, other `scope` or `fsMode`. From a hook only: a call from inside a script run (a credential with run provenance) is refused, so runs never nest. The run gets a new credential of the active version. | `script_runs.agentId` |
 
 `poll-task`, `store-progress`, `defer-task` and `task-action` stay closed: they act for the calling agent as assignee or claimant, and an extension has no agent. `cancel-task` and `steer-task` stay closed too.
 
-An extension hears the post events of the tasks it sends: the dispatcher skips the creator only for a legacy `ext:` agent. It does not parse the actor ID, because any agent can claim any ID by header and would then skip another extension's gates.
+`send-task` fields an extension may set (`EXTENSION_SEND_TASK_FIELDS` in `src/tools/send-task.ts`): `task`, `agentId`, `routingReason`, `routingNote`, `key`, `status`, `taskType`, `tags`, `requiredCapabilities`, `priority`, `dependsOn`, `onDependencyFailed`, `parentTaskId`, `dir`, `vcsRepo`, `model`, `modelTier`, `allowCustomModel`, `effort`, `profile`, `modelGroup`, `allowDuplicate`, `outputSchema`. Any other field it sets is refused, for example `requestedByUserId`, `startSession`, `leadOnly`, `offerMode`, `followUpConfig`, `metadata`, `allowRedelegation` and the Slack fields. The stored task text starts with a fixed line that names the extension, so the assignee sees who sent it.
+
+The actor ID is a security identity, so only the principal path writes it (`claimsExtensionActor`):
+
+- A request whose `X-Agent-ID` starts with `extension:` gets 403 (`handleCore`, before any route or `/mcp`).
+- An agent ID cannot start with `extension:` (`createAgent`).
+- A script endpoint cannot run as an `extension:` ID.
+- A `pre.task.create` gate cannot set a creator with that prefix, and cannot change a creator that has it.
+
+With that, the dispatcher skips the creating extension as it does for a legacy `ext:` agent (`extensionIdForCreator`): on the post events of its own tasks and on `pre.heartbeat.remediate` for them. Other skips still read only legacy agents.
+
+An installation may make at most 60 `send-task`, `trigger-workflow` and `retry-workflow-run` calls per minute (`EXTENSION_CREATE_CALLS_PER_MINUTE`). The bridge answers the next call with 429. The count is in memory, per API process: with several replicas, each counts its own calls. It bounds a hook that starts work from the events of its own work.
 
 The SDK sends `workflow_retryRun`'s `id` as the tool's `runId`. The new methods answer the tool result, not a REST shape: `data.task` for `task_get`, `data.runId` for `workflow_trigger`, `data.data.result` for `script_run`.
 

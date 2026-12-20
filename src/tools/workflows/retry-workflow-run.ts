@@ -28,7 +28,7 @@ export const registerRetryWorkflowRunTool = (server: McpServer) => {
       try {
         // An extension retries only a run that acts as itself, never one of an agent or the key.
         const extension = requestExtension(requestInfo);
-        if (extension && !(await extensionOwnsRun(extension, runId))) {
+        if (extension && !(await extensionOwnsRun(extension, runId, true))) {
           return outOfScope("workflow run", runId);
         }
         if (!(await getWorkflowRunSummary(runId)))

@@ -42,15 +42,24 @@ export async function managedWorkflowIds(extension: ExtensionPrincipal): Promise
   );
 }
 
-/** A run of a workflow that the extension manages, which acts as that extension. */
+/**
+ * A run of a workflow that the extension manages, which acts as that extension. With
+ * `sameVersion`, only a run that its running version started: a retry after an upgrade would
+ * otherwise run the steps of an older version.
+ */
 export async function extensionOwnsRun(
   extension: ExtensionPrincipal,
   runId: string,
+  sameVersion = false,
 ): Promise<boolean> {
   const run = await getWorkflowRunSummary(runId);
   if (!run || !(await extensionManages(extension, "workflow", run.workflowId))) return false;
   const principal = await resolveWorkflowRunPrincipal(null, runId);
-  return principal.ok === "extension" && principal.extensionId === extension.extensionId;
+  return (
+    principal.ok === "extension" &&
+    principal.extensionId === extension.extensionId &&
+    (!sameVersion || principal.version === extension.version)
+  );
 }
 
 type ScriptRunArgs = {

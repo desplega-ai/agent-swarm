@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  createCallLimiter,
+  EXTENSION_CREATE_CALLS_PER_MINUTE,
+  EXTENSION_CREATE_OPERATIONS,
   EXTENSION_STATE_OPERATIONS,
   isGrantableRuntimeOperation,
 } from "@desplega/extensions/runtime-operations";
@@ -91,6 +94,9 @@ const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
   "get-tasks": getTasksExtensionInputSchema,
 };
 
+/** Creating calls per extension in the last minute, per API process (each replica counts its own). */
+const extensionCreateCalls = createCallLimiter();
+
 export class InProcessToolInvocationError extends Error {
   constructor(
     message: string,
@@ -137,6 +143,15 @@ export async function invokeToolInProcess(args: {
           ? `Forbidden: ${decision.reason}. An admin grants it with PUT /api/extensions/${extension.extensionId}/runtime-grants.`
           : `Forbidden: ${decision.reason}.`,
         403,
+      );
+    }
+    if (
+      (EXTENSION_CREATE_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionCreateCalls.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(
+        `Too many requests: an extension may make at most ${EXTENSION_CREATE_CALLS_PER_MINUTE} ${EXTENSION_CREATE_OPERATIONS.join(", ")} calls per minute.`,
+        429,
       );
     }
   }

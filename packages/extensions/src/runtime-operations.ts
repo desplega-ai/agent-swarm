@@ -32,6 +32,56 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "script-run", // ctx.swarm.script_run
 ] as const;
 
+/** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
+export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
+  Record<(typeof EXTENSION_RUNTIME_OPERATIONS)[number], string>
+> = {
+  "db-query": "Run read queries on the swarm database",
+  "get-config": "Read swarm configuration values, with secrets masked",
+  "get-tasks": "List and read every task",
+  "slack-post": "Post messages to Slack",
+  "system-one-decide": "Ask System One for a decision",
+  "send-task":
+    "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
+  "get-task-details": "Read the tasks that the extension sent, with their output and logs",
+  "trigger-workflow":
+    "Start the workflows of its own package. Their nodes run as the extension and can create tasks and run its scripts.",
+  "list-workflows": "List the workflows of its own package",
+  "get-workflow": "Read a workflow of its own package",
+  "list-workflow-runs": "List the runs of the workflows of its own package",
+  "get-workflow-run": "Read a run of a workflow of its own package, with its trigger data",
+  "retry-workflow-run": "Run the failed steps of a run of its own package again",
+  "script-run":
+    "Run the scripts of its own package from a hook, with all the grants of the extension",
+};
+
+/** The calls that start new work. One installation may make at most this many per minute. */
+export const EXTENSION_CREATE_OPERATIONS = [
+  "send-task",
+  "trigger-workflow",
+  "retry-workflow-run",
+] as const;
+
+/** The most creating calls (EXTENSION_CREATE_OPERATIONS) one installation may make per minute. */
+export const EXTENSION_CREATE_CALLS_PER_MINUTE = 60;
+
+/**
+ * A sliding window of creating calls per installation, in one process. `take` records a call and
+ * returns true, or returns false (and records nothing) after `limit` calls in the last `windowMs`.
+ */
+export function createCallLimiter(limit = EXTENSION_CREATE_CALLS_PER_MINUTE, windowMs = 60_000) {
+  const calls = new Map<string, number[]>();
+  return {
+    take(extensionId: string, now = Date.now()): boolean {
+      const recent = (calls.get(extensionId) ?? []).filter((at) => now - at < windowMs);
+      const allowed = recent.length < limit;
+      if (allowed) recent.push(now);
+      calls.set(extensionId, recent);
+      return allowed;
+    },
+  };
+}
+
 /**
  * Tools that no grant ever opens to an extension, also when a grant row exists: configuration
  * and secrets, people, roles and credentials, the extension lifecycle, runtime pools, and every
@@ -124,6 +174,15 @@ export function extensionStateNamespace(extensionId: string): string {
  */
 export function extensionActorId(binding: { extensionId: string; version: number }): string {
   return `extension:${binding.extensionId}@${binding.version}`;
+}
+
+/**
+ * True for a value that claims an extension's actor ID (`extension:` and anything). Only the
+ * extension principal path writes such a value: an agent ID, a request header and a
+ * `pre.task.create` rewrite of `creatorAgentId` that claim it are refused.
+ */
+export function claimsExtensionActor(value: unknown): boolean {
+  return typeof value === "string" && value.startsWith("extension:");
 }
 
 /** True when `actorId` is `extensionActorId` of the installation, for any of its versions. */
