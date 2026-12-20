@@ -15,7 +15,8 @@ import { callTool, expectToolError } from "./platformb-helpers";
  *   changes. A disabled extension makes it unavailable.
  * - A viewer and a worker agent cannot read profiles. A person with a custom Agents & runtime
  *   role can, and creates a worker from one, but not with its setup script (403 before the
- *   404 of an unknown profile). An admin can.
+ *   404 of an unknown profile). An admin can. A page session is refused even when its viewer
+ *   holds these rights: page code acts as its agent.
  * - A worker created from a profile copies the selected revision once, rendered for it, with
  *   no setup script by default. It never gets a TEMPLATE_ID. A later upgrade and the uninstall
  *   leave it as it was. Mixed or stale selections, a name with pending imported instructions,
@@ -123,13 +124,14 @@ async function run(sut: FixtureSut, nonce: string, log: (line: string) => void) 
   const profileOf = async () => (await profiles()).find((row) => row.name === profileName);
 
   // People: one admin stays (the first person is the only admin), a viewer, and a person with
-  // a custom Agents & runtime role (runtime_pool.bind and agent_profile.read, no setup script).
+  // a custom Agents & runtime role (runtime_pool.bind and agent_profile.read, no setup script),
+  // who can also open pages.
   const adminToken = await userWithRole(api, `Profiles admin ${nonce}`, "admin");
   const viewerToken = await userWithRole(api, `Profiles viewer ${nonce}`, "viewer");
   const roleName = `e2e-profiles-${mark}`;
   expectStatus(
     await api("POST", "/api/rbac/roles", {
-      body: { name: roleName, areas: { "agents-runtime": "manage" } },
+      body: { name: roleName, areas: { "agents-runtime": "manage", pages: "view" } },
     }),
     [201],
     "create the Agents & runtime role",
@@ -331,6 +333,36 @@ async function run(sut: FixtureSut, nonce: string, log: (line: string) => void) 
 
   // ---------------------------------------------------------------- create workers
   const fromProfile = `e2e-prof-one-${mark}`;
+  // A page session opened by the Agents & runtime person is refused: page code acts as its
+  // agent, not as its viewer. The same request with the person's token passes below.
+  const page = await api("POST", "/api/pages", {
+    agentId: workerId,
+    body: {
+      slug: `e2e-prof-page-${mark}`,
+      title: "Profile page",
+      body: "<p>hi</p>",
+      contentType: "text/html",
+      authMode: "authed",
+    },
+  });
+  expectStatus(page, [201], "a worker creates a page");
+  const pageId = asString(asRecord(page.json).id, "page id");
+  const launch = await api("POST", `/api/pages/${pageId}/launch`, { apiKey: runtimeToken });
+  expectStatus(launch, [204], "the Agents & runtime person opens the page");
+  const cookie =
+    (launch.headers.getSetCookie?.()[0] ?? launch.headers.get("set-cookie") ?? "").split(";")[0] ??
+    "";
+  const fromPage = await api("POST", `/@swarm/api/runtime-pools/${poolId}/agents`, {
+    apiKey: null,
+    headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId },
+    body: { name: fromProfile, agentProfile: selection(1) },
+  });
+  expectStatus(fromPage, [403], "a page session creates a worker from a profile");
+  expect(
+    String(asRecord(fromPage.json).error).includes("A page cannot create a worker") &&
+      !agentNamed(fromProfile),
+    `page session refusal: ${JSON.stringify(fromPage.json)}`,
+  );
   const first = await create({ name: fromProfile, agentProfile: selection(1) }, runtimeToken);
   expectStatus(first, [200], "create a worker from the profile");
   const firstId = asString(asRecord(asRecord(first.json).agent).id, "first worker id");
@@ -383,9 +415,7 @@ async function run(sut: FixtureSut, nonce: string, log: (line: string) => void) 
   const templateOf = async (agentId: string) => {
     const resolved = await api("GET", `/api/config/resolved?agentId=${agentId}`);
     expectStatus(resolved, [200], `resolved config of ${agentId}`);
-    return asRecords(resolved.json, "configs").find(
-      (row) => row.key === "TEMPLATE_ID",
-    )?.value;
+    return asRecords(resolved.json, "configs").find((row) => row.key === "TEMPLATE_ID")?.value;
   };
   expect((await templateOf(plainId)) === "official/coder", "a plain worker lost its template");
   expect((await templateOf(firstId)) === undefined, "a profile worker got a template");

@@ -34965,7 +34965,7 @@ export interface paths {
         put?: never;
         /**
          * Create an offline agent in a pool
-         * @description With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.
+         * @description With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read or from a page session, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.
          */
         post: operations["runtime_createAgent"];
         delete?: never;

@@ -32,6 +32,7 @@ import {
   RuntimePoolSchema,
   RuntimePoolUpdateSchema,
 } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { scrubJson, scrubSecrets } from "../utils/secret-scrubber";
 import { agentFirstPrincipal, requireAuthKind } from "./request-principal";
@@ -160,7 +161,7 @@ const createAgentRoute = route({
   operationId: "runtime_createAgent",
   summary: "Create an offline agent in a pool",
   description:
-    "With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.",
+    "With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read or from a page session, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.",
   tags: ["Runtime pools"],
   params: idParams,
   body: RuntimePoolCreateAgentSchema,
@@ -459,6 +460,12 @@ export async function handleRuntimePools(
     if (matched === createAgentRoute) {
       const parsed = await createAgentRoute.parse(req, res, pathSegments, queryParams);
       if (!parsed) return true;
+      // The caller above is the page's viewer, but page code acts as its agent (writePrincipal).
+      // Refuse the profile copy before any profile read. Plain creation keeps its behavior.
+      if (parsed.body.agentProfile && getRequestAuth(req)?.page) {
+        jsonError(res, "A page cannot create a worker from an agent profile", 403);
+        return true;
+      }
       createAgentRoute.respond(
         res,
         200,
