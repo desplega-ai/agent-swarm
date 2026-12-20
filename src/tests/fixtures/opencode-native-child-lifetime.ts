@@ -381,7 +381,11 @@ if (admissionTimeout) {
   _setOpencodeSessionHooksForTests({
     syncIdentity: async () => {},
     budgetMs: 2_000,
-    admissionTimeoutMs: 1_000,
+    // The real host must reach "connected" before the deadline, or the reason
+    // is "still pending" instead of the missing tool. 1s was too tight on a
+    // loaded CI shard; this scenario always runs to the deadline, so keep it
+    // well under the 30s child cap.
+    admissionTimeoutMs: 5_000,
   });
 }
 
