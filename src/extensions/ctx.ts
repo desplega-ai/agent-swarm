@@ -84,21 +84,15 @@ function unregisteredRun(): ExtensionRunCredential {
 }
 
 /**
- * The principal of each registered credential, for its `ctx.state` calls: resolved on the first
- * call, then kept while the installation stays registered. Safe to keep: its version does not
- * change while it is registered, a disable or a version change unregisters it (every later call
- * then aborts), and its own state namespace needs no grant, so a grant change does not apply.
+ * The principal of a `ctx.state` call, read again on every call: a disable or a version change
+ * made through another API replica must stop the old code at once, before this replica's reload
+ * poll unregisters it.
  */
-const statePrincipals = new WeakMap<ExtensionRunCredential, ExtensionPrincipal>();
-
 async function statePrincipal(run: ExtensionRunCredential): Promise<ExtensionPrincipal> {
-  const cached = statePrincipals.get(run);
-  if (cached) return cached;
   const principal = await resolveExtensionPrincipal(await run.binding());
   // Stale: the installation was disabled or another version became active while this handler
   // ran. The dispatcher unregisters it, so this is an abort, not a denial.
   if (!principal) throw new ExtensionAbortedError();
-  statePrincipals.set(run, principal);
   return principal;
 }
 

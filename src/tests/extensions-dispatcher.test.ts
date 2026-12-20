@@ -33,7 +33,6 @@ import {
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
-import * as principal from "../extensions/principal";
 import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
 import { withSpan as realWithSpan } from "../otel-impl";
@@ -577,22 +576,24 @@ describe("extension dispatcher", () => {
       return loaded;
     }
 
-    test("resolves the principal once while the installation stays registered", async () => {
+    test("a disable applies to the next call, also after an earlier call passed", async () => {
       const loaded = await enabledPrincipal();
+      const refusals: unknown[] = [];
       loaded.handlers[0]!.handler = async (_event, ctx) => {
-        await ctx.state.incr("count");
-      };
-      const resolve = spyOn(principal, "resolveExtensionPrincipal");
-      try {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          await dispatchPre("pre.task.create", taskPayload());
+        try {
+          await ctx.state.incr("count");
+        } catch (error) {
+          refusals.push(error);
         }
-        expect(resolve).toHaveBeenCalledTimes(1);
-      } finally {
-        resolve.mockRestore();
-      }
+      };
+      await dispatchPre("pre.task.create", taskPayload());
+      // Disabled through another replica: this one still has the installation registered.
+      await setExtensionState(loaded.record.id, { enabled: false });
+      await dispatchPre("pre.task.create", taskPayload());
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toBeInstanceOf(ExtensionAbortedError);
       const state = await getKv(`extension:${loaded.record.id}`, "ext:minimal:count");
-      expect(state?.value).toBe(3);
+      expect(state?.value).toBe(1);
     });
 
     test("a stale binding aborts the call and records no denial", async () => {
