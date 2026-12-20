@@ -1004,7 +1004,10 @@ export async function handleExtensions(
     }
     let assets: Awaited<ReturnType<typeof uninstallExtension>>;
     try {
-      assets = await uninstallExtension(extension.id, ownerOnlyAgentId(principal));
+      assets = await uninstallExtension(extension.id, {
+        ownerOnly: ownerOnlyAgentId(principal),
+        agentId: principal.kind === "agent" ? principal.agentId : null,
+      });
     } catch (error) {
       respondLifecycleError(res, error);
       return true;

@@ -247,6 +247,7 @@ export async function activateVersion(
         plan,
         previousVersion: before?.activeVersion ?? null,
         actor: opts.by,
+        actorAgentId: opts.agentId,
       });
       return row;
     });
@@ -322,6 +323,7 @@ export async function installExtensionWithAssets(
             plan,
             previousVersion,
             actor: args.createdBy ?? null,
+            actorAgentId: args.agentId,
           })
         : null;
     return { ...installed, assets };
@@ -354,11 +356,19 @@ async function carryLegacyState(before: Extension | null, after: Extension): Pro
   );
 }
 
-/** Uninstall: remove pristine assets, detach edited ones, and delete the extension. */
-export async function uninstallExtension(id: string, ownerOnly?: string): Promise<RemoveResult> {
+/**
+ * Uninstall: remove pristine assets, detach edited ones, and delete the extension. `agentId` is
+ * the agent that uninstalls, if any: each schedule and workflow that stays becomes its asset
+ * (`takeOverAsset` in src/be/extensions/assets.ts). Uninstalled by a person or the operator key,
+ * they stay creator-less.
+ */
+export async function uninstallExtension(
+  id: string,
+  opts: { ownerOnly?: string; agentId?: string | null } = {},
+): Promise<RemoveResult> {
   return await getStorage().transaction(async () => {
-    const assets = await removeAssets(id);
-    await deleteExtension(id, ownerOnly);
+    const assets = await removeAssets(id, opts.agentId);
+    await deleteExtension(id, opts.ownerOnly);
     return assets;
   });
 }

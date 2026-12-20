@@ -432,6 +432,7 @@ export {
 
 import type { ScriptRunFilter } from "./db/script-runs";
 
+export { setScheduledTaskCreator, setWorkflowCreator } from "./db/asset-creators";
 export {
   AssetKeyMovesBlockedError,
   assertAssetKeyMovesAllowed,

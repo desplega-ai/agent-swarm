@@ -74,6 +74,8 @@ import {
   getSkillById,
   getSkillFiles,
   getWorkflow,
+  setScheduledTaskCreator,
+  setWorkflowCreator,
   type UpdateScheduledTaskData,
   updateScheduledTask,
   updateSkill,
@@ -505,6 +507,11 @@ type Adapter<P extends Plan> = {
     actor: Actor,
   ): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
+  /**
+   * Schedules and workflows: give the asset `agentId` as its creator when it has none
+   * (`takeOverAsset`).
+   */
+  takeOver?(id: string, agentId: string): Promise<void>;
   /** Kinds that run on their own; scripts have no enabled state. */
   enabled?: {
     get(id: string): Promise<boolean | null>;
@@ -614,6 +621,10 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
   async remove(row) {
     await deleteScheduledTask(row.assetId);
   },
+  async takeOver(id, agentId) {
+    const schedule = await getScheduledTaskById(id);
+    if (schedule && !schedule.createdByAgentId) await setScheduledTaskCreator(id, agentId);
+  },
   enabled: {
     async get(id) {
       return (await getScheduledTaskById(id))?.enabled ?? null;
@@ -679,6 +690,10 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
   },
   async remove(row) {
     await deleteWorkflow(row.assetId);
+  },
+  async takeOver(id, agentId) {
+    const workflow = await getWorkflow(id);
+    if (workflow && !workflow.createdByAgentId) await setWorkflowCreator(id, agentId);
   },
   enabled: {
     async get(id) {
@@ -807,6 +822,29 @@ export async function markAssetReplaced(row: ExtensionAssetRow, actor: Actor): P
   await upsertAssetRow({ ...row, state: "replaced", actor });
 }
 
+/**
+ * Give a schedule or workflow that leaves extension management to the agent that takes it over.
+ *
+ * A principal-mode installation writes its schedules and workflows with no creator. While they
+ * are managed, they run as the extension (src/extensions/managed-run.ts). After a detach, an
+ * upgrade that finds an edit or a rename, or an uninstall or upgrade that keeps a changed asset,
+ * they run as every creator-less asset runs: a scheduled script, and a workflow run that no agent
+ * started, get the operator key. So when an agent ends the management, the asset gets that agent
+ * as its creator, and from then on it runs as that agent. With no agent (a person or the operator
+ * key), it stays creator-less: it is then the same as an asset that a person makes in the
+ * dashboard. An asset that has a creator (the `ext:` agent of a legacy installation) keeps it.
+ * Scripts and skills have no run identity of their own, so nothing changes for them. Call it in
+ * the transaction that ends the management.
+ */
+export async function takeOverAsset(
+  kind: ExtensionAssetKind,
+  assetId: string,
+  agentId: string | null | undefined,
+): Promise<void> {
+  if (!agentId) return;
+  await adapterFor(kind).takeOver?.(assetId, agentId);
+}
+
 /** Record a verified package-content baseline for a managed row. */
 export async function setAssetBaseline(
   row: ExtensionAssetRow,
@@ -906,8 +944,15 @@ export async function reconcileAssets(args: {
   /** The version active before this one: it wrote the rows, so it wins as merge base. */
   previousVersion?: number | null;
   actor?: string | null;
+  /**
+   * The agent that runs this install or activation, if any. A schedule or workflow that leaves
+   * management here becomes its asset (`takeOverAsset`).
+   */
+  actorAgentId?: string | null;
 }): Promise<ReconcileResult> {
   const actor = args.actor ?? null;
+  const takeOver = (row: ExtensionAssetRow) =>
+    takeOverAsset(row.kind, row.assetId, args.actorAgentId);
   const baseOf = baselineFinder(args.extensionId, args.previousVersion ?? null);
   const result: ReconcileResult = {
     created: [],
@@ -959,6 +1004,7 @@ export async function reconcileAssets(args: {
       if (contentChanged && !isPristine(row, live, base)) {
         // A user edited the package content: keep it, now and on every later update.
         await markAssetReplaced(row, actor);
+        await takeOver(row);
         result.skipped.push(ref);
         continue;
       }
@@ -988,6 +1034,7 @@ export async function reconcileAssets(args: {
     // two copies.
     if (row && (await liveAssetById(item.kind, row.assetId))) {
       await markAssetReplaced(row, actor);
+      await takeOver(row);
       result.skipped.push(ref);
       continue;
     }
@@ -1008,7 +1055,7 @@ export async function reconcileAssets(args: {
 
   // Rows the manifest no longer declares, dependents first.
   for (const row of sortForRemoval([...tracked.values()])) {
-    const outcome = await removeTrackedAsset(row, baseOf);
+    const outcome = await removeTrackedAsset(row, baseOf, args.actorAgentId);
     if (outcome) result[outcome].push({ kind: row.kind, name: row.name });
   }
   return result;
@@ -1021,22 +1068,37 @@ function sortForRemoval(rows: ExtensionAssetRow[]): ExtensionAssetRow[] {
   );
 }
 
+/**
+ * Drop the tracking row and delete the asset only when it is unchanged. A managed asset that
+ * stays leaves the extension here, so `actorAgentId` takes it over (`takeOverAsset`). A replaced
+ * asset left the extension at its detach or upgrade, which gave it to the actor of that call.
+ */
 async function removeTrackedAsset(
   row: ExtensionAssetRow,
   baseOf: ReturnType<typeof baselineFinder>,
+  actorAgentId: string | null | undefined,
 ): Promise<"deleted" | "detached" | null> {
   const live = await adapterFor(row.kind).find(row.name);
   await deleteAssetRow(row.id);
-  // Another row under the same name (the tracked one was deleted) is not ours to touch.
-  if (!live || live.id !== row.assetId) return null;
+  const keep = async () => {
+    if (row.state === "managed") await takeOverAsset(row.kind, row.assetId, actorAgentId);
+  };
+  // Another row under the same name (the tracked one was deleted) is not ours to touch. The
+  // tracked asset, if it lives on under another name, stays and leaves the extension.
+  if (!live || live.id !== row.assetId) {
+    await keep();
+    return null;
+  }
   if (row.state === "replaced") return "detached";
   // Delete only what is unchanged in every field: package content and every setting.
   const base = await baseOf(row);
   if (
     !isPristine(row, live, base) ||
     !sameSettings(row.kind, live.settings, seededSettings(row.kind, live.id, base?.spec))
-  )
+  ) {
+    await keep();
     return "detached";
+  }
   await adapterFor(row.kind).remove(row);
   return "deleted";
 }
@@ -1078,13 +1140,20 @@ export async function setAssetsEnabled(
   });
 }
 
-/** Uninstall: delete unchanged assets, detach changed ones. Call inside the delete transaction. */
-export async function removeAssets(extensionId: string): Promise<RemoveResult> {
+/**
+ * Uninstall: delete unchanged assets, detach changed ones. Call inside the delete transaction.
+ * `actorAgentId` is the agent that uninstalls, if any: it takes over each schedule and workflow
+ * that stays (`takeOverAsset`).
+ */
+export async function removeAssets(
+  extensionId: string,
+  actorAgentId?: string | null,
+): Promise<RemoveResult> {
   const result: RemoveResult = { deleted: [], detached: [] };
   const extension = await getStorage().repos.extensions.findById(extensionId);
   const baseOf = baselineFinder(extensionId, extension?.activeVersion ?? null);
   for (const row of sortForRemoval(await listAssetRows(extensionId))) {
-    const outcome = await removeTrackedAsset(row, baseOf);
+    const outcome = await removeTrackedAsset(row, baseOf, actorAgentId);
     if (outcome) result[outcome].push({ kind: row.kind, name: row.name });
   }
   return result;

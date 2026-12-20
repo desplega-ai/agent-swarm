@@ -215,6 +215,10 @@ It sets the tracking row to `replaced`. It deletes and copies nothing. A second 
 It needs `extension.asset.detach` (the `extension-owner-or-elevated` rule): the agent that installed the extension, a Lead, the operator or a user. With RBAC on, only a role that grants all (admin) holds the verb. The check runs before the asset lookup: for an asset that is missing or that no extension owns, only an elevated caller gets the 404.
 A detach while the extension is disabled leaves the asset off: enable skips a replaced asset. Turn it on yourself.
 Each detach writes a permission-audit row, the actor on the tracking row, and an `asset.detach` run (`subject: <kind>:<name>`) in the extension's run log.
+A schedule or workflow that leaves management runs as whoever took it over, never with the operator key because it has no creator. A principal-mode installation writes both with no creator, and a creator-less scheduled script or agentless workflow run gets the operator key.
+So `takeOverAsset` (`assets.ts`) gives the asset the acting agent as its creator, in the transaction that ends the management: a detach (`asset-detach.ts`), an upgrade that marks it `replaced`, and an uninstall or upgrade that keeps a changed asset.
+A person or the operator key leaves it creator-less, the same as an asset that a person makes in the dashboard. An asset that has a creator (a legacy `ext:<name>` agent) keeps it. A `replaced` row that an uninstall drops keeps the creator its detach or upgrade gave it.
+The boot hash conversion has no actor: a row that it marks `replaced` stays creator-less.
 
 Read responses of schedules, workflows, scripts and skills (list and detail), and the update responses of schedules (`PUT`, `PATCH`), workflows (`PUT`, `PATCH`, node `PATCH`) and skills (`PUT`), carry `managedBy: { extensionId, extensionName, state }` when an extension tracks the asset under its live name. `state` is `replaced` after a detach. It is absent otherwise.
 
@@ -235,7 +239,7 @@ A failed conversion does not stop startup. It logs `[extensions] Asset hash upgr
 The log names each replaced asset: `[extensions] Asset hash upgrade: extension=<name> kind=<kind> name=<name> state=replaced`.
 An upgrade still reads a row in the old hash format, for example one an older image wrote after the conversion.
 
-Assets record no agent in principal mode. A legacy installation records its `ext:<name>` agent in `createdByAgentId` (and `ownerAgentId` for skills), as before.
+Assets record no agent in principal mode. A legacy installation records its `ext:<name>` agent in `createdByAgentId` (and `ownerAgentId` for skills), as before. A schedule or workflow that leaves management gets the agent that took it over (see Managed lock and detach).
 
 Scripts are global. Scripts have no enabled state.
 They are live and callable from install, and `script-run` does not check extension state. A direct call runs as its caller.

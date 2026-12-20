@@ -201,6 +201,7 @@ export type WorkflowColumnUpdate = {
   vcsRepo?: string | null;
   updatedBy?: string | null;
   updatedByAgentId?: string | null;
+  createdByAgentId?: string | null;
 };
 
 /** `listWorkflows` filters, values already normalized by the caller. */
@@ -1268,6 +1269,8 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     if (u.updatedBy !== undefined) sets.push(sql`updated_by = ${u.updatedBy}`);
     if (u.updatedByAgentId !== undefined)
       sets.push(sql`"updatedByAgentId" = ${u.updatedByAgentId}`);
+    if (u.createdByAgentId !== undefined)
+      sets.push(sql`"createdByAgentId" = ${u.createdByAgentId}`);
     sets.push(sql`"lastUpdatedAt" = ${now}`);
     return this.db.get<WorkflowRow>(
       sql`UPDATE workflows SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id} RETURNING *`,

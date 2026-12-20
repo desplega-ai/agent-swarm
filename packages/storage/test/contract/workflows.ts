@@ -548,7 +548,13 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.findWorkflowById("missing")).toBeNull();
       const updated = await repo.updateWorkflowColumns(
         "w1",
-        { enabled: true, cooldown: null, vcsRepo: "org/repo", updatedByAgentId: null },
+        {
+          enabled: true,
+          cooldown: null,
+          vcsRepo: "org/repo",
+          updatedByAgentId: null,
+          createdByAgentId: "agent-b",
+        },
         T2,
       );
       expect(updated).toMatchObject({
@@ -556,6 +562,7 @@ export function workflowsContract(engine: ContractEngine): void {
         cooldown: null,
         vcs_repo: "org/repo",
         updatedByAgentId: null,
+        createdByAgentId: "agent-b",
         lastUpdatedAt: T2,
         name: "w1",
       });

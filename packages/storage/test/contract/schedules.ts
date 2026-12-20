@@ -143,13 +143,20 @@ export function schedulesContract(engine: ContractEngine): void {
       expect(row?.lastRunAt).toBeNull();
       const updated = await repo.updateScheduledTask(
         "s1",
-        { enabled: true, key: "shared/x/", lastErrorMessage: null, intervalMs: undefined },
+        {
+          enabled: true,
+          key: "shared/x/",
+          lastErrorMessage: null,
+          intervalMs: undefined,
+          createdByAgentId: "agent-b",
+        },
         T1,
       );
       expect(updated).toMatchObject({
         enabled: 1,
         key: "shared/x/",
         intervalMs: 60000,
+        createdByAgentId: "agent-b",
         lastUpdatedAt: T1,
       });
       expect(await repo.updateScheduledTask("nope", { name: "n" }, T1)).toBeNull();

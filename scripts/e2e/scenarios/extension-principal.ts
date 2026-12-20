@@ -1059,6 +1059,15 @@ definition:
     const detached = await ctx.api("POST", `/api/assets/${kind}/${assetId}/detach`);
     expectStatus(detached, [200], `detach the ${kind}`);
     expect(asRecord(detached.json).detached === true, `detach the ${kind}: ${detached.text}`);
+    // The operator key took it over: it stays creator-less, as an asset made in the dashboard.
+    const table = kind === "schedule" ? sql`scheduled_tasks` : sql`workflows`;
+    const creator = ctx.db.get<{ createdByAgentId: string | null }>(
+      sql`SELECT "createdByAgentId" FROM ${table} WHERE id = ${assetId}`,
+    );
+    expect(
+      creator !== null && creator.createdByAgentId === null,
+      `the ${kind} detached by the operator key has the creator ${JSON.stringify(creator)}`,
+    );
   }
   expectStatus(
     await ctx.api("PUT", `/api/schedules/${scheduleId}`, {
