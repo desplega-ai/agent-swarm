@@ -413,21 +413,36 @@ describe("/api/extensions HTTP", () => {
     expect(extension).toMatchObject({ version: 2, activeVersion: 2, enabled: true });
   });
 
-  test("lead reinstall never activates a new version", async () => {
+  test("lead reinstall activates a new catalog version only while lead activation is on", async () => {
     await install();
     const existing = await getExtensionByName("minimal");
     await setExtensionState(existing!.id, { enabled: true, status: "enabled" });
 
+    // Catalog content of this image: a Lead that may activate activates it.
     await useChangedMinimal("\n// lead update\n");
     const response = await install("minimal", leadId);
-
     expect(response.status).toBe(200);
-    const extension = (await response.json()).extension as {
-      version: number;
-      activeVersion: number;
-      enabled: boolean;
-    };
-    expect(extension).toMatchObject({ version: 2, activeVersion: 1, enabled: true });
+    expect((await response.json()).extension).toMatchObject({
+      version: 2,
+      activeVersion: 2,
+      enabled: true,
+    });
+
+    await useChangedMinimal("\n// lead update 2\n");
+    const original = process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    try {
+      const staged = await install("minimal", leadId);
+      expect(staged.status).toBe(200);
+      expect((await staged.json()).extension).toMatchObject({
+        version: 3,
+        activeVersion: 2,
+        enabled: true,
+      });
+    } finally {
+      if (original === undefined) delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+      else process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = original;
+    }
   });
 
   test("dashboard users can install and activate extensions", async () => {
@@ -735,7 +750,8 @@ export default extension;
     const path = `/api/extensions/${id}`;
     expect((await dispatch(`${path}/enable`, { method: "POST" })).status).toBe(200);
 
-    // Stage v2 (a lead install never activates it) with a schedule someone else holds.
+    // Stage v2 (a Lead without lead activation never activates it) with a schedule someone
+    // else holds.
     const next = await loadBundleFixture("with-assets");
     next.manifest = {
       ...next.manifest,
@@ -749,7 +765,15 @@ export default extension;
       },
     };
     await useFixtureCatalog({ "with-assets": next });
-    expect((await install("with-assets", leadId)).status).toBe(200);
+    const leadActivation = process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    try {
+      expect((await install("with-assets", leadId)).status).toBe(200);
+    } finally {
+      if (leadActivation === undefined) delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+      else process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = leadActivation;
+    }
+    expect(await getExtensionByName("with-assets")).toMatchObject({ version: 2, activeVersion: 1 });
     await createScheduledTask({
       name: "with-assets-daily",
       intervalMs: 60_000,

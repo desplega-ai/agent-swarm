@@ -28,12 +28,79 @@ export const extensionToolOutputSchema = swarmToolOutputSchema({
   priority: z.number().optional(),
   consecutiveFailures: z.number().optional(),
   contentDeduped: z.boolean().optional(),
+  autoGranted: z
+    .array(z.string())
+    .optional()
+    .describe("Runtime operations that this call granted to the installed or activated version."),
+  autoGrantSkipped: z
+    .string()
+    .optional()
+    .describe("Why this call granted nothing although someone consents."),
+  staged: z
+    .boolean()
+    .optional()
+    .describe("True when the installed version is not active: the active version keeps running."),
+  ungranted: z
+    .array(z.string())
+    .optional()
+    .describe("Operations that the installed version uses without a grant."),
+  unsupported: z
+    .array(z.string())
+    .optional()
+    .describe("Operations that the installed version uses and no grant allows."),
   deleted: z.boolean().optional(),
   extensions: z.array(extensionListItemSchema).optional(),
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
+/**
+ * What an install or an activation granted, and for an install (`install`) why the installed
+ * version stays staged, from the HTTP response: tool data fields and sentences for the tool text.
+ */
+export function grantSummary(body: unknown, install: boolean) {
+  const record = isRecord(body) ? body : {};
+  const extension = isRecord(record.extension) ? record.extension : {};
+  const operations = isRecord(record.runtimeOperations) ? record.runtimeOperations : {};
+  const autoGranted = stringList(record.autoGranted);
+  const autoGrantSkipped =
+    typeof record.autoGrantSkipped === "string" ? record.autoGrantSkipped : undefined;
+  const version = typeof extension.version === "number" ? extension.version : undefined;
+  const activeVersion =
+    typeof extension.activeVersion === "number" ? extension.activeVersion : undefined;
+  const staged =
+    install && version !== undefined && activeVersion !== undefined
+      ? activeVersion < version
+      : undefined;
+  const ungranted = stringList(operations.ungranted);
+  const unsupported = stringList(operations.unsupported);
+  const sentences: string[] = [];
+  if (autoGranted.length > 0) sentences.push(`Granted: ${autoGranted.join(", ")}.`);
+  if (autoGrantSkipped) sentences.push(autoGrantSkipped);
+  if (staged) {
+    const reasons = [
+      ...(ungranted.length > 0 ? [`no grant for ${ungranted.join(", ")}`] : []),
+      ...(unsupported.length > 0 ? [`unsupported: ${unsupported.join(", ")}`] : []),
+    ];
+    sentences.push(
+      `Version ${version} is staged and version ${activeVersion} stays active${reasons.length > 0 ? `: ${reasons.join("; ")}` : ""}. An admin activates it with extension-activate-version.`,
+    );
+  }
+  return {
+    data: {
+      autoGranted,
+      ...(autoGrantSkipped ? { autoGrantSkipped } : {}),
+      ...(staged === undefined ? {} : { staged }),
+      ...(staged ? { ungranted, unsupported } : {}),
+    },
+    text: sentences.join(" "),
+  };
 }
 
 export function coerceExtensionSummary(entry: unknown) {
