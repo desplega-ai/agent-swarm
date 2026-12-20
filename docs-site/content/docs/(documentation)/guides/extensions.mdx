@@ -342,7 +342,7 @@ The task requester is never consent, because a lead can name any requester on a 
 | `get-tasks` | `ctx.swarm.task_list` |
 | `slack-post` | `ctx.swarm.slack_post` |
 | `system-one-decide` | `ctx.swarm.systemOne_decide` |
-| `send-task` | `ctx.swarm.task_send`: ask any agent, the Lead included, to do work, and choose its model. The extension is the creator, and the task text starts with a line that names it. It cannot name a requester, ask for Lead-only work, set Slack routing, metadata or a follow-up, or start a session. A parent or a dependency must be a task that it created. |
+| `send-task` | `ctx.swarm.task_send`: ask any agent, the Lead included, to do work, and choose its model. The extension is the creator, and the task text starts with a line that names it. It cannot name a requester, ask for Lead-only work, set Slack routing, metadata, a task type or a follow-up, or start a session. Its tasks never become memory. A parent or a dependency must be a task that it created. |
 | `get-task-details` | `ctx.swarm.task_get`, on a task that the extension created |
 | `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run` | Reads of the workflows that the extension's own package manages, and of their runs |
 | `trigger-workflow` | `ctx.swarm.workflow_trigger` on a workflow of its own package. The run acts as the extension. |

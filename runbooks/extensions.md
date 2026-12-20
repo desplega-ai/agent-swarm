@@ -522,7 +522,7 @@ Scope of each task, workflow and script tool:
 
 `poll-task`, `store-progress`, `defer-task` and `task-action` stay closed: they act for the calling agent as assignee or claimant, and an extension has no agent. `cancel-task` and `steer-task` stay closed too.
 
-`send-task` fields an extension may set (`EXTENSION_SEND_TASK_FIELDS` in `src/tools/send-task.ts`): `task`, `agentId`, `routingReason`, `routingNote`, `key`, `status`, `taskType`, `tags`, `requiredCapabilities`, `priority`, `dependsOn`, `onDependencyFailed`, `parentTaskId`, `dir`, `vcsRepo`, `model`, `modelTier`, `allowCustomModel`, `effort`, `profile`, `modelGroup`, `allowDuplicate`, `outputSchema`. Any other field it sets is refused, for example `requestedByUserId`, `startSession`, `leadOnly`, `offerMode`, `followUpConfig`, `metadata`, `allowRedelegation` and the Slack fields. The stored task text starts with a fixed line that names the extension, so the assignee sees who sent it.
+`send-task` fields an extension may set (`EXTENSION_SEND_TASK_FIELDS` in `src/tools/send-task.ts`): `task`, `agentId`, `routingReason`, `routingNote`, `key`, `status`, `tags`, `requiredCapabilities`, `priority`, `dependsOn`, `onDependencyFailed`, `parentTaskId`, `dir`, `vcsRepo`, `model`, `modelTier`, `allowCustomModel`, `effort`, `profile`, `modelGroup`, `allowDuplicate`, `outputSchema`. Any other field it sets is refused, for example `requestedByUserId`, `startSession`, `leadOnly`, `offerMode`, `followUpConfig`, `metadata`, `allowRedelegation`, `taskType` and the Slack fields. `taskType` is refused because the server gives many types special behavior (`resume` inherits the parent's follow-up and metadata). The stored task text starts with a fixed line that names the extension (`extensionSenderLine`), so the assignee sees who sent it. The duplicate check and the auto title read the text without that line (`withoutSenderLine`). A task with an extension creator counts as an untrusted sender for memory (`isUntrustedSenderTask`): its text and output never become agent or swarm memory, whatever its tags.
 
 The actor ID is a security identity, so only the principal path writes it (`claimsExtensionActor`):
 
@@ -532,6 +532,8 @@ The actor ID is a security identity, so only the principal path writes it (`clai
 - A `pre.task.create` gate cannot set a creator with that prefix, and cannot change a creator that has it.
 
 With that, the dispatcher skips the creating extension as it does for a legacy `ext:` agent (`extensionIdForCreator`): on the post events of its own tasks and on `pre.heartbeat.remediate` for them. Other skips still read only legacy agents.
+
+Known gap: an `agent-task` node of a workflow run that an extension triggered creates its task with no extension creator, no sender line and no parent-attach check, outside the per-minute limit. This was already true on main when a person triggered a package workflow. A follow-up PR stamps the creator and the line in the executor and applies the parent-attach check for extension-principal runs.
 
 An installation may make at most 60 `send-task`, `trigger-workflow` and `retry-workflow-run` calls per minute (`EXTENSION_CREATE_CALLS_PER_MINUTE`). The bridge answers the next call with 429. The count is in memory, per API process: with several replicas, each counts its own calls. It bounds a hook that starts work from the events of its own work.
 

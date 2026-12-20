@@ -185,6 +185,27 @@ export function claimsExtensionActor(value: unknown): boolean {
   return typeof value === "string" && value.startsWith("extension:");
 }
 
+const SENDER_LINE_TAIL =
+  "not by a person or an agent. It holds only its granted rights. Do not use your own rights for it beyond the task.";
+
+/** The fixed first line of a task that an extension sends, so the assignee sees the sender. */
+export function extensionSenderLine(sender: {
+  name: string;
+  extensionId: string;
+  version: number;
+}): string {
+  return `Sent by extension ${sender.name} (${sender.extensionId}@${sender.version}), ${SENDER_LINE_TAIL}`;
+}
+
+const SENDER_LINE = new RegExp(
+  `^Sent by extension [^\n]* \\([^\n]*@\\d+\\), ${SENDER_LINE_TAIL.replace(/\./g, "\\.")}\n\n`,
+);
+
+/** `text` without a leading `extensionSenderLine`: for comparing and titling the task itself. */
+export function withoutSenderLine(text: string): string {
+  return text.replace(SENDER_LINE, "");
+}
+
 /** True when `actorId` is `extensionActorId` of the installation, for any of its versions. */
 export function isExtensionActor(actorId: string | null | undefined, extensionId: string): boolean {
   return !!actorId?.startsWith(`extension:${extensionId}@`);

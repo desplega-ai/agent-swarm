@@ -10,6 +10,7 @@
  * in `src/be/task-auto-title-listener.ts`.
  */
 
+import { withoutSenderLine } from "@desplega/extensions/runtime-operations";
 import { Type } from "typebox";
 import { z } from "zod";
 import { scrubSecrets } from "../secret-scrubber.js";
@@ -124,7 +125,8 @@ export function prepareTaskTextForTitle(task: string): string {
     const close = text.indexOf(SIBLING_CLOSE);
     if (close !== -1) text = text.slice(close + SIBLING_CLOSE.length);
   }
-  text = text
+  // The title names the work, not the extension that sent it.
+  text = withoutSenderLine(text.trimStart())
     .replace(/\r\n?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

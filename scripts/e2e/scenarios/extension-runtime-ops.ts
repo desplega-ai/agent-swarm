@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type DbFixture, editDbFixture, sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { cancelQuietly, createAssignedTask } from "./core-helpers";
+import { cancelQuietly, claimTask, createAssignedTask, expectToolOk } from "./core-helpers";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool, expectToolError } from "./knowledge-helpers";
 import { getLead, upsertScript } from "./script-helpers";
@@ -83,6 +83,7 @@ const extension: SwarmExtension = (api) => {
       followUpConfig: { followUpConfig: { disabled: true } },
       offerMode: { offerMode: true },
       allowRedelegation: { allowRedelegation: true },
+      taskType: { taskType: "resume" },
     };
     let result: unknown;
     try {
@@ -94,6 +95,8 @@ const extension: SwarmExtension = (api) => {
           : first === "slack" ? { slackChannelId: "C0E2EOPS", slackThreadTs: "1700000000.000100" }
           : first === "depends" ? { dependsOn: [second] }
           : first === "field" ? (fields[second] ?? {})
+          : first === "memory"
+            ? { agentId: second, routingReason: "skill", routingNote: "memory gate check", tags: ["knowledge", "shared"] }
           : {};
         result = await ctx.swarm.task_send({ task, allowDuplicate: true, ...extra });
       } else if (op === "burst") {
@@ -519,7 +522,13 @@ export const extensionRuntimeOps: Scenario = {
         ),
         `the sender line: ${String(text?.task).slice(0, 200)}`,
       );
-      for (const field of ["metadata", "followUpConfig", "offerMode", "allowRedelegation"]) {
+      for (const field of [
+        "metadata",
+        "followUpConfig",
+        "offerMode",
+        "allowRedelegation",
+        "taskType",
+      ]) {
         expectForbidden(await ask(`send/field/${field}`), `the ${field} field`, field);
       }
       expectForbidden(await ask(`send/depends/${foreignTask}`), "a dependency on an agent's task");
@@ -529,6 +538,64 @@ export const extensionRuntimeOps: Scenario = {
         `a dependency on its own task: ${JSON.stringify(dependent)}`,
       );
       if (dependent.task) taskIds.push(dependent.task.id);
+
+      // An extension's task never reaches memory, also with the tags that share it with the
+      // swarm. The same task from an agent (the Lead) still does.
+      const memWorker = await registerWorker(ctx, `ops-mem-${mark}`);
+      const complete = async (taskId: string) => {
+        await claimTask(ctx, memWorker, taskId);
+        const session = await ctx.connectMcp(memWorker, {
+          headers: { "X-Source-Task-Id": taskId },
+        });
+        try {
+          await expectToolOk(session, "store-progress", {
+            taskId,
+            status: "completed",
+            output: `Shared finding ${mark}: the gate keeps extension text out of memory.`,
+          });
+        } finally {
+          await session.close();
+        }
+      };
+      const memoryRows = (taskId: string, scope?: string) =>
+        Number(
+          ctx.db.get<{ n: number | string }>(
+            scope
+              ? sql`SELECT count(*) AS n FROM agent_memory WHERE "sourceTaskId" = ${taskId} AND scope = ${scope}`
+              : sql`SELECT count(*) AS n FROM agent_memory WHERE "sourceTaskId" = ${taskId}`,
+          )?.n,
+        );
+      const fromExtension = await ask(`send/memory/${memWorker}`);
+      const extensionTask = asString(
+        fromExtension.task?.id,
+        `memory task: ${JSON.stringify(fromExtension)}`,
+      );
+      taskIds.push(extensionTask);
+      await complete(extensionTask);
+      const lead = await ctx.connectMcp(leadId);
+      let leadTask: string;
+      try {
+        const sentByLead = await expectToolOk(lead, "send-task", {
+          task: `e2e runtime ops ${mark} memory control from the Lead`,
+          agentId: memWorker,
+          routingReason: "skill",
+          routingNote: "control for the memory gate",
+          tags: ["knowledge", "shared"],
+        });
+        leadTask = asString(asRecord(sentByLead.data.task).id, "the Lead's task");
+      } finally {
+        await lead.close();
+      }
+      taskIds.push(leadTask);
+      await complete(leadTask);
+      expect(
+        await pollUntil(() => memoryRows(leadTask, "swarm") > 0, 15_000, 250),
+        "the Lead's shared task did not reach swarm memory",
+      );
+      expect(
+        memoryRows(extensionTask) === 0,
+        `the extension's task reached memory: ${memoryRows(extensionTask)} row(s)`,
+      );
 
       // A gate cannot move a task into the extension's scope, nor take one out of it.
       const viaGate = async (rewrite: string) => {
