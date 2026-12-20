@@ -28,6 +28,7 @@ import {
 } from "./slack-helpers";
 
 const UPLOAD_HINT = "agent-fs write <path> --file <local>";
+const OTHER_DRIVE_HINT = 'use kind "url" with its full link';
 const SHARED_FS_WARNING = "is a shared-fs path on the worker volume";
 
 export const storeProgressAgentfsPointers: Scenario = {
@@ -123,7 +124,12 @@ export const storeProgressAgentfsPointers: Scenario = {
       });
       const refusal = `${refused.message}\n${refused.text}`;
       expect(refused.isError, `a missing agent-fs citation was accepted: ${refusal}`);
-      for (const fragment of ["citation 1 does not resolve", missingPath, UPLOAD_HINT]) {
+      for (const fragment of [
+        "citation 1 does not resolve",
+        missingPath,
+        UPLOAD_HINT,
+        OTHER_DRIVE_HINT,
+      ]) {
         expect(refusal.includes(fragment), `the refusal omitted "${fragment}": ${refusal}`);
       }
       expect(lookups.includes(missingPath), `the missing path was never looked up: ${lookups}`);
