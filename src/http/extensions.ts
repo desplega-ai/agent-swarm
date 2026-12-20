@@ -473,6 +473,18 @@ const activateVersionRoute = route({
           .describe(
             "The operations that the version's code uses and that it would not be granted: the unsupported ones, and the ungranted ones when nobody consents to grant them",
           ),
+        granted: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "The operations granted to the version now. `PUT /api/extensions/{id}/runtime-grants` replaces the list: send these plus the new ones to keep them",
+          ),
+        ungranted: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "The supported operations that the version's code uses and is not granted now, also those that this call would have granted. `force` grants none of them: grant them first to keep those calls working",
+          ),
       }),
     },
   },
@@ -715,6 +727,8 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
         message: error.message,
         version: error.version,
         operations: error.operations,
+        granted: error.granted,
+        ungranted: error.ungranted,
       },
       409,
     );

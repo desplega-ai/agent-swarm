@@ -61,6 +61,7 @@ import type {
   DurableObjectEntry,
   EventDefinition,
   Extension,
+  ExtensionActivateResult,
   ExtensionAssetKind,
   ExtensionBundle,
   ExtensionCatalogItem,
@@ -69,6 +70,8 @@ import type {
   ExtensionInstallResult,
   ExtensionPatchInput,
   ExtensionRun,
+  ExtensionRuntimeGrants,
+  ExtensionRuntimeGrantsInput,
   ExtensionVersion,
   FavoriteItemType,
   FavoriteSetResponse,
@@ -595,6 +598,35 @@ async function assetWriteError(res: Response, label: string): Promise<Error> {
   return new Error(
     typeof body.error === "string" && body.error ? body.error : `${label}: ${res.status}`,
   );
+}
+
+/**
+ * `POST /api/extensions/{id}/activate-version` answered 409
+ * `runtime_grants_missing`: the version would run as the extension without a
+ * grant for `operations`, after the grants of the call. Nothing changed.
+ * `granted` is the grant list that the version has now: the grant PUT replaces
+ * it, so keep it in the new list. `ungranted` is what its code uses without a
+ * grant now. A forced activation grants none of it.
+ */
+export class RuntimeGrantsMissingError extends Error {
+  readonly version: number;
+  readonly operations: string[];
+  readonly granted: string[];
+  readonly ungranted: string[];
+  constructor(
+    message: string,
+    version: number,
+    operations: string[],
+    granted: string[],
+    ungranted: string[],
+  ) {
+    super(message);
+    this.name = "RuntimeGrantsMissingError";
+    this.version = version;
+    this.operations = operations;
+    this.granted = granted;
+    this.ungranted = ungranted;
+  }
 }
 
 /** Unwrap the `{ extension }` envelope every extension lifecycle route answers with. */
@@ -2524,14 +2556,68 @@ class ApiClient {
     return extractExtension(res, "Failed to disable extension");
   }
 
-  async activateExtensionVersion(id: string, version: number): Promise<Extension> {
+  /**
+   * Activate a stored version. An admin's activation grants what its code uses
+   * in the same step (`autoGranted`). A version that would still run as the
+   * extension without grants for operations its code uses throws
+   * `RuntimeGrantsMissingError`, unless `force` is set.
+   */
+  async activateExtensionVersion(
+    id: string,
+    version: number,
+    force = false,
+  ): Promise<ExtensionActivateResult> {
     const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/activate-version`;
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ version }),
+      body: JSON.stringify(force ? { version, force: true } : { version }),
     });
-    return extractExtension(res, "Failed to activate extension version");
+    if (res.status === 409) {
+      const body = (await res
+        .clone()
+        .json()
+        .catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        version?: number;
+        operations?: string[];
+        granted?: string[];
+        ungranted?: string[];
+      };
+      if (body.error === "runtime_grants_missing") {
+        throw new RuntimeGrantsMissingError(
+          body.message ?? "The version needs runtime grants",
+          body.version ?? version,
+          body.operations ?? [],
+          body.granted ?? [],
+          body.ungranted ?? [],
+        );
+      }
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to activate extension version (${res.status})`);
+    }
+    return (await res.json()) as ExtensionActivateResult;
+  }
+
+  /** Replace the runtime grants of one stored version (admin only). */
+  async replaceExtensionRuntimeGrants(
+    id: string,
+    input: ExtensionRuntimeGrantsInput,
+  ): Promise<ExtensionRuntimeGrants> {
+    const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/runtime-grants`;
+    const res = await fetch(url, {
+      method: "PUT",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to save runtime grants (${res.status})`);
+    }
+    return (await res.json()) as ExtensionRuntimeGrants;
   }
 
   // ── Runtime pools ──

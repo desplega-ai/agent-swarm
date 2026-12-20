@@ -381,6 +381,8 @@ curl -X POST "$API/api/extensions/<id>/activate-version" \
   -d '{"version":3,"force":true}'
 ```
 
+The 409 answer also has `granted`, the grants of that version now, and `ungranted`, the supported operations that its code uses without a grant. The grant `PUT` replaces the list: to keep those grants, send `granted` plus the missing operations. To force an activation and keep the supported calls working, grant `ungranted` first.
+
 A new version that the operator key or a dashboard user installs over an enabled extension becomes active at once, when its code uses no operation without a grant after the grants of the install.
 A lead that may activate does the same for catalog content.
 Otherwise the new version stays staged and the current version keeps running: an admin activates it, or grants the staged version first.

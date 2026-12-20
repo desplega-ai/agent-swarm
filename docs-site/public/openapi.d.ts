@@ -37892,6 +37892,10 @@ export interface operations {
                         version?: number;
                         /** @description The operations that the version's code uses and that it would not be granted: the unsupported ones, and the ungranted ones when nobody consents to grant them */
                         operations?: string[];
+                        /** @description The operations granted to the version now. `PUT /api/extensions/{id}/runtime-grants` replaces the list: send these plus the new ones to keep them */
+                        granted?: string[];
+                        /** @description The supported operations that the version's code uses and is not granted now, also those that this call would have granted. `force` grants none of them: grant them first to keep those calls working */
+                        ungranted?: string[];
                     };
                 };
             };

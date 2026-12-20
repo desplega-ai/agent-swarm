@@ -2463,7 +2463,15 @@ export interface Extension {
   createdByAgentId: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * `principal`: it runs as the extension itself, with the runtime grants of
+   * its active version. `legacy`: it acts through its `ext:<name>` agent.
+   * Absent on an older API.
+   */
+  identityMode?: ExtensionIdentityMode;
 }
+
+export type ExtensionIdentityMode = "legacy" | "principal";
 
 /** Row served by `GET /api/extensions/{id}/versions`. */
 export interface ExtensionVersion {
@@ -2476,6 +2484,40 @@ export interface ExtensionVersion {
   changedByAgentId: string | null;
   changedAt: string;
   changeReason: string | null;
+  /** How the installation runs once this version is active. Absent on an older API. */
+  identityMode?: ExtensionIdentityMode;
+}
+
+/** What one stored version's code uses and is granted (`ExtensionVersionRuntimeOperations`). */
+export interface ExtensionVersionRuntimeOperations {
+  version: number;
+  contentHash: string;
+  /** Grantable operations that the code names (a scan of its source). */
+  used: string[];
+  /** Operations granted to this version and content hash. */
+  granted: string[];
+  /** Used operations without a grant. */
+  ungranted: string[];
+  /** Operations the code names that no grant allows. */
+  unsupported: string[];
+}
+
+/** `GET`/`PUT /api/extensions/{id}/runtime-grants`. */
+export interface ExtensionRuntimeGrants {
+  extensionId: string;
+  activeVersion: number;
+  activeContentHash: string | null;
+  operations: string[];
+  grantedBy: string | null;
+  grantedAt: string | null;
+  staged?: { version: number; contentHash: string; operations: string[] } | null;
+}
+
+/** `PUT /api/extensions/{id}/runtime-grants` body: the full new list for one stored version. */
+export interface ExtensionRuntimeGrantsInput {
+  version: number;
+  contentHash: string;
+  operations: string[];
 }
 
 export type ExtensionRunAction =
@@ -2507,6 +2549,11 @@ export interface ExtensionBundle {
   files: Record<string, string>;
   /** The live assets it tracks. Absent on an older API. */
   assets?: ExtensionLiveAsset[];
+  /** What the active and a staged version use and are granted. Absent on an older API. */
+  runtimeOperations?: {
+    active: ExtensionVersionRuntimeOperations | null;
+    staged: ExtensionVersionRuntimeOperations | null;
+  };
 }
 
 /**
@@ -2534,6 +2581,26 @@ export interface ExtensionInstallResult {
   /** True when the template matched the stored content, so no new version was staged. */
   contentDeduped: boolean;
   assets?: ExtensionInstallAssets;
+  /** What the newest stored version uses and is granted. Absent on an older API. */
+  runtimeOperations?: ExtensionVersionRuntimeOperations | null;
+  /**
+   * The operations that this install granted, sorted. Install is consent: a caller who may
+   * grant, or catalog content of this image, grants what the code uses. Absent on an older API.
+   */
+  autoGranted?: string[];
+  /** Why the install granted nothing although someone consents (the grant limit), or null. */
+  autoGrantSkipped?: string | null;
+}
+
+/** `POST /api/extensions/{id}/activate-version` response. */
+export interface ExtensionActivateResult {
+  extension: Extension;
+  /** What the activated version uses and is granted. Absent on an older API. */
+  runtimeOperations?: ExtensionVersionRuntimeOperations | null;
+  /** The operations that this activation granted, sorted. Absent on an older API. */
+  autoGranted?: string[];
+  /** Why the activation granted nothing although someone consents, or null. */
+  autoGrantSkipped?: string | null;
 }
 
 /** `DELETE /api/extensions/{id}` response. */

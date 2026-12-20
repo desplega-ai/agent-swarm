@@ -207,11 +207,15 @@ export async function disableExtension(
  * runtime operations its code uses, and nobody consented to grant them: the code names an
  * operation that no grant allows (`unsupported`), or the caller may not grant and the version
  * is not catalog content. Nothing changed. An admin grants them, or activate with `force`.
+ * `granted` is the current grant list of the version: a replace that keeps it adds to it.
+ * `ungranted` is what its code uses without a grant now: `force` grants none of it.
  */
 export class ExtensionGrantsMissingError extends Error {
   constructor(
     readonly version: number,
     readonly operations: string[],
+    readonly granted: string[],
+    readonly ungranted: string[],
     detail?: string | null,
   ) {
     super(
@@ -292,7 +296,16 @@ export async function activateVersionWithGrants(
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
     const left = missing.filter((operation) => !toGrant.includes(operation));
-    if (left.length > 0) throw new ExtensionGrantsMissingError(version, left, grantPlan.skipped);
+    if (left.length > 0) {
+      const now = await versionRuntimeOperations(id, version);
+      throw new ExtensionGrantsMissingError(
+        version,
+        left,
+        now?.granted ?? [],
+        now?.ungranted ?? [],
+        grantPlan.skipped,
+      );
+    }
   }
 
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
