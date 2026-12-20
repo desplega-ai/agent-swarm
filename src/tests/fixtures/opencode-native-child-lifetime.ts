@@ -381,9 +381,10 @@ if (admissionTimeout) {
   _setOpencodeSessionHooksForTests({
     syncIdentity: async () => {},
     budgetMs: 2_000,
-    // The synthetic server answers at once, but on a loaded CI runner OpenCode can need more
-    // than 1 s to connect to it. The status then stays "pending" and the refusal names that
-    // instead of the missing tool. 5 s lets the connection settle (production waits 30 s).
+    // The real host must reach "connected" before the deadline, or the reason
+    // is "still pending" instead of the missing tool. 1s was too tight on a
+    // loaded CI shard; this scenario always runs to the deadline, so keep it
+    // well under the 30s child cap.
     admissionTimeoutMs: 5_000,
   });
 }

@@ -492,6 +492,8 @@ describe("store-progress handler — attachments insert path", () => {
       expect(result.structuredContent.success).toBe(false);
       expect(result.structuredContent.message).toContain("driveId=correct-drive");
       expect(result.structuredContent.message).toContain("File not found");
+      // The other-drive hint is for citations: an attachment has no url-link form to name.
+      expect(result.structuredContent.message).not.toContain('use kind "url"');
       const rows = await getTaskAttachments(task.id);
       expect(rows).toHaveLength(0);
       expect((await getTaskById(task.id))?.status).toBe("in_progress");
