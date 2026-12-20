@@ -168,7 +168,7 @@ jobs:
           UI_E2E=$(match '^(apps/ui/|packages/ui-e2e/|packages/extensions/src/|scripts/e2e/|src/http/|src/be/|bun\.lock|package\.json$|bunfig\.toml$|\.github/workflows/ui-e2e(-shards|-report)?\.yml$)')
 
           # dashboard image: everything Dockerfile.ui copies, plus its smoke test.
-          UI_IMAGE_INPUTS='^(Dockerfile\.ui$|apps/ui/|packages/model-catalog/|src/|apps/templates-ui/package\.json$|apps/evals/package\.json$|packages/extensions/package\.json$|packages/model-routing/package\.json$|package\.json$|bun\.lock|bunfig\.toml$|\.dockerignore$|scripts/smoke-ui-image\.sh$)'
+          UI_IMAGE_INPUTS='^(Dockerfile\.ui$|apps/ui/|packages/extensions/|packages/model-catalog/|src/|apps/templates-ui/package\.json$|apps/evals/package\.json$|packages/model-routing/package\.json$|package\.json$|bun\.lock|bunfig\.toml$|\.dockerignore$|scripts/smoke-ui-image\.sh$)'
           UI_IMAGE=$(match "$UI_IMAGE_INPUTS")
 
           # A pull request builds images only when its diff touches what assembles one:
