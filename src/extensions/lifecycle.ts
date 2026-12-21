@@ -38,7 +38,7 @@ import {
   policyForSource,
   safeParseStoredExtensionManifest,
 } from "../be/extensions/install-policy";
-import type { Extension, ExtensionSource } from "../types";
+import type { Extension, ExtensionManifest, ExtensionSource } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { inlineScriptDiagnostic, inlineScriptNodeIds } from "../workflows/extension-inline-script";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
@@ -185,14 +185,7 @@ export async function enableExtension(
   try {
     // After the hooks load: a load error leaves the assets paused.
     await setAssetsEnabled(id, true, opts.by);
-    const enabled = await setExtensionState(id, {
-      enabled: true,
-      status: "enabled",
-      consecutiveFailures: 0,
-      lastError: null,
-      agentId,
-      updatedBy: opts.by,
-    });
+    const enabled = await recordEnabled(id, agentId, opts.by);
     if (!enabled) throw new ExtensionLifecycleError("Extension not found", 404);
     if (loaded) loaded.record = enabled;
     // Also for a package without hooks: the reload poll skips an enabled extension that is not
@@ -203,6 +196,32 @@ export async function enableExtension(
     await removeRegistered(id);
     throw error;
   }
+}
+
+/** Store the enabled state. A row that already holds it stays as it is, also its `updatedAt`. */
+async function recordEnabled(
+  id: string,
+  agentId: string | undefined,
+  by: string | null | undefined,
+): Promise<Extension | null> {
+  const current = await getExtensionById(id);
+  if (
+    current?.enabled &&
+    current.status === "enabled" &&
+    current.consecutiveFailures === 0 &&
+    current.lastError === null &&
+    (agentId === undefined || current.agentId === agentId)
+  ) {
+    return current;
+  }
+  return await setExtensionState(id, {
+    enabled: true,
+    status: "enabled",
+    consecutiveFailures: 0,
+    lastError: null,
+    agentId,
+    updatedBy: by,
+  });
 }
 
 export async function disableExtension(
@@ -484,6 +503,7 @@ async function planAssets(
     runsAsExtension: boolean;
     policy?: ExtensionInstallPolicy;
     builtinMeta?: BuiltinAssetMetadata;
+    unchangedExtensionId?: string;
   },
 ): Promise<AssetPlan> {
   const preflight = await preflightAssets(manifest, files, opts);
@@ -518,9 +538,10 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
  * rolls back the install.
  */
 export async function installExtensionWithAssets(
-  args: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
+  input: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
 ): Promise<InstallWithAssetsResult> {
-  const existing = await getExtensionByName(args.manifest.name);
+  const existing = await getExtensionByName(input.manifest.name);
+  const args = { ...input, manifest: withoutNewReleaseLabel(input, existing) };
   const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
   const policy = policyForSource(args.source ?? "inline");
   const builtinMeta = policy.name === "builtin" ? args.builtinMeta : undefined;
@@ -531,6 +552,7 @@ export async function installExtensionWithAssets(
       (await contentRunsAsExtension(existing, contentHash)),
     policy,
     builtinMeta,
+    unchangedExtensionId: existing?.contentHash === contentHash ? existing.id : undefined,
   });
   // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
@@ -610,6 +632,23 @@ export async function installExtensionWithAssets(
       return { ...installed, assets, autoGranted };
     }),
   );
+}
+
+/**
+ * A built-in carries the version of the swarm release, which changes when its content does not.
+ * When only that label differs from the installed built-in, keep the installed manifest, so that
+ * a release does not store a new version of each built-in.
+ */
+function withoutNewReleaseLabel(
+  args: InstallExtensionArgs,
+  existing: Extension | null,
+): ExtensionManifest {
+  if (args.source !== "builtin" || existing?.source !== "builtin") return args.manifest;
+  const { version } = JSON.parse(existing.manifestJson) as ExtensionManifest;
+  const relabeled = { ...args.manifest, version };
+  return bundleContentHash(relabeled, canonicalFiles(args.files)) === existing.contentHash
+    ? relabeled
+    : args.manifest;
 }
 
 /**

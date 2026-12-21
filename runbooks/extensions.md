@@ -98,6 +98,18 @@ A lead, operator, or dashboard user can enable the draft with `extension-enable`
 The MCP and script SDK surfaces also expose `extension-disable`, `extension-activate-version`, and `extension-delete`.
 Deletion requires disabling the extension first; workers may delete their own disabled extensions.
 
+### Install the same content again
+
+A repeated install, and a boot, of content that is installed and active writes no row. It still runs every check of the asset rows, so it repairs what it repaired before. Three steps are skipped:
+
+- The typecheck and the args schema extraction of a script. The content hash must equal the installed one. The script must also be managed under its asset ID, with the same source and the hash that the extension wrote. A deleted or edited script gets the full check. A `replaced` script is the operator's: its extension source is not checked, because it is never written. An args schema that is missing gets another extraction.
+- The update of the extension row, when priority, config and active version stay the same.
+- The update of the enabled state, when the row is enabled, with no error and no failures. The hooks load again as before.
+
+Asset metadata, hook loading, missing grants, pending enables and staged versions are never skipped. A legacy installation still refreshes its `ext:<name>` agent.
+A script of unchanged content is not checked against the types of a newer image. Its next content change checks it.
+A built-in extension takes its manifest version from the swarm release. When only that version differs, the install keeps the stored manifest, so a release alone stores no new version.
+
 ### Manifest format
 
 A template directory holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`, and exactly one `listing.json`, `listing.yaml`, or `listing.yml`.

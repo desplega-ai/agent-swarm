@@ -153,14 +153,20 @@ export async function installExtension(
       const newest = args.activate
         ? await extensions.getVersion(existing.id, existing.version)
         : null;
-      const row = await extensions.updateMetadata(existing.id, {
+      const next = {
         priority: args.priority ?? existing.priority,
         configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
         activeVersion:
           newest?.contentHash === contentHash ? existing.version : existing.activeVersion,
-        actor,
-        now,
-      });
+      };
+      if (
+        next.priority === existing.priority &&
+        next.configJson === existing.configJson &&
+        next.activeVersion === existing.activeVersion
+      ) {
+        return { extension: existing, isNew: false, contentDeduped: true };
+      }
+      const row = await extensions.updateMetadata(existing.id, { ...next, actor, now });
       if (!row) throw new Error("Failed to update extension metadata");
       return { extension: rowToExtension(row), isNew: false, contentDeduped: true };
     }
