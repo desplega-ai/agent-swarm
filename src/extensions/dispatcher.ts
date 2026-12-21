@@ -98,6 +98,16 @@ export function extensionIdForAgent(agentId: string | null | undefined): string 
 }
 
 /**
+ * The extension that created a task, from its stored `creatorAgentId`: a legacy `ext:` agent or an
+ * `extensionActorId`, which only the principal path stores. Never pass a caller-supplied value.
+ */
+export function extensionIdForCreator(
+  creatorAgentId: string | null | undefined,
+): string | undefined {
+  return creatorAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? extensionIdForAgent(creatorAgentId);
+}
+
+/**
  * The extension that owns a schedule, so it does not hear its own fire: the legacy `ext:`
  * agent that created it, else the principal-mode extension whose package manages it.
  */

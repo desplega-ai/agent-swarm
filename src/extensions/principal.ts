@@ -47,9 +47,7 @@ export function isPrincipalMode(loaded: { record: Pick<Extension, "identityMode"
 }
 
 /** The actor ID that records a run of this installation and version, for example in `script_runs.agentId`. */
-export function extensionActorId(binding: { extensionId: string; version: number }): string {
-  return `extension:${binding.extensionId}@${binding.version}`;
-}
+export { extensionActorId } from "@desplega/extensions/runtime-operations";
 
 function tokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");

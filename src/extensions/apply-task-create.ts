@@ -1,3 +1,4 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { type RequestInfo, requestExtension } from "../tools/utils";
 import { type CreateTaskOptions, CreateTaskOptionsSchema } from "../types";
@@ -174,6 +175,15 @@ export async function applyPreTaskCreate(
           if (
             !MODIFIABLE_OPTION_KEY_SET.has(key) ||
             (key === "dir" && currentOptions.parentTaskId)
+          ) {
+            warnDroppedKey(extension.name, key);
+            continue;
+          }
+          // An extension creator is the identity its scope rules trust (extensionActorId): no
+          // gate sets one, and no gate changes the creator of a task that an extension sends.
+          if (
+            key === "creatorAgentId" &&
+            (claimsExtensionActor(value) || claimsExtensionActor(currentOptions.creatorAgentId))
           ) {
             warnDroppedKey(extension.name, key);
             continue;

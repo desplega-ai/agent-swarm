@@ -1,4 +1,5 @@
 import {
+  EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS,
   isGrantableRuntimeOperation,
   MAX_RUNTIME_GRANTS,
   SHARED_STATE_GRANT_PREFIX,
@@ -16,13 +17,8 @@ import type {
  * Only relative imports here.
  */
 
-const DESCRIPTIONS: Record<string, string> = {
-  "db-query": "Run read queries on the swarm database",
-  "get-config": "Read swarm configuration values",
-  "get-tasks": "List and read tasks",
-  "slack-post": "Post messages to Slack",
-  "system-one-decide": "Ask System One for a decision",
-};
+// One table for the server, the docs and this page: a new operation shows its text here at once.
+const DESCRIPTIONS: Record<string, string> = EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS;
 
 /** What the operation lets the extension do, in plain words. */
 export function describeRuntimeOperation(operation: string): string {

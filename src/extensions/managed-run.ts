@@ -46,7 +46,7 @@ async function requirePristine(
 
 async function verifiedScriptBinding(
   owner: PrincipalAssetOwner,
-  asset: { kind: "schedule" | "workflow"; id: string },
+  asset: { kind: "schedule" | "workflow" | "script"; id: string },
   scriptName: string | null | undefined,
   refuse: (reason: string) => Error,
 ): Promise<VerifiedScriptRun> {
@@ -184,4 +184,20 @@ export async function scheduledWorkflowExtension(
     );
   }
   return owner;
+}
+
+/**
+ * The verified run of a script that the extension's own code runs with `script-run`: a global
+ * script that the package of `extensionId` manages, unchanged since install. Throws otherwise.
+ */
+export async function ownScriptBinding(
+  extensionId: string,
+  script: { id: string; name: string },
+): Promise<VerifiedScriptRun> {
+  const owner = await principalAssetOwner("script", script.id);
+  const refuse = (reason: string) => new Error(`script "${script.name}" did not run: ${reason}`);
+  if (owner?.extensionId !== extensionId) {
+    throw refuse("it is not a script that this extension manages");
+  }
+  return await verifiedScriptBinding(owner, { kind: "script", id: script.id }, script.name, refuse);
 }

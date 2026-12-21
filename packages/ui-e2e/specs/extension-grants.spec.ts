@@ -163,7 +163,7 @@ test("a catalog install grants what its code uses, an admin removes the grant, a
     const card = admin.getByTestId("extension-runtime-access");
     await expect(card.getByTestId("extension-identity")).toContainText("Runs as itself");
     const row = card.getByTestId("runtime-operation").filter({ hasText: "get-tasks" });
-    await expect(row).toContainText("List and read tasks");
+    await expect(row).toContainText("List and read every task");
     await expect(row).toContainText("granted");
     await expect(row).not.toContainText("not granted");
     await expect(card).not.toContainText("Needs grants");
