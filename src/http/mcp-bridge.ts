@@ -1,8 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  createCallLimiter,
   EXTENSION_CREATE_OPERATIONS,
-  EXTENSION_SCRIPT_RUNS_PER_MINUTE,
   EXTENSION_STATE_OPERATIONS,
   isGrantableRuntimeOperation,
 } from "@desplega/extensions/runtime-operations";
@@ -21,7 +19,12 @@ import {
   ToolCallInFlightError,
 } from "../be/scripts/tool-call-idempotency";
 import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
-import { extensionTaskCreates, TOO_MANY_EXTENSION_TASKS } from "../extensions/extension-task";
+import {
+  extensionScriptRunStarts,
+  extensionTaskCreates,
+  TOO_MANY_EXTENSION_SCRIPT_RUNS,
+  TOO_MANY_EXTENSION_TASKS,
+} from "../extensions/extension-task";
 import { extensionRequestPrincipal, extensionRequestProvenance } from "../extensions/principal";
 import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
@@ -95,8 +98,6 @@ const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
   "get-tasks": getTasksExtensionInputSchema,
 };
 
-const extensionScriptRuns = createCallLimiter(EXTENSION_SCRIPT_RUNS_PER_MINUTE);
-
 export class InProcessToolInvocationError extends Error {
   constructor(
     message: string,
@@ -152,11 +153,8 @@ export async function invokeToolInProcess(args: {
       throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_TASKS, 429);
     }
     // Each run is a process: its own budget, so a hook cannot start runs without limit.
-    if (args.toolName === "script-run" && !extensionScriptRuns.take(extension.extensionId)) {
-      throw new InProcessToolInvocationError(
-        `Too many requests: an extension may make at most ${EXTENSION_SCRIPT_RUNS_PER_MINUTE} script-run calls per minute.`,
-        429,
-      );
+    if (args.toolName === "script-run" && !extensionScriptRunStarts.take(extension.extensionId)) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_SCRIPT_RUNS, 429);
     }
   }
   if (!isMcpToolAllowedForScripts(args.toolName)) {

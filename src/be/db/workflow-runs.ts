@@ -106,6 +106,11 @@ export async function getWorkflowRunPrincipalRow(
   return workflowsRepo().getRunPrincipal(runId);
 }
 
+/** Runs of the installation (any version) that it started or retried, still in progress. */
+export async function countActiveExtensionStartedRuns(extensionId: string): Promise<number> {
+  return workflowsRepo().countActiveRunsStartedBy(`extension:${extensionId}@`);
+}
+
 /** The run's ontology origin chain (migration 456); empty outside row and task event chains. */
 export async function getWorkflowRunOriginChain(runId: string): Promise<string[]> {
   return parseOriginChain(await workflowsRepo().getRunOriginChain(runId));

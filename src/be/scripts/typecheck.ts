@@ -682,6 +682,7 @@ export interface SwarmSdk {
   workflow_trigger(args: {
     id: string;
     triggerData?: Record<string, unknown>;
+    /** Default true: return after the run's instant steps. An extension's call defaults to false. */
     wait?: boolean;
     idempotencyKey?: string;
   }): Promise<unknown>;

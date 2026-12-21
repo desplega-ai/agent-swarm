@@ -4,7 +4,12 @@ import { type DbFixture, editDbFixture, sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, claimTask, createAssignedTask, expectToolOk } from "./core-helpers";
-import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
+import {
+  adminToken,
+  grantActiveVersion,
+  installInline,
+  legacyExtensionsFixture,
+} from "./extension-helpers";
 import { callTool, expectToolError } from "./knowledge-helpers";
 import { getLead, upsertScript } from "./script-helpers";
 import {
@@ -37,8 +42,8 @@ import {
  *   budget runs out, and a node of a run cancelled while it waited never runs. A legacy package
  *   is not limited.
  * A grant row forced into `extension_permissions` (a fixture) opens no denied tool and no tool
- * outside the grantable list (`trigger-workflow` and `retry-workflow-run` included), while a
- * forced grantable row works.
+ * outside the grantable list, while a forced grantable row works. `trigger-workflow` and
+ * `retry-workflow-run` are in extension-workflow-trigger.ts.
  */
 
 type Json = Record<string, unknown>;
@@ -315,23 +320,6 @@ definition:
 `;
 }
 
-async function installInline(ctx: ScenarioContext, body: Json) {
-  const install = () => ctx.api("POST", "/api/extensions/install", { body });
-  // The config write reloads the API's env on a short debounce: retry until it lands.
-  let installed = await install();
-  const deadline = Date.now() + 15_000;
-  while (
-    installed.status === 400 &&
-    asRecord(installed.json).error === "inline_install_disabled" &&
-    Date.now() < deadline
-  ) {
-    await Bun.sleep(500);
-    installed = await install();
-  }
-  expectStatus(installed, [200], `install ${String(asRecord(body.manifest).name)}`);
-  return asRecord(installed.json);
-}
-
 function idOf(ctx: ScenarioContext, table: "workflows" | "scripts", name: string): string {
   return asString(
     ctx.db.get<{ id: string }>(
@@ -392,7 +380,7 @@ export const extensionRuntimeOps: Scenario = {
 
       // ---------------------------------------------------------------- the assets
       // Another extension's package, and a person's script and workflow.
-      const installedB = await installInline(ctx, {
+      const installedB = await installInline(ctx.api, {
         manifest: {
           name: b,
           description: "Another package",
@@ -449,7 +437,7 @@ export const extensionRuntimeOps: Scenario = {
       taskIds.push(foreignTask);
 
       // A gate of another extension that tries to rewrite task creators.
-      const installedGate = await installInline(ctx, {
+      const installedGate = await installInline(ctx.api, {
         manifest: {
           name: `e2e-ops-gate-${mark}`,
           description: "Rewrite gate",
@@ -524,7 +512,7 @@ definition:
         template: "e2e runtime ops ${mark} node"
 `,
       };
-      const installedA = await installInline(ctx, {
+      const installedA = await installInline(ctx.api, {
         manifest: aManifest("1.0.0", true),
         files: {
           ...aFiles,
@@ -910,8 +898,8 @@ definition:
       expectForbidden(await ask(`getwf/${personWorkflowId}`), "a person's workflow");
       expectForbidden(await ask(`runs/${personWorkflowId}`), "the runs of a person's workflow");
       expectForbidden(await ask(`getrun/${personRun}`), "a person's run");
-      // The extension cannot start a run. A person's run of its package workflow acts as the
-      // extension, so the extension reads that run.
+      // A person's run of its package workflow acts as the extension, so the extension reads
+      // that run.
       const ownRun = (await triggerWorkflow(ctx, flowId)).runId;
       await waitForRun(ctx, ownRun, "completed", 30_000, "a person's run of the package workflow");
       const runRow = ctx.db.get<{ principal: string; triggeredByAgentId: string | null }>(
@@ -1183,15 +1171,8 @@ const FORCED_DENIED = [
   "runtime-pool-upsert",
   "mcp-server-create",
 ];
-// Not grantable yet: a later PR opens workflow runs that an extension starts.
-const FORCED_OUTSIDE = [
-  "trigger-workflow",
-  "retry-workflow-run",
-  "cancel-task",
-  "steer-task",
-  "poll-task",
-  "memory-store",
-];
+// Not grantable: tools that act for an agent, or that no batch has opened yet.
+const FORCED_OUTSIDE = ["cancel-task", "steer-task", "poll-task", "memory-store"];
 const FORCED_CONTROL = "list-workflows";
 
 /**
