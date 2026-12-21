@@ -137,7 +137,7 @@ export async function loadExtension(input: LoadableExtension): Promise<LoadedExt
         relativePath.startsWith(`..${sep}`) ||
         isAbsolute(relativePath)
       ) {
-        throw new Error(`Unsafe bundle file path: ${JSON.stringify(path)}`);
+        throw new Error(`Unsafe extension file path: ${JSON.stringify(path)}`);
       }
       return filePath;
     };

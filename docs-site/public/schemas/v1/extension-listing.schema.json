@@ -26,7 +26,7 @@
       }
     },
     "highlights": {
-      "description": "Up to three short lines describing what the package does.",
+      "description": "Up to three short lines describing what the extension does.",
       "maxItems": 3,
       "type": "array",
       "items": {
@@ -48,7 +48,7 @@
           "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
         }
       ],
-      "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+      "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
     },
     "cover": {
       "anyOf": [
@@ -63,7 +63,7 @@
           "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
         }
       ],
-      "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+      "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
     },
     "related": {
       "maxItems": 16,
@@ -172,7 +172,7 @@
                       },
                       "type": {
                         "type": "string",
-                        "const": "package"
+                        "const": "extension"
                       },
                       "verb": {
                         "type": "string",
@@ -361,7 +361,7 @@
                 "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
               }
             ],
-            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
           }
         },
         "video": {
@@ -600,7 +600,7 @@
                 "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
               }
             ],
-            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
           }
         },
         "required": [
@@ -616,5 +616,5 @@
   "additionalProperties": false,
   "$id": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
   "title": "Agent Swarm extension listing",
-  "description": "Author-written marketplace metadata for an Agent Swarm extension package (listing.json or listing.yaml, outside the bundle content hash). Build-owned fields (publisher, verified, source, events, operations, full assets, accent, contentHash, score) are never author-written. Zod (`ExtensionListingSchema`) is the validation authority for example graph invariants and URL/path refinements."
+  "description": "Author-written marketplace metadata for an Agent Swarm extension (listing.json or listing.yaml, outside the content hash). Build-owned fields (publisher, verified, source, events, operations, full assets, accent, contentHash, score) are never author-written. Zod (`ExtensionListingSchema`) is the validation authority for example graph invariants and URL/path refinements."
 }

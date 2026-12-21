@@ -884,7 +884,7 @@ Activate a stored extension version, reloading it if enabled. Requires a lead, o
 
 **Extension Asset Detach**
 
-Detach a script, schedule, workflow or skill from the extension that manages it. The package fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. An agent profile cannot be detached: only its extension updates or removes it. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.
+Detach a script, schedule, workflow or skill from the extension that manages it. The extension fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. An agent profile cannot be detached: only its extension updates or removes it. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -904,8 +904,8 @@ Detach a script, schedule, workflow or skill from the extension that manages it.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `template` | `string` | No | - | Name of a predefined extension from extension-catalog. Mutually exclusive with manifest and files. |
-| `manifest` | `unknown` | No | - | Inline bundle manifest. Requires files. Needs EXTENSION_ALLOW_INLINE_INSTALL and a lead, operator, or dashboard-user caller. |
-| `files` | `object` | No | - | Inline bundle files keyed by relative path. Requires manifest. |
+| `manifest` | `unknown` | No | - | Inline extension manifest. Requires files. Needs EXTENSION_ALLOW_INLINE_INSTALL and a lead, operator, or dashboard-user caller. |
+| `files` | `object` | No | - | Inline extension files keyed by relative path. Requires manifest. |
 | `priority` | `number` | No | - | Handler priority. Lower values run first. |
 | `config` | `object` | No | - | Extension configuration. |
 

@@ -1,7 +1,7 @@
 import {
   ExtensionHttpUrlSchema,
   LISTING_MEDIA_PATH_PATTERN,
-  REGISTRY_BUNDLE_PATH_PATTERN,
+  REGISTRY_FILE_PATH_PATTERN,
   REGISTRY_HTTP_URL_PATTERN,
   RegistryContentHashSchema,
   ResolvedExtensionListingMediaSchema,
@@ -15,29 +15,29 @@ import { z } from "./zod-openapi";
 export {
   ExtensionHttpUrlSchema,
   LISTING_MEDIA_PATH_PATTERN,
-  REGISTRY_BUNDLE_PATH_PATTERN,
+  REGISTRY_FILE_PATH_PATTERN,
   REGISTRY_HTTP_URL_PATTERN,
   RegistryContentHashSchema,
 };
 
 /** Contract version of the remote extension registry API (`/v1`), independent of CLI releases. */
 export const REGISTRY_API_VERSION = "1.0.0";
-/** Default production origin for the remote extension package registry. */
+/** Default production origin for the remote extension registry. */
 export const REGISTRY_DEFAULT_URL = "https://registry.agent-swarm.dev";
 
 const RegistryTimestampSchema = z.iso.datetime({ offset: true });
 
-export const RegistryPackagePricingSchema = ResolvedExtensionListingPricingSchema;
-export type RegistryPackagePricing = z.infer<typeof RegistryPackagePricingSchema>;
+export const RegistryExtensionPricingSchema = ResolvedExtensionListingPricingSchema;
+export type RegistryExtensionPricing = z.infer<typeof RegistryExtensionPricingSchema>;
 
-export const RegistryPackageNeedSchema = ResolvedExtensionListingNeedSchema;
-export type RegistryPackageNeed = z.infer<typeof RegistryPackageNeedSchema>;
+export const RegistryExtensionNeedSchema = ResolvedExtensionListingNeedSchema;
+export type RegistryExtensionNeed = z.infer<typeof RegistryExtensionNeedSchema>;
 
-export const RegistryPackageMediaSchema = ResolvedExtensionListingMediaSchema;
-export type RegistryPackageMedia = z.infer<typeof RegistryPackageMediaSchema>;
+export const RegistryExtensionMediaSchema = ResolvedExtensionListingMediaSchema;
+export type RegistryExtensionMedia = z.infer<typeof RegistryExtensionMediaSchema>;
 
-/** Query parameters for `GET /v1/packages`. */
-export const RegistryListPackagesQuerySchema = z.object({
+/** Query parameters for `GET /v1/extensions`. */
+export const RegistryListExtensionsQuerySchema = z.object({
   q: z
     .string()
     .trim()
@@ -54,63 +54,67 @@ export const RegistryListPackagesQuerySchema = z.object({
     .min(1)
     .max(100)
     .optional()
-    .describe("Optional maximum number of packages to return (1 to 100)."),
+    .describe("Optional maximum number of extensions to return (1 to 100)."),
 });
-export type RegistryListPackagesQuery = z.infer<typeof RegistryListPackagesQuerySchema>;
+export type RegistryListExtensionsQuery = z.infer<typeof RegistryListExtensionsQuerySchema>;
 
 /**
- * List item returned by `GET /v1/packages`: carries the resolved listing fields
- * plus `updatedAt`. No `visibility` field in v1 (every package is visible to
+ * List item returned by `GET /v1/extensions`: carries the resolved listing fields
+ * plus `updatedAt`. No `visibility` field in v1 (every extension is visible to
  * every swarm). Forward-compatible: response objects are non-strict and
  * `events`, `operations`, `assets[].kind`, and `needs[].kind` are open strings.
  */
-export const RegistryPackageSummarySchema = ResolvedExtensionListingSchema.extend({
+export const RegistryExtensionSummarySchema = ResolvedExtensionListingSchema.extend({
   updatedAt: RegistryTimestampSchema.describe("ISO-8601 timestamp of the latest update."),
-}).openapi("RegistryPackageSummary");
-export type RegistryPackageSummary = z.infer<typeof RegistryPackageSummarySchema>;
+}).openapi("RegistryExtensionSummary");
+export type RegistryExtensionSummary = z.infer<typeof RegistryExtensionSummarySchema>;
 
-export const RegistryPackageListResponseSchema = z
+export const RegistryExtensionListResponseSchema = z
   .object({
-    packages: z
-      .array(RegistryPackageSummarySchema)
+    extensions: z
+      .array(RegistryExtensionSummarySchema)
       .describe(
-        "Matching packages (ranked with `score` when `q` is supplied, or the full list without `score` when `q` is omitted).",
+        "Matching extensions (ranked with `score` when `q` is supplied, or the full list without `score` when `q` is omitted).",
       ),
   })
-  .openapi("RegistryPackageListResponse");
-export type RegistryPackageListResponse = z.infer<typeof RegistryPackageListResponseSchema>;
+  .openapi("RegistryExtensionListResponse");
+export type RegistryExtensionListResponse = z.infer<typeof RegistryExtensionListResponseSchema>;
 
-export const RegistryPackageVersionSchema = z
+export const RegistryExtensionVersionSchema = z
   .object({
     version: SemverSchema.describe("Published semantic version."),
     contentHash: RegistryContentHashSchema,
     publishedAt: RegistryTimestampSchema.describe("ISO-8601 publish timestamp."),
   })
-  .openapi("RegistryPackageVersion");
-export type RegistryPackageVersion = z.infer<typeof RegistryPackageVersionSchema>;
+  .openapi("RegistryExtensionVersion");
+export type RegistryExtensionVersion = z.infer<typeof RegistryExtensionVersionSchema>;
 
-export const RegistryPackageDetailSchema = RegistryPackageSummarySchema.extend({
+export const RegistryExtensionDetailSchema = RegistryExtensionSummarySchema.extend({
   manifest: ExtensionManifestSchema,
   readme: z.string().nullable().describe("Markdown README content, or null when absent."),
-  versions: z.array(RegistryPackageVersionSchema).describe("Published versions of this package."),
-}).openapi("RegistryPackageDetail");
-export type RegistryPackageDetail = z.infer<typeof RegistryPackageDetailSchema>;
+  versions: z
+    .array(RegistryExtensionVersionSchema)
+    .describe("Published versions of this extension."),
+}).openapi("RegistryExtensionDetail");
+export type RegistryExtensionDetail = z.infer<typeof RegistryExtensionDetailSchema>;
 
-export const RegistryBundleFilesSchema = z
+export const RegistryExtensionFilesSchema = z
   .record(ExtensionBundlePathSchema, z.string())
   .describe(
-    "Map of safe relative POSIX bundle paths (no leading slash, backslashes, null bytes, or empty, dot, or parent segments, at most 256 characters) to UTF-8 file text.",
+    "Map of safe relative POSIX file paths (no leading slash, backslashes, null bytes, or empty, dot, or parent segments, at most 256 characters) to UTF-8 file text.",
   );
-export type RegistryBundleFiles = z.infer<typeof RegistryBundleFilesSchema>;
+export type RegistryExtensionFiles = z.infer<typeof RegistryExtensionFilesSchema>;
 
-export const RegistryBundleResponseSchema = z
+export const RegistryExtensionVersionResponseSchema = z
   .object({
     manifest: ExtensionManifestSchema,
-    files: RegistryBundleFilesSchema,
+    files: RegistryExtensionFilesSchema,
     contentHash: RegistryContentHashSchema,
   })
-  .openapi("RegistryBundleResponse");
-export type RegistryBundleResponse = z.infer<typeof RegistryBundleResponseSchema>;
+  .openapi("RegistryExtensionVersionResponse");
+export type RegistryExtensionVersionResponse = z.infer<
+  typeof RegistryExtensionVersionResponseSchema
+>;
 
 export const RegistryErrorResponseSchema = z
   .object({
