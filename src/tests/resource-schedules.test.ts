@@ -282,6 +282,30 @@ for (const engine of [sqlite(), postgres()]) {
       expect(rows).toEqual([]);
     });
 
+    test("an enable prepared before a concurrent pause restores the recurring deadline", async () => {
+      const owner = principals.owner;
+      const row = await createScheduledTask({
+        ...newSchedule(),
+        createdByAgentId: agents.owner,
+        nextRunAt: new Date(Date.now() + 10_000).toISOString(),
+      });
+      // The caller saw an enabled schedule, so it prepared no replacement deadline.
+      const enable = { enabled: true };
+      assertCanUpdateSchedule(owner, row, enable, "http");
+      const unchanged = await updateSchedule(owner, row.id, enable, { source: "http" });
+      expect(unchanged.nextRunAt).toBe(row.nextRunAt);
+      await updateSchedule(owner, row.id, { enabled: false, nextRunAt: null }, { source: "mcp" });
+
+      const before = Date.now();
+      await updateSchedule(owner, row.id, enable, { source: "http" });
+      const saved = await getScheduledTaskById(row.id);
+      expect(saved?.enabled).toBe(true);
+      expect(saved?.nextRunAt).toBeDefined();
+      const deadline = Date.parse(saved?.nextRunAt ?? "");
+      expect(deadline).toBeGreaterThanOrEqual(before + 60_000);
+      expect(deadline).toBeLessThanOrEqual(Date.now() + 60_000);
+    });
+
     test("a row deleted after the pre-check is not found and audits nothing", async () => {
       const row = await recurring(agents.owner);
       assertCanUpdateSchedule(principals.owner, row, { taskTemplate: "own work" }, "http");

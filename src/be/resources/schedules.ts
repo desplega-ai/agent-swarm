@@ -19,6 +19,7 @@
  * src/http/ and src/tools/ off them.
  */
 import type { RbacCheck, RbacPrincipal } from "../../rbac";
+import { calculateNextRun } from "../../scheduler/scheduler";
 import type { ScheduledTask } from "../../types";
 import {
   type CreateScheduledTaskData,
@@ -28,10 +29,10 @@ import {
   type UpdateScheduledTaskData,
   updateScheduledTask,
 } from "../db";
-import { changesScheduleTarget } from "../schedules/validate";
+import { changesScheduleTarget, mergeScheduleTiming } from "../schedules/validate";
 import { getStorage } from "../storage";
 import { scheduleWriteCheck, workerWritesRestricted } from "../worker-write-restriction";
-import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
+import { ResourceForbiddenError, ResourceInvalidError, ResourceNotFoundError } from "./errors";
 import { authorize, type Gate, lockManagedAsset, lockPackageFields, precheck } from "./gates";
 
 type Source = "http" | "mcp";
@@ -142,7 +143,7 @@ export async function createSchedule(
   });
 }
 
-/** Writes `changes` as given, after it authorizes them against the row in the transaction. */
+/** Authorize the update and check the pending run against the row in the transaction. */
 export async function updateSchedule(
   principal: RbacPrincipal,
   id: string,
@@ -153,10 +154,35 @@ export async function updateSchedule(
     const existing = await getScheduledTaskById(id);
     if (!existing) throw notFound();
     authorize(updateGates(principal, existing, changes, source));
-    const updated = await updateScheduledTask(
-      id,
-      await lockPackageFields("schedule", existing, changes),
-    );
+    const patch = await lockPackageFields("schedule", existing, changes);
+    // A pause can clear the deadline after the caller saw an already enabled schedule.
+    // Keep any pending run and never mutate the caller's patch across transaction retries.
+    let nextRunAt = patch.nextRunAt;
+    if (
+      existing.scheduleType === "recurring" &&
+      patch.enabled &&
+      !existing.nextRunAt &&
+      nextRunAt === undefined
+    ) {
+      const timing = mergeScheduleTiming(
+        {
+          cronExpression: existing.cronExpression ?? null,
+          intervalMs: existing.intervalMs ?? null,
+        },
+        patch,
+      );
+      try {
+        nextRunAt = calculateNextRun({
+          ...existing,
+          cronExpression: timing.mergedCron ?? undefined,
+          intervalMs: timing.mergedInterval ?? undefined,
+          timezone: patch.timezone ?? existing.timezone,
+        });
+      } catch {
+        throw new ResourceInvalidError("Cannot calculate the next run for this schedule.");
+      }
+    }
+    const updated = await updateScheduledTask(id, { ...patch, nextRunAt });
     if (!updated) throw notFound();
     return updated;
   });
