@@ -1259,7 +1259,7 @@
           "example": {
             "input": {
               "origin": "slack",
-              "description": "[buffered Slack thread follow-up]\n<@U04ALICE>: lol nice catch :joy:",
+              "description": "[Thread follow-up — 1 message(s) buffered]\n\n<@U04ALICE>: lol nice catch :joy:",
               "options": {
                 "source": "slack",
                 "slackChannelId": "C01ENG",

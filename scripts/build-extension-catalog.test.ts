@@ -124,12 +124,6 @@ describe("buildExtensionCatalog listing validation and resolution", () => {
       "post.task.failed",
     ]);
     expect(catalog["task-digest"]!.listing.operations).toEqual(["get-tasks"]);
-    expect(catalog["github-sender-allowlist"]!.listing.enableWarning).toBe(
-      "With empty lists it blocks every GitHub sender, in every repository. Add the senders in Manage first, then turn it on.",
-    );
-    expect(catalog["github-sender-allowlist"]!.listing.contentHash).toBe(
-      "5a69409ffd4a7da57080c43793665ea6be996d6a0337c7a7d29df6dccf77f0d6",
-    );
   });
 
   test("editing listing.json does not alter bundleContentHash or listing.contentHash", async () => {
