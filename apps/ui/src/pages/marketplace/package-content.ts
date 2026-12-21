@@ -89,13 +89,23 @@ function parsed(source: string | undefined): Record<string, unknown> {
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** The events that the hook code subscribes to, in the order of the code. */
+/** `event` of a hook file whose events this dashboard cannot read from the code. */
+export const UNKNOWN_HOOK_EVENT = "";
+
+/**
+ * The events that the hook code subscribes to, in the order of the code. A hook file with no
+ * readable event still gives one entry, so that its code stays open to inspection.
+ */
 export function packageHooks({ manifest, files }: PackageFiles): PackageHook[] {
   const file = manifest.assets.hooks;
   const source = file ? files[file] : undefined;
   if (!file || !source) return [];
-  const events = [...source.matchAll(/\bapi\.on\(\s*["'`]([\w.]+)["'`]/g)].map((match) => match[1]);
-  return [...new Set(events)].map((event) => ({ event: event ?? "", file, source }));
+  // The parameter of the extension function has any name: `api.on(...)`, `hooks.on(...)`.
+  const events = [...source.matchAll(/\.on\(\s*["'`]((?:pre|post)\.[\w.]+)["'`]/g)].map(
+    (match) => match[1] ?? UNKNOWN_HOOK_EVENT,
+  );
+  const unique = events.length > 0 ? [...new Set(events)] : [UNKNOWN_HOOK_EVENT];
+  return unique.map((event) => ({ event, file, source }));
 }
 
 /** What the extension adds to the swarm, read from its manifest and its files. */
@@ -180,8 +190,15 @@ export interface PackageContent {
 export interface PackageDetailData {
   /** Undefined while it loads. Null when this dashboard has no files for this version. */
   content: PackageContent | null | undefined;
-  /** An installed extension: what its active version is granted, and what it calls without a grant. */
-  grants?: { granted: string[]; ungranted: string[] };
+  /**
+   * An installed extension: what its active version is granted, and what it calls without a
+   * grant. Undefined while it loads, and for an extension that is not installed. Null when the
+   * server did not give it.
+   */
+  grants: { granted: string[]; ungranted: string[] } | null | undefined;
+  /** An installed extension whose details did not load. */
+  failed: boolean;
+  retry: () => void;
 }
 
 /**
@@ -191,14 +208,20 @@ export interface PackageDetailData {
 export function usePackageContent(pkg: MarketplacePackage | undefined): PackageDetailData {
   const installed = useExtension(pkg?.installed?.id);
   const bundled = useBundledFiles(pkg && !pkg.installed ? pkg.name : undefined);
-  const error = installed.isError;
-  const source = pkg?.installed ? (error ? null : installed.data) : bundled;
+  const failed = Boolean(pkg?.installed) && installed.isError && !installed.data;
+  const source = pkg?.installed ? (failed ? null : installed.data) : bundled;
   const current =
     source && !pkg?.installed && source.manifest.version !== pkg?.version ? null : source;
   const content = useMemo(
     () => current && { hooks: packageHooks(current), items: packageItems(current) },
     [current],
   );
-  const active = pkg?.installed ? installed.data?.runtimeOperations?.active : undefined;
-  return { content, grants: active ?? undefined };
+  const grants = !pkg?.installed
+    ? undefined
+    : installed.data
+      ? (installed.data.runtimeOperations?.active ?? null)
+      : failed
+        ? null
+        : undefined;
+  return { content, grants, failed, retry: () => void installed.refetch() };
 }

@@ -175,10 +175,10 @@ const HOOK_EXAMPLES: Record<string, HookExample> = {
 
   "slack-reply-gate:pre.task.create": {
     description:
-      "Classifies buffered Slack thread follow-ups with a decision model and blocks tasks that are reactions, banter between humans, or not aimed at Lead.",
+      "Classifies buffered Slack thread follow-ups with a decision model. In enforce mode it blocks tasks that are reactions, banter between humans, or not aimed at Lead. The default mode is shadow: it records the decision and blocks nothing.",
     exampleInput: `{
   "origin": "slack",
-  "description": "[Thread follow-up: 1 message(s) buffered]\\n<@U04ALICE>: lol nice catch :joy:",
+  "description": "[Thread follow-up \u2014 1 message(s) buffered]\\n<@U04ALICE>: lol nice catch :joy:",
   "options": {
     "source": "slack",
     "slackChannelId": "C01ENG",
@@ -190,13 +190,13 @@ const HOOK_EXAMPLES: Record<string, HookExample> = {
   "action": "block",
   "reason": "slack-reply-gate: no reply needed (reaction_only, p(skip) 0.94)"
 }`,
-    decisionLabel: "Blocked",
+    decisionLabel: "Blocked in enforce mode",
     decisionTone: "block",
   },
 
   "sql-admin-only:pre.tool.call": {
     description:
-      "Looks up the user who created the current task and blocks db-query tool calls unless that user holds the built-in RBAC admin role. Fails closed on lookup error.",
+      "Blocks db-query tool calls on a task whose recorded creator does not hold the built-in RBAC admin role. A call with no task, and a task with no recorded creator, pass. A failed lookup blocks the call.",
     exampleInput: `{
   "tool": "db-query",
   "args": {
@@ -249,5 +249,6 @@ const HOOK_EXAMPLES: Record<string, HookExample> = {
 };
 
 export function hookExample(packageName: string, event: string): HookExample | undefined {
-  return HOOK_EXAMPLES[`${packageName}:${event}`];
+  const key = `${packageName}:${event}`;
+  return Object.hasOwn(HOOK_EXAMPLES, key) ? HOOK_EXAMPLES[key] : undefined;
 }

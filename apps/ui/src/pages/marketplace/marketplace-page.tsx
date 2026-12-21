@@ -20,6 +20,7 @@ import {
 } from "./marketplace-data";
 import { useScrollMemory } from "./marketplace-nav";
 import { InstallDialog } from "./package-parts";
+import { LoadFailed } from "./page-block";
 
 type Filter = "all" | keyof MarketplaceGroups;
 type View = "list" | "grid";
@@ -67,10 +68,10 @@ export default function MarketplacePage() {
 }
 
 function MarketplaceBrowse() {
-  const { packages, groups, isLoading, error } = useMarketplace();
+  const { packages, groups, isLoading, ready, error, retry } = useMarketplace();
   // The query, the source filter and the view live in the URL (`?q=&tab=&view=`): a link
   // shows the same page, and Back from an extension returns to it.
-  const { searchParams, setParam } = useUrlSearchState();
+  const { searchParams, setParam, setParams } = useUrlSearchState();
   const [query, setQuery] = useUrlSearchInput("q");
   const tab = readStringParam(searchParams, "tab", "all");
   const filter: Filter = FILTERS.includes(tab as Filter) ? (tab as Filter) : "all";
@@ -103,6 +104,7 @@ function MarketplaceBrowse() {
   useScrollMemory(pageRef, !isLoading);
 
   if (isLoading) return <PageSkeleton />;
+  if (!ready) return <LoadFailed error={error} onRetry={retry} />;
 
   return (
     // From `lg` up the shell does not scroll, so this page does. Below `lg` the shell scrolls.
@@ -180,10 +182,9 @@ function MarketplaceBrowse() {
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => {
-                  setQuery("");
-                  setParam("tab", "all", { defaultValue: "all" });
-                }}
+                // One write of the URL. The search box follows the URL, and that drops a
+                // write that it still had to do.
+                onClick={() => setParams({ q: "", tab: "all" }, { defaultValues: { tab: "all" } })}
               >
                 Show all extensions
               </Button>

@@ -31,7 +31,13 @@ export function HookList({ pkg, hooks }: { pkg: MarketplacePackage; hooks: Packa
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium leading-5">{info.when}</p>
                   <p className="text-sm leading-5 text-muted-foreground">
-                    {info.can} · <span className="font-mono text-xs">{hook.event}</span>
+                    {info.can}
+                    {hook.event ? (
+                      <>
+                        {" · "}
+                        <span className="font-mono text-xs">{hook.event}</span>
+                      </>
+                    ) : null}
                   </p>
                 </div>
                 <ChevronRight

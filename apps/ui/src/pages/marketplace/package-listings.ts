@@ -28,6 +28,11 @@ export interface PackageNeed {
   integration?: string;
   /** Secret needs: the configuration keys. One key with a value meets the need. */
   keys?: string[];
+  /**
+   * Secret needs: other ways to meet the need. Each way is a list of key groups. The way holds
+   * when each group has one key with a value.
+   */
+  keySets?: string[][][];
 }
 
 export interface PackageSetting {
@@ -53,6 +58,8 @@ export interface PackageListing {
   moreSettings?: number;
   /** Three things the extension does, for the page hero. */
   highlights: string[];
+  /** What the operator must know before the extension is on. An install leaves it off then. */
+  enableWarning?: string;
 }
 
 export const PACKAGE_LISTINGS: Record<string, PackageListing> = {
@@ -132,9 +139,11 @@ export const PACKAGE_LISTINGS: Record<string, PackageListing> = {
     ],
     highlights: [
       "Let only known senders start a task",
-      "Keep one allowlist per repository",
+      "Keep three lists for the full swarm: internal, external, review bots",
       "Stop drive-by comments on public repos",
     ],
+    enableWarning:
+      "With empty lists it blocks every GitHub sender, in every repository. Add the senders in Manage first, then turn it on.",
   },
   "notify-on-complete": {
     version: "1.0.0",
@@ -223,8 +232,9 @@ export const PACKAGE_LISTINGS: Record<string, PackageListing> = {
       {
         kind: "secret",
         label: "A decision model credential",
-        note: "TYPESAFE_API_KEY or OPENROUTER_API_KEY, a global secret",
+        note: "TYPESAFE_API_KEY, OPENROUTER_API_KEY, or a Cloudflare token with CLOUDFLARE_ACCOUNT_ID",
         keys: ["TYPESAFE_API_KEY", "OPENROUTER_API_KEY"],
+        keySets: [[["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_KEY"], ["CLOUDFLARE_ACCOUNT_ID"]]],
       },
       { kind: "integration", label: "Slack", note: "A connected Slack app", integration: "slack" },
     ],

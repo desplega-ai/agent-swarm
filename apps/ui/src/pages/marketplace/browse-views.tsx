@@ -71,7 +71,11 @@ export function FeaturedBanner({
 }) {
   const linkState = usePackageLinkState();
   const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
+  // The banner holds its extension while the pointer or the keyboard focus is in it: an
+  // action must act on the extension that the user sees.
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const count = packages.length;
 
   useEffect(() => {
@@ -91,8 +95,12 @@ export function FeaturedBanner({
         cover.light ? "text-black" : "text-white",
       )}
       style={cover.style}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
     >
       <div className="grid items-center gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:gap-8 md:px-8 md:pt-7 md:pb-5">
         <div className="flex min-w-0 flex-col items-start gap-3">

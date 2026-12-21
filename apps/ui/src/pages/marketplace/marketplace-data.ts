@@ -18,12 +18,14 @@ export interface InstalledPackage {
   enabled: boolean;
   /** It runs through its `ext:<name>` agent, with Lead rights: an install from before grants. */
   legacy: boolean;
+  /** A stored version above the active one: a staged version, or what a rollback left. */
+  pendingVersion: boolean;
 }
 
-/** A newer version than the one that runs. */
+/** A newer catalog version than the installed one. */
 export interface PackageUpdate {
-  /** The version that runs now, or null when only its stored number is known. */
-  from: string | null;
+  /** The installed version. */
+  from: string;
 }
 
 export interface MarketplacePackage {
@@ -43,6 +45,8 @@ export interface MarketplacePackage {
   settings: PackageSetting[];
   moreSettings: number;
   highlights: string[];
+  /** What the operator must know before the extension is on. */
+  enableWarning: string | null;
   readme: string | null;
   installed: InstalledPackage | null;
   update: PackageUpdate | null;
@@ -79,14 +83,26 @@ function manifestOf(row: Extension): ExtensionManifest | null {
 }
 
 function installedOf(row: Extension): InstalledPackage {
-  return { id: row.id, enabled: row.enabled, legacy: row.identityMode === "legacy" };
+  return {
+    id: row.id,
+    enabled: row.enabled,
+    legacy: row.identityMode === "legacy",
+    pendingVersion: row.version > row.activeVersion,
+  };
 }
 
-/** A newer catalog version, or a stored version that waits for its activation. */
+/**
+ * A newer catalog version. A stored version above the active one is not an update: a rollback
+ * leaves the same numbers, and an install of the same catalog content changes nothing then.
+ */
 function updateOf(row: Extension, catalogVersion: string): PackageUpdate | null {
-  if (row.version > row.activeVersion) return { from: null };
   const from = manifestOf(row)?.version;
   return from && compareSemver(from, catalogVersion) < 0 ? { from } : null;
+}
+
+/** Content that is not the catalog entry of its name: an inline or a registry install. */
+function isForeign(row: Extension): boolean {
+  return row.source === "inline" || row.source === "registry";
 }
 
 function describe(name: string, listing: PackageListing | undefined) {
@@ -98,6 +114,7 @@ function describe(name: string, listing: PackageListing | undefined) {
     settings: listing?.settings ?? [],
     moreSettings: listing?.moreSettings ?? 0,
     highlights: listing?.highlights ?? [],
+    enableWarning: listing?.enableWarning ?? null,
   };
 }
 
@@ -117,7 +134,17 @@ export function catalogPackage(
     // The server can hold another version of the extension than this dashboard knows.
     operations: listing?.version === item.version ? listing.operations : null,
     readme: item.readme,
-    installed: row ? installedOf(row) : null,
+    // The catalog also says that it is installed: this holds when the row is not in the list.
+    installed: row
+      ? installedOf(row)
+      : item.installed
+        ? {
+            id: item.installed.id,
+            enabled: item.installed.enabled,
+            legacy: false,
+            pendingVersion: false,
+          }
+        : null,
     update: row ? updateOf(row, item.version) : null,
   };
 }
@@ -155,8 +182,14 @@ export function useMarketplace() {
 
   const packages = useMemo(() => {
     const rows = new Map((extensions.data ?? []).map((row) => [row.name, row]));
-    const builtIn = (catalog.data ?? []).map((item) => catalogPackage(item, rows.get(item.name)));
-    for (const pkg of builtIn) rows.delete(pkg.name);
+    const builtIn: MarketplacePackage[] = [];
+    for (const item of catalog.data ?? []) {
+      const row = rows.get(item.name);
+      // Other content under a catalog name is not ours: it shows as a custom extension.
+      if (row && isForeign(row)) continue;
+      rows.delete(item.name);
+      builtIn.push(catalogPackage(item, row));
+    }
     return [...builtIn, ...[...rows.values()].map(customPackage)];
   }, [catalog.data, extensions.data]);
 
@@ -172,7 +205,16 @@ export function useMarketplace() {
     packages,
     groups,
     isLoading: catalog.isLoading || extensions.isLoading,
+    /**
+     * Both lists are here. Until then the pages offer no action: an install over an
+     * installation that the page does not see replaces its settings.
+     */
+    ready: catalog.data !== undefined && extensions.data !== undefined,
     error: catalog.error ?? extensions.error,
+    retry: () => {
+      void catalog.refetch();
+      void extensions.refetch();
+    },
   };
 }
 
@@ -212,7 +254,7 @@ export function operationLabel(operation: string): string | undefined {
 
 /** What no grant ever opens to an extension (`EXTENSION_DENIED_OPERATIONS`), in plain words. */
 export const NEVER_ALLOWED = [
-  "Read secrets or change configuration",
+  "Read stored secrets or change configuration",
   "Manage people, roles or API keys",
   "Install, change or grant extensions",
   "Write scripts, workflows, schedules, skills, apps or pages",

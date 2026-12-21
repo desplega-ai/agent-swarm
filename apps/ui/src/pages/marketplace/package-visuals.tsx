@@ -9,6 +9,15 @@ import {
 } from "./icon-color";
 import { type MarketplacePackage, packageHue } from "./marketplace-data";
 
+/** The art belongs to the catalog entry. Other content under the same name does not get it. */
+function iconSrcOf(pkg: MarketplacePackage): string | undefined {
+  return pkg.origin === "built-in" ? packageIconSrc(pkg.name) : undefined;
+}
+
+export function coverSrcOf(pkg: MarketplacePackage): string | undefined {
+  return pkg.origin === "built-in" ? packageCoverSrc(pkg.name) : undefined;
+}
+
 function iconGradient(hue: number): string {
   return `linear-gradient(140deg, oklch(0.62 0.19 ${hue}) 0%, oklch(0.4 0.15 ${(hue + 38) % 360}) 100%)`;
 }
@@ -50,7 +59,7 @@ export function PackageIcon({
   size?: keyof typeof ICON_SIZES;
   className?: string;
 }) {
-  const src = packageIconSrc(pkg.name);
+  const src = iconSrcOf(pkg);
   const [failed, setFailed] = useState<string | null>(null);
   const Icon = pkg.icon;
   if (src && failed !== src) {
@@ -95,7 +104,7 @@ export function Cover({
   className?: string;
 }) {
   const cover = useCoverLook(pkg);
-  const image = packageCoverSrc(pkg.name);
+  const image = coverSrcOf(pkg);
   return (
     <div
       aria-hidden="true"
@@ -133,7 +142,7 @@ export interface CoverLook {
  * no icon image gets a dark gradient on the color of its category.
  */
 export function useCoverLook(pkg: MarketplacePackage | undefined): CoverLook {
-  const accent = useIconAccent(pkg ? packageIconSrc(pkg.name) : undefined);
+  const accent = useIconAccent(pkg ? iconSrcOf(pkg) : undefined);
   if (accent)
     return { style: { background: accentGradient(accent) }, light: isLightColor(accent.edge) };
   return { style: { background: coverGradient(pkg ? packageHue(pkg) : 70) }, light: false };

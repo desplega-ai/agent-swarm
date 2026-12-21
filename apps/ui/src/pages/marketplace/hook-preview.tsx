@@ -11,7 +11,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/di
 import { cn } from "@/lib/utils";
 import { type HookDecisionTone, hookExample } from "./hook-examples";
 import type { MarketplacePackage } from "./marketplace-data";
-import type { PackageHook } from "./package-content";
+import { type PackageHook, UNKNOWN_HOOK_EVENT } from "./package-content";
 
 const SMALL_CAPS =
   "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
@@ -28,8 +28,8 @@ interface HookEventInfo {
 const HOOK_EVENTS: Record<string, HookEventInfo> = {
   "pre.slack.route": {
     when: "When a Slack message is routed",
-    can: "Can change the agent",
-    capabilities: ["change"],
+    can: "Can block the message or change the agent",
+    capabilities: ["block", "change"],
   },
   "pre.task.create": {
     when: "Before a task is created",
@@ -38,8 +38,8 @@ const HOOK_EVENTS: Record<string, HookEventInfo> = {
   },
   "pre.tool.call": {
     when: "Before an agent calls a tool",
-    can: "Can block the call",
-    capabilities: ["block"],
+    can: "Can block the call or change its arguments",
+    capabilities: ["block", "change"],
   },
   "post.task.completed": {
     when: "After a task completes",
@@ -55,11 +55,18 @@ const HOOK_EVENTS: Record<string, HookEventInfo> = {
 
 /** The words for an event. An event that this dashboard does not know shows its own name. */
 export function hookEventInfo(event: string): HookEventInfo {
+  if (event === UNKNOWN_HOOK_EVENT) {
+    return {
+      when: "Hook code",
+      can: "This dashboard cannot read its events from the code",
+      capabilities: [],
+    };
+  }
   return (
-    HOOK_EVENTS[event] ??
+    (Object.hasOwn(HOOK_EVENTS, event) ? HOOK_EVENTS[event] : undefined) ??
     (event.startsWith("post.")
       ? { when: event, can: "Cannot block", capabilities: ["observe"] }
-      : { when: event, can: "Runs before the event", capabilities: [] })
+      : { when: event, can: "Runs before the event and can block it", capabilities: ["block"] })
   );
 }
 
@@ -143,7 +150,11 @@ function ExampleCodeBlock({
 function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePackage }) {
   const touch = useOverlayKind() === "drawer";
   const info = hookEventInfo(hook.event);
-  const example = hookExample(pkg.name, hook.event);
+  // An example describes the code of one version. It shows only next to that code: the catalog
+  // version that this dashboard knows, with no older installed version under it.
+  const verified = pkg.origin === "built-in" && pkg.operations !== null && !pkg.update;
+  const example = verified ? hookExample(pkg.name, hook.event) : undefined;
+  const known = hook.event !== UNKNOWN_HOOK_EVENT;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -167,9 +178,11 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
           <div className="flex flex-col gap-2 p-4">
             <span className={SMALL_CAPS}>When it runs</span>
             <div className="flex flex-wrap items-center gap-2">
-              <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
-                {hook.event}
-              </code>
+              {known ? (
+                <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
+                  {hook.event}
+                </code>
+              ) : null}
               {info.capabilities.map((tone) => (
                 <CapabilityBadge key={tone} tone={tone} />
               ))}

@@ -252,10 +252,10 @@ const SIMPLE_SCENES: Record<string, SimpleSceneSpec> = {
     eventHeader: "db-query",
     eventMeta: "non-admin",
     eventCode: "db-query(sql)",
-    eventBody: "From a non-admin task",
+    eventBody: "On a task that a non-admin created",
     eventDetail: "Hook: pre.tool.call",
     packageVerb: "Checks role",
-    packageDetail: "Verifies caller role before execution",
+    packageDetail: "Checks the role of the task creator before the call runs",
     resultKind: "refused",
     resultBadge: "Blocked",
     resultPreview: "db-query(sql)",
@@ -323,16 +323,16 @@ const SIMPLE_SCENES: Record<string, SimpleSceneSpec> = {
   },
   "require-verification-note": {
     eventKind: "tool",
-    eventHeader: "complete-task",
-    eventMeta: "output",
-    eventCode: 'complete(no "Verified:" line)',
-    eventBody: "Missing verification marker",
+    eventHeader: "store-progress",
+    eventMeta: "completed",
+    eventCode: 'status: "completed", output: "Done"',
+    eventBody: "The output has no verification marker",
     eventDetail: "Hook: pre.tool.call",
     packageVerb: "Checks note",
     packageDetail: 'Requires marker text (default "Verified:")',
     resultKind: "refused",
     resultBadge: "Blocked",
-    resultPreview: "complete-task",
+    resultPreview: "store-progress",
     resultBody: "Add a verification line first",
     resultDetail: "Agent states how it checked the work",
   },
@@ -354,6 +354,8 @@ const SIMPLE_SCENES: Record<string, SimpleSceneSpec> = {
 
 /** The example of an extension, or undefined when nobody wrote one. */
 export function exampleGraphData(name: string): ExampleGraphData | undefined {
-  const scene = SIMPLE_SCENES[name];
-  return COMPLEX_GRAPHS[name] ?? (scene ? simpleGraph(scene) : undefined);
+  // A custom extension can have any name, `constructor` included.
+  if (Object.hasOwn(COMPLEX_GRAPHS, name)) return COMPLEX_GRAPHS[name];
+  const scene = Object.hasOwn(SIMPLE_SCENES, name) ? SIMPLE_SCENES[name] : undefined;
+  return scene ? simpleGraph(scene) : undefined;
 }

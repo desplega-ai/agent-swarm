@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  Cpu,
   CreditCard,
   HardDrive,
   Info,
@@ -196,8 +197,8 @@ export function AccessList({ operations }: { operations: string[] | null }) {
     return (
       <p className="flex items-start gap-2.5 text-sm leading-5 text-muted-foreground">
         <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-        This dashboard does not know the permissions of this version. Manage lists them after the
-        install.
+        This dashboard does not know the permissions of this version. It lists them when the
+        dashboard and the server are on the same release.
       </p>
     );
   }
@@ -239,15 +240,18 @@ export function AccessList({ operations }: { operations: string[] | null }) {
   );
 }
 
-/** What no extension can do, with or without a grant: one line, with the full list behind it. */
+/**
+ * The limits of an extension. The grants govern the swarm API only: hook code runs inside the
+ * API process, so the second line says what it can reach there.
+ */
 export function NeverList() {
   return (
-    <ul className="flex flex-col">
+    <ul className="flex flex-col gap-2.5">
       <Row
         icon={Ban}
         tone="no"
         info={
-          <InfoPop label="The full list of what an extension can never do">
+          <InfoPop label="The full list of what the swarm API never lets an extension do">
             <p className="mb-1.5 font-medium">No grant opens these to an extension:</p>
             <ul className="flex flex-col gap-1 text-muted-foreground">
               {NEVER_ALLOWED.map((line) => (
@@ -261,7 +265,23 @@ export function NeverList() {
         }
       >
         <span className="text-muted-foreground">
-          Read secrets, manage people or change the swarm setup
+          Through the swarm API: read stored secrets, manage people or change the swarm setup
+        </span>
+      </Row>
+      <Row
+        icon={Cpu}
+        info={
+          <InfoPop label="More about: Its hooks run inside the API server">
+            <p>
+              Hook code runs in the process of the API server. It can read the environment of that
+              process, credentials included, and call other services. The grants do not limit that.
+              Install only code that you trust.
+            </p>
+          </InfoPop>
+        }
+      >
+        <span className="text-muted-foreground">
+          Its hooks run inside the API server and can read its environment
         </span>
       </Row>
     </ul>
@@ -294,7 +314,7 @@ interface NeedCheck {
 function useNeedChecks(needs: PackageNeed[]): NeedCheck[] {
   const keys = needs.flatMap((need) => {
     const def = integrationOf(need);
-    return def ? getPresenceKeys(def) : (need.keys ?? []);
+    return def ? getPresenceKeys(def) : [...(need.keys ?? []), ...(need.keySets ?? []).flat(2)];
   });
   const { data: configs } = useConfigs({ scope: "global" });
   const { data: presence } = useEnvPresence(keys);
@@ -306,9 +326,18 @@ function useNeedChecks(needs: PackageNeed[]): NeedCheck[] {
         ? { state: "met", proof: `${need.label} is connected to this swarm` }
         : { state: "missing" };
     }
-    if (!need.keys?.length) return { state: "unknown" };
-    const found = need.keys.find((key) => findConfigForKey(configs, key) || presence?.[key]);
-    return found ? { state: "met", proof: `${found} is set on this swarm` } : { state: "missing" };
+    if (!need.keys?.length && !need.keySets?.length) return { state: "unknown" };
+    const has = (key: string) => Boolean(findConfigForKey(configs, key) || presence?.[key]);
+    const found = need.keys?.find(has);
+    if (found) return { state: "met", proof: `${found} is set on this swarm` };
+    // Another way to meet it: one key of each group.
+    for (const groups of need.keySets ?? []) {
+      const set = groups.map((group) => group.find(has));
+      if (set.every(Boolean)) {
+        return { state: "met", proof: `${set.join(" and ")} are set on this swarm` };
+      }
+    }
+    return { state: "missing" };
   });
 }
 
@@ -415,7 +444,10 @@ export function EnableSwitch({
       onCheckedChange={(next) => {
         const mutation = next ? enable : disable;
         mutation.mutate(undefined, {
-          onSuccess: () => toast.success(`${pkg.title} is ${next ? "on" : "off"}`),
+          onSuccess: () => {
+            toast.success(`${pkg.title} is ${next ? "on" : "off"}`);
+            if (next && pkg.enableWarning) toast.warning(pkg.enableWarning);
+          },
           onError: (err) => toast.error(err instanceof Error ? err.message : "The change failed"),
         });
       }}
@@ -433,36 +465,62 @@ export function EnableSwitch({
 function useInstallFlow(pkg: MarketplacePackage, onInstalled?: () => void) {
   const queryClient = useQueryClient();
   const install = useInstallExtension();
-  // With unknown permissions it stays off, so that an admin can read them first.
-  const [enable, setEnable] = useState(pkg.operations !== null);
+  // Off by default when the operator must do something first.
+  const [enable, setEnable] = useState(pkg.enableWarning === null);
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(pkg.settings.map((s) => [s.key, s.defaultValue ?? ""])),
   );
   const [error, setError] = useState<string | null>(null);
+  // One submit covers two calls. `step` stays set through both, so a second click sends nothing.
+  const [step, setStep] = useState<"install" | "enable" | null>(null);
+  // Set when the install passed and the activation failed: a retry only activates.
+  const [installedId, setInstalledId] = useState<string | null>(null);
 
   const settings = pkg.settings;
   const required = settings.filter((setting) => setting.required);
   const missing = required.some((setting) => !values[setting.key]?.trim());
+  // Install is consent: without the list of permissions there is nothing to consent to.
+  const unknown = pkg.operations === null;
+
+  async function turnOn(id: string) {
+    setStep("enable");
+    try {
+      await api.enableExtension(id);
+    } catch (err) {
+      setInstalledId(id);
+      const reason = err instanceof Error ? err.message : "the request failed";
+      setError(`${pkg.title} is installed, but it did not turn on: ${reason}`);
+      return false;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["extensions"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension-catalog"] });
+    }
+    return true;
+  }
 
   async function submit() {
+    if (step || unknown) return;
     setError(null);
-    const config: Record<string, unknown> = {};
-    for (const setting of settings) {
-      const raw = values[setting.key]?.trim() ?? "";
-      if (raw && raw !== (setting.defaultValue ?? "")) {
-        config[setting.key] = settingValue(setting, raw);
-      }
-    }
     try {
+      if (installedId) {
+        if (!(await turnOn(installedId))) return;
+        toast.success(`${pkg.title} is on`);
+        onInstalled?.();
+        return;
+      }
+      const config: Record<string, unknown> = {};
+      for (const setting of settings) {
+        const raw = values[setting.key]?.trim() ?? "";
+        if (raw && raw !== (setting.defaultValue ?? "")) {
+          config[setting.key] = settingValue(setting, raw);
+        }
+      }
+      setStep("install");
       const result = await install.mutateAsync({
         template: pkg.name,
         ...(Object.keys(config).length > 0 ? { config } : {}),
       });
-      if (enable) {
-        await api.enableExtension(result.extension.id);
-        void queryClient.invalidateQueries({ queryKey: ["extensions"] });
-        void queryClient.invalidateQueries({ queryKey: ["extension-catalog"] });
-      }
+      if (enable && !(await turnOn(result.extension.id))) return;
       toast.success(`${pkg.title} is installed${enable ? " and on" : ""}`);
       // A caller who may not grant: some of its calls are denied until an admin grants them.
       const notice = installGrantsNotice(result);
@@ -476,6 +534,8 @@ function useInstallFlow(pkg: MarketplacePackage, onInstalled?: () => void) {
             ? err.message
             : "The install failed";
       setError(detail);
+    } finally {
+      setStep(null);
     }
   }
 
@@ -486,13 +546,20 @@ function useInstallFlow(pkg: MarketplacePackage, onInstalled?: () => void) {
     setValues,
     error,
     required,
-    pending: install.isPending,
-    blocked: missing || install.isPending,
-    submitLabel: install.isPending
-      ? "Installing"
-      : pkg.operations?.length
-        ? "Allow and install"
-        : "Install",
+    unknown,
+    /** The install passed, the activation did not. */
+    installed: installedId !== null,
+    blocked: unknown || step !== null || (!installedId && missing),
+    submitLabel:
+      step === "install"
+        ? "Installing"
+        : step === "enable"
+          ? "Turning on"
+          : installedId
+            ? "Turn on"
+            : pkg.operations?.length
+              ? "Allow and install"
+              : "Install",
     submit,
   };
 }
@@ -540,10 +607,13 @@ function InstallFields({
         </section>
       ) : null}
 
+      {pkg.enableWarning ? <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout> : null}
+
       <div className="flex items-start gap-2.5">
         <Checkbox
           id={`${id}-enable`}
           checked={flow.enable}
+          disabled={flow.installed}
           onCheckedChange={(checked) => flow.setEnable(checked === true)}
           className="mt-0.5"
         />
@@ -613,13 +683,23 @@ function InstallBody({ pkg, onDone }: { pkg: MarketplacePackage; onDone: () => v
         <section>
           <h3 className="mb-2.5 flex items-center gap-1.5 text-sm font-medium">
             <ShieldCheck aria-hidden="true" className="size-4 text-status-success-strong" />
-            {pkg.operations?.length === 0 ? "It asks no permission" : "The install allows it to"}
+            {flow.unknown
+              ? "Its permissions"
+              : pkg.operations?.length === 0
+                ? "It asks no permission"
+                : "The install allows it to"}
           </h3>
           <AccessList operations={pkg.operations} />
+          {flow.unknown ? (
+            <AlertCallout tone="warning" className="mt-3">
+              An install grants the permissions that the code uses. This dashboard cannot list them
+              for version {pkg.version}, so it does not install it.
+            </AlertCallout>
+          ) : null}
         </section>
 
         <section>
-          <h3 className="mb-2.5 text-sm font-medium">It can never</h3>
+          <h3 className="mb-2.5 text-sm font-medium">Its limits</h3>
           <NeverList />
         </section>
 

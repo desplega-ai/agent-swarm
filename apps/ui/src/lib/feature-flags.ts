@@ -20,23 +20,32 @@ export function isFlagOn(value: string | undefined): boolean {
   return normalized === "true" || normalized === "1";
 }
 
+/** When this page load started. Stored rows from before it are not an answer of the server. */
+const PAGE_LOADED_AT = Date.now();
+
 export interface FeatureFlagState {
   open: boolean;
   /** The server did not answer yet: decide nothing. */
   loading: boolean;
+  /** The configuration did not load, for another reason than a missing right. */
+  failed: boolean;
+  retry: () => void;
 }
 
 /**
  * Reads `AS_FF_<flag>` from the global configuration rows. A caller whose role cannot read the
- * configuration gets `open: false`. Stored rows can be old, and a request can fail before the
- * dashboard has its connection: `loading` stays true until the server answers this page load.
+ * configuration gets `open: false`. Stored rows can be old: a flag opens only on an answer that
+ * the server gave in this page load, so a flag that was turned off elsewhere shows nothing.
  */
 export function useFeatureFlag(flag: FeatureFlag): FeatureFlagState {
-  const { data, error, isSuccess, isFetchedAfterMount } = useConfigs({ scope: "global" });
+  const { data, error, isError, dataUpdatedAt, refetch } = useConfigs({ scope: "global" });
   const key = `${FEATURE_FLAG_PREFIX}${flag}`;
   const refused = error?.message.endsWith(": 403") ?? false;
+  const answered = dataUpdatedAt >= PAGE_LOADED_AT;
   return {
-    open: isFlagOn(data?.find((entry) => entry.key === key)?.value),
-    loading: !refused && !(isSuccess && isFetchedAfterMount),
+    open: !refused && answered && isFlagOn(data?.find((entry) => entry.key === key)?.value),
+    loading: !refused && !answered && !isError,
+    failed: !refused && !answered && isError,
+    retry: () => void refetch(),
   };
 }

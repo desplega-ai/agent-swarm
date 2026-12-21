@@ -11,7 +11,7 @@ import { installedVersion } from "@/lib/runtime-operations";
 import { type MarketplacePackage, operationLabel } from "./marketplace-data";
 
 function permissionText(operations: string[] | null | undefined): string {
-  if (!operations) return "See Manage for its permissions";
+  if (!operations) return "Not known to this dashboard";
   if (operations.length === 0) return "Keep its own private state only";
   return operations.map((operation) => operationLabel(operation) ?? operation).join(", ");
 }
@@ -24,6 +24,8 @@ function useUpdatePackage(pkg: MarketplacePackage) {
   const [error, setError] = useState<string | null>(null);
 
   async function update() {
+    // An update grants what the new code uses: without the list there is nothing to allow.
+    if (pending || pkg.operations === null) return;
     setPending(true);
     setError(null);
     try {
@@ -64,7 +66,7 @@ export function UpdatePanel({
   if (!pkg.update || !pkg.installed) return null;
   const { legacy } = pkg.installed;
   const rows = [
-    { label: "Version", before: pkg.update.from ?? "An older version", after: pkg.version },
+    { label: "Version", before: pkg.update.from, after: pkg.version },
     {
       label: "Runs as",
       before: legacy ? "An agent with Lead rights" : "Itself",
@@ -81,24 +83,29 @@ export function UpdatePanel({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="flex flex-wrap items-center gap-1 text-sm font-medium">
-            Update available:
-            {pkg.update.from ? (
-              <>
-                {" "}
-                {pkg.update.from}
-                <ArrowRight aria-label="to" className="size-3.5" />
-              </>
-            ) : null}
+            Update available: {pkg.update.from}
+            <ArrowRight aria-label="to" className="size-3.5" />
             {pkg.version}
           </h2>
           <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
             Your settings stay. The old version stays stored, so you can go back to it in Manage.
           </p>
         </div>
-        <Button type="button" size="sm" disabled={pending} onClick={update}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={pending || pkg.operations === null}
+          onClick={update}
+        >
           {pending ? "Updating" : pkg.operations?.length ? "Allow and update" : "Update"}
         </Button>
       </div>
+      {pkg.operations === null ? (
+        <AlertCallout tone="warning">
+          An update grants the permissions that the new code uses. This dashboard cannot list them
+          for version {pkg.version}, so it does not update it.
+        </AlertCallout>
+      ) : null}
       {error ? <AlertCallout tone="error">{error}</AlertCallout> : null}
       <div className="overflow-hidden rounded-md border border-border text-sm">
         <div className="hidden grid-cols-[7rem_1fr_1fr] gap-3 border-b border-border bg-muted/40 px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground sm:grid">

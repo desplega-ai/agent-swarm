@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils";
 import { exampleGraphData } from "./example-data";
 import { ExampleFlow } from "./example-flow";
 import { HookList } from "./hook-list";
-import { packageCoverSrc } from "./icon-color";
 import { InstallButton } from "./install-button";
 import { ItemSections } from "./item-sections";
 import { type MarketplacePackage, useMarketplace } from "./marketplace-data";
@@ -30,8 +29,8 @@ import {
   PublisherMark,
   StatusBadge,
 } from "./package-parts";
-import { PackageIcon, useCoverLook } from "./package-visuals";
-import { Block } from "./page-block";
+import { coverSrcOf, PackageIcon, useCoverLook } from "./package-visuals";
+import { Block, LoadFailed } from "./page-block";
 import { RelatedPackages } from "./related-packages";
 import { UpdatePanel } from "./update-panel";
 
@@ -69,10 +68,9 @@ function SettingsList({ pkg }: { pkg: MarketplacePackage }) {
   );
 }
 
-/** The version that runs here, or the version that an install gives. */
+/** The installed version, or the version that an install gives. */
 function shownVersion(pkg: MarketplacePackage): string {
-  if (!pkg.update) return pkg.version;
-  return pkg.update.from ?? `before ${pkg.version}`;
+  return pkg.update?.from ?? pkg.version;
 }
 
 function facts(pkg: MarketplacePackage): [string, ReactNode][] {
@@ -90,9 +88,11 @@ function facts(pkg: MarketplacePackage): [string, ReactNode][] {
 function AccessSection({
   pkg,
   grants,
+  onRetry,
 }: {
   pkg: MarketplacePackage;
   grants: PackageDetailData["grants"];
+  onRetry: () => void;
 }) {
   if (pkg.installed?.legacy) {
     return (
@@ -107,7 +107,17 @@ function AccessSection({
     );
   }
   if (!pkg.installed) return <AccessList operations={pkg.operations} />;
-  if (!grants) return <Skeleton className="h-16 w-full" />;
+  if (grants === undefined) return <Skeleton className="h-16 w-full" />;
+  if (grants === null) {
+    return (
+      <div className="flex flex-col items-start gap-2 text-sm leading-5 text-muted-foreground">
+        <p>The server did not give its permissions. Manage shows them too.</p>
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-2.5">
       <AccessList operations={grants.granted} />
@@ -127,10 +137,12 @@ function AccessSection({
 function AccessPanel({
   pkg,
   grants,
+  onRetry,
   onInstall,
 }: {
   pkg: MarketplacePackage;
   grants: PackageDetailData["grants"];
+  onRetry: () => void;
   onInstall: () => void;
 }) {
   return (
@@ -138,17 +150,19 @@ function AccessPanel({
       <div className="border-b border-border px-4 py-3">
         <h2 className="text-sm font-medium">What it may do</h2>
         <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-          {pkg.installed ? "Its permissions now." : "The install allows these. Nothing else."}
+          {pkg.installed
+            ? "Its swarm API permissions now."
+            : "The install grants these swarm API operations."}
         </p>
       </div>
 
       {/* No second scrollbar next to the one of the page: the content fits in most windows. */}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <AccessSection pkg={pkg} grants={grants} />
+        <AccessSection pkg={pkg} grants={grants} onRetry={onRetry} />
         {/* A legacy install acts as an agent with Lead rights: these limits do not hold for it. */}
         {pkg.installed?.legacy ? null : (
           <div className="border-t border-border pt-3">
-            <h3 className={cn(SMALL_CAPS, "mb-2.5")}>Can never</h3>
+            <h3 className={cn(SMALL_CAPS, "mb-2.5")}>Limits</h3>
             <NeverList />
           </div>
         )}
@@ -200,11 +214,12 @@ export default function MarketplacePackagePage() {
 function PackageDetail() {
   const browseHref = useBrowseHref();
   const { name } = useParams<{ name: string }>();
-  const { packages, isLoading } = useMarketplace();
+  const { packages, isLoading, ready, error, retry } = useMarketplace();
   const [installOpen, setInstallOpen] = useState(false);
   const pkg = packages.find((entry) => entry.name === name);
   const cover = useCoverLook(pkg);
-  const { content, grants } = usePackageContent(pkg);
+  const detail = usePackageContent(pkg);
+  const { content, grants } = detail;
 
   // A link to another extension keeps this page mounted: start it at the top again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the extension changes
@@ -214,6 +229,9 @@ function PackageDetail() {
   }, [name]);
 
   if (isLoading) return <PageSkeleton />;
+  // Without both lists the page knows neither the extension nor its state: no action, no
+  // "not found".
+  if (!ready) return <LoadFailed error={error} onRetry={retry} />;
 
   if (!pkg) {
     return (
@@ -233,8 +251,8 @@ function PackageDetail() {
     );
   }
 
-  const heroImage = packageCoverSrc(pkg.name);
-  const example = exampleGraphData(pkg.name);
+  const heroImage = coverSrcOf(pkg);
+  const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
   const Icon = pkg.icon;
 
   return (
@@ -323,11 +341,25 @@ function PackageDetail() {
             </div>
           ) : null}
           <p className="text-[15px] leading-7">{pkg.description}</p>
+          {pkg.enableWarning && !pkg.installed?.enabled ? (
+            <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
+          ) : null}
+          {pkg.installed?.pendingVersion ? (
+            <AlertCallout tone="neutral" role="note">
+              A stored version above the active one exists. Manage shows the versions and activates
+              one.
+            </AlertCallout>
+          ) : null}
           <UpdatePanel pkg={pkg} granted={grants?.granted} />
         </div>
 
         <aside className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <AccessPanel pkg={pkg} grants={grants} onInstall={() => setInstallOpen(true)} />
+          <AccessPanel
+            pkg={pkg}
+            grants={grants}
+            onRetry={detail.retry}
+            onInstall={() => setInstallOpen(true)}
+          />
         </aside>
 
         <div className="flex min-w-0 flex-col gap-8 lg:col-start-1">
@@ -338,10 +370,20 @@ function PackageDetail() {
           ) : null}
 
           {content === undefined ? <Skeleton className="h-28 w-full" /> : null}
-          {content === null ? (
+          {content === null && detail.failed ? (
+            <AlertCallout tone="error">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                The hooks and the items of the installed version did not load.
+                <Button type="button" size="sm" variant="outline" onClick={detail.retry}>
+                  Try again
+                </Button>
+              </span>
+            </AlertCallout>
+          ) : null}
+          {content === null && !detail.failed ? (
             <AlertCallout tone="neutral" role="note">
-              This dashboard cannot show the hooks and the items of version {pkg.version}. Install
-              it, and Manage shows its files.
+              This dashboard has no files of version {pkg.version}, so it cannot show its hooks and
+              its items. It shows them when the dashboard and the server are on the same release.
             </AlertCallout>
           ) : null}
           {content ? (

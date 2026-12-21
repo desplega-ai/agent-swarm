@@ -299,12 +299,12 @@ function ExampleGraphInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(initial.nodes);
   const [layoutTick, setLayoutTick] = useState(0);
   const lastSignatureRef = useRef<string | null>(null);
-  const fittedInteractiveTickRef = useRef<number>(-1);
+  const fittedInteractiveTickRef = useRef("");
 
   useEffect(() => {
     setNodes(initial.nodes);
     lastSignatureRef.current = null;
-    fittedInteractiveTickRef.current = -1;
+    fittedInteractiveTickRef.current = "";
     onBoundsChange?.(initial.bounds);
   }, [initial, onBoundsChange, setNodes]);
 
@@ -360,10 +360,14 @@ function ExampleGraphInner({
 
   useEffect(() => {
     if (rfWidth <= 0 || rfHeight <= 0) return;
-    if (interactive && fittedInteractiveTickRef.current === layoutTick) return;
-    fittedInteractiveTickRef.current = layoutTick;
+    // One fit per layout and per canvas size: a resize of the enlarged view fits again, a pan
+    // or a zoom by the user does not.
+    const fitKey = `${layoutTick}:${rfWidth}x${rfHeight}`;
+    if (interactive && fittedInteractiveTickRef.current === fitKey) return;
 
     const frame = requestAnimationFrame(() => {
+      // Marked here, so that a frame that was cancelled does not count as a fit.
+      fittedInteractiveTickRef.current = fitKey;
       void fitView({
         padding: fitViewPadding,
         minZoom: interactive ? 0.35 : 0.45,
@@ -479,7 +483,9 @@ function EnlargedDialogBody({
         </div>
       </DialogHeader>
 
+      {/* A drag on the graph moves the graph: it must not close the drawer on a phone. */}
       <div
+        data-vaul-no-drag
         className={cn(
           "relative min-w-0 border-t border-border bg-surface",
           touch ? "h-[65dvh] min-h-[320px]" : "min-h-0 flex-1",
