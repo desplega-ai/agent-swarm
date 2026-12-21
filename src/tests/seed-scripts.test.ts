@@ -673,26 +673,42 @@ describe("dreaming-heartbeat pin harvest targets", () => {
     return { columns, rows: objs.map((o) => columns.map((c) => o[c])) };
   };
 
-  async function runApply(opts: { victimKey: string; planHits: string[] }) {
+  async function runApply(opts: {
+    victimKey: string;
+    planHits: string[];
+    victimAgentId?: string | null;
+  }) {
     const live =
       "# HB\n\n## Tracked Items\n\n📌 **Pin A**: a long pinned note about pin a\n- **Item B**: open\n";
     const next = "# HB\n\n## Tracked Items\n\n- **Item B**: open\n";
     let hb = live;
     const mem = new Map<string, Record<string, unknown>>();
-    const addRow = (id: string, name: string, content: string, key = `swarm/manual/${id}`) =>
+    const addRow = (
+      id: string,
+      name: string,
+      content: string,
+      key = `swarm/manual/${id}`,
+      agentId: string | null = null,
+    ) =>
       mem.set(id, {
         id,
         key,
         name,
-        scope: "swarm",
+        scope: agentId ? "agent" : "swarm",
         source: "manual",
-        agentId: null,
+        agentId,
         totalChunks: 1,
         content,
         expiresAt: null,
         createdAt: new Date().toISOString(),
       });
-    addRow("victim-1", "someone-else", "Curated text someone else owns.", opts.victimKey);
+    addRow(
+      "victim-1",
+      "someone-else",
+      "Curated text someone else owns.",
+      opts.victimKey,
+      opts.victimAgentId ?? null,
+    );
     const edits: Record<string, unknown>[] = [];
     const stores: Record<string, unknown>[] = [];
     const ctx = {

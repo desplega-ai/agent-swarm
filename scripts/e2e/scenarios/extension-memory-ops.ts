@@ -16,6 +16,7 @@ import {
   expectToolOk,
   registerAgent,
 } from "./knowledge-helpers";
+import { expectRunOk, runScript } from "./script-helpers";
 
 /**
  * Memory tools (`memory-store`, `memory-edit`, `memory-delete`, `memory-search`, `memory-get`,
@@ -107,6 +108,13 @@ const extension: SwarmExtension = (api) => {
     const encoded = slash === -1 ? "" : raw.slice(slash + 1).replace(/-/g, "+").replace(/_/g, "/");
     const padded = encoded + "=".repeat((4 - (encoded.length % 4)) % 4);
     const payload = encoded ? JSON.parse(atob(padded)) : {};
+    if (typeof payload.repeatChar === "string" && typeof payload.repeatCount === "number") {
+      const field = typeof payload.repeatField === "string" ? payload.repeatField : "content";
+      payload[field] = payload.repeatChar.repeat(payload.repeatCount);
+      delete payload.repeatChar;
+      delete payload.repeatCount;
+      delete payload.repeatField;
+    }
     let result: unknown;
     try {
       if (op === "store") {
@@ -140,6 +148,68 @@ const extension: SwarmExtension = (api) => {
   api.on("post.memory.changed", async (event, ctx) => {
     if (event.action === "purged") return;
     await ctx.state.set("heard:" + event.memory.id, event.action);
+  });
+};
+
+export default extension;
+`;
+}
+
+function rateHooks(mark: string): string {
+  return `
+import { block, type SwarmExtension } from "swarm-extension";
+
+type Answer = { success?: boolean; status?: number; message?: string; data?: Record<string, any> };
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.tool.call", async (event, ctx) => {
+    const args = (event.args ?? {}) as { key?: unknown };
+    if (event.tool !== "kv-get" || typeof args.key !== "string") return;
+    if (!args.key.startsWith("${mark}-burst/")) return;
+    const encoded = args.key.slice(${mark.length + 7}).replace(/-/g, "+").replace(/_/g, "/");
+    const padded = encoded + "=".repeat((4 - (encoded.length % 4)) % 4);
+    const payload = encoded ? JSON.parse(atob(padded)) : {};
+    let okCount = 0;
+    let earlyFailure: unknown = null;
+    for (let batch = 0; batch < 6 && !earlyFailure; batch++) {
+      const results = (await Promise.all(
+        Array.from({ length: 10 }, (_, j) => {
+          const i = batch * 10 + j + 1;
+          return ctx.swarm.memory_store({
+            name: "rate-${mark}-" + i,
+            content: "rate budget item " + i,
+          });
+        }),
+      )) as Answer[];
+      for (const r of results) {
+        if (r?.success === true) okCount++;
+        else if (!earlyFailure) earlyFailure = { status: r?.status, message: r?.message ?? r?.data?.error };
+      }
+    }
+    const call61 = (await ctx.swarm.memory_store({
+      name: "rate-${mark}-61",
+      content: "rate budget item 61",
+    })) as Answer;
+    const taskRes = (await ctx.swarm.task_send({
+      task: "separate budget check ${mark}",
+      allowDuplicate: true,
+    })) as Answer;
+    return block(
+      JSON.stringify({
+        okCount,
+        earlyFailure,
+        call61: {
+          success: call61?.success,
+          status: call61?.status,
+          message: call61?.message ?? call61?.data?.message ?? call61?.data?.error,
+        },
+        taskSend: {
+          success: taskRes?.success,
+          status: taskRes?.status,
+          message: taskRes?.message ?? taskRes?.data?.message ?? taskRes?.data?.error,
+        },
+      }),
+    );
   });
 };
 
@@ -258,12 +328,14 @@ export const extensionMemoryOps: Scenario = {
     };
 
     let workerSession: Awaited<ReturnType<ScenarioContext["connectMcp"]>> | undefined;
+    let leadSession: Awaited<ReturnType<ScenarioContext["connectMcp"]>> | undefined;
     try {
       const admin = await adminToken(ctx.api, `e2e-mem-admin-${mark}`);
       const workerId = await registerAgent(ctx, `emem-worker-${mark}`);
       const leadId = await ensureLead(ctx);
       const session = await ctx.connectMcp(workerId);
       workerSession = session;
+      leadSession = await ctx.connectMcp(leadId);
       const workerTaskId = await createPinnedTask(ctx, workerId, `emem foreign task ${mark}`);
 
       // Trigger hook via kv-get on workerSession and parse JSON from block reason.
@@ -467,6 +539,223 @@ export const extensionMemoryOps: Scenario = {
         );
       }
 
+      // 16 KB size cap on memory-store and memory-edit for extension callers; agents unchanged.
+      const exactMaxStored = await invoke(mark, "store", {
+        name: `ExtA max16k ${mark}`,
+        repeatChar: "a",
+        repeatCount: 16 * 1024,
+      });
+      expect(
+        exactMaxStored.success === true,
+        `16 KB exact store should succeed: ${JSON.stringify(exactMaxStored)}`,
+      );
+      const overMaxAscii = await invoke(mark, "store", {
+        name: `ExtA over16k ${mark}`,
+        repeatChar: "a",
+        repeatCount: 16 * 1024 + 1,
+      });
+      expect(
+        overMaxAscii.success === false &&
+          overMaxAscii.code === "forbidden" &&
+          String(overMaxAscii.message).includes("16 KB"),
+        `16 KB + 1 store must be refused: ${JSON.stringify(overMaxAscii)}`,
+      );
+      // Multi-byte UTF-8: 8193 * 2 = 16386 bytes > 16384 even though character count is 8193.
+      const overMaxUtf8 = await invoke(mark, "store", {
+        name: `ExtA over16k utf8 ${mark}`,
+        repeatChar: "é",
+        repeatCount: 8193,
+      });
+      expect(
+        overMaxUtf8.success === false && overMaxUtf8.code === "forbidden",
+        `multi-byte >16 KB store must be refused: ${JSON.stringify(overMaxUtf8)}`,
+      );
+      // Agent caller is NOT subject to the 16 KB extension cap.
+      expectToolOk(
+        await callTool(session, "memory-store", {
+          name: `Worker large ${mark}`,
+          content: "w".repeat(17 * 1024),
+          scope: "agent",
+        }),
+        "agent >16 KB memory-store must still succeed",
+      );
+
+      // Lead MCP memory-search, REST list, REST keys, and dreaming-memtax plan all exclude extension memories.
+      for (const scope of ["all", "agent"] as const) {
+        const leadSearch = expectToolOk(
+          await callTool(leadSession, "memory-search", {
+            query: `axolotl${mark}`,
+            scope,
+            limit: 10,
+          }),
+          `lead memory-search (${scope})`,
+        );
+        const leadResultIds = ((leadSearch.data.results as Array<{ id: string }>) ?? []).map(
+          (r) => r.id,
+        );
+        expect(
+          !leadResultIds.includes(extAMem1) && !leadResultIds.includes(extBMemId),
+          `lead memory-search (${scope}) leaked extension memory: ${JSON.stringify(leadResultIds)}`,
+        );
+      }
+      // Control: Lead still recalls an agent's private memory.
+      const leadControl = expectToolOk(
+        await callTool(leadSession, "memory-search", {
+          query: `narwhal${mark}`,
+          scope: "all",
+          limit: 10,
+        }),
+        "lead memory-search control",
+      );
+      expect(
+        ((leadControl.data.results as Array<{ id: string }>) ?? []).some(
+          (r) => r.id === agentPrivateId,
+        ),
+        `lead memory-search control missed agent private memory: ${JSON.stringify(leadControl.data)}`,
+      );
+
+      // REST list (plain + semantic) and keys browser exclude extension memories for Lead/operator.
+      for (const body of [
+        { scope: "all", limit: 100 },
+        { query: `axolotl${mark}`, scope: "all", limit: 20 },
+      ]) {
+        const listed = await ctx.api("POST", "/api/memory/list", { agentId: leadId, body });
+        expectStatus(listed, [200], "lead POST /api/memory/list");
+        const ids = ((asRecord(listed.json).results as Array<{ id: string }>) ?? []).map(
+          (r) => r.id,
+        );
+        expect(
+          !ids.includes(extAMem1) && !ids.includes(extBMemId),
+          `POST /api/memory/list leaked extension memory: ${JSON.stringify(ids)}`,
+        );
+      }
+      const listedKeys = await ctx.api("GET", "/api/memory/keys?prefix=/notes/", {
+        agentId: leadId,
+      });
+      expectStatus(listedKeys, [200], "lead GET /api/memory/keys");
+      const keyList = ((asRecord(listedKeys.json).keys as Array<{ key: string }>) ?? []).map(
+        (k) => k.key,
+      );
+      expect(
+        !keyList.includes(keyedKey),
+        `GET /api/memory/keys leaked extension key: ${JSON.stringify(keyList)}`,
+      );
+
+      // dreaming-memtax plan with an extension memory in the 24h window never lists it (control: worker swarm memory is listed).
+      const memtaxPlan = await runScript(
+        ctx,
+        leadId,
+        { name: "dreaming-memtax", scope: "global", args: { mode: "plan", dryRun: true } },
+        "dreaming-memtax plan",
+      );
+      expectRunOk(memtaxPlan, "dreaming-memtax plan");
+      const planResult = asRecord(memtaxPlan.result);
+      const planDocIds = ((planResult.batches as Array<{ docs?: Array<{ id: string }> }>) ?? [])
+        .flatMap((b) => b.docs ?? [])
+        .map((d) => d.id);
+      expect(
+        planDocIds.includes(swarmTargetId),
+        `dreaming-memtax plan control missed swarmTargetId: ${JSON.stringify(planDocIds)}`,
+      );
+      expect(
+        !planDocIds.includes(extAMem1) && !planDocIds.includes(extBMemId),
+        `dreaming-memtax plan included extension memory: ${JSON.stringify(planDocIds)}`,
+      );
+
+      // Defense in depth: dreaming-memtax-create plan drops extension memories even if supplied in classifyPlan.
+      const createPlan = await runScript(
+        ctx,
+        leadId,
+        {
+          name: "dreaming-memtax-create",
+          scope: "global",
+          args: {
+            mode: "plan",
+            dryRun: true,
+            leadAgentId: leadId,
+            classifyPlan: {
+              batches: [
+                {
+                  batchId: "b1",
+                  docs: [
+                    { id: extAMem1, name: `ExtA fact ${mark}`, text: `axolotl${mark}` },
+                    { id: extBMemId, name: `ExtB note ${mark}`, text: `capybara${mark}` },
+                  ],
+                },
+              ],
+            },
+            classify: {
+              results: [
+                {
+                  status: "completed",
+                  output: {
+                    taskOutput: JSON.stringify({
+                      classifications: [
+                        {
+                          id: extAMem1,
+                          path: `/longterm/workstreams/active/ext-${mark}`,
+                          action: "keep",
+                          reason: "r1",
+                        },
+                        {
+                          id: extBMemId,
+                          path: `/longterm/workstreams/active/ext-${mark}`,
+                          action: "keep",
+                          reason: "r2",
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        },
+        "dreaming-memtax-create plan",
+      );
+      expectRunOk(createPlan, "dreaming-memtax-create plan");
+      const createPlanResult = asRecord(createPlan.result);
+      expect(
+        Array.isArray(createPlanResult.jobs) &&
+          createPlanResult.jobs.length === 0 &&
+          Array.isArray(createPlanResult.skillRoutes) &&
+          createPlanResult.skillRoutes.length === 0,
+        `dreaming-memtax-create plan did not drop extension memories: ${JSON.stringify(createPlanResult)}`,
+      );
+
+      // Forged extension: owner refused on POST /api/memory/index (operator and lead) and inject-learning.
+      const forgedName = `forged-owner-${mark}`;
+      for (const [label, agentId] of [
+        ["shared api key", undefined],
+        ["lead", leadId],
+      ] as const) {
+        const forged = await ctx.api("POST", "/api/memory/index", {
+          ...(agentId ? { agentId } : {}),
+          body: {
+            agentId: `extension:${extAId}`,
+            scope: "agent",
+            name: forgedName,
+            content: `Forged extension memory ${mark}`,
+            source: "manual",
+          },
+        });
+        expectStatus(forged, [403], `forged extension owner on POST /api/memory/index (${label})`);
+      }
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory WHERE name = ${forgedName}`,
+        )?.n === 0,
+        "forged extension memory row was written",
+      );
+      expectToolError(
+        await callTool(leadSession, "inject-learning", {
+          agentId: `extension:${extAId}`,
+          learning: `forged learning ${mark}`,
+          category: "preference",
+        }),
+        "inject-learning with extension: target must fail",
+      );
+
       // Search with own grant only: omitted scope and scope="agent" return own memories only.
       const searchOwn = await invoke(mark, "search", { query: `axolotl${mark}` });
       expect(
@@ -570,6 +859,28 @@ export const extensionMemoryOps: Scenario = {
         ["edit extB", { memoryId: extBMemId, content: "x", intent: "bad" }],
         ["edit worker private", { memoryId: agentPrivateId, content: "x", intent: "bad" }],
         ["edit swarm by id", { memoryId: swarmTargetId, content: "x", intent: "bad" }],
+        [
+          "edit replace >16 KB",
+          {
+            memoryId: extAMem1,
+            mode: "replace",
+            repeatChar: "x",
+            repeatCount: 16 * 1024 + 1,
+            intent: "too big",
+          },
+        ],
+        [
+          "edit exact resulting content >16 KB",
+          {
+            memoryId: extAMem1,
+            mode: "exact",
+            oldString: "limbs",
+            repeatField: "newString",
+            repeatChar: "y",
+            repeatCount: 16 * 1024,
+            intent: "exact too big",
+          },
+        ],
       ] as const) {
         const res = await invoke(mark, "edit", payload);
         expect(
@@ -689,6 +1000,34 @@ export const extensionMemoryOps: Scenario = {
         `v2 edit actor row: ${JSON.stringify(v3Row)}`,
       );
 
+      // Rollback back to v1 keeps the memories (re-grant v1 since activation clears prior grants), then return to v2.
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extAId}/activate-version`, {
+          body: { version: 1, force: true },
+        }),
+        [200],
+        "rollback to v1",
+      );
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory WHERE id = ${extAMem1}`,
+        )?.n === 1,
+        "rollback to v1 deleted extension memory row",
+      );
+      await grantActiveVersion(ctx.api, admin, extAId, ["memory-get"]);
+      const v1AfterRollback = await invoke(mark, "get", { id: extAMem1 });
+      expect(
+        v1AfterRollback.success === true && v1AfterRollback.memory?.id === extAMem1,
+        `rollback to v1 could not read extension memory: ${JSON.stringify(v1AfterRollback)}`,
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extAId}/activate-version`, {
+          body: { version: 2, force: true },
+        }),
+        [200],
+        "re-activate v2",
+      );
+
       // ----------------------------------------------------------- 4. memory-read-swarm ALONE
       await grantActiveVersion(ctx.api, admin, extAId, ["memory-read-swarm"]);
 
@@ -802,7 +1141,154 @@ export const extensionMemoryOps: Scenario = {
           String(asRecord(forcedRate.json).error).includes('no runtime grant for "memory_rate"'),
         `forced memory_rate row opened the tool: HTTP ${forcedRate.status} ${forcedRate.text.slice(0, 300)}`,
       );
+
+      // ----------------------------------------------------------- 7. Per-installation 60/min write budget (separate from send-task)
+      const markRate = `${mark}r`;
+      const installedRate = await installInline(ctx.api, {
+        manifest: {
+          name: `e2e-mem-rate-${mark}`,
+          description: "Memory write rate-limit check",
+          version: "1.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": rateHooks(markRate) },
+      });
+      const extRateId = asString(asRecord(installedRate.extension).id, "extRate id");
+      await grantActiveVersion(ctx.api, admin, extRateId, ["memory-store", "send-task"]);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extRateId}/enable`),
+        [200],
+        "enable extRate",
+      );
+      const rateEncoded = Buffer.from(JSON.stringify({ workerId }), "utf8").toString("base64url");
+      const burstOutcome = expectToolError(
+        await callTool(session, "kv-get", { key: `${markRate}-burst/${rateEncoded}` }),
+        "extRate burst-store",
+      );
+      const burst = JSON.parse(burstOutcome.message) as {
+        okCount: number;
+        earlyFailure: unknown;
+        call61: { success?: boolean; status?: number; message?: string };
+        taskSend: { success?: boolean; status?: number; message?: string };
+      };
+      expect(
+        burst.okCount === 60 && burst.earlyFailure === null,
+        `first 60 memory_store calls did not all succeed: ${JSON.stringify(burst)}`,
+      );
+      expect(
+        burst.call61.success === false &&
+          burst.call61.status === 429 &&
+          String(burst.call61.message).includes("memory-store, memory-edit, memory-delete"),
+        `61st memory_store was not refused with 429 memory-write message: ${JSON.stringify(burst)}`,
+      );
+      expect(
+        burst.taskSend.success === true,
+        `send-task in same window was refused (budgets must be separate): ${JSON.stringify(burst)}`,
+      );
+
+      // ----------------------------------------------------------- 8. Uninstall deletes extension memories, versions, links, and search indexes
+      expect(
+        (ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory WHERE "agentId" = ${`extension:${extAId}`}`,
+        )?.n ?? 0) >= 2,
+        "expected extA memories before uninstall",
+      );
+      expect(
+        (ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory_version WHERE memory_id = ${extAMem1}`,
+        )?.n ?? 0) >= 3,
+        "expected extAMem1 version rows before uninstall",
+      );
+      expect(
+        (ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM memory_link WHERE from_memory_id = ${extAMem1}`,
+        )?.n ?? 0) >= 1,
+        "expected extAMem1 link rows before uninstall",
+      );
+      expect(
+        (ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM memory_fts WHERE memory_id = ${extAMem1}`,
+        )?.n ?? 0) >= 1,
+        "expected extAMem1 FTS row before uninstall",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extAId}/disable`),
+        [200],
+        "disable extA before uninstall",
+      );
+      expectStatus(await ctx.api("DELETE", `/api/extensions/${extAId}`), [200], "uninstall extA");
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory WHERE "agentId" = ${`extension:${extAId}`}`,
+        )?.n === 0,
+        "uninstall left extA agent_memory rows behind",
+      );
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory_version WHERE memory_id = ${extAMem1}`,
+        )?.n === 0,
+        "uninstall left extAMem1 agent_memory_version rows behind",
+      );
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM memory_link WHERE from_memory_id = ${extAMem1} OR ("targetKind" = 'memory' AND "targetId" = ${extAMem1})`,
+        )?.n === 0,
+        "uninstall left extAMem1 memory_link rows behind",
+      );
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM memory_fts WHERE memory_id = ${extAMem1}`,
+        )?.n === 0,
+        "uninstall left extAMem1 memory_fts rows behind",
+      );
+      if (ctx.db.engine === "postgres") {
+        expect(
+          ctx.db.get<{ n: number }>(
+            sql`SELECT count(*) AS n FROM memory_vec WHERE memory_id = ${extAMem1}`,
+          )?.n === 0,
+          "uninstall left extAMem1 memory_vec rows behind",
+        );
+      }
+      // Verify through the API (which loads sqlite-vec / pgvector) that uninstall left zero extra vector rows.
+      const healthAfterUninstall = await ctx.api("GET", "/api/memory/health");
+      expectStatus(healthAfterUninstall, [200], "GET /api/memory/health after uninstall");
+      const healthCounts = asRecord(asRecord(healthAfterUninstall.json).counts);
+      expect(
+        healthCounts.extraInVec === 0,
+        `uninstall left orphan rows in memory_vec: ${JSON.stringify(healthCounts)}`,
+      );
+      // Other extensions' and agents' memories are untouched by extA's uninstall.
+      for (const [label, id] of [
+        ["extB", extBMemId],
+        ["worker private", agentPrivateId],
+        ["swarm target", swarmTargetId],
+      ] as const) {
+        expect(
+          ctx.db.get<{ n: number }>(sql`SELECT count(*) AS n FROM agent_memory WHERE id = ${id}`)
+            ?.n === 1,
+          `extA uninstall deleted ${label} memory`,
+        );
+      }
+      // Uninstall extRate too and confirm its 60 burst memories are removed.
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extRateId}/disable`),
+        [200],
+        "disable extRate before uninstall",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/extensions/${extRateId}`),
+        [200],
+        "uninstall extRate",
+      );
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory WHERE "agentId" = ${`extension:${extRateId}`}`,
+        )?.n === 0,
+        "extRate uninstall left burst memories behind",
+      );
     } finally {
+      await leadSession?.close().catch(() => {});
       await workerSession?.close().catch(() => {});
       await sut.stop();
     }

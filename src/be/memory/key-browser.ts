@@ -205,10 +205,7 @@ export async function getMemoryChunks(
             agentId: anchor.agentId,
           });
   } else {
-    if (
-      claimsExtensionActor(target.agentId) &&
-      options.visibleToAgentId !== target.agentId
-    ) {
+    if (claimsExtensionActor(target.agentId) && options.visibleToAgentId !== target.agentId) {
       return null;
     }
     const matches = await repo.listChunkRowsByKey({
