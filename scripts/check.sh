@@ -173,6 +173,11 @@ drift "extension catalog and manifest schema" \
   "src/extensions/catalog.generated.json templates/extensions/manifest.schema.json" \
   bash -c 'bun run build:extension-catalog && bun run build:extension-schema'
 
+if grep -qE '^(src/be/(seed/|seed-scripts/|seed-skills/|extensions/builtin-(groups|catalog)\.ts$)|src/prompts/|templates/(skills|workflows|schedules)/|scripts/check-builtin-extension-groups(\.test)?\.ts$)' <<<"$touched"; then
+  step "built-in extension groups"
+  bun run check:builtin-extension-groups
+fi
+
 if grep -q '^scripts/e2e/scenarios/' <<<"$changed"; then
   step "e2e scenario orders (vs origin/main and open PRs)"
   bun scripts/check-scenario-orders.ts --open-prs

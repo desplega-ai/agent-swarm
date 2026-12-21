@@ -100,7 +100,10 @@ typecheck → signature + argsSchema extraction → upsert at `global` scope).
 2. Text-import it in `src/be/seed-scripts/index.ts` and add a `SEED_SCRIPTS`
    manifest entry. Write a keyword-rich `description` + `intent` — they power
    `script-search` ranking.
-3. `bun run test:root -- src/tests/seed-scripts.test.ts` typechecks every catalog script and
+3. Assign the script to one built-in extension group in `src/be/extensions/builtin-groups.ts`
+   (any new seeded workflow or schedule also needs an entry there) and run
+   `bun run check:builtin-extension-groups`.
+4. `bun run test:root -- src/tests/seed-scripts.test.ts` typechecks every catalog script and
    verifies seeding + versioning. `bun run test:root -- src/tests/seed.test.ts` covers the
    generic harness.
 

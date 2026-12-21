@@ -172,6 +172,16 @@ The skill bundles `files/example-output.json`.
 The Lint and Type Check job runs both checks.
 Never hand-edit either file.
 
+### Built-in extension groups
+
+Every seeded script, skill, workflow, and schedule belongs to one built-in package in
+`src/be/extensions/builtin-groups.ts`. `src/be/extensions/builtin-catalog.ts` composes their
+in-memory catalog entries (`manifest`, `files`, and `BuiltinAssetMetadata`) from the embedded
+seed sources. Whenever you add, rename, or retire a seeded asset, update
+`src/be/extensions/builtin-groups.ts` and run `bun run check:builtin-extension-groups`
+(`--print` prints the full grouping table). The existing seeders remain the active boot path
+until the built-in boot installer lands in a later PR.
+
 ### Assets
 
 `src/be/extensions/assets.ts` owns asset writes.
