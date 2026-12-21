@@ -24,6 +24,7 @@ export const CREDENTIAL_POOL_VARS = [
   "XAI_API_KEY",
   "ANTIGRAVITY_OAUTH",
   "GEMINI_API_KEY",
+  "MISTRAL_API_KEY",
   // The canonical key var of every OpenAI-compatible registry provider
   // (`@desplega/model-catalog`). Aliases are normalized into these by the
   // runner (`normalizeProviderKeyAliases`), so they never pool.
@@ -160,6 +161,9 @@ export function deriveProviderFromKeyType(keyType: string): string {
       return "antigravity";
     case "DEVIN_API_KEY":
       return "devin";
+    // Mistral Vibe runs on the custom ACP target until it has its own harness.
+    case "MISTRAL_API_KEY":
+      return "acp";
     default:
       return "claude";
   }

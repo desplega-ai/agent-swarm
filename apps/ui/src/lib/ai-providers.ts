@@ -216,6 +216,32 @@ export const AI_PROVIDERS: AiProvider[] = [
     ],
   },
   {
+    id: "mistral-vibe",
+    name: "Mistral Vibe",
+    group: "subscription",
+    type: "Subscription",
+    logo: { src: "/provider-logos/mistral.svg" },
+    harnesses: ["acp"],
+    noun: "key",
+    vendor: "Mistral",
+    poolVar: "MISTRAL_API_KEY",
+    liveCheck: true,
+    summary:
+      "Mistral Vibe on your Mistral plan. Agents rotate across the keys and hold a key that runs out of Vibe allowance until it resets.",
+    steps: [
+      {
+        text: "Create a Vibe CLI key in [Code › Extensions › Vibe CLI](https://chat.mistral.ai/code/extensions). It bills your plan's Vibe allowance (Free, paid or pay-as-you-go).",
+      },
+      { text: "Paste it below. Add one key for each Mistral account." },
+    ],
+    note: "A Mistral Studio API key from console.mistral.ai works too, but it bills per token instead of your Vibe plan.",
+    docs: {
+      label: "Vibe API keys",
+      href: "https://docs.mistral.ai/vibe/code/cli/api-keys-profiles",
+    },
+    fields: [{ key: "MISTRAL_API_KEY", label: "Vibe CLI key", kind: "pool" }],
+  },
+  {
     id: "anthropic",
     name: "Anthropic API key",
     group: "api-key",
