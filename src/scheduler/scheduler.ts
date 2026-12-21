@@ -1,3 +1,4 @@
+import { extensionScriptRunWaitMs } from "@desplega/extensions/runtime-operations";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
@@ -213,6 +214,9 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         extension,
         { sourceScriptRunId: record.id },
         "schedule",
+        // Waits for a run slot of the extension. The serial poller waits too, so the wait is
+        // short: at most half the run's own time budget.
+        extensionScriptRunWaitMs(SCHEDULE_SCRIPT_TIMEOUT_MS),
       );
     } else {
       const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });

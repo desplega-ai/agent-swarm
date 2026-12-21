@@ -374,6 +374,8 @@ The task requester is never consent, because a lead can name any requester on a 
 
 An extension may make at most 60 `send-task` calls per minute, per API process. It does not hear the task events of the tasks it sends. It cannot start or retry a workflow run yet.
 
+At most 8 script runs of an extension are in progress at once, per API process. The count covers `script-run` from a hook, the script nodes of its package workflows and its scheduled scripts. A hook's `script-run` past the limit is refused. A workflow node or a scheduled run waits for a free slot (at most half its time budget, and at most 60 s), then fails with an error that names the limit.
+
 No grant ever opens configuration and secrets, people, roles and credentials, the extension and runtime pool tools, or a write of scripts, workflows, schedules, skills, MCP servers, prompt templates, app schemas, pages or Slack channels. Every other tool is denied too.
 
 Anyone who can read extensions can read their grants.

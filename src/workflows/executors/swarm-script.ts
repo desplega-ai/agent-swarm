@@ -1,3 +1,4 @@
+import { extensionScriptRunWaitMs } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { getWorkflowRunOriginChain } from "../../be/db/workflow-runs";
 import {
@@ -229,6 +230,8 @@ export class SwarmScriptExecutor extends BaseExecutor<
           // As for an agent: rows the script creates point back at this step.
           await runScriptProvenance(meta.stepId, meta.runId),
           "workflow_node",
+          // A fan-out waits for a run slot of the extension, inside this step's budget.
+          extensionScriptRunWaitMs(config.timeoutMs),
         )
       : await this.runAsAgent(config, resolved.source, resolved.script.executor, agentId, meta);
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {

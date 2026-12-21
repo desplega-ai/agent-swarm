@@ -76,28 +76,102 @@ export function createCallLimiter(limit = EXTENSION_CREATE_CALLS_PER_MINUTE, win
 /** The most `script-run` calls one installation may make per minute. */
 export const EXTENSION_SCRIPT_RUNS_PER_MINUTE = 60;
 
-/** The most `script-run` runs of one installation that may be in progress at once. */
+/**
+ * The most script runs of one installation that may be in progress at once, in one process. The
+ * count covers every run that acts as the extension: `script-run` from a hook, the `swarm-script`
+ * nodes of its package workflows and its scheduled scripts.
+ */
 export const EXTENSION_CONCURRENT_SCRIPT_RUNS = 8;
 
+/** The longest a workflow node or a scheduled run of an extension waits for a free run slot. */
+export const EXTENSION_SCRIPT_RUN_WAIT_MS = 60_000;
+
 /**
- * A count of the runs in progress per installation, in one process. `enter` returns a release
- * function, or null (and counts nothing) while `limit` runs of that installation are in progress.
+ * How long a run with a time budget of `budgetMs` waits for a slot: half its budget, at most
+ * EXTENSION_SCRIPT_RUN_WAIT_MS. The step watchdog of a workflow counts the wait too, so the wait
+ * ends first, with an error that names the limit. The serial scheduler poller waits with it.
+ */
+export function extensionScriptRunWaitMs(budgetMs: number): number {
+  return Math.min(EXTENSION_SCRIPT_RUN_WAIT_MS, Math.floor(budgetMs / 2));
+}
+
+/** No run slot of the installation was free, or none became free within the wait. */
+export class TooManyScriptRunsError extends Error {
+  readonly code = "too_many_runs";
+}
+
+/**
+ * A count of the runs in progress per installation, in one process, with a first-in, first-out
+ * queue. `run` starts `task` in a free slot and frees the slot when `task` settles. While `limit`
+ * runs are in progress, it waits up to `waitMs` for a slot, then rejects with
+ * TooManyScriptRunsError. With `waitMs` 0 it rejects at once. An abort of `signal` takes the
+ * waiter out of the queue. A freed slot goes to the oldest waiter, so a new run never jumps it.
  */
 export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) {
   const running = new Map<string, number>();
-  return {
-    enter(extensionId: string): (() => void) | null {
-      const count = running.get(extensionId) ?? 0;
-      if (count >= limit) return null;
-      running.set(extensionId, count + 1);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        const left = (running.get(extensionId) ?? 1) - 1;
-        if (left > 0) running.set(extensionId, left);
-        else running.delete(extensionId);
+  const waiting = new Map<string, Array<() => void>>();
+
+  const free = (key: string) => {
+    const next = waiting.get(key)?.[0];
+    // The slot goes to the oldest waiter: the count stays the same.
+    if (next) return next();
+    const left = (running.get(key) ?? 1) - 1;
+    if (left > 0) running.set(key, left);
+    else running.delete(key);
+  };
+
+  // A waiter exists only while `limit` runs are in progress, so a free slot never has a queue.
+  const slot = (key: string, waitMs: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      signal?.throwIfAborted();
+      const count = running.get(key) ?? 0;
+      if (count < limit) {
+        running.set(key, count + 1);
+        return resolve();
+      }
+      const refuse = () =>
+        new TooManyScriptRunsError(
+          `Too many runs: an extension may have at most ${limit} script runs in progress at once, from hooks, workflows and schedules together. ` +
+            (waitMs > 0 ? `No run ended within ${waitMs} ms.` : "Wait for a run to end."),
+        );
+      if (waitMs <= 0) return reject(refuse());
+      const queue = waiting.get(key) ?? [];
+      waiting.set(key, queue);
+      const leave = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        const at = queue.indexOf(take);
+        if (at >= 0) queue.splice(at, 1);
+        if (queue.length === 0) waiting.delete(key);
       };
+      const take = () => {
+        leave();
+        resolve();
+      };
+      const onAbort = () => {
+        leave();
+        reject(signal?.reason);
+      };
+      const timer = setTimeout(() => {
+        leave();
+        reject(refuse());
+      }, waitMs);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      queue.push(take);
+    });
+
+  return {
+    async run<T>(
+      key: string,
+      task: () => Promise<T>,
+      options: { waitMs?: number; signal?: AbortSignal } = {},
+    ): Promise<T> {
+      await slot(key, options.waitMs ?? 0, options.signal);
+      try {
+        return await task();
+      } finally {
+        free(key);
+      }
     },
   };
 }
