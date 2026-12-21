@@ -6,23 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
-- Extensions: new installs run as their own extension principal with only the admin runtime grants of their active version; installs from before migration 463 keep running in legacy mode (#4311).
-- Extensions: an admin install or activation grants the runtime operations the extension's code uses (#4326, follow-ups in #4330).
-- Extensions: packages can ship agent profiles (`assets.agentProfiles`), listed by `GET /api/agent-profiles`, and a runtime pool can create a worker from one with `agentProfile` (#4327).
-- Extensions: `hooks` is optional, so a package can ship only scripts, schedules, workflows or skills (#4332).
-- Dashboard: asset lists and pages show the extension that manages each asset, lock its package fields and offer Detach (#4312); the extension page shows how it runs and lets an admin grant its runtime operations (#4331).
-- Evals: benchmark 1.0 results from the 2026-12-20 weekly run (#4317).
-
-### Changed
-- Apps: every app definition write goes through the resource layer (#4333).
-- Worker image: opencode, amp and qwen (#4316).
-- Docs: TLA+ heartbeat spec synced with main (#4315); the extensions guide covers agent profiles.
-
-### Fixed
-- Citations: a refused `agent-fs` citation also names the `url` kind for a file on another drive (#4318).
-- Tests: the opencode admission-timeout fixture window is 5s (#4319).
-
 ## [2.21.1] - 2026-12-20
 
 ### Added
