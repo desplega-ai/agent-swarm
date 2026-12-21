@@ -236,14 +236,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
             waitMs: meta.noRunSlotWait ? 0 : extensionScriptRunWaitMs(config.timeoutMs),
             onSlot: async (waitedMs) => {
               meta.runSlotWaitMs = waitedMs;
-              if (waitedMs === 0) return;
-              // A cancel during the wait does not reach this step: it must not run now.
-              const run = await this.deps.db.getWorkflowRun(meta.runId);
-              if (run && run.status !== "running" && run.status !== "waiting") {
-                throw new Error(
-                  `swarm-script: the run is ${run.status}, so the script did not run`,
-                );
-              }
+              await stopIfRunEnded(waitedMs, () => this.deps.db.getWorkflowRun(meta.runId));
             },
           },
         )
@@ -357,6 +350,21 @@ async function resolveScriptSource(
     contentHash: version.contentHash,
     version: version.version,
   };
+}
+
+/**
+ * After a wait for a run slot of the extension: throw, so the script does not start, when the
+ * run ended meanwhile. A cancel during the wait does not reach the waiting step.
+ */
+export async function stopIfRunEnded(
+  waitedMs: number,
+  readRun: () => Promise<{ status: string } | null | undefined>,
+): Promise<void> {
+  if (waitedMs === 0) return;
+  const run = await readRun();
+  if (run && run.status !== "running" && run.status !== "waiting") {
+    throw new Error(`swarm-script: the run is ${run.status}, so the script did not run`);
+  }
 }
 
 /** A run started by a row or task event hands its origin chain to the script's token. */

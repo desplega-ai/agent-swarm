@@ -868,12 +868,15 @@ export async function executeSchedule(
     if (err instanceof TooManyScriptRunsError) {
       // The extension's run limit refused the fire: its script_runs row holds the error. It is
       // no error of the schedule, so it never counts toward auto-disable and never backs off.
+      // It never hides the cause of a real failure that still counts.
       const message = err.message.slice(0, 500);
       console.warn(`[Scheduler] Schedule "${schedule.name}" skipped this fire: ${message}`);
-      await updateClaimedSchedule(claimed ?? schedule, {
-        lastErrorAt: new Date().toISOString(),
-        lastErrorMessage: message,
-      });
+      if (!schedule.consecutiveErrors) {
+        await updateClaimedSchedule(claimed ?? schedule, {
+          lastErrorAt: new Date().toISOString(),
+          lastErrorMessage: message,
+        });
+      }
       return;
     }
     const errorCount = (schedule.consecutiveErrors ?? 0) + 1;

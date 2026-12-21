@@ -301,8 +301,21 @@ test("a fire that an extension's run limit refuses never counts toward auto-disa
   const after = (await db.getScheduledTaskById(schedule.id))!;
   expect(after.enabled).toBe(true);
   expect(after.consecutiveErrors).toBe(4);
-  // The operator still sees why the fire did nothing.
-  expect(after.lastErrorMessage).toContain("at most 8 script runs");
+  // The cause of the real failures stays: the refusal is in the fire's script_runs row.
+  expect(after.lastErrorMessage).toBe("prior error");
+
+  // With no real failure, the operator sees why the fire did nothing.
+  const clean = (await db.updateScheduledTask(schedule.id, {
+    consecutiveErrors: 0,
+    nextRunAt: failing.nextRunAt,
+  }))!;
+  dispatch.mockRejectedValueOnce(
+    new TooManyScriptRunsError("Too many runs: an extension may have at most 8 script runs"),
+  );
+  await executeSchedule(clean);
+  const refused = (await db.getScheduledTaskById(schedule.id))!;
+  expect(refused.consecutiveErrors).toBe(0);
+  expect(refused.lastErrorMessage).toContain("at most 8 script runs");
 });
 
 test("a slow failed dispatch cannot overwrite a newer occurrence", async () => {
