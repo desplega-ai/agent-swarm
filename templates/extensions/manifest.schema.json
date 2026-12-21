@@ -312,7 +312,7 @@
     "assets"
   ],
   "additionalProperties": false,
-  "$id": "https://github.com/desplega-ai/agent-swarm/blob/main/templates/extensions/manifest.schema.json",
+  "$id": "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json",
   "title": "Agent Swarm extension manifest",
-  "description": "Manifest for a predefined agent-swarm extension (templates/extensions/<name>/manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`: a declared script, `workflow`: a workflow of the bundle, or `task`: a Markdown task prompt), which this schema checks. A schedule also needs exactly one of cronExpression or intervalMs, and its target must exist in the bundle: build and install enforce those rules, not this schema."
+  "description": "Manifest for an Agent Swarm extension package (manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`, `workflow`, or `task`), which this schema checks. Zod (`ExtensionManifestSchema` and `isSafeBundlePath`) is the validation authority for refinements not expressible in JSON Schema."
 }

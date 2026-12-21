@@ -11,6 +11,7 @@
  *
  * Nothing here writes: reads do not bump `accessCount` / `accessedAt`.
  */
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { AgentMemoryRow } from "@desplega/storage";
 import { getStorage } from "@/be/storage";
 
@@ -186,9 +187,10 @@ export async function getMemoryChunks(
   type Row = Omit<AgentMemoryRow, "embedding">;
 
   const visible = (row: Row) =>
-    options.visibleToAgentId === undefined ||
-    row.scope === "swarm" ||
-    row.agentId === options.visibleToAgentId;
+    options.visibleToAgentId === undefined
+      ? !claimsExtensionActor(row.agentId)
+      : row.agentId === options.visibleToAgentId ||
+        (row.scope === "swarm" && !claimsExtensionActor(row.agentId));
 
   let rows: Row[];
   if ("memoryId" in target) {
@@ -203,6 +205,9 @@ export async function getMemoryChunks(
             agentId: anchor.agentId,
           });
   } else {
+    if (claimsExtensionActor(target.agentId) && options.visibleToAgentId !== target.agentId) {
+      return null;
+    }
     const matches = await repo.listChunkRowsByKey({
       key: target.key,
       scope: target.scope,

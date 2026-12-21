@@ -217,6 +217,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
       "installedSkills",
       `SELECT "agentId", COUNT(*) n FROM agent_skills WHERE "isActive" = true GROUP BY "agentId"`,
     )) ?? [];
+  const NOT_EXT = (alias = "") => `substr(COALESCE(${alias}"agentId", ''), 1, 10) <> 'extension:'`;
   const mems =
     (await q(
       "memoriesWritten",
@@ -226,12 +227,14 @@ export default async function (args: unknown, ctx: ScriptContext) {
          ROW_NUMBER() OVER (PARTITION BY "agentId" ORDER BY "createdAt" DESC, id) rn
        FROM agent_memory WHERE source = 'manual' AND "createdAt" > $1
          AND COALESCE("chunkIndex", 0) = 0
+         AND ${NOT_EXT()}
          AND (tags IS NULL OR tags NOT GLOB '*"dreaming-v2"*')) x WHERE rn <= 10
        ORDER BY "agentId" NULLS FIRST, rn`,
         postgres: `SELECT * FROM (SELECT "agentId", id, name, scope,
          ROW_NUMBER() OVER (PARTITION BY "agentId" ORDER BY "createdAt" DESC, id) rn
        FROM agent_memory WHERE source = 'manual' AND "createdAt" > $1
          AND COALESCE("chunkIndex", 0) = 0
+         AND ${NOT_EXT()}
          AND (tags IS NULL OR strpos(CAST(tags AS text), '"dreaming-v2"') = 0)) x WHERE rn <= 10
        ORDER BY "agentId" NULLS FIRST, rn`,
       },
@@ -311,7 +314,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
   let blockerDigest: any = { state: "missing", name: digestName, createdAt: null, chunks: 0, blockers: [], text: null, taskState: null };
   const dm = await q(
     "blockerDigestMemory",
-    `SELECT id, content, "chunkIndex", "createdAt" FROM agent_memory WHERE name = $1 ORDER BY "createdAt" DESC, "chunkIndex" ASC NULLS FIRST LIMIT 40`,
+    `SELECT id, content, "chunkIndex", "createdAt" FROM agent_memory WHERE name = $1 AND ${NOT_EXT()} ORDER BY "createdAt" DESC, "chunkIndex" ASC NULLS FIRST LIMIT 40`,
     [digestName],
   );
   // The digest is the seeded daily-blocker-digest schedule; resolve it by name unless an id override is passed.
@@ -531,19 +534,19 @@ export default async function (args: unknown, ctx: ScriptContext) {
     })),
   };
 
-  // Memory candidates: manual rows only.
+  // Memory candidates: manual rows only (excluding private extension memories).
   const dups = await q(
     "memExactDuplicates",
     {
       sqlite: `SELECT "contentHash", group_concat(id, '|' ORDER BY "createdAt", id) ids,
        group_concat(name, '|' ORDER BY "createdAt", id) names
-     FROM agent_memory WHERE source = 'manual' AND "contentHash" IS NOT NULL
+     FROM agent_memory WHERE source = 'manual' AND "contentHash" IS NOT NULL AND ${NOT_EXT()}
      GROUP BY "contentHash"
      HAVING COUNT(*) > 1 AND MAX(COALESCE("totalChunks", 1)) = 1
      ORDER BY "contentHash" LIMIT 20`,
       postgres: `SELECT "contentHash", string_agg(id, '|' ORDER BY "createdAt", id) ids,
        string_agg(name, '|' ORDER BY "createdAt", id) names
-     FROM agent_memory WHERE source = 'manual' AND "contentHash" IS NOT NULL
+     FROM agent_memory WHERE source = 'manual' AND "contentHash" IS NOT NULL AND ${NOT_EXT()}
      GROUP BY "contentHash"
      HAVING COUNT(*) > 1 AND MAX(COALESCE("totalChunks", 1)) = 1
      ORDER BY "contentHash" LIMIT 20`,
@@ -552,16 +555,16 @@ export default async function (args: unknown, ctx: ScriptContext) {
   const unhelpful = await q(
     "memUnhelpful",
     `SELECT id, name, scope, alpha, beta, "accessCount" FROM agent_memory
-     WHERE source = 'manual' AND beta > alpha + 3 AND "accessCount" >= 5
+     WHERE source = 'manual' AND ${NOT_EXT()} AND beta > alpha + 3 AND "accessCount" >= 5
      ORDER BY (beta - alpha) DESC, id LIMIT 20`,
   );
   const badKeys = await q(
     "memBadKeys",
     {
-      sqlite: `SELECT id, name FROM agent_memory WHERE source = 'manual'
+      sqlite: `SELECT id, name FROM agent_memory WHERE source = 'manual' AND ${NOT_EXT()}
        AND "createdAt" > $1
        AND instr(name, char(10)) > 0 ORDER BY "createdAt", id LIMIT 20`,
-      postgres: `SELECT id, name FROM agent_memory WHERE source = 'manual'
+      postgres: `SELECT id, name FROM agent_memory WHERE source = 'manual' AND ${NOT_EXT()}
        AND "createdAt" > $1
        AND strpos(name, chr(10)) > 0 ORDER BY "createdAt", id LIMIT 20`,
     },
@@ -619,7 +622,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
              AND substr(h.createdAt, 1, 16) = substr(c.createdAt, 1, 16) ORDER BY h.createdAt, h.id LIMIT 1) END docId
        FROM memory_rating r JOIN agent_memory c ON c.id = r.memoryId
        WHERE r.source = 'explicit-self' AND r.signal < 0 AND length(trim(COALESCE(r.reasoning, ''))) > 0
-         AND c.source = 'manual'),
+         AND c.source = 'manual' AND ${NOT_EXT("c.")}),
      q AS MATERIALIZED (
        SELECT r.ratingId, r.docId memoryId, r.ratedId, r.taskId, r.signal, r.reasoning, r.ratedAt,
          m.name, m.agentId, m.scope, m.version, m.alpha, m.beta, m.createdAt memCreatedAt, m.content, length(m.content) rawLen,
@@ -628,7 +631,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
          ROW_NUMBER() OVER (PARTITION BY r.docId ORDER BY r.ratedAt DESC, r.ratingId) rn,
          MIN(r.ratedAt) OVER (PARTITION BY r.docId) firstAt
        FROM rated r JOIN agent_memory m ON m.id = r.docId
-       WHERE julianday(r.ratedAt) > julianday(COALESCE(
+       WHERE ${NOT_EXT("m.")} AND julianday(r.ratedAt) > julianday(COALESCE(
            (SELECT MAX(v.createdAt) FROM agent_memory_version v WHERE v.memory_id = m.id), m.createdAt))
          AND ('rating:' || r.ratingId) NOT IN (SELECT ref FROM handled WHERE ref IS NOT NULL))
      -- The counts row survives an empty pick (memoryId NULL), so oversize-only backlogs still report.
@@ -664,7 +667,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
            ORDER BY h."createdAt", h.id LIMIT 1) END "docId"
        FROM memory_rating r JOIN agent_memory c ON c.id = r."memoryId"
        WHERE r.source = 'explicit-self' AND r.signal < 0 AND length(trim(COALESCE(r.reasoning, ''))) > 0
-         AND c.source = 'manual'),
+         AND c.source = 'manual' AND ${NOT_EXT("c.")}),
      q AS MATERIALIZED (
        SELECT r."ratingId", r."docId" "memoryId", r."ratedId", r."taskId", r.signal, r.reasoning, r."ratedAt",
          m.name, m."agentId", m.scope, m.version, m.alpha, m.beta, m."createdAt" "memCreatedAt", m.content, length(m.content) "rawLen",
@@ -673,7 +676,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
          ROW_NUMBER() OVER (PARTITION BY r."docId" ORDER BY r."ratedAt" DESC, r."ratingId") rn,
          MIN(r."ratedAt") OVER (PARTITION BY r."docId") "firstAt"
        FROM rated r JOIN agent_memory m ON m.id = r."docId"
-       WHERE r."ratedAt" > COALESCE(
+       WHERE ${NOT_EXT("m.")} AND r."ratedAt" > COALESCE(
            (SELECT MAX(v."createdAt") FROM agent_memory_version v WHERE v.memory_id = m.id), m."createdAt")
          AND ('rating:' || r."ratingId") NOT IN (SELECT ref FROM handled WHERE ref IS NOT NULL))
      -- The counts row survives an empty pick (memoryId NULL), so oversize-only backlogs still report.
@@ -778,7 +781,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
   }
   const created = await q(
     "memCreatedInWindow",
-    `SELECT source, COUNT(*) n FROM agent_memory WHERE "createdAt" > $1 GROUP BY source`,
+    `SELECT source, COUNT(*) n FROM agent_memory WHERE "createdAt" > $1 AND ${NOT_EXT()} GROUP BY source`,
     [windowStart],
   );
   const cnt = (s: string) => Number((created ?? []).find((x: any) => x.source === s)?.n ?? 0);

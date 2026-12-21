@@ -108,6 +108,7 @@ async function computeBackfillPoint(
               WHERE ct."contextKey" IS NOT NULL AND ct.status = 'completed'
                 AND ct."createdAt" > $1 AND ct."createdAt" <= $2
                 AND m."sourceTaskId" IS NOT NULL
+                AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
                 AND m.alpha / nullif(m.alpha + m.beta, 0) > $3
                 AND EXISTS (
                   SELECT 1 FROM agent_tasks p
@@ -135,6 +136,7 @@ async function computeBackfillPoint(
             FROM memory_retrieval mr
             JOIN agent_memory m ON mr."memoryId" = m.id
             WHERE mr."retrievedAt" > $3 AND mr."retrievedAt" <= $2
+              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
             GROUP BY bucket
             ORDER BY bucket`,
       params: [freshW, ref, w],
@@ -157,7 +159,9 @@ async function computeBackfillPoint(
               count(*) AS total,
               sum(CASE WHEN "expiresAt" IS NULL OR "expiresAt" > $1 THEN 1 ELSE 0 END) AS searchable,
               sum(CASE WHEN "expiresAt" IS NOT NULL AND "expiresAt" <= $1 THEN 1 ELSE 0 END) AS expired
-            FROM agent_memory WHERE "createdAt" <= $1`,
+            FROM agent_memory
+            WHERE "createdAt" <= $1
+              AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`,
       params: [ref],
     }),
   );
@@ -252,6 +256,7 @@ export default async function memoryEval(args: any, ctx: any) {
                 AND current_task.status = 'completed'
                 AND current_task."createdAt" > $1
                 AND m."sourceTaskId" IS NOT NULL
+                AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
                 AND m.alpha / nullif(m.alpha + m.beta, 0) > $2
                 AND EXISTS (
                   SELECT 1 FROM agent_tasks prior
@@ -290,6 +295,7 @@ export default async function memoryEval(args: any, ctx: any) {
                    CASE WHEN (alpha + beta) > 0 THEN round(CAST(alpha / (alpha + beta) AS numeric), 4) ELSE 0.5 END AS usefulness
             FROM agent_memory
             WHERE source = 'file_index'
+              AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
               AND ("sourcePath" LIKE '%CLAUDE.md'
                 OR "sourcePath" LIKE '%IDENTITY.md'
                 OR "sourcePath" LIKE '%SOUL.md'
@@ -314,6 +320,7 @@ export default async function memoryEval(args: any, ctx: any) {
             FROM memory_rating mr
             JOIN agent_memory m ON mr."memoryId" = m.id
             WHERE m.source = 'file_index'
+              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
               AND (m."sourcePath" LIKE '%CLAUDE.md'
                 OR m."sourcePath" LIKE '%IDENTITY.md'
                 OR m."sourcePath" LIKE '%SOUL.md'
@@ -338,6 +345,7 @@ export default async function memoryEval(args: any, ctx: any) {
               round(CAST(avg(CASE WHEN (alpha + beta) > 0 THEN alpha / (alpha + beta) ELSE 0.5 END) AS numeric), 4) AS "avgUsefulness"
             FROM agent_memory
             WHERE source = 'file_index'
+              AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
               AND ("sourcePath" LIKE '%CLAUDE.md'
                 OR "sourcePath" LIKE '%IDENTITY.md'
                 OR "sourcePath" LIKE '%SOUL.md'
@@ -390,6 +398,7 @@ export default async function memoryEval(args: any, ctx: any) {
             FROM memory_retrieval mr
             JOIN agent_memory m ON mr."memoryId" = m.id
             WHERE mr."retrievedAt" > $3
+              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
             GROUP BY bucket
             ORDER BY bucket`,
       params: [freshW, now, w],
@@ -416,6 +425,7 @@ export default async function memoryEval(args: any, ctx: any) {
             FROM memory_retrieval mr
             JOIN agent_memory m ON mr."memoryId" = m.id
             WHERE mr."retrievedAt" > $1
+              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
               AND m."expiresAt" IS NOT NULL
               AND m."expiresAt" < $2`,
       params: [w, now],
@@ -469,7 +479,8 @@ export default async function memoryEval(args: any, ctx: any) {
       sql: `SELECT count(*) AS total,
                    sum(CASE WHEN "accessCount" > 0 THEN 1 ELSE 0 END) AS accessed,
                    sum(CASE WHEN "expiresAt" IS NOT NULL AND "expiresAt" < $1 THEN 1 ELSE 0 END) AS expired
-            FROM agent_memory`,
+            FROM agent_memory
+            WHERE substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`,
       params: [now],
     }),
   );

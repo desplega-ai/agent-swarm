@@ -506,6 +506,61 @@ export const SEED_SCRIPTS: SeedScript[] = [
   },
 ];
 
+/**
+ * Explicit list of every seeded script whose source reads `agent_memory`.
+ * Granting `memory-store` or `memory-edit` to an extension is blocked while any
+ * listed script differs from this image's seeded version, because an edited or
+ * un-updated copy may lack the `extension:` owner exclusion filter.
+ */
+export const SEEDED_MEMORY_READER_SCRIPTS = [
+  "compound-insights",
+  "dreaming-apply",
+  "dreaming-gather",
+  "dreaming-heartbeat",
+  "dreaming-learn",
+  "dreaming-learnings",
+  "dreaming-memtax",
+  "dreaming-memtax-create",
+  "dreaming-rollback",
+  "dreaming-trim",
+  "dreaming-verify",
+  "memory-eval",
+] as const;
+
+const SEED_SCRIPT_CONTENT_HASHES = new Map<string, string>(
+  SEED_SCRIPTS.map((script) => [script.name, computeContentHash(script.source)]),
+);
+
+/**
+ * Return the sorted names of seeded `agent_memory` reader scripts whose live
+ * global copy differs from this image's seeded version.
+ *
+ * Mirrors the pristine check in `runSeeder` (`src/be/seed/runner.ts`):
+ * - absent upstream -> not installed, cannot run -> not flagged
+ * - live copy byte-identical to this image's catalog source -> in sync
+ *   (including after a manual restore before reboot) -> not flagged
+ * - any other live copy -> either user-modified (preserved by the seeder
+ *   because its live hash differs from `seed_state.seededHash` or has no
+ *   `seed_state`) or an un-updated older seed (for example when seeding is
+ *   disabled); fail closed on both.
+ */
+export async function modifiedSeededMemoryReaderScripts(): Promise<string[]> {
+  const modified: string[] = [];
+  for (const name of SEEDED_MEMORY_READER_SCRIPTS) {
+    const existing = await getScript({ name, scope: "global" });
+    if (!existing) continue;
+    const expectedHash = SEED_SCRIPT_CONTENT_HASHES.get(name);
+    if (
+      !expectedHash ||
+      existing.contentHash !== expectedHash ||
+      computeContentHash(existing.source) !== expectedHash
+    ) {
+      modified.push(name);
+    }
+  }
+  return modified.sort();
+}
+
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };
 

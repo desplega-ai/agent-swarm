@@ -1,4 +1,11 @@
 {
   "title": "Reference",
-  "pages": ["mcp-tools", "environment-variables", "cli", "x-command", "telemetry"]
+  "pages": [
+    "mcp-tools",
+    "environment-variables",
+    "cli",
+    "x-command",
+    "telemetry",
+    "extension-registry-api"
+  ]
 }

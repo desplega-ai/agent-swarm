@@ -7,10 +7,12 @@ import { getCurrentRequestAuth, getCurrentRunProvenance } from "../utils/request
 import { scrubSecrets } from "../utils/secret-scrubber";
 
 export type OntologyOrigin = {
-  kind: "user" | "agent" | "script" | "workflow" | "sync" | "system";
+  kind: "user" | "agent" | "script" | "workflow" | "sync" | "system" | "extension";
   runId?: string;
   userId?: string;
   agentId?: string;
+  extensionId?: string;
+  extensionVersion?: number;
   /** Workflows and actions this write descends from (`workflow:<id>`, `action:<appId>/<name>`). */
   chain: string[];
 };
@@ -62,11 +64,25 @@ export function withOntologySourceTask<T>(taskId: string | undefined, fn: () => 
   return taskId ? sourceTask.run(taskId, fn) : fn();
 }
 
+function parseExtensionActor(
+  actor: string | undefined,
+): { extensionId: string; extensionVersion?: number } | undefined {
+  if (!actor?.startsWith("extension:")) return undefined;
+  const rest = actor.slice("extension:".length);
+  if (!rest) return undefined;
+  const at = rest.lastIndexOf("@");
+  if (at <= 0) return { extensionId: rest };
+  const version = Number(rest.slice(at + 1));
+  return Number.isInteger(version) && version > 0
+    ? { extensionId: rest.slice(0, at), extensionVersion: version }
+    : { extensionId: rest };
+}
+
 /**
  * Who made the current write, for an event's `origin`. `actor` is the row
- * store's (`user:<id>`, `agent:<id>`, `operator`, `sync:<source>`). The chain
- * joins `rowChain` (a task's own `originChain`) with the caller's: the script
- * run token's, else the task the write was made for.
+ * store's (`user:<id>`, `agent:<id>`, `extension:<id>@<version>`, `operator`,
+ * `sync:<source>`). The chain joins `rowChain` (a task's own `originChain`)
+ * with the caller's: the script run token's, else the task the write was made for.
  */
 export async function currentOntologyOrigin(
   actor: string | undefined,
@@ -81,21 +97,28 @@ export async function currentOntologyOrigin(
       callerChain = parseOriginChain(await getStorage().repos.tasks.findTaskOriginChain(taskId));
   }
   const chain = [...new Set([...rowChain, ...callerChain])];
+  const extension = parseExtensionActor(actor);
   const agentId = actor?.startsWith("agent:")
     ? actor.slice("agent:".length)
-    : auth?.kind === "agent"
+    : !extension && auth?.kind === "agent"
       ? auth.agentId
       : undefined;
   const userId = actor?.startsWith("user:")
     ? actor.slice("user:".length)
-    : auth?.kind === "user"
+    : !extension && auth?.kind === "user"
       ? auth.userId
       : undefined;
-  const who = { ...(agentId ? { agentId } : {}), ...(userId ? { userId } : {}), chain };
+  const who = {
+    ...(agentId ? { agentId } : {}),
+    ...(userId ? { userId } : {}),
+    ...(extension ? extension : {}),
+    chain,
+  };
   if (actor?.startsWith("sync:")) return { kind: "sync", ...who };
   if (provenance?.sourceScriptRunId)
     return { kind: "script", runId: provenance.sourceScriptRunId, ...who };
   if (provenance?.sourceStepId) return { kind: "workflow", ...who };
+  if (extension) return { kind: "extension", ...who };
   if (userId) return { kind: "user", ...who };
   if (agentId) return { kind: "agent", ...who };
   return { kind: "system", ...who };

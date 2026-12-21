@@ -24,9 +24,11 @@ import {
 import { getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import type { Workflow, WorkflowRun } from "../types";
+import { runWithExtensionRunProvenance } from "../utils/request-auth-context";
 import { validateDefinition } from "../workflows/definition";
 import { workflowEventBus } from "../workflows/event-bus";
 import { ontologyRunReadError, redactOntologyRun } from "../workflows/ontology-access";
+import { currentOntologyOrigin } from "../workflows/ontology-dispatch";
 
 const TEST_DB_PATH = `/tmp/test-app-row-events-${process.pid}.sqlite`;
 
@@ -106,7 +108,15 @@ type Payload = {
   changed: string[];
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
-  origin: { kind: string; userId?: string; chain: string[] };
+  origin: {
+    kind: string;
+    runId?: string;
+    userId?: string;
+    agentId?: string;
+    extensionId?: string;
+    extensionVersion?: number;
+    chain: string[];
+  };
 };
 const payloadOf = (run: WorkflowRun) => run.triggerData as Payload;
 
@@ -433,5 +443,65 @@ describe("app row events", () => {
     const orphan = (await getWorkflowRunSummary(childId))!;
     expect(await ontologyRunReadError(admin, orphan)).not.toBeNull();
     expect((await redactOntologyRun(admin, orphan)).triggerData).toEqual({});
+  });
+
+  test("an extension actor emits an extension origin instead of system", async () => {
+    const created = await subscribe("app.row.created");
+    const row = await createAppRow(
+      appId,
+      "issue",
+      model,
+      { title: "from-ext", status: "open" },
+      { actor: "extension:ext-123@4" },
+    );
+    const [run] = await runsOf(created.id, 1);
+    expect(payloadOf(run!)).toMatchObject({
+      op: "created",
+      rowId: row.id,
+      origin: {
+        kind: "extension",
+        extensionId: "ext-123",
+        extensionVersion: 4,
+        chain: [],
+      },
+    });
+
+    // Inside a script run of the extension, kind stays "script" and carries extension identity.
+    const fromScript = await runWithExtensionRunProvenance(
+      { sourceScriptRunId: "run-9", objectChain: ["action:app-1/write"] },
+      () => currentOntologyOrigin("extension:ext-123@4"),
+    );
+    expect(fromScript).toEqual({
+      kind: "script",
+      runId: "run-9",
+      extensionId: "ext-123",
+      extensionVersion: 4,
+      chain: ["action:app-1/write"],
+    });
+
+    // Existing origin kinds stay unchanged.
+    expect(await currentOntologyOrigin("user:u1")).toEqual({
+      kind: "user",
+      userId: "u1",
+      chain: [],
+    });
+    expect(await currentOntologyOrigin("agent:a1")).toEqual({
+      kind: "agent",
+      agentId: "a1",
+      chain: [],
+    });
+    expect(await currentOntologyOrigin("sync:pull")).toEqual({
+      kind: "sync",
+      chain: [],
+    });
+    expect(await currentOntologyOrigin("operator")).toEqual({
+      kind: "system",
+      chain: [],
+    });
+    expect(await currentOntologyOrigin("extension:bare-id")).toEqual({
+      kind: "extension",
+      extensionId: "bare-id",
+      chain: [],
+    });
   });
 });

@@ -325,8 +325,9 @@ export default async function (args: unknown, ctx: ScriptContext) {
     const c = parse(entry?.value) ?? {};
     const from: Cursor = { createdAt: String(c.createdAt ?? ""), id: String(c.id ?? ""), at: String(c.at ?? ""), atId: String(c.atId ?? "") };
     const fromAt = from.createdAt || START;
+    const notExt = (alias = "") => `substr(COALESCE(${alias}"agentId", ''), 1, 10) <> 'extension:'`;
     const live = (P: ReturnType<typeof binder>["p"]) =>
-      `m."chunkIndex" = 0 AND ${startsWithSlash("m.key", "/learnings/")} AND (m."expiresAt" IS NULL OR m."expiresAt" > ${P("at", at)})`;
+      `m."chunkIndex" = 0 AND ${startsWithSlash("m.key", "/learnings/")} AND ${notExt("m.")} AND (m."expiresAt" IS NULL OR m."expiresAt" > ${P("at", at)})`;
     const after = (P: ReturnType<typeof binder>["p"]) =>
       `(m."createdAt" > ${P("fromAt", fromAt)} OR (m."createdAt" = ${P("fromAt", fromAt)} AND m.id > ${P("fromId", from.id)}))`;
     const cb = binder();
@@ -368,7 +369,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
                  (SELECT MIN(r."retrievedAt") FROM memory_retrieval r WHERE r."memoryId" = m.id AND ${pastWatermark('r."retrievedAt"')} AND r."agentId" <> coalesce(m."agentId", '') AND r."taskId" IS NOT NULL AND coalesce(r.intent, '') <> 'dedup before store') AS ra,
                  (SELECT MIN(g."createdAt") FROM memory_rating g JOIN agent_tasks t ON t.id = g."taskId" WHERE g."memoryId" = m.id AND ${pastWatermark('g."createdAt"')} AND t."agentId" <> coalesce(m."agentId", '')) AS rg
                FROM agent_memory m WHERE ${live(P)} AND (m."createdAt" < ${P("fromAt", from.createdAt)} OR (m."createdAt" = ${P("fromAt", from.createdAt)} AND m.id <= ${P("fromId", from.id)}))
-                 AND NOT EXISTS (SELECT 1 FROM agent_memory l WHERE l."chunkIndex" = 0 AND (${startsWithSlash("l.name", "/longterm/")} OR ${startsWithSlash("coalesce(l.key, '')", "/longterm/")}) AND `;
+                 AND NOT EXISTS (SELECT 1 FROM agent_memory l WHERE l."chunkIndex" = 0 AND ${notExt("l.")} AND (${startsWithSlash("l.name", "/longterm/")} OR ${startsWithSlash("coalesce(l.key, '')", "/longterm/")}) AND `;
       const tail = `)) y) x
              WHERE x."firstReuse" IS NOT NULL ORDER BY x."firstReuse", x.id LIMIT ${P("cap", reuseCap)}`;
       reuse = await q("reuse", { sqlite: head + carried.sqlite + tail, postgres: head + carried.postgres + tail }, rb.values);
@@ -391,7 +392,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
     // Promote targets the triage should prefer: existing /longterm subject docs (lane docs by name, agent docs by key).
     const targets = await q(
       "catalog",
-      `SELECT DISTINCT CASE WHEN ${startsWithSlash("name", "/longterm/")} THEN name ELSE key END p FROM agent_memory WHERE "chunkIndex" = 0 AND (${startsWithSlash("name", "/longterm/")} OR ${startsWithSlash("coalesce(key, '')", "/longterm/")}) ORDER BY p LIMIT 1000`,
+      `SELECT DISTINCT CASE WHEN ${startsWithSlash("name", "/longterm/")} THEN name ELSE key END p FROM agent_memory WHERE "chunkIndex" = 0 AND ${notExt()} AND (${startsWithSlash("name", "/longterm/")} OR ${startsWithSlash("coalesce(key, '')", "/longterm/")}) ORDER BY p LIMIT 1000`,
     );
     const catalogList = [...new Set(targets.map((r) => String(r.p ?? "")).filter((x) => promoteRoot(x)))].slice(0, a.catalogMax);
     const last = fresh[fresh.length - 1];

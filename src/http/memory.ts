@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { getAgentHeader, getTaskById } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
@@ -112,7 +113,8 @@ const indexMemory = route({
         "Validation error, or a sourcePath under /longterm that is not an allowed memory key",
     },
     403: {
-      description: "sourcePath is under a lead-only /longterm root and the caller is not the lead",
+      description:
+        "sourcePath is under a lead-only /longterm root and the caller is not the lead, or agentId uses the reserved extension: prefix",
     },
   },
 });
@@ -859,6 +861,10 @@ export async function handleMemory(
       contextKey,
     } = parsed.body;
     const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
+    if (claimsExtensionActor(agentId) || claimsExtensionActor(memoryAgentId)) {
+      jsonError(res, 'Forbidden: memory owner cannot use the reserved "extension:" prefix', 403);
+      return true;
+    }
     const auth = getRequestAuth(req);
     // Set only when RESTRICT_WORKER_WRITES is on. The default mode resolves the writer as before.
     let restrictedWriter: RbacPrincipal | undefined;

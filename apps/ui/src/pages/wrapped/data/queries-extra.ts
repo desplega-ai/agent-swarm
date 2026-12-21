@@ -442,15 +442,16 @@ export interface MemoryFactRow {
 
 function memoryFactsSql(d: DbQueryDialect): string {
   const to = d === "sqlite" ? "?2" : "$2::timestamptz";
-  const live = `("expiresAt" IS NULL OR "expiresAt" >= ${to}) AND "createdAt" < ${to}`;
+  const live = (p = "") =>
+    `(${p}"expiresAt" IS NULL OR ${p}"expiresAt" >= ${to}) AND ${p}"createdAt" < ${to} AND substr(COALESCE(${p}"agentId", ''), 1, 10) <> 'extension:'`;
   const cols = (kind: string, title: string, value: string, extra: string, extra2: string) =>
     `'${kind}' AS kind, ${title} AS title, ${value} AS value, ${extra} AS extra, ${extra2} AS extra2`;
   const ratings = (sign: string) =>
     `(SELECT COUNT(*) FROM memory_rating r WHERE r."memoryId" = m.id AND r.signal ${sign} 0)`;
-  const stats = `SELECT ${cols("stats", NULL_TEXT, "COUNT(*)", `SUM(CASE WHEN ${WINDOW[d]()} THEN 1 ELSE 0 END)`, `SUM(CASE WHEN key LIKE '/longterm/%' THEN 1 ELSE 0 END)`)} FROM agent_memory WHERE ${live}`;
-  const recalled = `SELECT ${cols("recalled", "name", '"accessCount"', NULL_NUM, NULL_NUM)} FROM agent_memory WHERE ${live} ORDER BY "accessCount" DESC, id LIMIT 1`;
-  const useful = `SELECT ${cols("useful", "m.name", ratings(">"), "m.alpha", "m.beta")} FROM agent_memory m WHERE ${live} AND m.alpha > m.beta ORDER BY m.alpha DESC, m.id LIMIT 1`;
-  const least = `SELECT ${cols("least", "m.name", ratings("<"), "m.alpha", "m.beta")} FROM agent_memory m WHERE ${live} AND m.alpha + m.beta >= 12 ORDER BY m.alpha / (m.alpha + m.beta), m.beta DESC, m.id LIMIT 1`;
+  const stats = `SELECT ${cols("stats", NULL_TEXT, "COUNT(*)", `SUM(CASE WHEN ${WINDOW[d]()} THEN 1 ELSE 0 END)`, `SUM(CASE WHEN key LIKE '/longterm/%' THEN 1 ELSE 0 END)`)} FROM agent_memory WHERE ${live()}`;
+  const recalled = `SELECT ${cols("recalled", "name", '"accessCount"', NULL_NUM, NULL_NUM)} FROM agent_memory WHERE ${live()} ORDER BY "accessCount" DESC, id LIMIT 1`;
+  const useful = `SELECT ${cols("useful", "m.name", ratings(">"), "m.alpha", "m.beta")} FROM agent_memory m WHERE ${live("m.")} AND m.alpha > m.beta ORDER BY m.alpha DESC, m.id LIMIT 1`;
+  const least = `SELECT ${cols("least", "m.name", ratings("<"), "m.alpha", "m.beta")} FROM agent_memory m WHERE ${live("m.")} AND m.alpha + m.beta >= 12 ORDER BY m.alpha / (m.alpha + m.beta), m.beta DESC, m.id LIMIT 1`;
   return [arm(stats, "s"), arm(recalled, "r"), arm(useful, "u"), arm(least, "l")].join(
     " UNION ALL ",
   );
