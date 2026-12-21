@@ -468,6 +468,10 @@
       "description": "The task, workflow and script tools for an extension that runs as itself: each is denied without its grant, the install scan lists them and the grant API refuses a denied tool (400); with the grants send-task records the extension as creator with no requester and refuses a requester, Lead-only work, Slack routing and a parent that is not its own task, get-task-details reads only its own task, the workflow tools list, read, list runs and read runs only of workflows of its own package (a person's run of such a workflow acts as the extension), a run of a package workflow with secret or env input fails at start and runs no script while a person's own workflow and a legacy package resolve it, script-run runs only its own package script by name from a hook (not another extension's, a person's, inline source, or from inside a run); a grant row forced into the database opens no denied tool and no tool outside the grantable list, trigger-workflow and retry-workflow-run included",
       "scenarios": ["extension-runtime-ops"]
     },
+    "extension-inline-script-nodes": {
+      "description": "A package that runs as its extension cannot ship an inline script workflow node: an install and an upgrade with one (top level, foreach body or validation executor) fail with 400 extension_validation_failed that names each node, an activation of a stored version with one fails the same way and keeps the active version, a schedule that targets the refused workflow adds no second diagnostic, and a package installed before the check fails the node at run time with the refusal error and no script output; the same node runs after a detach, in a legacy installation (its reinstall is not refused) and in a person's workflow",
+      "scenarios": ["extension-inline-script-nodes"]
+    },
     "extension-reboot-retry-creator": {
       "description": "The reboot retry of a task that a granted principal-mode extension sent keeps the extension's actor ID as creator: the worker claims the task, the API restarts, and the boot sweep fails it and creates the retry",
       "scenarios": ["extension-reboot-retry-creator"]

@@ -28,6 +28,7 @@ import {
 import type { Extension } from "../types";
 import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { inlineScriptDiagnostic, inlineScriptNodeIds } from "../workflows/extension-inline-script";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
 import { deactivateExtensionAgent, ensureExtensionAgent } from "./identity";
 import {
@@ -281,6 +282,8 @@ export async function activateVersionWithGrants(
   const plan = await planAssets(
     ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
+    // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
+    current.identityMode === "principal" || snapshot.identityMode === "principal",
   );
   const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
   // The operations to grant: the ungranted ones, never an unsupported one.
@@ -343,6 +346,7 @@ export async function activateVersionWithGrants(
             : [];
         const row = await activateExtensionVersionSnapshot(id, version, opts.by);
         if (!row) return null;
+        refuseInlineScripts(plan, row.identityMode === "principal");
         await carryLegacyState(before, row);
         const agentId = await legacyAgentId(row);
         await reconcileAssets({
@@ -383,8 +387,9 @@ async function restoreEnabled(
 async function planAssets(
   manifest: Parameters<typeof preflightAssets>[0],
   files: Record<string, string>,
+  runsAsExtension: boolean,
 ): Promise<AssetPlan> {
-  const preflight = await preflightAssets(manifest, files);
+  const preflight = await preflightAssets(manifest, files, { runsAsExtension });
   if (!preflight.ok) throw new ExtensionAssetsInvalidError(preflight.diagnostics);
   return preflight.plan;
 }
@@ -418,9 +423,15 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
 export async function installExtensionWithAssets(
   args: InstallExtensionArgs & { grant?: InstallGrant },
 ): Promise<InstallWithAssetsResult> {
-  const plan = await planAssets(args.manifest, args.files);
-  // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   const existing = await getExtensionByName(args.manifest.name);
+  const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
+  const plan = await planAssets(
+    args.manifest,
+    args.files,
+    // A new install and new content store a `principal` version.
+    existing?.contentHash !== contentHash || (await contentRunsAsExtension(existing, contentHash)),
+  );
+  // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
     getStorage().transaction(async () => {
       const before = await getExtensionByName(args.manifest.name);
@@ -429,7 +440,7 @@ export async function installExtensionWithAssets(
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
       const extension = installed.extension;
-      const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
+      refuseInlineScripts(plan, await contentRunsAsExtension(extension, contentHash));
       const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
       const autoGranted =
         args.grant && target !== null
@@ -458,6 +469,31 @@ export async function installExtensionWithAssets(
       return { ...installed, assets, autoGranted };
     }),
   );
+}
+
+/**
+ * Does the stored version that holds `contentHash` run as the extension? Yes in a principal
+ * installation, and for a `principal` version (its activation moves a legacy installation). Only
+ * a `legacy` version of a legacy installation stays legacy.
+ */
+async function contentRunsAsExtension(extension: Extension, contentHash: string): Promise<boolean> {
+  if (extension.identityMode !== "legacy") return true;
+  const version = await storedVersionWithContent(extension, contentHash);
+  if (version === null) return true;
+  return (await getExtensionVersion(extension.id, version))?.identityMode !== "legacy";
+}
+
+/**
+ * The inline script check again, inside the write transaction, from the rows written there: the
+ * mode read before the transaction can be stale (a concurrent install or activation).
+ */
+function refuseInlineScripts(plan: AssetPlan, runsAsExtension: boolean): void {
+  if (!runsAsExtension) return;
+  const diagnostics = plan.workflows.flatMap((workflow) => {
+    const nodes = inlineScriptNodeIds(workflow.spec.definition);
+    return nodes.length > 0 ? [inlineScriptDiagnostic(workflow.name, nodes)] : [];
+  });
+  if (diagnostics.length > 0) throw new ExtensionAssetsInvalidError(diagnostics);
 }
 
 /**
