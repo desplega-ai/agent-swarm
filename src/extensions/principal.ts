@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { getExtensionById, getExtensionVersion } from "../be/extensions/db";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
-import type { Extension } from "../types";
+import type { Extension, Workflow } from "../types";
 import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 
@@ -320,6 +320,30 @@ export async function principalAssetOwner(
   return { extensionId: record.id, name: record.name, record };
 }
 
+/**
+ * What a caller is about to run: the stored asset, and for a script the hash of its source. With a
+ * whole workflow, its content is checked too: the caller can hold another read than the live row.
+ */
+export type RunnableAsset = { id: string } | { id: string; contentHash?: string | null } | Workflow;
+
+/**
+ * The installation whose identity rules apply when this asset runs. It is the principal-mode
+ * owner, except for an unedited asset of a built-in extension: the swarm shipped that content
+ * itself, so it runs with the rules of a seeded asset that no extension owns, and this is null.
+ * The proof comes from stored state at every run (`isVerifiedBuiltinAsset`,
+ * src/extensions/managed-run.ts). Without it, the rules of an ordinary extension apply.
+ */
+export async function restrictedAssetOwner(
+  kind: "schedule" | "workflow" | "script",
+  asset: RunnableAsset,
+): Promise<PrincipalAssetOwner | null> {
+  const owner = await principalAssetOwner(kind, asset.id);
+  if (owner?.record.source !== "builtin") return owner;
+  // Lazy: the asset module behind it imports the scheduler, which imports this module.
+  const { isVerifiedBuiltinAsset } = await import("./managed-run");
+  return (await isVerifiedBuiltinAsset(owner, kind, asset)) ? null : owner;
+}
+
 /** The code of an app script refusal: HTTP 400, MCP and sync results carry it. */
 export const EXTENSION_SCRIPT_NOT_RUNNABLE = "extension_script_not_runnable";
 
@@ -337,10 +361,10 @@ export function appPackageScriptRefusalText(
  * script. A managed app decides with `appScriptBinding` (src/extensions/managed-run.ts).
  */
 export async function appPackageScriptRefusal(
-  script: { id: string; name: string },
+  script: { id: string; name: string; contentHash: string },
   use: "app action" | "sync source",
 ): Promise<string | null> {
-  const owner = await principalAssetOwner("script", script.id);
+  const owner = await restrictedAssetOwner("script", script);
   if (!owner) return null;
   return appPackageScriptRefusalText(script.name, owner.name, use);
 }
@@ -351,14 +375,19 @@ export async function appPackageScriptRefusal(
  * (src/extensions/managed-run.ts): a schedule or workflow that a person made or detached, a
  * gate, an app of a person or a script endpoint. Package code runs only as the extension, never as an
  * agent, the Lead or the operator key. Null when the script is not such a script: a detached
- * script is the user's content and runs as before.
+ * script is the user's content and runs as before, and so does an unedited built-in script.
+ * `contentHash` is the source that will run, which can be a pinned older version.
  */
 export async function principalScriptRefusal(script: {
   id: string;
   name: string;
+  contentHash: string;
 }): Promise<string | null> {
-  const owner = await principalAssetOwner("script", script.id);
+  const owner = await restrictedAssetOwner("script", script);
   if (!owner) return null;
+  if (owner.record.source === "builtin") {
+    return `script "${script.name}" differs from the active version of built-in extension "${owner.name}", or that extension is disabled`;
+  }
   return (
     `script "${script.name}" belongs to extension "${owner.name}" and runs only as that extension, ` +
     "from a schedule or workflow of the extension that nobody changed, or from an app action or sync source of an app that the extension manages. " +

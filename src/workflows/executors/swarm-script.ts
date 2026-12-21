@@ -180,7 +180,10 @@ export class SwarmScriptExecutor extends BaseExecutor<
       return { status: "failed", error: resolved.error };
     }
     // Any other workflow (made or detached by a person) never runs an extension's script.
-    const refusal = extension ? null : await principalScriptRefusal(resolved.script);
+    // The hash is that of the source to run: a pinned version is not always the live one.
+    const refusal = extension
+      ? null
+      : await principalScriptRefusal({ ...resolved.script, contentHash: resolved.contentHash });
     if (refusal) return { status: "failed", error: `swarm-script: ${refusal}` };
     // Only the source the check above verified runs as the extension: not a pinned older
     // version, and not a version that a write stored after the check.

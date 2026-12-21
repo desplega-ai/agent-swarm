@@ -1,6 +1,13 @@
+import { workflowHash } from "@desplega/extensions/hashes";
 import { EXTENSION_TASK_TYPES } from "@desplega/extensions/schemas";
 import type { ExtensionAssetRow } from "@desplega/storage";
-import { isPristine, trackedAssetLive } from "../be/extensions/assets";
+import {
+  isPristine,
+  liveWorkflowSpec,
+  trackedAssetLive,
+  versionShips,
+} from "../be/extensions/assets";
+import { getExtensionVersion } from "../be/extensions/db";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
 import type { Workflow } from "../types";
@@ -10,7 +17,9 @@ import {
   type ExtensionRunBinding,
   type PrincipalAssetOwner,
   principalAssetOwner,
+  type RunnableAsset,
   resolveExtensionPrincipal,
+  restrictedAssetOwner,
 } from "./principal";
 
 /**
@@ -47,6 +56,51 @@ async function requirePristine(
   return live.contentHash;
 }
 
+/**
+ * The proof that an asset is unedited built-in content, all of it from stored state: `owner` has
+ * the source `builtin` (only the boot installer writes it) and is enabled, its tracking row
+ * manages this asset, the live content is what the installer wrote, and the active version ships
+ * that content. What the caller is about to run must be that content too. False when any part is
+ * missing: the asset then runs with the rules of an ordinary extension.
+ */
+export async function isVerifiedBuiltinAsset(
+  owner: PrincipalAssetOwner,
+  kind: "schedule" | "workflow" | "script",
+  asset: RunnableAsset,
+): Promise<boolean> {
+  const { source, enabled, activeVersion } = owner.record;
+  if (source !== "builtin" || !enabled) return false;
+  const row = await getStorage().repos.extensions.findAssetByAssetId(kind, asset.id);
+  if (row?.state !== "managed" || row.extensionId !== owner.extensionId) return false;
+  const live = await trackedAssetLive(row);
+  if (!live || !isPristine(row, live)) return false;
+  if (kind === "script" && !("contentHash" in asset && asset.contentHash === live.contentHash)) {
+    return false;
+  }
+  if ("definition" in asset && workflowHash(liveWorkflowSpec(asset)) !== live.hash) return false;
+  return versionShips(
+    await getExtensionVersion(owner.extensionId, activeVersion),
+    source,
+    row,
+    live,
+  );
+}
+
+/**
+ * Whether a workflow of a built-in extension may run as the Lead when a creator-less schedule
+ * fires it, as an unedited seeded workflow does (`seededWorkflowState`). Install parameters are
+ * an operator setting, but they change what the nodes execute, so any of them ends it. Null when
+ * no built-in extension manages the workflow.
+ */
+export async function builtinWorkflowRunsAsLead(workflow: Workflow): Promise<boolean | null> {
+  const owner = await principalAssetOwner("workflow", workflow.id);
+  if (owner?.record.source !== "builtin") return null;
+  return (
+    Object.keys(workflow.params ?? {}).length === 0 &&
+    (await isVerifiedBuiltinAsset(owner, "workflow", workflow))
+  );
+}
+
 async function verifiedScriptBinding(
   owner: PrincipalAssetOwner,
   asset: { kind: "schedule" | "workflow" | "script"; id: string },
@@ -72,14 +126,14 @@ async function verifiedScriptBinding(
 
 /**
  * The verified run of a scheduled script, or null when no principal-mode installation manages
- * the schedule: then it runs as before. Throws when the run cannot be verified.
+ * the schedule, or it is unedited built-in content: then it runs as before. Throws when the run cannot be verified.
  */
 export async function scheduledScriptBinding(schedule: {
   id: string;
   name: string;
   scriptName?: string | null;
 }): Promise<VerifiedScriptRun | null> {
-  const owner = await principalAssetOwner("schedule", schedule.id);
+  const owner = await restrictedAssetOwner("schedule", { id: schedule.id });
   if (!owner) return null;
   return await verifiedScriptBinding(
     owner,
@@ -122,14 +176,15 @@ export async function workflowScriptBinding(
 /**
  * The principal-mode installation whose package manages this schedule or workflow, checked for a
  * run as that installation: enabled, and the asset is pristine package content. Null when no
- * principal-mode installation manages it: then it runs as before.
+ * principal-mode installation manages it, or it is unedited built-in content: then it runs as
+ * before.
  */
 async function verifiedAssetOwner(
   kind: "schedule" | "workflow",
   asset: { id: string },
   refuse: (owner: PrincipalAssetOwner, reason: string) => Error,
 ): Promise<PrincipalAssetOwner | null> {
-  const owner = await principalAssetOwner(kind, asset.id);
+  const owner = await restrictedAssetOwner(kind, { id: asset.id });
   if (!owner) return null;
   const fail = (reason: string) => refuse(owner, reason);
   if (!owner.record.enabled) throw fail("the extension is disabled");
@@ -249,8 +304,8 @@ export async function ownScriptBinding(
 
 /**
  * Who runs the script that an app action or a sync source names. Null when no principal-mode
- * installation manages the script: it runs as before (a legacy installation's script through its
- * `ext:` agent). Such a script runs only as its extension, and only from an app that the same
+ * installation manages the script, or it is an unedited built-in script: it runs as before (a
+ * legacy installation's script through its `ext:` agent). Such a script runs only as its extension, and only from an app that the same
  * installation manages: then the verified run (`ownScriptBinding`), else the refusal.
  */
 export async function appScriptBinding(
@@ -258,7 +313,7 @@ export async function appScriptBinding(
   script: { id: string; name: string; contentHash?: string | null },
   use: "app action" | "sync source",
 ): Promise<VerifiedScriptRun | { refusal: string } | null> {
-  const owner = await principalAssetOwner("script", script.id);
+  const owner = await restrictedAssetOwner("script", script);
   if (!owner) return null;
   const app = await getStorage().repos.extensions.findAssetByAssetId("app", appId);
   if (app?.state !== "managed" || app.extensionId !== owner.extensionId) {
