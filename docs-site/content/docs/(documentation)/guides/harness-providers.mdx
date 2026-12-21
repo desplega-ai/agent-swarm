@@ -693,6 +693,39 @@ private`, but there is no local-only mode.
 Not covered: installed MCP servers from the `mcp-servers` catalog are not
 forwarded, and there is no native resume (follow-ups use the context preamble).
 
+### Antigravity (`antigravity`)
+
+The adapter runs Google Antigravity's native CLI headless:
+`agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions`.
+Sign in with [`antigravity-login`](/docs/reference/cli#antigravity-login) or from
+the dashboard.
+
+#### Workspace accounts: commands denied in headless runs
+
+- **Symptom.** The agent signs in with a Google Workspace (organization)
+  account. Every terminal command fails with `permission check failed for
+  unsandboxed ... user denied permission`. The run ends after one turn with no
+  output, and the task still closes `completed` with "Process completed
+  successfully (no output captured)".
+- **Cause.** Since agy 1.5.2, `--dangerously-skip-permissions` does not
+  override an organization admin policy. A headless run denies each terminal
+  command or outside-workspace file access that the admin wants reviewed
+  ([CLI changelog, 1.5.2](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md)).
+  The admin console sets the most permissive preset that developers can
+  select. Under **Request Review** and **Auto** (the default), unsandboxed
+  commands or outside-workspace file access need approval, and a headless run
+  has nobody to approve them.
+- **Fix.** A Google Workspace admin sets **Permission preset** to **Turbo** in
+  the Gemini Admin Console, under Developer tools > Antigravity
+  ([gemini.admin.google.com/antigravity](https://gemini.admin.google.com/antigravity)).
+  Only an admin can change it, and it applies to the whole organization. See
+  [Gemini Admin Console: Permission presets](https://antigravity.google/docs/business/gemini-admin-console/).
+- **Personal accounts.** Personal Google accounts (Google AI Pro or Ultra) have
+  no admin policy and are not affected ([Plans](https://antigravity.google/docs/plans/)).
+
+More: [Permissions](https://antigravity.google/docs/permissions/),
+[Google Workspace accounts](https://antigravity.google/docs/workspace/).
+
 ---
 
 ## 3. How a harness run fits into a task lifecycle
