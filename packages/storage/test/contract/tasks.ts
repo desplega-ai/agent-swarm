@@ -436,6 +436,18 @@ export function tasksContract(engine: ContractEngine): void {
       expect((await repo.findTrackerContextTask(key, "kid", "linkedPr"))?.id).toBe("pr");
     });
 
+    test("active repo task naming: every needle, active only, wildcards literal", async () => {
+      const brief = "review o/r#7 at head `abc123` now";
+      await seedTask(storage, { id: "live", vcsRepo: "o/r", task: brief, status: "in_progress" });
+      await seedTask(storage, { id: "done", vcsRepo: "o/r", task: brief, status: "completed" });
+      await seedTask(storage, { id: "other", vcsRepo: "o/x", task: brief });
+      expect((await repo.findActiveRepoTaskNaming("o/r", ["#7", "abc123"]))?.id).toBe("live");
+      expect(await repo.findActiveRepoTaskNaming("o/r", ["#7", "def456"])).toBeNull();
+      expect(await repo.findActiveRepoTaskNaming("o/r", ["#7", "abc_23"])).toBeNull();
+      expect(await repo.findActiveRepoTaskNaming("o/r", ["#7", "%"])).toBeNull();
+      expect(await repo.findActiveRepoTaskNaming("o/r", [])).toBeNull();
+    });
+
     test("thread windows: completed paging, cancelled matching, dispatch counts", async () => {
       const th = { slackChannelId: "C", slackThreadTs: "1" };
       await seedTask(storage, { id: "a", ...th, status: "completed", lastUpdatedAt: T1 });

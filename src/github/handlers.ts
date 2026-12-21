@@ -1,4 +1,12 @@
-import { failTask, findTaskByVcs, getAllAgents, getSwarmConfigs, incrKv, upsertKv } from "../be/db";
+import {
+  failTask,
+  findActiveTaskNamingPrHead,
+  findTaskByVcs,
+  getAllAgents,
+  getSwarmConfigs,
+  incrKv,
+  upsertKv,
+} from "../be/db";
 import { renderIdentity, resolveIdentity } from "../be/identity";
 import { isUnmappedIdentityDismissed } from "../be/unmapped-identities";
 import { findUserByExternalId } from "../be/users";
@@ -384,6 +392,21 @@ export async function handlePullRequest(
     if (existingTask) {
       console.log(
         `[GitHub] Skipping review task for PR #${pr.number} — active task ${existingTask.id} already exists`,
+      );
+      return { created: false };
+    }
+
+    // Workflow review tasks name the PR and its head in their brief but carry no
+    // vcsNumber, so the lookup above misses them. A live one on this exact head
+    // already covers the request; a new head still creates the lead task.
+    const headTask = await findActiveTaskNamingPrHead(
+      repository.full_name,
+      pr.number,
+      pr.head?.sha ?? "",
+    );
+    if (headTask) {
+      console.log(
+        `[GitHub] Skipping review task for PR #${pr.number} — active task ${headTask.id} already covers head ${pr.head.sha.slice(0, 7)}`,
       );
       return { created: false };
     }

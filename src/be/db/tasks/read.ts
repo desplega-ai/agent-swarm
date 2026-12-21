@@ -712,6 +712,25 @@ export async function findActiveTasksByVcs(
   return rows.map(toTask);
 }
 
+/**
+ * Newest active task of `vcsRepo` that names PR `#vcsNumber` and its full
+ * `headSha` in its description. Workflow review tasks carry `vcsRepo` and the
+ * head in their brief but no `vcsNumber`, so `findTaskByVcs` misses them.
+ * Anything but a full 40-character hex SHA returns null.
+ */
+export async function findActiveTaskNamingPrHead(
+  vcsRepo: string,
+  vcsNumber: number,
+  headSha: string,
+): Promise<AgentTask | null> {
+  if (!/^[0-9a-f]{40}$/i.test(headSha)) return null;
+  const row = await tasksRepo().findActiveRepoTaskNaming(vcsRepo, [
+    `#${vcsNumber}`,
+    headSha.toLowerCase(),
+  ]);
+  return row ? toTask(row) : null;
+}
+
 /** @deprecated Use findTaskByVcs instead */
 export const findTaskByGitHub = findTaskByVcs;
 

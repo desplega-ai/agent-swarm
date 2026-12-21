@@ -460,6 +460,78 @@ export const platformWebhooks: Scenario = {
         [200],
         "dismiss the bot login",
       );
+      // A review request on a head that a live task already reviews opens no lead task.
+      // Workflow review tasks name the PR and its full head SHA in the brief but carry no
+      // vcsNumber for this PR, so only the brief ties them to it. A new head still opens one.
+      const reviewRepo = `e2e/review-${ctx.nonce}`;
+      const head = (fill: string) => fill.repeat(40);
+      const reviewTask = async (prNumber: number, sha: string) => {
+        const created = await ctx.api("POST", "/api/tasks", {
+          body: { task: `PR review, pipeline mode: ${reviewRepo}#${prNumber} at head \`${sha}\`` },
+        });
+        expectStatus(created, [201], `create the review task for #${prNumber}`);
+        const id = String(asRecord(created.json).id);
+        cleanup.add(`cancel ${id}`, async () => {
+          await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: {} });
+        });
+        // Linked to the repo under another number: the vcsNumber lookup must miss it.
+        expectStatus(
+          await ctx.api("PATCH", `/api/tasks/${id}/vcs`, {
+            body: {
+              vcsProvider: "github",
+              vcsRepo: reviewRepo,
+              vcsNumber: 1,
+              vcsUrl: `https://github.com/${reviewRepo}/pull/1`,
+            },
+          }),
+          [200],
+          `link the review task for #${prNumber}`,
+        );
+      };
+      const requestReview = async (prNumber: number, sha: string) => {
+        const body = JSON.stringify({
+          action: "review_requested",
+          pull_request: {
+            number: prNumber,
+            title: "e2e review",
+            body: null,
+            html_url: `https://github.com/${reviewRepo}/pull/${prNumber}`,
+            user: { login: memberLogin },
+            head: { ref: "feature", sha },
+            base: { ref: "main" },
+          },
+          requested_reviewer: { login: botName, id: 1 },
+          repository: { full_name: reviewRepo, html_url: `https://github.com/${reviewRepo}` },
+          sender: { login: memberLogin },
+        });
+        const response = await github(body, {
+          "X-GitHub-Event": "pull_request",
+          "X-Hub-Signature-256": githubSig(body),
+        });
+        expectStatus(response, [200], `review_requested on #${prNumber}`);
+        const { created, taskId } = asRecord(response.json);
+        if (typeof taskId === "string") {
+          cleanup.add(`cancel ${taskId}`, async () => {
+            await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+          });
+        }
+        return created === true;
+      };
+      await reviewTask(2, head("a"));
+      await reviewTask(3, head("a"));
+      expect(
+        !(await requestReview(2, head("a"))),
+        "a review request on a head a live task reviews opens no task",
+      );
+      expect(
+        await requestReview(3, head("b")),
+        "a review request on a new head still opens a task",
+      );
+      expect(
+        await requestReview(4, head("a")),
+        "a review task of another PR on the same head does not cover this PR",
+      );
+
       for (const login of [strangerLogin, memberLogin]) {
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:meta`);
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:count`);
