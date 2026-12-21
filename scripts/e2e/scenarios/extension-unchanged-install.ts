@@ -1,8 +1,8 @@
 import { type SqlQuery, sql } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { installInline } from "./extension-helpers";
-import { Cleanup } from "./platformb-helpers";
+import { adminToken, grantActiveVersion, installInline } from "./extension-helpers";
+import { Cleanup, registerLead } from "./platformb-helpers";
 
 /**
  * A repeated install of the content that is already installed and active writes nothing, and an
@@ -14,8 +14,9 @@ import { Cleanup } from "./platformb-helpers";
 const HOOKS = `import type { SwarmExtension } from "swarm-extension";
 
 const extension: SwarmExtension = (api) => {
-  api.on("post.task.created", async (_event, ctx) => {
-    await ctx.swarm.kv_set({ key: "seen", value: "yes" });
+  api.on("post.task.created", async (event, ctx) => {
+    // Never true: the call is here so that the extension uses a granted operation.
+    if (event.task.id === "none") await ctx.swarm.task_send({ task: "never sent" });
   });
 };
 
@@ -82,7 +83,7 @@ Read the report.
 
 export const extensionUnchangedInstall: Scenario = {
   name: "extension-unchanged-install",
-  order: 170.76,
+  order: 170.77,
   async run(ctx) {
     const name = `e2e-same-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
     const cleanup = new Cleanup();
@@ -101,6 +102,12 @@ export const extensionUnchangedInstall: Scenario = {
         await ctx.api("DELETE", `/api/extensions/${id}`);
       });
       expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable");
+      const admin = await adminToken(ctx.api, `${name}-admin`);
+      // People cannot be deleted: leave the extra admin without admin rights.
+      cleanup.add("demote the admin", () =>
+        ctx.api("PUT", `/api/users/${admin.userId}/roles`, { body: { roles: ["viewer"] } }),
+      );
+      await grantActiveVersion(ctx.api, admin, id, ["send-task"]);
 
       const like = `${name}-%`;
       const tables: Record<string, SqlQuery> = {
@@ -153,6 +160,7 @@ export const extensionUnchangedInstall: Scenario = {
         ctx.db.get<{ id: string; source: string }>(
           sql`SELECT id, source FROM scripts WHERE name = ${`${name}-collect`}`,
         );
+      const leadId = await registerLead(ctx, `${name}-lead`);
       const scriptId = asString(scriptRow()?.id, "script id");
       expectStatus(
         await ctx.api("POST", `/api/assets/script/${scriptId}/detach`),
@@ -161,6 +169,7 @@ export const extensionUnchangedInstall: Scenario = {
       );
       expectStatus(
         await ctx.api("POST", "/api/scripts/upsert", {
+          agentId: leadId,
           body: {
             name: `${name}-collect`,
             scope: "global",
@@ -173,7 +182,7 @@ export const extensionUnchangedInstall: Scenario = {
         "edit the detached script",
       );
       cleanup.add("delete the operator's script", () =>
-        ctx.api("DELETE", `/api/scripts/${name}-collect?scope=global`),
+        ctx.api("DELETE", `/api/scripts/${name}-collect?scope=global`, { agentId: leadId }),
       );
       const edited = snapshot();
       const kept = await installInline(ctx.api, bundle(name));
