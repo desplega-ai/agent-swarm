@@ -12,7 +12,9 @@ import {
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildPricingSeedRows } from "../be/seed-pricing";
 import { classifyRateLimitOutcome } from "../commands/rate-limit-outcome";
+import { advertisedModelId } from "../providers/acp-adapter";
 import { vibeTargetProfile, vibeUpdateCost } from "../providers/acp-targets";
 import { createProviderAdapter } from "../providers/index";
 import type { ProviderSessionConfig } from "../providers/types";
@@ -107,7 +109,7 @@ const save = () => writeFileSync("capture.json", JSON.stringify(capture));
 // vibe-acp 3.2.7 advertises these two selects (plus \`thinking\`) on session/new.
 const CONFIG_OPTIONS = [
   { id: "mode", name: "Session Mode", type: "select", currentValue: "accept-edits", options: [{ value: "accept-edits", name: "Accept Edits" }, { value: "auto-approve", name: "Auto Approve" }] },
-  { id: "model", name: "Model", type: "select", currentValue: "mistral-large-4-0", options: [{ value: "mistral-large-4-0", name: "Mistral Large 4" }, { value: "devstral-2", name: "Devstral 2" }] },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "mistral-large-4-0", options: [{ value: "mistral-large-4-0", name: "Mistral Large 4" }, { value: "devstral-2", name: "Devstral 2" }] },
 ];
 class FakeVibe {
   constructor(connection) { this.connection = connection; }
@@ -349,5 +351,63 @@ describe("VibeAdapter", () => {
     expect(
       vibeTargetProfile.command(baseConfig({ env: { VIBE_BINARY: "/opt/vibe/vibe-acp" } })),
     ).toEqual(["/opt/vibe/vibe-acp"]);
+  });
+
+  test("vibe rows: Mistral's published prices by Vibe id, Medium 3.5 from models.dev", () => {
+    const rows = buildPricingSeedRows({
+      mistral: {
+        models: {
+          "mistral-medium-latest": { cost: { input: 1.5, output: 7.5, cache_read: 0.15 } },
+          // models.dev's Large 4 id and price must not reach vibe rows.
+          "mistral-large-4": { cost: { input: 1.36, output: 4.18, cache_read: 0.14 } },
+        },
+      },
+    }).filter((row) => row.provider === "vibe");
+    const rate = (model: string, tokenClass: string) =>
+      rows.find((row) => row.model === model && row.tokenClass === tokenClass)?.pricePerMillionUsd;
+    expect(rate("mistral-large-4-0", "input")).toBe(0.7);
+    expect(rate("mistral-large-4-0", "output")).toBe(2.1);
+    expect(rate("mistral-large-4-0", "cached_input")).toBe(0.07);
+    expect(rate("mistral-5-0-flash", "input")).toBe(0.21);
+    expect(rate("deepseek-v4-1-flash-1017", "cached_input")).toBe(0.007);
+    expect(rate("mistral-medium-latest", "output")).toBe(7.5);
+    expect(rows.some((row) => row.model === "mistral-large-4")).toBe(false);
+    // Mistral bills no cache writes, so no Anthropic-style 1h row is made up.
+    expect(rows.some((row) => row.tokenClass.startsWith("cache_write"))).toBe(false);
+  });
+
+  test("a run with no model configured records the model Vibe ran, so it can be priced", async () => {
+    const dir = makeTempDir();
+    const { server, apiUrl } = await startTokenStub();
+    try {
+      const session = await new VibeAdapter().createSession(
+        baseConfig({
+          apiUrl,
+          model: "",
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: makeTempDir(),
+            VIBE_BINARY: writeFakeVibe(dir, "ok"),
+            MISTRAL_API_KEY: "mistral-test-key",
+          },
+        }),
+      );
+      const result = await session.waitForCompletion();
+      expect(result.cost).toMatchObject({ provider: "vibe", model: "mistral-large-4-0" });
+    } finally {
+      server.close();
+    }
+  });
+
+  test("the cost model falls back to the model Vibe reports as current", () => {
+    const options = [
+      { id: "mode", type: "select", currentValue: "auto-approve" },
+      { id: "model", category: "model", type: "select", currentValue: "mistral-large-4-0" },
+    ];
+    expect(advertisedModelId(options)).toBe("mistral-large-4-0");
+    expect(
+      advertisedModelId([{ id: "thinking", type: "select", currentValue: "high" }]),
+    ).toBeUndefined();
+    expect(advertisedModelId(undefined)).toBeUndefined();
   });
 });

@@ -5080,7 +5080,8 @@ export const PricingProviderSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
-  // No seeded rate rows yet: Vibe reports no USD cost, so rows stay unpriced.
+  // Vibe reports no USD cost; its rows are priced from Mistral's published
+  // rates (VIBE_FIRST_PARTY_PRICING in src/be/seed-pricing.ts).
   "vibe",
   // SystemOne decisions recorded on a task; model keys are `<host>/<model>`
   // (e.g. `cloudflare/clef`). No seeded rows: unpriced until an operator adds one.
