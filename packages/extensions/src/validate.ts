@@ -34,7 +34,7 @@ export function validateBundleStructure(input: {
   }
 
   const hookPath = manifest.assets.hooks;
-  if (!(hookPath in input.files)) {
+  if (hookPath !== undefined && !(hookPath in input.files)) {
     return {
       ok: false,
       diagnostics: [`assets.hooks "${hookPath}" does not name a file in files`],

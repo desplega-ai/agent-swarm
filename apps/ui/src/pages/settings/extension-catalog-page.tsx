@@ -28,6 +28,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import {
+  autoGrantedSentence,
+  installedVersion,
+  installGrantsNotice,
+} from "@/lib/runtime-operations";
 import { useSheetFocus } from "./extension-detail";
 
 /** Display order for known asset kinds; unknown kinds follow alphabetically. */
@@ -323,15 +328,32 @@ export default function ExtensionCatalogPage() {
       { template: item.name },
       {
         onSuccess: (result) => {
+          // Install is consent: catalog content gets what its code uses in the same step.
+          const granted = autoGrantedSentence(result.autoGranted);
+          // After a rollback, a reinstall can match the active version, not the newest one.
+          const version = installedVersion(result);
           if (result.contentDeduped) {
             toast.success("Already up to date", {
-              description: `${item.name} v${result.extension.version} matches the catalog.`,
+              description: [`${item.name} v${version} matches the catalog.`, granted]
+                .filter(Boolean)
+                .join(" "),
             });
           } else {
             const assets = formatInstallAssets(result);
-            toast.success(`Installed ${item.name} v${result.extension.version}`, {
-              description: assets || undefined,
+            toast.success(`Installed ${item.name} v${version}`, {
+              description:
+                [assets ? `${assets}.` : null, granted].filter(Boolean).join(" ") || undefined,
             });
+          }
+          // Why the new version stays staged, or which calls of the active version are denied.
+          const notice = installGrantsNotice(result);
+          if (notice) {
+            toast.warning(
+              notice.staged
+                ? `v${notice.version} is staged, not active yet`
+                : `${item.name} needs runtime grants`,
+              { description: notice.reason },
+            );
           }
           void navigate(`/settings/extensions/${result.extension.id}`);
         },

@@ -64,7 +64,7 @@ async function readBundleFile(root: string, rel: unknown): Promise<string | null
 
 /**
  * Read a bundle: a directory with `install-payload.json` (used as is), a directory
- * with `manifest.json` (files = the hooks file + script files the manifest names), or
+ * with `manifest.json` (files = the hooks file, if any, + script files the manifest names), or
  * a payload JSON file. `plan.config` is merged over the payload's own config.
  * shortcut: skills / workflows / schedules assets are not read from disk, add them
  * when a bundle under test ships one.
@@ -88,7 +88,7 @@ export async function loadApiExtension(plan: ApiExtensionPlan): Promise<LoadedAp
     if (!manifest) throw new Error(`api extension at ${plan.path}: no manifest.json`);
     const assets = manifest.assets ?? {};
     const rels: unknown[] = [
-      assets.hooks,
+      ...(assets.hooks === undefined ? [] : [assets.hooks]),
       ...(Array.isArray(assets.scripts)
         ? assets.scripts.map((s: { file?: unknown }) => s?.file)
         : []),

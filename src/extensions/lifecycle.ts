@@ -155,10 +155,14 @@ export async function enableExtension(
     record = identified;
   }
 
+  // Unregister first: the version that was loaded before may have hooks and this one none.
   await removeRegistered(id);
   attemptedFingerprints.set(id, extensionFingerprint(record));
-  const loaded = await loadExtension(await loadableExtension(record));
-  registerLoaded(loaded);
+  const loadable = await loadableExtension(record);
+  // A package without hooks has no handlers: enabling it turns on its assets only.
+  const loaded =
+    loadable.manifest.assets.hooks === undefined ? null : await loadExtension(loadable);
+  if (loaded) registerLoaded(loaded);
   try {
     // After the hooks load: a load error leaves the assets paused.
     await setAssetsEnabled(id, true, opts.by);
@@ -171,7 +175,9 @@ export async function enableExtension(
       updatedBy: opts.by,
     });
     if (!enabled) throw new ExtensionLifecycleError("Extension not found", 404);
-    loaded.record = enabled;
+    if (loaded) loaded.record = enabled;
+    // Also for a package without hooks: the reload poll skips an enabled extension that is not
+    // registered only when this fingerprint matches.
     attemptedFingerprints.set(id, extensionFingerprint(enabled));
     return enabled;
   } catch (error) {
@@ -207,15 +213,20 @@ export async function disableExtension(
  * runtime operations its code uses, and nobody consented to grant them: the code names an
  * operation that no grant allows (`unsupported`), or the caller may not grant and the version
  * is not catalog content. Nothing changed. An admin grants them, or activate with `force`.
+ * `granted` is the current grant list of the version, to show: a client adds grants with a
+ * change (PATCH), never with a replace built from it.
+ * `ungranted` is what its code uses without a grant now: `force` grants none of it.
  */
 export class ExtensionGrantsMissingError extends Error {
   constructor(
     readonly version: number,
     readonly operations: string[],
+    readonly granted: string[],
+    readonly ungranted: string[],
     detail?: string | null,
   ) {
     super(
-      `Version ${version} would run as the extension without a grant for: ${operations.join(", ")}. An admin activates it to grant the supported ones in the same step, or grants them to version ${version} with PUT /api/extensions/{id}/runtime-grants first. An unsupported operation is never granted. Activate with force: true to run it without them (each call to one is then denied).${detail ? ` ${detail}` : ""}`,
+      `Version ${version} would run as the extension without a grant for: ${operations.join(", ")}. An admin activates it to grant the supported ones in the same step, or adds them to version ${version} with PATCH /api/extensions/{id}/runtime-grants first. An unsupported operation is never granted. Activate with force: true to run it without them (each call to one is then denied).${detail ? ` ${detail}` : ""}`,
     );
     this.name = "ExtensionGrantsMissingError";
   }
@@ -292,7 +303,16 @@ export async function activateVersionWithGrants(
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
     const left = missing.filter((operation) => !toGrant.includes(operation));
-    if (left.length > 0) throw new ExtensionGrantsMissingError(version, left, grantPlan.skipped);
+    if (left.length > 0) {
+      const now = await versionRuntimeOperations(id, version);
+      throw new ExtensionGrantsMissingError(
+        version,
+        left,
+        now?.granted ?? [],
+        now?.ungranted ?? [],
+        grantPlan.skipped,
+      );
+    }
   }
 
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);

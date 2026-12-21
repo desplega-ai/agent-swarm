@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
+import { RuntimeGrantsMissingError } from "@/api/client";
 import {
   useActivateExtensionVersion,
   useCancelExtensionRequests,
@@ -17,6 +18,7 @@ import {
   usePatchExtension,
 } from "@/api/hooks/use-extensions";
 import type {
+  ExtensionIdentityMode,
   ExtensionLiveAsset,
   ExtensionLiveAssetKind,
   ExtensionManifest,
@@ -56,8 +58,10 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref } from "@/lib/managed-assets";
+import { autoGrantedSentence, versionRunsAs } from "@/lib/runtime-operations";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
+import { GrantsMissingDialog, RuntimeAccessCard } from "./extension-runtime-access";
 
 /** Status to badge variant. `error` and `auto-disabled` both need attention. */
 export function statusBadgeVariant(
@@ -75,11 +79,14 @@ const TS_FILE = /\.(?:[cm]?[jt]sx?)$/;
 function VersionsGrid({
   versions,
   activeVersion,
+  installMode,
   busy,
   onActivate,
 }: {
   versions: ExtensionVersion[];
   activeVersion: number;
+  /** `identityMode` of the installation: a principal one runs every version as itself. */
+  installMode: ExtensionIdentityMode | undefined;
   busy: boolean;
   onActivate: (version: number) => void;
 }) {
@@ -101,6 +108,17 @@ function VersionsGrid({
               )}
             </span>
           ) : null,
+      },
+      {
+        headerName: "Runs as",
+        colId: "identityMode",
+        width: 130,
+        suppressSizeToFit: true,
+        cellRenderer: (p: ICellRendererParams<ExtensionVersion>) => (
+          <span className="text-xs text-muted-foreground">
+            {p.data ? versionRunsAs(installMode, p.data.identityMode) : null}
+          </span>
+        ),
       },
       {
         headerName: "Changed",
@@ -147,7 +165,7 @@ function VersionsGrid({
           ) : null,
       },
     ],
-    [activeVersion, busy, onActivate],
+    [activeVersion, installMode, busy, onActivate],
   );
 
   return (
@@ -267,7 +285,7 @@ function BundleFiles({
   typeDefs,
 }: {
   files: Record<string, string>;
-  hooksPath: string;
+  hooksPath?: string;
   typeDefs?: { sdkTypes: string; stdlibTypes: string };
 }) {
   const paths = useMemo(
@@ -535,6 +553,13 @@ export function ExtensionDetail({
   const [configDirty, setConfigDirty] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // An activation refused for missing runtime grants: the dialog lists them.
+  const [grantsMissing, setGrantsMissing] = useState<{
+    version: number;
+    operations: string[];
+    granted: string[];
+    ungranted: string[];
+  } | null>(null);
   // The extension query refetches on mount and focus; only adopt server state when the
   // stored bundle actually changed, otherwise a refetch would discard edits.
   const loadedKey = useRef<string | null>(null);
@@ -630,6 +655,37 @@ export function ExtensionDetail({
     });
   }
 
+  function activateVersion(version: number, force = false) {
+    loadedKey.current = null;
+    activate.mutate(
+      { version, force },
+      {
+        onSuccess: (result) => {
+          setGrantsMissing(null);
+          // An admin's activation grants what the code uses in the same step: say what.
+          const granted = autoGrantedSentence(result.autoGranted);
+          const skipped = result.autoGrantSkipped ?? null;
+          toast.success(`Activated v${version}`, {
+            description: [granted, skipped].filter(Boolean).join(" ") || undefined,
+          });
+        },
+        onError: (err) => {
+          if (err instanceof RuntimeGrantsMissingError) {
+            setGrantsMissing({
+              version: err.version,
+              operations: err.operations,
+              granted: err.granted,
+              ungranted: err.ungranted,
+            });
+            return;
+          }
+          setGrantsMissing(null);
+          setSaveError(err.message);
+        },
+      },
+    );
+  }
+
   const busy =
     patch.isPending ||
     enable.isPending ||
@@ -700,6 +756,20 @@ export function ExtensionDetail({
         </Alert>
       )}
 
+      {bundle.runtimeOperations && (
+        <RuntimeAccessCard
+          extension={extension}
+          active={bundle.runtimeOperations.active}
+          staged={bundle.runtimeOperations.staged}
+          stagedIdentityMode={
+            versions?.find((row) => row.version === bundle.runtimeOperations?.staged?.version)
+              ?.identityMode
+          }
+          busy={busy}
+          onActivate={(version) => activateVersion(version)}
+        />
+      )}
+
       {/* Tighter Bundle card on a phone (less chrome above the source) */}
       <Card className="max-sm:gap-4 max-sm:py-4">
         <CardHeader className="max-sm:px-4">
@@ -714,7 +784,7 @@ export function ExtensionDetail({
               <span className="font-mono text-xs">{manifest.runtime}</span>
             </InfoRow>
             <InfoRow label="Hooks asset">
-              <span className="font-mono text-xs break-all">{manifest.assets.hooks}</span>
+              <span className="font-mono text-xs break-all">{manifest.assets.hooks ?? "None"}</span>
             </InfoRow>
             <InfoRow label="Author">{manifest.author || "—"}</InfoRow>
           </div>
@@ -821,13 +891,9 @@ export function ExtensionDetail({
           <VersionsGrid
             versions={versions ?? []}
             activeVersion={extension.activeVersion}
+            installMode={extension.identityMode}
             busy={busy}
-            onActivate={(version) => {
-              loadedKey.current = null;
-              activate.mutate(version, {
-                onError: (err) => setSaveError(err.message),
-              });
-            }}
+            onActivate={(version) => activateVersion(version)}
           />
         </CardContent>
       </Card>
@@ -846,6 +912,15 @@ export function ExtensionDetail({
           )}
         </CardContent>
       </Card>
+
+      <GrantsMissingDialog
+        extensionId={extension.id}
+        missing={grantsMissing}
+        versions={versions ?? []}
+        busy={activate.isPending}
+        onActivate={(version, force) => activateVersion(version, force)}
+        onClose={() => setGrantsMissing(null)}
+      />
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

@@ -4,7 +4,8 @@ Operator guide: [docs-site guides/extensions.mdx](../docs-site/content/docs/(doc
 
 Extensions are trusted TypeScript hooks that run inside the API server.
 Each extension bundle contains a manifest and the files it references.
-A bundle has one API runtime hooks file (`assets.hooks`) and can also ship scripts, schedules, workflows, and skills.
+A bundle can have one API runtime hooks file (`assets.hooks`) and can ship scripts, schedules, workflows, and skills.
+It needs a hooks file, at least one asset, or both.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install from an inline bundle.
 
 ## Lead activation and trust
@@ -78,7 +79,7 @@ The install route performs these checks:
 2. Authorize the creator or owner.
 3. Parse the manifest with `ExtensionManifestSchema`. Reject unsafe bundle paths, missing referenced files, and unreferenced files. A skill directory may hold only `SKILL.md` and `files/**`.
 4. Reject the worker runtime.
-5. Reject relative, unapproved, and computed imports in the hooks file.
+5. Reject relative, unapproved, and computed imports in the hooks file. A bundle without hooks skips steps 5 and 6.
 6. Typecheck the hooks file against `swarm-extension.d.ts`.
 7. Preflight every asset outside any transaction. Scripts: import allowlist, typecheck, signature, and args schema. Schedules: timing. Workflows: parse with `ExtensionWorkflowFileSchema`, check the name prefix, and run `validateDefinition` against the executor registry. Skills: parse the `SKILL.md` frontmatter and check the name prefix.
 8. In one transaction, recheck worker ownership, store the bundle and an immutable version snapshot, and ensure the `ext:<name>` agent of a legacy installation only. Write the assets in the same transaction when the installed version is active.
@@ -137,7 +138,7 @@ The catalog generator and install enforce them.
 
 ### Add a predefined extension
 
-1. Create `templates/extensions/<name>/` with one manifest, the hooks file, any script, workflow, and skill files, and a `README.md`.
+1. Create `templates/extensions/<name>/` with one manifest, the hooks file if it has one, any script, workflow, and skill files, and a `README.md`.
 2. Add the `$schema` reference to the manifest.
 3. Start every script, schedule, workflow, and skill name with `<name>-`.
 4. Run `bun scripts/extensions/install-template.ts <name> --validate-only` to check the working-tree template.
@@ -342,6 +343,9 @@ It creates runtime shims and imports the TypeScript module in process.
 It validates `configJson` against the optional exported Zod schema.
 It then registers the module's handlers.
 Enable turns the schedules, workflows, and skills on only after the hooks load, so a load error leaves them off.
+A bundle without hooks has nothing to load: enable registers no handlers and turns its assets on.
+Its `configJson` is stored, but nothing reads it.
+Enable always removes the handlers of the version that was loaded before, so an upgrade to a version without hooks leaves none.
 
 Enable and disable update the local registry immediately.
 An operator install reloads an enabled extension immediately.
@@ -606,13 +610,19 @@ curl -X PUT "$API/api/extensions/<id>/runtime-grants" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"version":2,"contentHash":"<activeContentHash>","operations":["db-query","kv-namespace:ext:comms-gate"]}'
 
+# Add and remove single grants. Other grants stay, also ones another admin changed meanwhile.
+curl -X PATCH "$API/api/extensions/<id>/runtime-grants" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"version":2,"contentHash":"<activeContentHash>","add":["get-tasks"],"remove":["db-query"]}'
+
 curl -X DELETE "$API/api/extensions/<id>/runtime-grants" -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
 - `GET` returns `activeVersion`, `activeContentHash`, the granted `operations`, `grantedBy` and `grantedAt`, and `staged`: the newest version above the active one, with the grants prepared for it (null without one).
 - `PUT` replaces the whole list of one version. Send `version` and `contentHash` of a stored version: the active one or `staged` from `GET`, or another one from `GET /api/extensions/{id}/versions` before a rollback. A version that is not stored, or another hash, returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes that version's grants.
+- `PATCH` adds `add` to and removes `remove` from the grants of one version, under the extension row lock (`changePermissions`). A grant that it does not name stays as it is. The version and hash rules are those of `PUT`. An operation in both lists, or no operation, returns 400. A result above 64 grants returns 400 and writes nothing. Its `changed` run names only the rows that it inserted or deleted, and a call that changed none (a retry) writes no run. The dashboard writes grants only with `PATCH`, so two admins never overwrite each other's grants.
 - `DELETE` revokes every grant of the installation, for all versions.
-- Each change writes a `lifecycle.runtime-grants.replaced` or `lifecycle.runtime-grants.revoked` run, with the version it changed. An automatic grant writes `lifecycle.runtime-grants.consented` (a caller who may grant) or `lifecycle.runtime-grants.catalog` (catalog content), with the calling agent.
+- Each change writes a `lifecycle.runtime-grants.replaced`, `lifecycle.runtime-grants.changed` or `lifecycle.runtime-grants.revoked` run, with the version it changed. An automatic grant writes `lifecycle.runtime-grants.consented` (a caller who may grant) or `lifecycle.runtime-grants.catalog` (catalog content), with the calling agent.
 
 `GET /api/extensions/{id}` returns `runtimeOperations` for the active and the staged version, and the install and `activate-version` responses return it for their version: `used` (grantable operations its hook and script code calls, from a scan of the source), `granted`, `ungranted` (used without a grant) and `unsupported` (called, and no grant allows them). An install or an activation with consent grants `used`, so the scan decides automatic grants. It reads the syntax tree (TypeScript's parser), not the text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing. It counts only `ctx.swarm.<method>(` and `swarm.<method>(` calls, and a `kv-namespace:ext:<namespace>` only as the `namespace` argument of such a KV call, written as a string literal or a `const` with one. The grants decide each call at run time: a call that the scan misses (a computed method name, an aliased receiver, a namespace built at run time) is denied.
 
@@ -642,7 +652,7 @@ The catalog check of an activation hashes the stored manifest and files again: t
 A reinstall of the content of the active version after a rollback keeps that version active, and grants it: the newest version, with other code, does not take its place.
 
 A version that would run as the extension (a principal installation, or a legacy one that activates a `principal` version) gets only its own grants.
-`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while operations are left without a grant after the grants of the call: an `unsupported` one, or `ungranted` ones when nobody consents (a lead or a non-admin user with content that is not catalog content). It lists those `operations`. Nothing changes and nothing is granted: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants`).
+`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while operations are left without a grant after the grants of the call: an `unsupported` one, or `ungranted` ones when nobody consents (a lead or a non-admin user with content that is not catalog content). It lists those `operations`, the `granted` list of the version, and its `ungranted` list (the supported operations its code uses without a grant, also those that this call would have granted). A client grants the missing operations with `PATCH` (`add`), not with a `PUT` built from `granted`: another admin can change the grants meanwhile. `force` grants nothing: a client that forces an activation and keeps the supported calls working adds `ungranted` first. Nothing changes and nothing is granted: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants`).
 An admin activates it, or grants the listed operations to that version first. Or send `force: true` to activate it without them: `force` grants nothing, and each call to an ungranted operation is then denied. The `extension-activate-version` MCP tool takes the same `force`.
 
 An install of new content over an enabled extension activates it at once when the operator key or a dashboard user installs it, or a lead that may activate (`EXTENSION_ALLOW_LEAD_ACTIVATION`) installs catalog content, and no operation is left without a grant after the grants of the install. Otherwise the new version stays staged, and the response shows `runtimeOperations.ungranted` or `.unsupported`.
@@ -705,7 +715,7 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline bundles are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is still required.
+- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is optional, but a bundle needs hooks or at least one asset.
 - No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - No marketplace or remote install.

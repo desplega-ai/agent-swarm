@@ -333,6 +333,7 @@
       "scenarios": [
         "app-actions-typed",
         "apps-export-import",
+        "apps-resource-writes",
         "knowledge-apps",
         "knowledge-apps-action-runs",
         "knowledge-apps-app-context",
@@ -451,8 +452,12 @@
       "description": "A real extension receives post.schedule.fired for HTTP and MCP run-now, a one-time run-now and a failing workflow target, and post.memory.changed for a multi-chunk agent store, a swarm store, edit, move and delete: one event each, ids and fixed errors only, no template, content or agent-scope name, key or tags; an unchanged edit announces nothing",
       "scenarios": ["extension-post-events"]
     },
+    "extension-hooks-optional": {
+      "description": "A package without hooks (a script and its schedule) installs, enables and runs its scheduled script as the extension with no handlers and no ext: agent; an upgrade by install or version activation to a version with hooks loads them (a marked REST task is blocked) and back to one without removes them (the task is created); a manifest with no hooks and no asset is refused; disable turns the schedule off and uninstall removes the assets",
+      "scenarios": ["extension-hooks-optional"]
+    },
     "extension-runtime-grants": {
-      "description": "Admin runtime grants: any extension reader reads them; with RBAC on only an admin user grants and revokes (viewer, Lead and operator key get 403), with RBAC off the operator key does and a Lead still gets 403; an unknown operation is 400, a version that is not stored or a stale content hash is 409; a staged version keeps the active grants and takes its own prepared grants, activating it drops the old ones and keeps the prepared ones, a rollback does not bring old grants back; a hook that ignores a denied ctx.swarm call leaves an error row naming the operation only, and the run of the new (principal) install fails and counts one failure; install is consent: an admin user's upgrade of an enabled extension and an admin's activation of a staged version grant what the code calls (rows name the admin, a consented run is logged) and the hook's calls pass with no PUT",
+      "description": "Admin runtime grants: any extension reader reads them; with RBAC on only an admin user grants and revokes (viewer, Lead and operator key get 403), with RBAC off the operator key does and a Lead still gets 403; an unknown operation is 400, a version that is not stored or a stale content hash is 409; a PATCH adds and removes only the operations it names, refuses an empty change, one operation in both lists and a result past the 64-grant limit (nothing written), and the operator key and a viewer get 403; a staged version keeps the active grants and takes its own prepared grants, activating it drops the old ones and keeps the prepared ones, a rollback does not bring old grants back; a hook that ignores a denied ctx.swarm call leaves an error row naming the operation only, and the run of the new (principal) install fails and counts one failure; install is consent: an admin user's upgrade of an enabled extension and an admin's activation of a staged version grant what the code calls (rows name the admin, a consented run is logged) and the hook's calls pass with no PUT",
       "scenarios": ["extension-runtime-grants"]
     },
     "extension-principal": {
