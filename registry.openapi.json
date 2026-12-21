@@ -3,7 +3,7 @@
   "info": {
     "title": "Agent Swarm Extension Registry API",
     "version": "1.0.0",
-    "description": "Read-only contract for the remote Agent Swarm extension package registry. Public packages are visible without authentication. A customer bearer token also exposes authorized private packages. Private packages the caller cannot access answer 404 (never 403). Response objects are non-strict and operation names are open strings for forward compatibility."
+    "description": "Read-only contract for the remote Agent Swarm extension package registry. Every package is visible to every swarm in v1 (bearer auth is optional and reserved for paid packages later). Search runs against a build-time Orama index with typo-tolerant ranking. Response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) preserve forward compatibility."
   },
   "servers": [
     {
@@ -16,7 +16,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Optional customer bearer token (`Authorization: Bearer <token>`). Omit it for public packages. Supply a token to include private packages authorized for that customer."
+        "description": "Optional bearer token (`Authorization: Bearer <token>`), reserved for paid packages in a future release and unused in v1."
       }
     },
     "schemas": {
@@ -28,7 +28,7 @@
             "items": {
               "$ref": "#/components/schemas/RegistryPackageSummary"
             },
-            "description": "Public packages for every caller, plus private packages authorized for the caller's bearer token."
+            "description": "Matching packages (ranked with `score` when `q` is supplied, or the full list without `score` when `q` is omitted)."
           }
         },
         "required": [
@@ -36,6 +36,540 @@
         ]
       },
       "RegistryPackageSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResolvedExtensionListing"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO-8601 timestamp of the latest update."
+              }
+            },
+            "required": [
+              "updatedAt"
+            ]
+          }
+        ]
+      },
+      "ExtensionExample": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Example graph schema version (1 in v1)."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "event"
+                      ]
+                    },
+                    "eventKind": {
+                      "type": "string",
+                      "enum": [
+                        "slack",
+                        "github",
+                        "task",
+                        "schedule",
+                        "tool"
+                      ]
+                    },
+                    "header": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "meta": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "body": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "taskState": {
+                      "type": "string",
+                      "enum": [
+                        "new",
+                        "completed",
+                        "failed"
+                      ]
+                    },
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "slack",
+                        "github"
+                      ]
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "eventKind",
+                    "header",
+                    "body"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "package"
+                      ]
+                    },
+                    "verb": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "verb"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "result"
+                      ]
+                    },
+                    "resultKind": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility."
+                    },
+                    "tone": {
+                      "type": "string",
+                      "enum": [
+                        "blocked",
+                        "allowed",
+                        "done"
+                      ]
+                    },
+                    "badge": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tag": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "body": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "preview": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "diff": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "metrics": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tone": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "error",
+                              "neutral"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ]
+                      }
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "resultKind",
+                    "tone",
+                    "badge",
+                    "body"
+                  ]
+                }
+              ]
+            },
+            "minItems": 3
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tone": {
+                  "type": "string",
+                  "enum": [
+                    "incoming",
+                    "blocked",
+                    "allowed",
+                    "done"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "source",
+                "target",
+                "tone"
+              ]
+            },
+            "minItems": 2
+          }
+        },
+        "required": [
+          "version",
+          "nodes",
+          "edges"
+        ]
+      },
+      "ExtensionListingMedia": {
+        "type": "object",
+        "properties": {
+          "screenshots": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+                }
+              ],
+              "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+            }
+          },
+          "video": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+                  }
+                },
+                "required": [
+                  "url"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "youtube": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{6,32}$"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ]
+                  }
+                },
+                "required": [
+                  "youtube"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "ExtensionListingPricing": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "free",
+              "paid"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "ExtensionListingNeed": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Requirement kind (v1 values: secret, integration, subscription). Open string for forward compatibility."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "integration": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ]
+      },
+      "ExtensionListingSetting": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "boolean"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "placeholder": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "advanced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "hint",
+          "type"
+        ]
+      },
+      "ExtensionListingHook": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "example": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "decision": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "input",
+              "decision"
+            ]
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "ExtensionListingAsset": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^(?:(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)(?:\\/(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)*$"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+              }
+            ],
+            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "description",
+          "path"
+        ]
+      },
+      "ExtensionListingAccent": {
+        "type": "object",
+        "properties": {
+          "background": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "object": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "required": [
+          "background",
+          "object"
+        ]
+      },
+      "ResolvedExtensionListing": {
         "type": "object",
         "properties": {
           "name": {
@@ -44,9 +578,90 @@
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             "description": "Package slug matching manifest.name."
           },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Display title shown in the marketplace."
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "maxItems": 20
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "maxItems": 3,
+            "description": "Up to three short lines describing what the package does."
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+              }
+            ],
+            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+              }
+            ],
+            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "maxItems": 16
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "featuredRank": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "example": {
+            "$ref": "#/components/schemas/ExtensionExample"
+          },
           "description": {
             "type": "string",
-            "description": "Short description of the package."
+            "description": "Short description from the package manifest."
           },
           "version": {
             "type": "string",
@@ -56,21 +671,51 @@
           "publisher": {
             "type": "string",
             "minLength": 1,
-            "description": "Publisher display name (for example Desplega)."
+            "description": "Publisher name set by the registry or catalog build."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "True when verified by the registry or built-in catalog."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "registry"
+            ],
+            "description": "Origin of this package listing."
+          },
+          "media": {
+            "$ref": "#/components/schemas/ExtensionListingMedia"
           },
           "pricing": {
-            "$ref": "#/components/schemas/RegistryPackagePricing"
+            "$ref": "#/components/schemas/ExtensionListingPricing"
           },
-          "visibility": {
-            "$ref": "#/components/schemas/RegistryPackageVisibility"
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingNeed"
+            }
           },
-          "assets": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "integer",
-              "minimum": 0
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingSetting"
+            }
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingHook"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
             },
-            "description": "Count of bundled assets per kind (hooks, scripts, schedules, workflows, skills, agentProfiles, apps). Open map for forward compatibility."
+            "description": "Hook event names subscribed by package code. Open strings for forward compatibility."
           },
           "operations": {
             "type": "array",
@@ -78,89 +723,42 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Runtime operations the package code uses (including kv-namespace:ext:<namespace> grants). Open strings, not a fixed enum, for forward compatibility."
+            "description": "Runtime operations the package code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility."
           },
-          "needs": {
+          "assets": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/RegistryPackageNeed"
+              "$ref": "#/components/schemas/ExtensionListingAsset"
             },
-            "description": "Integrations, parameters, and configuration required before the package runs."
+            "description": "Bundled assets computed from the manifest and merged with author preview overrides."
+          },
+          "accent": {
+            "$ref": "#/components/schemas/ExtensionListingAccent"
           },
           "contentHash": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "description": "Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting."
           },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time",
-            "description": "ISO-8601 timestamp of the latest update."
+          "score": {
+            "type": "number",
+            "description": "Fuzzy search relevance score. Present only when query `q` is supplied."
           }
         },
         "required": [
           "name",
+          "title",
           "description",
           "version",
           "publisher",
+          "verified",
+          "source",
           "pricing",
-          "visibility",
-          "assets",
-          "operations",
           "needs",
-          "contentHash",
-          "updatedAt"
-        ]
-      },
-      "RegistryPackagePricing": {
-        "type": "string",
-        "enum": [
-          "free",
-          "paid"
-        ]
-      },
-      "RegistryPackageVisibility": {
-        "type": "string",
-        "enum": [
-          "public",
-          "private"
-        ]
-      },
-      "RegistryPackageNeed": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Requirement category (conventional v1 values: integration, param, config). Open string for forward compatibility."
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Requirement name, such as github, REPO_URL, or a config key."
-          },
-          "description": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Optional setup explanation."
-          }
-        },
-        "required": [
-          "kind",
-          "name"
-        ]
-      },
-      "RegistryErrorResponse": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Human-readable error message."
-          }
-        },
-        "required": [
-          "error"
+          "events",
+          "operations",
+          "assets",
+          "contentHash"
         ]
       },
       "RegistryPackageDetail": {
@@ -187,16 +785,12 @@
                   "$ref": "#/components/schemas/RegistryPackageVersion"
                 },
                 "description": "Published versions of this package."
-              },
-              "media": {
-                "$ref": "#/components/schemas/RegistryPackageMedia"
               }
             },
             "required": [
               "manifest",
               "readme",
-              "versions",
-              "media"
+              "versions"
             ]
           }
         ]
@@ -509,31 +1103,18 @@
           "publishedAt"
         ]
       },
-      "RegistryPackageMedia": {
+      "RegistryErrorResponse": {
         "type": "object",
         "properties": {
-          "icon": {
+          "error": {
             "type": "string",
-            "format": "uri",
-            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$",
-            "description": "Optional HTTP(S) URL of a package icon."
-          },
-          "screenshots": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uri",
-              "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
-            },
-            "description": "Optional HTTP(S) URLs of package screenshots."
-          },
-          "video": {
-            "type": "string",
-            "format": "uri",
-            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$",
-            "description": "Optional HTTP(S) URL of a demo video."
+            "minLength": 1,
+            "description": "Human-readable error message."
           }
-        }
+        },
+        "required": [
+          "error"
+        ]
       },
       "RegistryBundleResponse": {
         "type": "object",
@@ -573,8 +1154,8 @@
     "/v1/packages": {
       "get": {
         "operationId": "registry_list_packages",
-        "summary": "List extension packages",
-        "description": "Returns public packages for every caller. With a valid bearer token, also includes private packages authorized for that customer.",
+        "summary": "List or search extension packages",
+        "description": "Returns all registry packages or ranked fuzzy search matches. At build time, the registry indexes name, title, description, category, tags, highlights, and asset names with Orama. When `q` is supplied, typo-tolerant matches are returned in score order with `score` set on each item. When `q` is omitted, the full list is returned without `score`.",
         "tags": [
           "Packages"
         ],
@@ -584,23 +1165,51 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Fuzzy search query matched against the registry's build-time Orama index (name, title, description, category, tags, highlights, and asset names, typo-tolerant). When set, each returned item includes `score`. When omitted, returns the full list without `score`."
+            },
+            "required": false,
+            "description": "Fuzzy search query matched against the registry's build-time Orama index (name, title, description, category, tags, highlights, and asset names, typo-tolerant). When set, each returned item includes `score`. When omitted, returns the full list without `score`.",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60,
+              "description": "Optional category filter."
+            },
+            "required": false,
+            "description": "Optional category filter.",
+            "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Optional maximum number of packages to return (1 to 100)."
+            },
+            "required": false,
+            "description": "Optional maximum number of packages to return (1 to 100).",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Packages visible to the caller.",
+            "description": "Matching or full list of packages.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RegistryPackageListResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RegistryErrorResponse"
                 }
               }
             }
@@ -612,7 +1221,7 @@
       "get": {
         "operationId": "registry_get_package",
         "summary": "Get extension package details",
-        "description": "Returns one package with its manifest, README, versions, and optional media URLs. Private packages the caller may not see answer 404, not 403.",
+        "description": "Returns one package with its resolved listing fields, manifest, README, and published versions.",
         "tags": [
           "Packages"
         ],
@@ -647,18 +1256,8 @@
               }
             }
           },
-          "401": {
-            "description": "Invalid or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RegistryErrorResponse"
-                }
-              }
-            }
-          },
           "404": {
-            "description": "Package does not exist or is a private package the caller may not see (never 403).",
+            "description": "Package does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -674,7 +1273,7 @@
       "get": {
         "operationId": "registry_get_package_bundle",
         "summary": "Download an extension package bundle",
-        "description": "Returns `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. Callers verify `bundleContentHash(manifest, files)` before install. Private packages the caller may not see answer 404, not 403.",
+        "description": "Returns `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. Callers parse `manifest` with `ExtensionManifestSchema`, compute `bundleContentHash(manifest, files)`, and refuse install on a hash mismatch.",
         "tags": [
           "Packages"
         ],
@@ -720,18 +1319,8 @@
               }
             }
           },
-          "401": {
-            "description": "Invalid or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RegistryErrorResponse"
-                }
-              }
-            }
-          },
           "404": {
-            "description": "Package or version does not exist or is a private package the caller may not see (never 403).",
+            "description": "Package or version does not exist.",
             "content": {
               "application/json": {
                 "schema": {

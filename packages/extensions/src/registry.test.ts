@@ -3,6 +3,7 @@ import { bundleContentHash, verifyBundleHash } from "./hashes";
 import {
   RegistryBundleResponseSchema,
   RegistryErrorResponseSchema,
+  RegistryListPackagesQuerySchema,
   RegistryPackageDetailSchema,
   RegistryPackageListResponseSchema,
   RegistryPackageSummarySchema,
@@ -35,26 +36,55 @@ const VALID_HASH = bundleContentHash(ExtensionManifestSchema.parse(VALID_MANIFES
 
 const VALID_SUMMARY = {
   name: "task-digest",
+  title: "Task Digest",
   description: "Daily digest of tasks completed and failed",
   version: "1.0.0",
   publisher: "Desplega",
-  pricing: "free" as const,
-  visibility: "public" as const,
-  assets: { hooks: 1, scripts: 1 },
+  verified: true,
+  source: "registry" as const,
+  category: "Reporting",
+  tags: ["digest", "daily"],
+  highlights: ["Summarizes completed and failed tasks"],
+  icon: "media/icon.png",
+  cover: "https://registry.agent-swarm.dev/media/task-digest/cover.webp",
+  media: {
+    screenshots: ["https://registry.agent-swarm.dev/media/task-digest/screen-1.png"],
+    video: { url: "https://registry.agent-swarm.dev/media/task-digest/demo.mp4" },
+  },
+  pricing: { kind: "free" as const },
+  events: ["post.task.completed", "post.task.failed"],
   operations: ["db-query", "kv-namespace:ext:digest"],
-  needs: [
-    { kind: "integration", name: "slack", description: "Slack channel for daily summary" },
-    { kind: "param", name: "CHANNEL_ID" },
+  assets: [
+    {
+      kind: "script",
+      name: "task-digest-collect",
+      description: "Collect task counts",
+      path: "scripts/collect.ts",
+    },
   ],
+  needs: [
+    {
+      kind: "integration",
+      label: "Slack",
+      note: "Channel for daily summary",
+      integration: "slack",
+    },
+  ],
+  accent: { background: "#68ccfc", object: "#e39a2e" },
   contentHash: VALID_HASH,
   updatedAt: "2026-12-21T19:00:00Z",
 };
 
 describe("registry schemas", () => {
-  test("accept valid list, detail, bundle, and error responses", () => {
+  test("accept valid list, search, detail, bundle, query, and error responses", () => {
     expect(RegistryPackageListResponseSchema.safeParse({ packages: [VALID_SUMMARY] }).success).toBe(
       true,
     );
+    expect(
+      RegistryPackageListResponseSchema.safeParse({
+        packages: [{ ...VALID_SUMMARY, score: 0.91 }],
+      }).success,
+    ).toBe(true);
 
     const detail = {
       ...VALID_SUMMARY,
@@ -67,15 +97,10 @@ describe("registry schemas", () => {
           publishedAt: "2026-12-21T19:00:00+01:00",
         },
       ],
-      media: {
-        icon: "https://registry.agent-swarm.dev/media/task-digest/icon.png",
-        screenshots: ["https://registry.agent-swarm.dev/media/task-digest/screen-1.png"],
-        video: "https://registry.agent-swarm.dev/media/task-digest/demo.mp4",
-      },
     };
     expect(RegistryPackageDetailSchema.safeParse(detail).success).toBe(true);
     expect(
-      RegistryPackageDetailSchema.safeParse({ ...detail, readme: null, media: {} }).success,
+      RegistryPackageDetailSchema.safeParse({ ...detail, readme: null, media: undefined }).success,
     ).toBe(true);
 
     expect(
@@ -89,17 +114,37 @@ describe("registry schemas", () => {
     expect(RegistryErrorResponseSchema.safeParse({ error: "Package not found" }).success).toBe(
       true,
     );
+
+    expect(
+      RegistryListPackagesQuerySchema.parse({ q: "slack", category: "Guardrails", limit: "25" }),
+    ).toEqual({
+      q: "slack",
+      category: "Guardrails",
+      limit: 25,
+    });
+    expect(RegistryListPackagesQuerySchema.safeParse({}).success).toBe(true);
+    expect(RegistryListPackagesQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(RegistryListPackagesQuerySchema.safeParse({ limit: 101 }).success).toBe(false);
+    expect(RegistryListPackagesQuerySchema.safeParse({ q: "   " }).success).toBe(false);
   });
 
-  test("forward compatibility accepts unknown fields, unknown operations, and new asset or need kinds", () => {
+  test("forward compatibility accepts unknown fields, operations, events, and asset or need kinds", () => {
     const listWithExtras = {
       packages: [
         {
           ...VALID_SUMMARY,
-          assets: { hooks: 1, futureAssetKind: 3 },
+          events: ["post.task.completed", "future.event.v2"],
           operations: ["db-query", "future-operation-v2", "kv-namespace:ext:shared"],
-          needs: [{ kind: "secret-vault", name: "ACME_KEY", required: true }],
-          verifiedPublisher: true,
+          assets: [
+            {
+              kind: "future-asset-kind",
+              name: "task-digest-future",
+              description: "Future",
+              path: "future.json",
+              extraField: 1,
+            },
+          ],
+          needs: [{ kind: "secret-vault", label: "ACME key", required: true }],
           downloads: 42,
         },
       ],
@@ -119,10 +164,6 @@ describe("registry schemas", () => {
           signature: "ed25519:future",
         },
       ],
-      media: {
-        icon: "https://registry.agent-swarm.dev/icon.png",
-        banner: "https://registry.agent-swarm.dev/banner.png",
-      },
       changelogUrl: "https://registry.agent-swarm.dev/changelog",
     };
     expect(RegistryPackageDetailSchema.safeParse(detailWithExtras).success).toBe(true);
@@ -162,14 +203,14 @@ describe("registry schemas", () => {
     expect(
       RegistryPackageSummarySchema.safeParse({
         ...VALID_SUMMARY,
-        pricing: "enterprise",
+        pricing: { kind: "enterprise" },
       }).success,
     ).toBe(false);
 
     expect(
       RegistryPackageSummarySchema.safeParse({
         ...VALID_SUMMARY,
-        visibility: "unlisted",
+        source: "inline",
       }).success,
     ).toBe(false);
 
@@ -192,10 +233,10 @@ describe("registry schemas", () => {
     expect(
       RegistryPackageDetailSchema.safeParse({
         ...VALID_SUMMARY,
+        icon: "javascript:alert(1)",
         manifest: VALID_MANIFEST,
         readme: null,
         versions: [],
-        media: { icon: "javascript:alert(1)" },
       }).success,
     ).toBe(false);
   });

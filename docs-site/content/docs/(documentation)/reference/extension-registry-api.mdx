@@ -1,33 +1,87 @@
 ---
 title: Extension registry API
-description: Read-only OpenAPI 3.1 contract for fetching remote Agent Swarm extension packages.
+description: Read-only OpenAPI 3.1 contract, fuzzy search, and published JSON Schemas for Agent Swarm extension packages.
 ---
 
 The extension registry is a read-only HTTP JSON API at `https://registry.agent-swarm.dev`.
-It serves remote extension packages in the same bundle format as `templates/extensions/` (see the [Extensions guide](/docs/guides/extensions)).
+It serves remote extension packages in the same folder format as `templates/extensions/` (see the [Extensions guide](/docs/guides/extensions)).
 
-## OpenAPI specification
+In v1, every package in the registry is visible to every swarm with a `free` or `paid` pricing label.
+The `Authorization: Bearer <token>` header is optional and unused in v1, reserved for paid packages in a future release.
 
-- Published spec: [registry.openapi.json](/ext/registry.openapi.json) (`https://docs.agent-swarm.dev/ext/registry.openapi.json`)
-- Source in repository: `registry.openapi.json`, generated from `packages/extensions/src/registry.ts` with `bun run docs:registry-openapi`
+## Package files and their schemas
 
-The Zod schemas in `@desplega/extensions/registry` (including `isSafeBundlePath`) are the validation authority. The JSON Schema patterns in the OpenAPI spec approximate those rules for schema validators and generated clients.
+Each package folder holds a manifest (`manifest.json` or `manifest.yaml`), the files it references, an optional `README.md`, and an optional marketplace listing (`listing.json` or `listing.yaml`).
+The listing file is not part of `bundleContentHash`.
+Every package file can point `$schema` at these versioned, stable URLs for editor completion and CI validation:
+
+| Artifact | Published URL | Generator |
+| --- | --- | --- |
+| Extension manifest JSON Schema | [extension-manifest.schema.json](/schemas/v1/extension-manifest.schema.json) (`https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json`) | `bun run build:extension-schema` |
+| Extension listing JSON Schema | [extension-listing.schema.json](/schemas/v1/extension-listing.schema.json) (`https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json`) | `bun run build:extension-listing-schema` |
+| Registry OpenAPI 3.1 spec | [registry.openapi.json](/schemas/v1/registry.openapi.json) (`https://docs.agent-swarm.dev/schemas/v1/registry.openapi.json`) | `bun run docs:registry-openapi` |
+
+The Zod schemas in `@desplega/extensions/schemas`, `@desplega/extensions/listing`, and `@desplega/extensions/registry` (including `isSafeBundlePath`) are the validation authority.
+The published JSON Schemas and OpenAPI patterns approximate those rules for editors, schema validators, and generated clients.
+
+Example `listing.json` (only `title` is required, and build-owned fields like `publisher`, `verified`, `events`, `operations`, full `assets`, `accent`, `contentHash`, `source`, and `score` are never author-written):
+
+```json
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Slack Reply Gate",
+  "category": "Guardrails",
+  "tags": ["slack", "guardrail", "tokens"],
+  "highlights": [
+    "Skips Slack thread banter that needs no agent reply",
+    "Supports shadow and enforce modes",
+    "Saves tokens on noisy channels"
+  ],
+  "icon": "media/icon.png",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "integration",
+      "label": "Slack",
+      "integration": "slack"
+    },
+    {
+      "kind": "secret",
+      "label": "Decision model API key",
+      "keys": ["TYPESAFE_API_KEY", "OPENROUTER_API_KEY"]
+    }
+  ],
+  "settings": [
+    {
+      "key": "mode",
+      "hint": "Start in shadow mode before enforcing.",
+      "type": "text",
+      "default": "shadow"
+    }
+  ],
+  "featured": true
+}
+```
 
 ## Routes
 
-All routes use `GET` under `/v1` and accept an optional `Authorization: Bearer <token>` header.
-Each bearer token identifies one customer.
-Error responses return `401` or `404` with `{ "error": "..." }`.
+All routes use `GET` under `/v1`.
+Unknown packages or versions return `404` with `{ "error": "..." }`.
 
 | Route | Returns |
 | --- | --- |
-| `GET /v1/packages` | Public packages for every caller. With a valid bearer token, also private packages for that customer. |
-| `GET /v1/packages/{name}` | Package summary fields plus `manifest`, `readme`, `versions`, and optional `media` URLs (`icon`, `screenshots`, `video`). |
+| `GET /v1/packages` | Full package list or ranked fuzzy search matches. Accepts optional `q`, `category`, and `limit` query parameters. |
+| `GET /v1/packages/{name}` | Resolved package listing fields plus `manifest`, `readme`, and `versions`. |
 | `GET /v1/packages/{name}/versions/{version}/bundle` | `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. |
+
+## Search
+
+At build time, the registry builds an Orama search index over `name`, `title`, `description`, `category`, `tags`, `highlights`, and asset names.
+When `q` is supplied, `GET /v1/packages` returns typo-tolerant matches ranked by relevance, with a numeric `score` on each item.
+When `q` is omitted, `GET /v1/packages` returns the full list and omits `score`.
 
 ## Security and install rules
 
-- **Private packages answer `404`:** A private package that the caller's token may not see returns `404`, never `403`. The registry never confirms that a private package name exists.
-- **Content hash verification:** Before installing a registry bundle, the swarm parses `manifest` with `ExtensionManifestSchema`, computes `bundleContentHash(manifest, files)`, and checks that it matches `contentHash` and the hash approved from the package list. A mismatch refuses the install.
+- **Content hash verification:** Before installing a registry bundle, the swarm parses `manifest` with `ExtensionManifestSchema`, computes `bundleContentHash(manifest, files)`, and verifies that it matches `contentHash` and the hash approved from the package list. A mismatch refuses the install.
 - **Administrator-only installs:** Only an administrator can install a registry package. Agents (including the Lead) cannot install registry packages directly.
-- **Forward compatibility:** Response objects are non-strict and `operations` accepts unknown operation names so older swarm versions keep parsing responses from newer registry releases.
+- **Forward compatibility:** Resolved response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) let older swarm versions keep parsing responses from newer registry releases.
