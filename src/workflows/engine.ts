@@ -80,7 +80,12 @@ import {
   type SuccessorWalkDebt,
 } from "./successor-routing";
 import { deepInterpolate } from "./template";
-import { runStepValidation, type ValidationRunResult, validateOutputSchema } from "./validation";
+import {
+  runStepValidation,
+  type ValidationRunResult,
+  validateOutputSchema,
+  validationHaltError,
+} from "./validation";
 
 // Read dynamically, NOT captured at module load: `src/http/index.ts` imports
 // this module before `loadGlobalConfigsIntoEnv()` hydrates `swarm_config` into
@@ -1330,7 +1335,7 @@ async function runClaimedStep(
     validationResult = await runStepValidation(registry, node, result.output, executionCtx, meta);
 
     if (validationResult.outcome === "halt") {
-      const errorMsg = "Validation failed (mustPass)";
+      const errorMsg = validationHaltError(validationResult);
       await checkpointStepFailure(runId, stepId, errorMsg, 0, undefined, {
         markRunFailed: false,
         fence,

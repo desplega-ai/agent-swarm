@@ -23,6 +23,8 @@ Both paths run the same validation and both land disabled.
 
 Install also creates every asset the extension declares (and no agent: the extension runs as itself). Its schedules and workflow script nodes run the package scripts as the extension, with its grants. A workflow-target schedule starts a run of the package's own workflow as the extension. An agent-task schedule, and an agent-task node of a package workflow, create the task as the extension, with the rules of `send-task`: the extension is the creator, the text starts with a line that names it, there is no requester, and the task never becomes memory. A schedule may declare only the task type audit, check, cleanup, digest, maintenance, reminder, report, summary or triage. A worker then runs it as itself. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 
+A package workflow cannot use an inline `script` node (as a node, a `foreach` body or a validation executor): install refuses it. Put the code in a package script and run it from a `swarm-script` node.
+
 An extension skill is global, not swarm-wide, so no agent sees it until someone installs it on that agent. The extension never does this. After the extension is enabled, install the skill on each agent that needs it with `skill-install`. `skill-install` refuses a disabled skill, so enable the extension first.
 
 Workers may install subsequent versions only for their own extensions, and PATCH or DELETE their own disabled drafts. Ownership stays with the original creator; each version records its writer as `changedByAgentId`. Leads, operators, and dashboard users retain access to all bundles.

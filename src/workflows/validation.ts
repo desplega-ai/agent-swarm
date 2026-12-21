@@ -20,6 +20,15 @@ export interface ValidationRunResult {
   passed?: boolean;
   /** Context additions if retry is needed */
   retryContext?: Record<string, unknown>;
+  /** The validator's own error, when it failed with one. */
+  error?: string;
+}
+
+/** The step error of a halted validation: the fixed prefix, then the validator's error. */
+export function validationHaltError(result: ValidationRunResult): string {
+  return result.error
+    ? `Validation failed (mustPass): ${result.error}`
+    : "Validation failed (mustPass)";
 }
 
 /**
@@ -121,7 +130,9 @@ export async function runStepValidation(
 
   // Validation failed
   if (validation.mustPass) {
-    if (validation.retry) {
+    // A validator that no retry can change (for example a refused inline script) halts the step:
+    // a rerun would repeat the step's side effects for nothing.
+    if (validation.retry && result.retryable !== false) {
       return {
         outcome: "retry",
         passed: false,
@@ -131,7 +142,7 @@ export async function runStepValidation(
         },
       };
     }
-    return { outcome: "halt", passed: false };
+    return { outcome: "halt", passed: false, error: result.error };
   }
 
   // mustPass is false — treat failure as pass (advisory validation)
