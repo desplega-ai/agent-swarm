@@ -35797,10 +35797,10 @@ export interface components {
              */
             identityMode: "legacy" | "principal";
             /**
-             * @description Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `legacy`: installed before provenance was recorded.
+             * @description Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.
              * @enum {string}
              */
-            source: "legacy" | "builtin" | "catalog" | "inline";
+            source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
             createdAt: string;
             updatedAt: string;
         };

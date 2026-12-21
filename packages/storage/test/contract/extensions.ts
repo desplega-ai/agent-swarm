@@ -799,6 +799,9 @@ export function extensionsContract(engine: ContractEngine): void {
       expect(
         (await repo.insert(newExtension({ id: "e-builtin", source: "builtin" })))?.source,
       ).toBe("builtin");
+      expect(
+        (await repo.insert(newExtension({ id: "e-registry", source: "registry" })))?.source,
+      ).toBe("registry");
 
       // A row written before migration 467: the column default applies.
       await storage.executor.run(sql`
@@ -814,6 +817,7 @@ export function extensionsContract(engine: ContractEngine): void {
         ["e-catalog", "catalog"],
         ["e-inline", "inline"],
         ["e-builtin", "builtin"],
+        ["e-registry", "registry"],
       ] as const) {
         await repo.updateColumns(
           id,

@@ -4562,7 +4562,7 @@ export {
 export const ExtensionStatusSchema = z.enum(["disabled", "enabled", "error", "auto-disabled"]);
 export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
 
-export const ExtensionSourceSchema = z.enum(["legacy", "builtin", "catalog", "inline"]);
+export const ExtensionSourceSchema = z.enum(["legacy", "builtin", "catalog", "inline", "registry"]);
 export type ExtensionSource = z.infer<typeof ExtensionSourceSchema>;
 
 export const ExtensionSchema = z
@@ -4589,7 +4589,7 @@ export const ExtensionSchema = z
         "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
       ),
     source: ExtensionSourceSchema.describe(
-      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `legacy`: installed before provenance was recorded.",
+      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.",
     ),
     createdAt: z.string(),
     updatedAt: z.string(),

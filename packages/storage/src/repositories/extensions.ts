@@ -26,8 +26,9 @@ export type ExtensionIdentityMode = (typeof EXTENSION_IDENTITY_MODES)[number];
  * - `catalog`: installed from the image's predefined extension catalog.
  * - `inline`: installed from an inline bundle (manifest and files).
  * - `builtin`: installed at boot by the trusted built-in installer only.
+ * - `registry`: reserved for a planned remote package registry (unused; read-safe on rollback).
  */
-export const EXTENSION_SOURCES = ["legacy", "builtin", "catalog", "inline"] as const;
+export const EXTENSION_SOURCES = ["legacy", "builtin", "catalog", "inline", "registry"] as const;
 export type ExtensionSource = (typeof EXTENSION_SOURCES)[number];
 
 export type ExtensionRow = {

@@ -18,10 +18,10 @@ export type InstallExtensionArgs = {
   files: Record<string, string>;
   /**
    * Trusted installation provenance. HTTP sets `catalog` or `inline`, never from request
-   * input. Only trusted boot installation may pass `builtin`. Defaults to `inline` for direct
-   * callers that pass a bundle object.
+   * input. Only trusted boot installation may pass `builtin`. `registry` is reserved and
+   * not writable yet. Defaults to `inline` for direct callers that pass a bundle object.
    */
-  source?: Exclude<ExtensionSource, "legacy">;
+  source?: Exclude<ExtensionSource, "legacy" | "registry">;
   priority?: number;
   config?: Record<string, unknown>;
   agentId?: string | null;
@@ -57,7 +57,7 @@ function rowToExtension(row: ExtensionRow): Extension {
 export async function installExtension(
   args: InstallExtensionArgs,
 ): Promise<InstallExtensionResult> {
-  const incomingSource: Exclude<ExtensionSource, "legacy"> = args.source ?? "inline";
+  const incomingSource: Exclude<ExtensionSource, "legacy" | "registry"> = args.source ?? "inline";
   if (incomingSource !== "builtin" && incomingSource !== "catalog" && incomingSource !== "inline") {
     throw new Error(`Invalid extension source: ${String(incomingSource)}`);
   }

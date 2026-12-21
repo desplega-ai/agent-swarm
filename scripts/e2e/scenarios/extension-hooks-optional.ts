@@ -354,6 +354,8 @@ export const extensionHooksOptional: Scenario = {
       const builtinName = `e2e-builtin-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
       const legacyId = `e2e-legacy-${ctx.nonce}`;
       const legacyName = `e2e-legacy-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      const registryId = `e2e-registry-${ctx.nonce}`;
+      const registryName = `e2e-registry-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
       const builtinManifest = {
         name: builtinName,
         description: "Built-in policy probe",
@@ -387,6 +389,19 @@ export const extensionHooksOptional: Scenario = {
       };
       const legacyFiles = canonicalFiles({ "scripts/helper.ts": script("legacy-v1") });
       const legacyHash = bundleContentHash(legacyManifest, legacyFiles);
+      const registryManifest = {
+        name: registryName,
+        description: "Rollback-safe registry probe",
+        version: "1.0.0",
+        runtime: "api" as const,
+        assets: {
+          scripts: [
+            { name: `${registryName}-helper`, file: "scripts/helper.ts", description: "Help" },
+          ],
+        },
+      };
+      const registryFiles = canonicalFiles({ "scripts/helper.ts": script("registry-v1") });
+      const registryHash = bundleContentHash(registryManifest, registryFiles);
       const now = "2026-12-21T00:00:00.000Z";
       const { fixture: builtinFixture } = editDbFixture(
         await loadDbFixture("base-db"),
@@ -453,6 +468,32 @@ export const extensionHooksOptional: Scenario = {
               JSON.stringify(legacyManifest),
               JSON.stringify(legacyFiles),
               legacyHash,
+              now,
+            ],
+          );
+          // Future registry row: this release must still read and preserve source registry.
+          db.run(
+            `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, identityMode, source, createdAt, updatedAt)
+             VALUES (?, ?, ?, 'api', ?, ?, 1, 1, 0, 100, '{}', 'disabled', 0, 'principal', 'registry', ?, ?)`,
+            [
+              registryId,
+              registryName,
+              registryManifest.description,
+              JSON.stringify(registryManifest),
+              registryHash,
+              now,
+              now,
+            ],
+          );
+          db.run(
+            `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt, identityMode)
+             VALUES (?, ?, 1, ?, ?, ?, ?, 'principal')`,
+            [
+              `${registryId}-v1`,
+              registryId,
+              JSON.stringify(registryManifest),
+              JSON.stringify(registryFiles),
+              registryHash,
               now,
             ],
           );
@@ -524,6 +565,22 @@ export const extensionHooksOptional: Scenario = {
         expect(
           asRecord(asRecord(patchedLegacy.json).extension).source === "legacy",
           `legacy source changed on PATCH: ${JSON.stringify(patchedLegacy.json)}`,
+        );
+
+        // Stored registry row reads cleanly and keeps source registry across PATCH.
+        const registryDetail = await fixtureSut.api("GET", `/api/extensions/${registryId}`);
+        expectStatus(registryDetail, [200], "read stored registry extension detail");
+        expect(
+          asRecord(asRecord(registryDetail.json).extension).source === "registry",
+          `registry detail source: ${JSON.stringify(registryDetail.json)}`,
+        );
+        const patchedRegistry = await fixtureSut.api("PATCH", `/api/extensions/${registryId}`, {
+          body: { priority: 66 },
+        });
+        expectStatus(patchedRegistry, [200], "patch stored registry extension");
+        expect(
+          asRecord(asRecord(patchedRegistry.json).extension).source === "registry",
+          `registry source changed on PATCH: ${JSON.stringify(patchedRegistry.json)}`,
         );
       } finally {
         await fixtureSut.stop();

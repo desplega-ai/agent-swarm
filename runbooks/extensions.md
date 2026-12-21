@@ -556,11 +556,11 @@ An image from before migration 466 does not know the `app` asset kind. Its stric
 
 An image from before migration 465 does not know agent profiles. Its strict manifest schema refuses `assets.agentProfiles`, and it has no asset adapter for the `agent-profile` kind, so it cannot load, update or uninstall an installation that ships profiles. Its supervisor also gives a worker created from a profile the global `TEMPLATE_ID` again. Before you roll the image back past this release, uninstall every extension that ships agent profiles (an `agent-profile` row in its assets). Workers created from a profile keep their copy.
 
-An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. No built-in extensions are installed by boot yet, so rollback requires no extra step until the built-in boot installer is enabled.
+An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. No built-in extensions are installed by boot yet, so rollback requires no extra step until the built-in boot installer is enabled.
 
 ### Provenance (`extensions.source`)
 
-`extensions.source` (migration 467) records where each installation came from: `catalog` for a predefined catalog install, `inline` for an inline bundle install, `builtin` for the trusted boot installer, and `legacy` for rows that existed before migration 467. No HTTP route or MCP tool accepts a `source` override. The column never changes across metadata or version updates. A catalog or inline install targeting a `builtin` extension returns 409, and a built-in install refuses to overwrite an existing `legacy`, `catalog`, or `inline` extension.
+`extensions.source` (migration 467) records where each installation came from: `catalog` for a predefined catalog install, `inline` for an inline bundle install, `builtin` for the trusted boot installer, `registry` (reserved for a planned remote package registry, unused today so rollbacks still read those rows), and `legacy` for rows that existed before migration 467. No HTTP route or MCP tool accepts a `source` override. The column never changes across metadata or version updates. A catalog or inline install targeting a `builtin` extension returns 409, and a built-in install refuses to overwrite an existing `legacy`, `catalog`, `inline`, or `registry` extension.
 
 ## Runtime grants
 

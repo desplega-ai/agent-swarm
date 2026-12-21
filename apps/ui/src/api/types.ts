@@ -2477,14 +2477,15 @@ export interface Extension {
    */
   identityMode?: ExtensionIdentityMode;
   /**
-   * Where the installation came from: `catalog`, `inline`, `builtin`, or `legacy`
-   * (installed before migration 467). Absent on an older API.
+   * Where the installation came from: `catalog`, `inline`, `builtin`, `registry`
+   * (reserved for a planned remote registry), or `legacy` (installed before migration 467).
+   * Absent on an older API.
    */
   source?: ExtensionSource;
 }
 
 export type ExtensionIdentityMode = "legacy" | "principal";
-export type ExtensionSource = "legacy" | "builtin" | "catalog" | "inline";
+export type ExtensionSource = "legacy" | "builtin" | "catalog" | "inline" | "registry";
 
 /** Row served by `GET /api/extensions/{id}/versions`. */
 export interface ExtensionVersion {

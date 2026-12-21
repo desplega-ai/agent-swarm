@@ -12,6 +12,7 @@ import {
   builtinPolicy,
   defaultPolicy,
   parseStoredExtensionManifest,
+  policyForSource,
 } from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
 import { parseStoredManifest } from "../extensions/loader";
@@ -105,14 +106,21 @@ definition:
     ).toBe("dreaming");
   });
 
-  test("source builtin refuses to overwrite existing legacy, catalog, or inline rows", async () => {
-    for (const priorSource of ["catalog", "inline", "legacy"] as const) {
+  test("source builtin refuses to overwrite existing legacy, catalog, inline, or registry rows", async () => {
+    for (const priorSource of ["catalog", "inline", "legacy", "registry"] as const) {
       await getDbClient().run("DELETE FROM extensions");
       if (priorSource === "legacy") {
         const now = "2026-12-21T00:00:00.000Z";
         await getDbClient().run(
           `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, createdAt, updatedAt)
            VALUES ('legacy-1', 'swarm-reports', 'Legacy', 'api', ?, 'old-hash', 1, 1, 0, 100, '{}', 'disabled', 0, ?, ?)`,
+          [JSON.stringify(prefixedManifest), now, now],
+        );
+      } else if (priorSource === "registry") {
+        const now = "2026-12-21T00:00:00.000Z";
+        await getDbClient().run(
+          `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, source, createdAt, updatedAt)
+           VALUES ('registry-1', 'swarm-reports', 'Registry', 'api', ?, 'old-hash', 1, 1, 0, 100, '{}', 'disabled', 0, 'registry', ?, ?)`,
           [JSON.stringify(prefixedManifest), now, now],
         );
       } else {
@@ -125,6 +133,7 @@ definition:
 
       const before = await getExtensionByName("swarm-reports");
       expect(before?.source).toBe(priorSource);
+      expect(policyForSource(priorSource)).toBe(defaultPolicy);
 
       await expect(
         installExtension({
@@ -139,6 +148,15 @@ definition:
       expect(after?.contentHash).toBe(before?.contentHash);
       expect(after?.version).toBe(before?.version);
     }
+
+    // No install path may write source "registry" yet.
+    await expect(
+      installExtension({
+        manifest: prefixedManifest,
+        files: unprefixedBuiltinFiles,
+        source: "registry" as never,
+      }),
+    ).rejects.toThrow("Invalid extension source: registry");
   });
 
   test("source builtin upgrades its own row and blocks catalog or inline overwrites", async () => {
@@ -151,15 +169,12 @@ definition:
     expect(parseStoredManifest(first.extension).name).toBe("swarm-reports");
 
     // Stored unprefixed manifest fails if source is not builtin.
-    expect(() =>
-      parseStoredExtensionManifest("legacy", JSON.parse(first.extension.manifestJson)),
-    ).toThrow();
-    expect(() =>
-      parseStoredExtensionManifest("catalog", JSON.parse(first.extension.manifestJson)),
-    ).toThrow();
-    expect(() =>
-      parseStoredExtensionManifest("inline", JSON.parse(first.extension.manifestJson)),
-    ).toThrow();
+    for (const nonBuiltin of ["legacy", "catalog", "inline", "registry"] as const) {
+      expect(policyForSource(nonBuiltin)).toBe(defaultPolicy);
+      expect(() =>
+        parseStoredExtensionManifest(nonBuiltin, JSON.parse(first.extension.manifestJson)),
+      ).toThrow();
+    }
 
     // Built-in upgrade succeeds and preserves source builtin.
     const second = await installExtension({
