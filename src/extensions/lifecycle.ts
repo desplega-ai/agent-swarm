@@ -4,6 +4,7 @@ import {
   extensionStateNamespace,
 } from "@desplega/extensions/runtime-operations";
 import { invalidateMemorySearchHealth } from "@/be/memory";
+import { modifiedSeededMemoryReaderScripts } from "@/be/seed-scripts";
 import { getStorage } from "@/be/storage";
 import {
   type AssetPlan,
@@ -45,11 +46,14 @@ import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bri
 import { revokeExtensionCredentials } from "./principal";
 import {
   addRuntimeGrants,
+  assertMemoryWriteGrantsAllowed,
   type ConsentedGrant,
+  gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
   missingRuntimeGrants,
   plannedRuntimeGrants,
+  seededMemoryScriptGateMessage,
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "./runtime-grants";
@@ -283,28 +287,37 @@ export async function activateVersionWithGrants(
   if (!snapshot) {
     throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
   }
+  const runsAsExtension =
+    current.identityMode === "principal" || snapshot.identityMode === "principal";
   const plan = await planAssets(
     ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
     // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
-    current.identityMode === "principal" || snapshot.identityMode === "principal",
+    runsAsExtension,
   );
+  const existingGranted = runsAsExtension
+    ? await grantedRuntimeOperations(id, version, snapshot.contentHash)
+    : [];
+  // Refuse activating a different version that already carries a gated memory write grant while
+  // edited seeded memory scripts exist, even with force: true.
+  if (runsAsExtension && version !== current.activeVersion) {
+    await assertMemoryWriteGrantsAllowed(existingGranted);
+  }
   const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
   // The operations to grant: the ungranted ones, never an unsupported one.
   const ungranted = missing.length
     ? ((await versionRuntimeOperations(id, version))?.ungranted ?? [])
     : [];
+  const neededGated = gatedMemoryWriteOperations(ungranted);
+  const modifiedMemoryScripts =
+    runsAsExtension && neededGated.length > 0 ? await modifiedSeededMemoryReaderScripts() : [];
   // The catalog check reads the content itself, not only the hash stored next to it.
   const consent =
     opts.grant && ungranted.length > 0
       ? grantConsent(current.name, snapshotContentHash(snapshot), opts.grant.callerMayGrant)
       : null;
   const grantPlan = consent
-    ? plannedRuntimeGrants(
-        version,
-        await grantedRuntimeOperations(id, version, snapshot.contentHash),
-        ungranted,
-      )
+    ? plannedRuntimeGrants(version, existingGranted, ungranted, modifiedMemoryScripts)
     : { operations: [], skipped: null };
   const toGrant = grantPlan.operations;
   // Another version would run as the extension: refuse while its code uses operations that it
@@ -313,12 +326,17 @@ export async function activateVersionWithGrants(
     const left = missing.filter((operation) => !toGrant.includes(operation));
     if (left.length > 0) {
       const now = await versionRuntimeOperations(id, version);
+      const detail =
+        grantPlan.skipped ??
+        (modifiedMemoryScripts.length > 0
+          ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
+          : null);
       throw new ExtensionGrantsMissingError(
         version,
         left,
         now?.granted ?? [],
         now?.ungranted ?? [],
-        grantPlan.skipped,
+        detail,
       );
     }
   }
@@ -337,6 +355,17 @@ export async function activateVersionWithGrants(
       getStorage().transaction(async () => {
         await assertLocked(id);
         const before = await getExtensionById(id);
+        // Re-check carried grants inside the transaction in case a seeded script was edited
+        // between pre-check and commit.
+        if (
+          before &&
+          version !== before.activeVersion &&
+          (before.identityMode === "principal" || snapshot.identityMode === "principal")
+        ) {
+          await assertMemoryWriteGrantsAllowed(
+            await grantedRuntimeOperations(id, version, snapshot.contentHash),
+          );
+        }
         // Before the activation: it keeps the grants of the version that becomes active.
         const autoGranted =
           consent && opts.grant && toGrant.length > 0
@@ -445,6 +474,19 @@ export async function installExtensionWithAssets(
       const installed = await installExtension(args);
       const extension = installed.extension;
       refuseInlineScripts(plan, await contentRunsAsExtension(extension, contentHash));
+      if (
+        before &&
+        extension.activeVersion !== before.activeVersion &&
+        extension.identityMode === "principal"
+      ) {
+        await assertMemoryWriteGrantsAllowed(
+          await grantedRuntimeOperations(
+            extension.id,
+            extension.activeVersion,
+            extension.contentHash,
+          ),
+        );
+      }
       const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
       const autoGranted =
         args.grant && target !== null

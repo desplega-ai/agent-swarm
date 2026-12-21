@@ -1287,6 +1287,326 @@ export const extensionMemoryOps: Scenario = {
         )?.n === 0,
         "extRate uninstall left burst memories behind",
       );
+
+      // ----------------------------------------------------------- 9. Seeded memory-reader gate
+      const memtaxPristine = ctx.db.get<{
+        source: string;
+        description: string;
+        intent: string;
+      }>(
+        sql`SELECT source, description, intent FROM scripts WHERE name = 'dreaming-memtax' AND scope = 'global'`,
+      );
+      expect(memtaxPristine !== null, "dreaming-memtax global script missing in SUT");
+
+      const noopBundle = (name: string, version = "1.0.0") => ({
+        manifest: {
+          name,
+          description: "Noop v1 for gate test",
+          version,
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: {
+          "hooks.ts":
+            'import type { SwarmExtension } from "swarm-extension";\nconst e: SwarmExtension = () => {};\nexport default e;\n',
+        },
+      });
+      const storeBundle = (name: string, version: string, tag: string) => ({
+        manifest: {
+          name,
+          description: `Memory gate ${tag}`,
+          version,
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: {
+          "hooks.ts": `import type { SwarmExtension } from "swarm-extension";\n// ${tag}\nconst e: SwarmExtension = (api) => {\n  api.on("pre.task.create", async (_event, ctx) => {\n    await ctx.swarm.memory_store({ name: "${tag}", content: "${tag}" });\n    return { action: "continue" };\n  });\n};\nexport default e;\n`,
+        },
+      });
+      const gateCleanupIds: string[] = [];
+
+      // Setup while dreaming-memtax is pristine:
+      // 1) gateCarried: v1 enabled, v2 staged with pre-granted memory-store.
+      const carriedName = `e2e-mem-gate-carried-${mark}`;
+      const carriedV1 = await installInline(ctx.api, noopBundle(carriedName));
+      const carriedId = asString(asRecord(carriedV1.extension).id, "gateCarried id");
+      gateCleanupIds.push(carriedId);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${carriedId}/enable`),
+        [200],
+        "enable gateCarried",
+      );
+      const carriedV2Bundle = storeBundle(carriedName, "2.0.0", `carried-${mark}`);
+      const carriedV2 = await installInline(ctx.api, carriedV2Bundle);
+      const carriedV2Hash = asString(
+        asRecord(carriedV2.runtimeOperations).contentHash,
+        "carriedV2 hash",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/extensions/${carriedId}/runtime-grants`, {
+          apiKey: admin.token,
+          body: { version: 2, contentHash: carriedV2Hash, operations: ["memory-store"] },
+        }),
+        [200],
+        "pre-grant memory-store on staged v2 while pristine",
+      );
+
+      // 2) gateUpg: v1 enabled, ready for an admin upgrade while dreaming-memtax is edited.
+      const upgName = `e2e-mem-gate-upg-${mark}`;
+      const upgV1 = await installInline(ctx.api, noopBundle(upgName));
+      const upgId = asString(asRecord(upgV1.extension).id, "gateUpg id");
+      gateCleanupIds.push(upgId);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${upgId}/enable`),
+        [200],
+        "enable gateUpg",
+      );
+
+      // 3) gateApi: disabled extension for PUT/PATCH checks.
+      const apiName = `e2e-mem-gate-api-${mark}`;
+      const apiV1 = await installInline(ctx.api, noopBundle(apiName));
+      const apiId = asString(asRecord(apiV1.extension).id, "gateApi id");
+      const apiHash = asString(asRecord(apiV1.runtimeOperations).contentHash, "gateApi hash");
+      gateCleanupIds.push(apiId);
+
+      // Edit dreaming-memtax so its live copy is user-modified, and always restore in finally.
+      expectStatus(
+        await ctx.api("POST", "/api/scripts/upsert", {
+          agentId: leadId,
+          body: {
+            name: "dreaming-memtax",
+            scope: "global",
+            source: `${memtaxPristine!.source}\n// operator edit ${mark}\n`,
+            description: memtaxPristine!.description,
+            intent: memtaxPristine!.intent,
+          },
+        }),
+        [200],
+        "edit dreaming-memtax global script",
+      );
+
+      try {
+        const expectGateMessage = (text: string, label: string) => {
+          expect(
+            text.includes("dreaming-memtax") && text.includes("Restore the seeded version"),
+            `${label} missing script name or restore hint: ${text}`,
+          );
+        };
+
+        // 9a. Admin grant API: PUT and PATCH refuse memory-store and memory-edit with 409.
+        for (const op of ["memory-store", "memory-edit"] as const) {
+          const putRefused = await ctx.api("PUT", `/api/extensions/${apiId}/runtime-grants`, {
+            apiKey: admin.token,
+            body: { version: 1, contentHash: apiHash, operations: [op] },
+          });
+          expectStatus(putRefused, [409], `PUT ${op} must be refused while script is edited`);
+          expectGateMessage(String(asRecord(putRefused.json).error), `PUT ${op}`);
+
+          const patchRefused = await ctx.api("PATCH", `/api/extensions/${apiId}/runtime-grants`, {
+            apiKey: admin.token,
+            body: { version: 1, contentHash: apiHash, add: [op] },
+          });
+          expectStatus(
+            patchRefused,
+            [409],
+            `PATCH add ${op} must be refused while script is edited`,
+          );
+          expectGateMessage(String(asRecord(patchRefused.json).error), `PATCH ${op}`);
+        }
+
+        // Ungated memory operations are NOT blocked while dreaming-memtax is edited.
+        expectStatus(
+          await ctx.api("PUT", `/api/extensions/${apiId}/runtime-grants`, {
+            apiKey: admin.token,
+            body: {
+              version: 1,
+              contentHash: apiHash,
+              operations: ["memory-delete", "memory-get", "memory-read-swarm", "memory-search"],
+            },
+          }),
+          [200],
+          "ungated memory ops must still grant while script is edited",
+        );
+
+        // 9b. Install-is-consent (fresh admin install): grants nothing and names dreaming-memtax.
+        const freshRes = await ctx.api("POST", "/api/extensions/install", {
+          apiKey: admin.token,
+          body: storeBundle(`e2e-mem-gate-fresh-${mark}`, "1.0.0", `fresh-${mark}`),
+        });
+        expectStatus(freshRes, [200], "fresh admin install while script is edited");
+        const freshJson = asRecord(freshRes.json);
+        gateCleanupIds.push(asString(asRecord(freshJson.extension).id, "gateFresh id"));
+        expect(
+          JSON.stringify(freshJson.autoGranted) === "[]" &&
+            JSON.stringify(asRecord(freshJson.runtimeOperations).granted) === "[]" &&
+            ((asRecord(freshJson.runtimeOperations).ungranted as string[]) ?? []).includes(
+              "memory-store",
+            ),
+          `fresh admin install granted memory-store while edited: ${JSON.stringify(freshJson)}`,
+        );
+        expectGateMessage(String(freshJson.autoGrantSkipped), "fresh admin install");
+
+        // 9c. Install-is-consent (admin upgrade of enabled extension): stays staged with no grants.
+        const upgV2Res = await ctx.api("POST", "/api/extensions/install", {
+          apiKey: admin.token,
+          body: storeBundle(upgName, "2.0.0", `upg-${mark}`),
+        });
+        expectStatus(upgV2Res, [200], "admin upgrade install while script is edited");
+        const upgV2Json = asRecord(upgV2Res.json);
+        expect(
+          asRecord(upgV2Json.extension).version === 2 &&
+            asRecord(upgV2Json.extension).activeVersion === 1 &&
+            JSON.stringify(upgV2Json.autoGranted) === "[]" &&
+            JSON.stringify(asRecord(upgV2Json.runtimeOperations).granted) === "[]",
+          `admin upgrade activated or granted while edited: ${JSON.stringify(upgV2Json)}`,
+        );
+        expectGateMessage(String(upgV2Json.autoGrantSkipped), "admin upgrade install");
+
+        // 9d. Activate staged v2 (planned grant) as admin: 409 runtime_grants_missing naming script.
+        const upgActivateRefused = await ctx.api(
+          "POST",
+          `/api/extensions/${upgId}/activate-version`,
+          { apiKey: admin.token, body: { version: 2 } },
+        );
+        expectStatus(
+          upgActivateRefused,
+          [409],
+          "activate-version (planned grant) must be refused while script is edited",
+        );
+        const upgActJson = asRecord(upgActivateRefused.json);
+        expect(
+          upgActJson.error === "runtime_grants_missing" &&
+            ((upgActJson.operations as string[]) ?? []).includes("memory-store"),
+          `activate-version planned refusal shape: ${JSON.stringify(upgActJson)}`,
+        );
+        expectGateMessage(String(upgActJson.message), "activate-version planned");
+
+        // 9e. Activate carried-grant staged v2 (both normal and force: true) and deduplicated re-install: all refused/staged.
+        for (const force of [false, true]) {
+          const carriedActRefused = await ctx.api(
+            "POST",
+            `/api/extensions/${carriedId}/activate-version`,
+            { apiKey: admin.token, body: force ? { version: 2, force: true } : { version: 2 } },
+          );
+          expectStatus(
+            carriedActRefused,
+            [409],
+            `activate-version carried grant (force=${force}) must be refused while script is edited`,
+          );
+          expectGateMessage(
+            String(asRecord(carriedActRefused.json).error),
+            `activate-version carried (force=${force})`,
+          );
+        }
+        const dedupedCarried = await ctx.api("POST", "/api/extensions/install", {
+          apiKey: admin.token,
+          body: carriedV2Bundle,
+        });
+        expectStatus(dedupedCarried, [200], "deduplicated reinstall of carried v2 while edited");
+        const dedupedJson = asRecord(dedupedCarried.json);
+        expect(
+          dedupedJson.contentDeduped === true &&
+            asRecord(dedupedJson.extension).activeVersion === 1,
+          `deduplicated reinstall auto-activated carried v2 while edited: ${JSON.stringify(dedupedJson)}`,
+        );
+        expectGateMessage(String(dedupedJson.autoGrantSkipped), "deduplicated carried reinstall");
+      } finally {
+        // Always restore dreaming-memtax back to its pristine seeded source.
+        expectStatus(
+          await ctx.api("POST", "/api/scripts/upsert", {
+            agentId: leadId,
+            body: {
+              name: "dreaming-memtax",
+              scope: "global",
+              source: memtaxPristine!.source,
+              description: memtaxPristine!.description,
+              intent: memtaxPristine!.intent,
+            },
+          }),
+          [200],
+          "restore dreaming-memtax global script",
+        );
+      }
+
+      // With dreaming-memtax restored to pristine, every grant path succeeds again.
+      expectStatus(
+        await ctx.api("PUT", `/api/extensions/${apiId}/runtime-grants`, {
+          apiKey: admin.token,
+          body: { version: 1, contentHash: apiHash, operations: ["memory-store", "memory-edit"] },
+        }),
+        [200],
+        "PUT memory-store + memory-edit after restore",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/extensions/${apiId}/runtime-grants`, {
+          apiKey: admin.token,
+          body: { version: 1, contentHash: apiHash, operations: [] },
+        }),
+        [200],
+        "clear gateApi grants",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${apiId}/runtime-grants`, {
+          apiKey: admin.token,
+          body: { version: 1, contentHash: apiHash, add: ["memory-store"] },
+        }),
+        [200],
+        "PATCH add memory-store after restore",
+      );
+
+      const pristineInstall = await ctx.api("POST", "/api/extensions/install", {
+        apiKey: admin.token,
+        body: storeBundle(`e2e-mem-gate-pristine-${mark}`, "1.0.0", `pristine-${mark}`),
+      });
+      expectStatus(pristineInstall, [200], "fresh admin install after restore");
+      const pristineJson = asRecord(pristineInstall.json);
+      gateCleanupIds.push(asString(asRecord(pristineJson.extension).id, "gatePristine id"));
+      expect(
+        JSON.stringify(pristineJson.autoGranted) === JSON.stringify(["memory-store"]) &&
+          pristineJson.autoGrantSkipped === null,
+        `fresh admin install after restore failed to grant: ${JSON.stringify(pristineJson)}`,
+      );
+
+      const upgActivated = await ctx.api("POST", `/api/extensions/${upgId}/activate-version`, {
+        apiKey: admin.token,
+        body: { version: 2 },
+      });
+      expectStatus(upgActivated, [200], "activate staged v2 (planned grant) after restore");
+      const upgActivatedJson = asRecord(upgActivated.json);
+      expect(
+        asRecord(upgActivatedJson.extension).activeVersion === 2 &&
+          JSON.stringify(upgActivatedJson.autoGranted) === JSON.stringify(["memory-store"]),
+        `activate planned v2 after restore: ${JSON.stringify(upgActivatedJson)}`,
+      );
+
+      const carriedActivated = await ctx.api(
+        "POST",
+        `/api/extensions/${carriedId}/activate-version`,
+        { apiKey: admin.token, body: { version: 2 } },
+      );
+      expectStatus(carriedActivated, [200], "activate staged v2 (carried grant) after restore");
+      expect(
+        asRecord(asRecord(carriedActivated.json).extension).activeVersion === 2,
+        `activate carried v2 after restore: ${JSON.stringify(carriedActivated.json)}`,
+      );
+
+      for (const id of gateCleanupIds) {
+        const ext = asRecord(
+          asRecord((await ctx.api("GET", `/api/extensions/${id}`)).json).extension,
+        );
+        if (ext.enabled === true) {
+          expectStatus(
+            await ctx.api("POST", `/api/extensions/${id}/disable`),
+            [200],
+            `disable gate helper ${id}`,
+          );
+        }
+        expectStatus(
+          await ctx.api("DELETE", `/api/extensions/${id}`),
+          [200],
+          `delete gate helper ${id}`,
+        );
+      }
     } finally {
       await leadSession?.close().catch(() => {});
       await workerSession?.close().catch(() => {});

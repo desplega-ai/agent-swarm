@@ -24,7 +24,7 @@ import { typecheckScript } from "../scripts/typecheck";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
-// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+// @ts-expect-error Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import catalogReportSrc from "./catalog/catalog-report.inline.ts" with { type: "text" };
 import completeTaskSrc from "./catalog/complete-task.ts" with { type: "text" };
 import compoundInsightsSrc from "./catalog/compound-insights.inline.ts" with { type: "text" };
@@ -66,7 +66,7 @@ import slackThreadFlattenSrc from "./catalog/slack-thread-flatten.ts" with { typ
 import smartRecallSrc from "./catalog/smart-recall.ts" with { type: "text" };
 import stalledApprovalsScanSrc from "./catalog/stalled-approvals-scan.ts" with { type: "text" };
 import starHistoryRefreshSrc from "./catalog/star-history-refresh.ts" with { type: "text" };
-// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+// @ts-expect-error Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import starHistoryRendererSrc from "./catalog/star-history-renderer.ts" with { type: "text" };
 import swarmOverviewSrc from "./catalog/swarm-overview.ts" with { type: "text" };
 import swarmUpdateCheckSrc from "./catalog/swarm-update-check.ts" with { type: "text" };
@@ -505,6 +505,61 @@ export const SEED_SCRIPTS: SeedScript[] = [
     source: asText(contextBudgetGateSrc),
   },
 ];
+
+/**
+ * Explicit list of every seeded script whose source reads `agent_memory`.
+ * Granting `memory-store` or `memory-edit` to an extension is blocked while any
+ * listed script differs from this image's seeded version, because an edited or
+ * un-updated copy may lack the `extension:` owner exclusion filter.
+ */
+export const SEEDED_MEMORY_READER_SCRIPTS = [
+  "compound-insights",
+  "dreaming-apply",
+  "dreaming-gather",
+  "dreaming-heartbeat",
+  "dreaming-learn",
+  "dreaming-learnings",
+  "dreaming-memtax",
+  "dreaming-memtax-create",
+  "dreaming-rollback",
+  "dreaming-trim",
+  "dreaming-verify",
+  "memory-eval",
+] as const;
+
+const SEED_SCRIPT_CONTENT_HASHES = new Map<string, string>(
+  SEED_SCRIPTS.map((script) => [script.name, computeContentHash(script.source)]),
+);
+
+/**
+ * Return the sorted names of seeded `agent_memory` reader scripts whose live
+ * global copy differs from this image's seeded version.
+ *
+ * Mirrors the pristine check in `runSeeder` (`src/be/seed/runner.ts`):
+ * - absent upstream -> not installed, cannot run -> not flagged
+ * - live copy byte-identical to this image's catalog source -> in sync
+ *   (including after a manual restore before reboot) -> not flagged
+ * - any other live copy -> either user-modified (preserved by the seeder
+ *   because its live hash differs from `seed_state.seededHash` or has no
+ *   `seed_state`) or an un-updated older seed (for example when seeding is
+ *   disabled); fail closed on both.
+ */
+export async function modifiedSeededMemoryReaderScripts(): Promise<string[]> {
+  const modified: string[] = [];
+  for (const name of SEEDED_MEMORY_READER_SCRIPTS) {
+    const existing = await getScript({ name, scope: "global" });
+    if (!existing) continue;
+    const expectedHash = SEED_SCRIPT_CONTENT_HASHES.get(name);
+    if (
+      !expectedHash ||
+      existing.contentHash !== expectedHash ||
+      computeContentHash(existing.source) !== expectedHash
+    ) {
+      modified.push(name);
+    }
+  }
+  return modified.sort();
+}
 
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };

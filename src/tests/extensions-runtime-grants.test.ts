@@ -21,6 +21,7 @@ import {
   installExtension,
   listExtensionRuns,
 } from "../be/extensions/db";
+import { SEED_SCRIPTS, SEEDED_MEMORY_READER_SCRIPTS } from "../be/seed-scripts";
 import { getStorage } from "../be/storage";
 import { activateVersionWithGrants, installExtensionWithAssets } from "../extensions/lifecycle";
 import {
@@ -46,6 +47,13 @@ describe("runtime grant operations", () => {
     for (const kvTool of ["kv-get", "kv-set", "kv-incr", "kv-delete"]) {
       expect(isMcpToolAllowedForScripts(kvTool)).toBe(true);
     }
+  });
+
+  test("SEEDED_MEMORY_READER_SCRIPTS lists every seeded script that references agent_memory", () => {
+    const expected = SEED_SCRIPTS.filter((script) => /agent_memory/i.test(script.source))
+      .map((script) => script.name)
+      .sort();
+    expect([...SEEDED_MEMORY_READER_SCRIPTS].sort()).toEqual(expected);
   });
 });
 

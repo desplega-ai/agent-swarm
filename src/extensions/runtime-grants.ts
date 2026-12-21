@@ -12,6 +12,7 @@ import {
   insertExtensionRun,
   listExtensionVersions,
 } from "../be/extensions/db";
+import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
 import { getStorage } from "../be/storage";
 import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
 import type { Extension } from "../types";
@@ -469,16 +470,60 @@ export async function storedVersionWithContent(
 }
 
 /**
+ * Memory write operations gated on pristine seeded memory-reading scripts.
+ * `memory-delete`, `memory-search`, `memory-get`, and `memory-read-swarm` stay
+ * ungated because they cannot write extension text into `agent_memory`.
+ */
+export const SEEDED_MEMORY_SCRIPT_GATED_OPERATIONS = ["memory-store", "memory-edit"] as const;
+
+/** Sorted unique subset of `operations` that is gated on pristine seeded memory scripts. */
+export function gatedMemoryWriteOperations(operations: readonly string[]): string[] {
+  return [...new Set(operations)]
+    .filter((op) => (SEEDED_MEMORY_SCRIPT_GATED_OPERATIONS as readonly string[]).includes(op))
+    .sort();
+}
+
+/** Plain refusal message naming the blocked operations, edited scripts, and how to fix it. */
+export function seededMemoryScriptGateMessage(
+  blockedOps: readonly string[],
+  modifiedScripts: readonly string[],
+): string {
+  return `Cannot grant ${blockedOps.join(", ")} while edited copies of seeded memory scripts exist: ${modifiedScripts.join(", ")}. Restore the seeded version of those scripts, then grant again.`;
+}
+
+/**
+ * Throw 409 when `operations` includes a gated memory write operation and any seeded
+ * `agent_memory` reader script has been modified from this image's seeded version.
+ */
+export async function assertMemoryWriteGrantsAllowed(operations: readonly string[]): Promise<void> {
+  const gated = gatedMemoryWriteOperations(operations);
+  if (gated.length === 0) return;
+  const modified = await modifiedSeededMemoryReaderScripts();
+  if (modified.length > 0) {
+    throw new RuntimeGrantError(seededMemoryScriptGateMessage(gated, modified), 409);
+  }
+}
+
+/**
  * The operations that an automatic grant adds: `operations` that the version is not granted
- * yet (`granted`). When the version would then hold more than MAX_RUNTIME_GRANTS grants, it adds
- * nothing and `skipped` says why: the install or activation then goes on as without consent.
+ * yet (`granted`). When any added operation is blocked by an edited seeded memory script, or
+ * when the version would hold more than MAX_RUNTIME_GRANTS grants, it adds nothing and
+ * `skipped` says why: the install or activation then goes on as without consent.
  */
 export function plannedRuntimeGrants(
   version: number,
   granted: readonly string[],
   operations: readonly string[],
+  modifiedMemoryScripts: readonly string[] = [],
 ): { operations: string[]; skipped: string | null } {
   const added = [...new Set(operations)].filter((op) => !granted.includes(op)).sort();
+  const gated = gatedMemoryWriteOperations(added);
+  if (gated.length > 0 && modifiedMemoryScripts.length > 0) {
+    return {
+      operations: [],
+      skipped: `Granted nothing automatically: ${seededMemoryScriptGateMessage(gated, modifiedMemoryScripts)}`,
+    };
+  }
   const total = granted.length + added.length;
   if (total <= MAX_RUNTIME_GRANTS) return { operations: added, skipped: null };
   return {
@@ -518,6 +563,7 @@ export async function addRuntimeGrants(input: {
   if (unknown.length > 0) {
     throw new RuntimeGrantError(`Unknown runtime operations: ${unknown.join(", ")}.`, 400);
   }
+  await assertMemoryWriteGrantsAllowed(input.operations);
   const snapshot = await getExtensionVersion(input.extension.id, input.version);
   if (snapshot?.contentHash !== input.contentHash) return [];
   const added = await getStorage().repos.extensions.addPermissions({
@@ -582,6 +628,7 @@ export async function replaceRuntimeGrants(input: {
         409,
       );
     if (snapshot?.contentHash !== input.contentHash) throw stale();
+    await assertMemoryWriteGrantsAllowed(operations);
     // The repository locks the extension row, so an activation runs before or after this write.
     const written = await storage.repos.extensions.replacePermissions({
       extensionId: extension.id,
@@ -635,6 +682,7 @@ export async function changeRuntimeGrants(input: {
         409,
       );
     if (snapshot?.contentHash !== input.contentHash) throw stale();
+    await assertMemoryWriteGrantsAllowed(add);
     const changed = await storage.repos.extensions.changePermissions({
       extensionId: extension.id,
       version: input.version,
