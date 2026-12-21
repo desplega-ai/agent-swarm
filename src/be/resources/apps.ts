@@ -391,6 +391,8 @@ export async function updateManagedApp(
  */
 export async function managedAppHoldsUserData(appId: string): Promise<boolean> {
   const { kv, pages } = getStorage().repos;
+  // The app row lock makes a user-config insert wait (its foreign key) until the delete commits.
+  await pages.lockApp(appId);
   if ((await kv.countLiveEntries(appsNamespace(appId), Date.now(), {})) > 0) return true;
   return await pages.appHasUserState(appId);
 }

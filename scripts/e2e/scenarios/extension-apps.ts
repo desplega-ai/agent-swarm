@@ -102,8 +102,11 @@ function bundle(name: string, version: string, apps: Record<string, string>) {
   };
 }
 
-/** A model fed by a script sync source, and a sync action for it. */
-function feedDefinition(scriptId: string): Json {
+/**
+ * A model fed by a script sync source, a sync action for it, and (`withTasks`) a second model fed
+ * by the swarm-tasks connector, which runs no script.
+ */
+function feedDefinition(scriptId: string, withTasks = false): Json {
   return {
     ...definition({ text: { kind: "string" } }),
     models: {
@@ -112,6 +115,16 @@ function feedDefinition(scriptId: string): Json {
         columns: { key: { kind: "string" } },
         sources: { pull: { connector: "script", scriptId, joinKey: "key" } },
       },
+      ...(withTasks
+        ? {
+            tasks: {
+              columns: { taskKey: { kind: "string" } },
+              sources: {
+                list: { connector: "swarm-tasks", joinKey: "taskKey", config: { limit: 5 } },
+              },
+            },
+          }
+        : {}),
     },
     actions: { refresh: { kind: "sync", model: "feed" } },
   };
@@ -318,15 +331,54 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
   expect(runsOf() === 0, "the refused action recorded a script run");
   // A user's app whose sync source names the package script: the sync and its sync action refuse.
   const feed = await api("POST", "/api/apps", {
-    body: { name: `${name}-mine-feed`, definition: feedDefinition(packageScriptId!) },
+    body: { name: `${name}-mine-feed`, definition: feedDefinition(packageScriptId!, true) },
   });
   expectStatus(feed, [201], "an operator wires the package script into a sync source");
   const feedId = asString(asRecord(asRecord(feed.json).app).id, "feed app id");
-  expectNotRunnable(await api("POST", `/api/apps/${feedId}/sync`, { body: {} }), "sync route");
+  expectNotRunnable(
+    await api("POST", `/api/apps/${feedId}/sync`, { body: { model: "feed" } }),
+    "sync route on the package script source",
+  );
   expectNotRunnable(
     await api("POST", `/api/apps/${feedId}/actions/refresh`, { body: { input: {} } }),
     "sync action",
   );
+  // A whole-app sync still syncs the other source; the package script source fails its pass.
+  const whole = await api("POST", `/api/apps/${feedId}/sync`, { body: {} });
+  expectStatus(whole, [200], "a whole-app sync runs the other sources");
+  const passes = asRecords(asRecord(whole.json), "passes");
+  const passOf = (model: string) => passes.find((pass) => pass.model === model);
+  expect(
+    asRecord(whole.json).ok === false &&
+      String(passOf("feed")?.error).startsWith("extension_script_not_runnable: ") &&
+      passOf("tasks") !== undefined &&
+      passOf("tasks")?.error === undefined,
+    `whole-app sync passes: ${JSON.stringify(passes)}`,
+  );
+  // Export and import copy the apps; the import warns that their package script never runs.
+  const imported: string[] = [];
+  for (const [label, id, path] of [
+    ["notes", notesId, "actions.echo"],
+    ["feed", feedId, "models.feed.sources.pull"],
+  ] as const) {
+    const exported = await api("GET", `/api/apps/${id}/export`);
+    expectStatus(exported, [200], `export the ${label} app`);
+    const copy = await api("POST", "/api/apps/import", { body: asRecord(exported.json) });
+    expectStatus(copy, [201], `import the ${label} app`);
+    imported.push(asString(asRecord(asRecord(copy.json).app).id, "imported app id"));
+    const warnings = (asRecord(copy.json).warnings as unknown[]).map(String);
+    expect(
+      warnings.some(
+        (warning) =>
+          warning.startsWith(`${path}: `) &&
+          warning.includes("cannot run a package script of a principal-mode extension yet"),
+      ),
+      `import warnings of the ${label} app: ${JSON.stringify(warnings)}`,
+    );
+  }
+  for (const id of imported) {
+    expectStatus(await api("DELETE", `/api/apps/${id}`), [200], "delete an imported copy");
+  }
 
   // ---------------------------------------------------------------- the managed lock
   const boardRow = await addRow(api, boardId, { text: "board row" });
@@ -381,7 +433,7 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
       viaTool.isError && viaTool.text.includes("principal-mode extension yet"),
       `app-action-run of a principal package script: ${viaTool.text.slice(0, 300)}`,
     );
-    const syncTool = await callTool(mcp, "app-sync", { appId: feedId });
+    const syncTool = await callTool(mcp, "app-sync", { appId: feedId, model: "feed" });
     expect(
       syncTool.isError && syncTool.data.code === "extension_script_not_runnable",
       `app-sync of a principal package script source: ${syncTool.text.slice(0, 300)}`,
@@ -406,11 +458,17 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
       JSON.stringify([`app:${name}-notes`, `app:${name}-pages`]),
     `only the changed apps are updated: ${JSON.stringify(v2.assets)}`,
   );
-  const pageOrder = Object.keys(asRecord(asRecord((await readApp(api, pagesId)).definition).pages));
-  expect(
-    JSON.stringify(pageOrder) === JSON.stringify(["main", "beta", "alpha"]),
-    `a reorder-only upgrade stores the new page order: ${JSON.stringify(pageOrder)}`,
-  );
+  // PostgreSQL stores definitions as jsonb, which keeps no key order for any app: only SQLite
+  // shows the package order. Both report the reorder-only version as an update (above).
+  if (db.engine !== "postgres") {
+    const pageOrder = Object.keys(
+      asRecord(asRecord((await readApp(api, pagesId)).definition).pages),
+    );
+    expect(
+      JSON.stringify(pageOrder) === JSON.stringify(["main", "beta", "alpha"]),
+      `a reorder-only upgrade stores the new page order: ${JSON.stringify(pageOrder)}`,
+    );
+  }
   const upgraded = await readApp(api, notesId);
   const columns = asRecord(asRecord(asRecord(asRecord(upgraded.definition).models).notes).columns);
   expect("tag" in columns && "text" in columns, `upgraded columns: ${JSON.stringify(columns)}`);

@@ -33,6 +33,7 @@ import { parseAgentProfile } from "@desplega/extensions/agent-profiles";
 import {
   agentProfileHash,
   appHash,
+  appOrderHash,
   hashOf,
   scheduleHash,
   scriptHash,
@@ -162,6 +163,8 @@ type AppPlan = {
   name: string;
   spec: AppSpec;
   hash: string;
+  /** `appOrderHash`: compared only with the same app of the version that wrote it. */
+  orderHash: string;
   /** The definition as the bundle has it: each script reference holds a bundle script ID. */
   definition: Record<string, unknown>;
   /** Bundle script ID to the name of the package script it stands for. */
@@ -406,7 +409,15 @@ function planApp(
     description: app.description ?? null,
     definition: mapScriptRefs(parsed.data, (id) => scriptRef(names[id]!)),
   };
-  return { kind: "app", name: app.name, spec, hash: appHash(spec), definition, scripts: names };
+  return {
+    kind: "app",
+    name: app.name,
+    spec,
+    hash: appHash(spec),
+    orderHash: appOrderHash(spec),
+    definition,
+    scripts: names,
+  };
 }
 
 // ─── Preflight (outside any transaction) ────────────────────────────────────
@@ -1387,6 +1398,49 @@ export function isPristine(row: ExtensionAssetRow, live: Live, base?: VersionIte
  * in either format, is the row's `seededHash`. Versions that differ only in settings share
  * a package hash, so `preferred` (the version active when the row was last written) wins.
  */
+/**
+ * The `orderHash` of each app in the stored version `version`, by app name: the package content
+ * with its key order. A version that only reorders pages or columns has the same `appHash`
+ * (sorted keys, the only hash that matches content read back from `jsonb`), so the upgrade
+ * compares this package with that one to see the change. Unreadable files yield no entry.
+ */
+function previousAppOrders(
+  extensionId: string,
+  version: number | null,
+): (name: string) => Promise<string | undefined> {
+  let orders: Promise<Map<string, string>> | undefined;
+  const load = async () => {
+    const found = new Map<string, string>();
+    const snapshot =
+      version === null
+        ? null
+        : await getStorage().repos.extensions.getVersion(extensionId, version);
+    if (!snapshot) return found;
+    try {
+      const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+      const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+      const scripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
+      for (const asset of manifest.assets.apps ?? []) {
+        const text = files[asset.file];
+        if (text === undefined) continue;
+        try {
+          const plan = planApp(asset.file, text, `${manifest.name}-`, scripts);
+          found.set(plan.name, plan.orderHash);
+        } catch {
+          // An unreadable app file yields no entry.
+        }
+      }
+    } catch {
+      // An unreadable snapshot yields no entry.
+    }
+    return found;
+  };
+  return async (name) => {
+    orders ??= load();
+    return (await orders).get(name);
+  };
+}
+
 export function baselineFinder(
   extensionId: string,
   preferred: number | null,
@@ -1579,6 +1633,7 @@ export async function reconcileAssets(args: {
   const takeOver = (row: ExtensionAssetRow) =>
     takeOverAsset(row.kind, row.assetId, args.actorAgentId);
   const baseOf = baselineFinder(args.extensionId, args.previousVersion ?? null);
+  const previousOrderOf = previousAppOrders(args.extensionId, args.previousVersion ?? null);
   const result: ReconcileResult = {
     created: [],
     updated: [],
@@ -1645,7 +1700,12 @@ export async function reconcileAssets(args: {
     const live = await adapter.find(item.name, row?.assetId);
     if (row && live) {
       const base = await baseOf(row);
-      const contentChanged = live.hash !== item.hash;
+      // An app also changes when only its package order changed (pages, columns): `appHash`
+      // sorts keys, so compare the order with the package version that wrote it.
+      const previousOrder = item.kind === "app" ? await previousOrderOf(item.name) : undefined;
+      const contentChanged =
+        live.hash !== item.hash ||
+        (item.kind === "app" && previousOrder !== undefined && previousOrder !== item.orderHash);
       // A managed app cannot change: its lock refuses every definition write.
       if (
         contentChanged &&

@@ -1,4 +1,4 @@
-import { jsonText, likeAsciiCi } from "../dialect";
+import { forUpdate, jsonText, likeAsciiCi } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import { EMPTY, type SqlQuery, sql, sqlJoin, sqlWhere } from "../sql";
 
@@ -169,6 +169,11 @@ export interface PagesRepository {
   findOldestAppIdByName(name: string): Promise<string | null>;
   /** A person keeps state on the app: a saved user config (any scope) or a favorite. */
   appHasUserState(appId: string): Promise<boolean>;
+  /**
+   * Lock the app row until the transaction ends (Postgres `FOR UPDATE`; SQLite holds its write
+   * lock already). A concurrent user-config insert waits on its foreign key. False: no such app.
+   */
+  lockApp(appId: string): Promise<boolean>;
   getAppDefinition(id: string): Promise<string | null>;
   /** The columns a recovery snapshot copies, read raw. */
   getStoredApp(
@@ -370,6 +375,10 @@ export abstract class BasePagesRepository implements PagesRepository {
       sql`SELECT id FROM apps WHERE name = ${name} ORDER BY created_at ASC, id ASC LIMIT 1`,
     );
     return row?.id ?? null;
+  }
+
+  async lockApp(appId: string): Promise<boolean> {
+    return (await this.db.get(sql`SELECT id FROM apps WHERE id = ${appId}${forUpdate}`)) !== null;
   }
 
   async appHasUserState(appId: string): Promise<boolean> {

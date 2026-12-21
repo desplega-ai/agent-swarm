@@ -1104,19 +1104,21 @@ function selectedPairs(
 }
 
 /**
- * The refusal of a sync call that selects a source on a principal-mode package script
- * (`appPackageScriptRefusal`): `code` and one issue per such source. The doors (the HTTP route,
- * the sync action and `app-sync`, which scheduled syncs call) answer it before `runAppSync`,
- * so no pass starts. A pass that reaches such a source anyway fails in `pullFromScript`, before
- * any run identity. Null when nothing is refused.
+ * The refusal of a sync call whose selection is one pair, on a principal-mode package script
+ * (`appPackageScriptRefusal`): `code` and the issue. The doors (the HTTP route, the sync action
+ * and `app-sync`, which scheduled syncs call) answer it before `runAppSync`. A selection of more
+ * pairs runs: the other pairs sync, and the pass of such a source fails in `pullFromScript`,
+ * before any run identity, with an error that starts with the code. Null otherwise.
  */
 export async function packageScriptSyncRefusal(
   app: AppRecord,
   input: { model?: string; source?: string },
 ): Promise<(AppSyncResult & { issues: AppValidationIssue[] }) | null> {
   if (appDefinitionNeedsRepair(app)) return null;
+  const pairs = selectedPairs(app.definition.models, input);
+  if (pairs.length !== 1) return null;
   const issues: AppValidationIssue[] = [];
-  for (const { model, sourceName, source } of selectedPairs(app.definition.models, input)) {
+  for (const { model, sourceName, source } of pairs) {
     if (source.connector !== "script") continue;
     const script = await getScriptById(source.scriptId);
     const refusal = script ? await appPackageScriptRefusal(script, "sync source") : null;

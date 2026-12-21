@@ -89,6 +89,8 @@ export function pagesContract(engine: ContractEngine): void {
         VALUES (${"f1"}, ${"user:u1"}, ${"u1"}, 'app', ${"b"}, ${T0})`);
       expect(await repo.appHasUserState("b")).toBe(true);
       expect(await repo.appHasUserState("missing")).toBe(false);
+      expect(await storage.transaction(() => repo.lockApp("a"))).toBe(true);
+      expect(await storage.transaction(() => repo.lockApp("missing"))).toBe(false);
     });
 
     test("apps: update, raw reads, favorites and delete", async () => {

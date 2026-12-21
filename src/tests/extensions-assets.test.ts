@@ -23,11 +23,15 @@ import {
   assertAppLocksCover,
   ExtensionAppLocksChangedError,
   ExtensionAssetConflictError,
+  isPristine,
+  listAssetRows,
+  trackedAssetLive,
 } from "../be/extensions/assets";
 import { getExtensionById, getExtensionByName } from "../be/extensions/db";
 import { deleteScript, getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import * as runSaved from "../be/scripts/run-saved";
+import { getStorage } from "../be/storage";
 import { dispatchPre, listRegistered } from "../extensions/dispatcher";
 import {
   activateVersion,
@@ -932,5 +936,119 @@ describe("extension assets", () => {
     } finally {
       run.mockRestore();
     }
+  });
+  // PostgreSQL stores apps.definition as jsonb, which reorders object keys (shorter first, then
+  // bytewise). SQLite keeps them, so this rewrites the stored row the way jsonb would.
+  test("an app read back in jsonb key order stays pristine, unchanged and deletable", async () => {
+    const jsonbOrder = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(jsonbOrder);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, nested]) => [key, jsonbOrder(nested)]),
+      );
+    };
+    const page = (title: string) => ({
+      title,
+      root: "root",
+      elements: { root: { type: "Stack", props: {}, children: [] } },
+    });
+    const definition = {
+      models: { notes: { columns: { title: { kind: "string" }, id2: { kind: "string" } } } },
+      queries: {},
+      actions: {},
+      pages: { overview: page("Overview"), a: page("A") },
+      defaultPage: "overview",
+    };
+    const app = JSON.stringify({
+      format: "swarm-app-bundle/v1",
+      app: { id: crypto.randomUUID(), name: "jsonb-board", definition },
+      rows: {},
+      scripts: [],
+    });
+    const packaged: Bundle = {
+      manifest: {
+        name: "jsonb",
+        description: "jsonb probe",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: { "apps/board.json": app },
+    };
+    const { extension } = await install(packaged);
+    const client = getDbClient();
+    const stored = (await client.get<{ id: string; definition: string }>(
+      "SELECT a.id, a.definition FROM apps a JOIN extension_assets e ON e.assetId = a.id WHERE e.extensionId = ?",
+      [extension.id],
+    ))!;
+    const reordered = JSON.stringify(jsonbOrder(JSON.parse(stored.definition)));
+    expect(reordered).not.toBe(stored.definition);
+    await client.run("UPDATE apps SET definition = ? WHERE id = ?", [reordered, stored.id]);
+
+    const row = (await listAssetRows(extension.id)).find((asset) => asset.kind === "app")!;
+    const live = await trackedAssetLive(row);
+    expect(live && isPristine(row, live)).toBe(true);
+    const again = await install(packaged);
+    expect(again.assets?.updated ?? []).toEqual([]);
+    const removed = await uninstallExtension(extension.id);
+    expect(removed.deleted).toContainEqual({ kind: "app", name: "jsonb-board" });
+  });
+
+  // The re-check runs only if each lifecycle call wires it into its transaction: a managed app
+  // row committed after the lock set was read must refuse install, activation and uninstall.
+  test("install, activation and uninstall re-check the app locks in their transaction", async () => {
+    const { extension } = await install();
+    const storage = getStorage();
+    const extensions = storage.repos.extensions;
+    const transaction = storage.transaction.bind(storage);
+    const listAssets = extensions.listAssets.bind(extensions);
+    let listed = false;
+    let inject = false;
+    const injected: string[] = [];
+    const listSpy = spyOn(extensions, "listAssets").mockImplementation(async (id) => {
+      listed = true;
+      return listAssets(id);
+    });
+    const txSpy = spyOn(storage, "transaction").mockImplementation(async (fn, opts) => {
+      if (inject && listed && !storage.inTransaction()) {
+        inject = false;
+        const id = crypto.randomUUID();
+        injected.push(id);
+        await transaction(() =>
+          extensions.upsertAsset({
+            id,
+            extensionId: extension.id,
+            kind: "app",
+            assetId: crypto.randomUUID(),
+            name: `digest-race-${injected.length}`,
+            seededHash: "x",
+            state: "managed",
+            enabledBefore: null,
+            actor: null,
+            now: new Date().toISOString(),
+          }),
+        );
+      }
+      return transaction(fn, opts);
+    });
+    const race = async (call: () => Promise<unknown>) => {
+      listed = false;
+      inject = true;
+      await expect(call()).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+      await getDbClient().run("DELETE FROM extension_assets WHERE id = ?", [injected.at(-1)!]);
+    };
+    try {
+      await race(() =>
+        installExtensionWithAssets({ ...bundle({ version: "1.1.0" }), activate: true }),
+      );
+      await race(() => activateVersion(extension.id, 1));
+      await race(() => uninstallExtension(extension.id));
+    } finally {
+      txSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+    expect(injected).toHaveLength(3);
   });
 });
