@@ -6,6 +6,7 @@ import type { ExtensionPrincipal } from "../rbac/types";
 import type { Workflow } from "../types";
 import {
   activeRunBinding,
+  appPackageScriptRefusalText,
   type ExtensionRunBinding,
   type PrincipalAssetOwner,
   principalAssetOwner,
@@ -244,4 +245,33 @@ export async function ownScriptBinding(
     throw refuse("it is not a script that this extension manages");
   }
   return await verifiedScriptBinding(owner, { kind: "script", id: script.id }, script.name, refuse);
+}
+
+/**
+ * Who runs the script that an app action or a sync source names. Null when no principal-mode
+ * installation manages the script: it runs as before (a legacy installation's script through its
+ * `ext:` agent). Such a script runs only as its extension, and only from an app that the same
+ * installation manages: then the verified run (`ownScriptBinding`), else the refusal.
+ */
+export async function appScriptBinding(
+  appId: string,
+  script: { id: string; name: string; contentHash?: string | null },
+  use: "app action" | "sync source",
+): Promise<VerifiedScriptRun | { refusal: string } | null> {
+  const owner = await principalAssetOwner("script", script.id);
+  if (!owner) return null;
+  const app = await getStorage().repos.extensions.findAssetByAssetId("app", appId);
+  if (app?.state !== "managed" || app.extensionId !== owner.extensionId) {
+    return { refusal: appPackageScriptRefusalText(script.name, owner.name, use) };
+  }
+  try {
+    const verified = await ownScriptBinding(owner.extensionId, script);
+    // Only the source the check verified runs: a write in between stored another version.
+    if (verified.scriptContentHash !== script.contentHash) {
+      return { refusal: `script "${script.name}" changed while the run started. Run it again.` };
+    }
+    return verified;
+  } catch (error) {
+    return { refusal: error instanceof Error ? error.message : String(error) };
+  }
 }
