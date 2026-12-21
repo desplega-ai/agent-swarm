@@ -6,15 +6,14 @@ import {
 import { editDbFixture, loadDbFixture, sql, sqlList } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { cancelQuietly } from "./core-helpers";
 import { adminToken, grantActiveVersion, installInline } from "./extension-helpers";
 import { callTool, expectToolError, expectToolOk } from "./knowledge-helpers";
 import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
 /**
- * `trigger-workflow` and `retry-workflow-run` for an extension that runs as itself, through the
- * running API. A hook of the extension calls them through its `ctx.swarm` and reports the answer
- * in a block reason.
+ * `trigger-workflow` and `retry-workflow-run` for an extension that runs as itself, through an
+ * API of its own (a fixture, so its admin user stays out of the shared database). A hook of the
+ * extension calls them through its `ctx.swarm` and reports the answer in a block reason.
  *
  * - Without a grant both are denied, with the grant API in the reason.
  * - With the grants, a hook starts a workflow of its own package: the run acts as the extension
@@ -22,8 +21,7 @@ import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./w
  *   and an unknown ID get one refusal.
  * - A workflow with a node outside the node rule (agent-task, an agent-task foreach body, an
  *   event wait) or with secret input is refused before a run exists. A person still runs the
- *   agent-task workflow, as on main. The executor wall behind this check has no black-box handle
- *   (the tool checks the definition that the run pins): src/tests/extension-workflow-trigger.test.ts.
+ *   agent-task workflow, as on main. The executor checks the node rule again (last case below).
  * - It retries a failed run that it started, not a person's run, and not a run of an older version.
  * - A script node of its own workflow that starts the workflow again is refused: a run never
  *   starts a run. An agent's trigger records the agent, as on main.
@@ -33,8 +31,9 @@ import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./w
  *   refused. A foreach of more than EXTENSION_RUN_FOREACH_ITEMS items fails before it writes its
  *   items, and its swarm-script nodes share the script runs per minute with its script-run calls.
  * - Its starts, retries and sends share one count of 60 per minute.
- * - A person's retry of a run that an extension started (a fixture: the run row exists before
- *   the API starts) still meets the node rule in the executor.
+ * - A person's retry of a run that an extension started (seeded in the fixture before the API
+ *   starts) still meets the node rule in the executor. The retry runs the node as a new attempt
+ *   row, so the check reads the newest one.
  */
 
 type Json = Record<string, unknown>;
@@ -195,30 +194,28 @@ type Report = {
 export const extensionWorkflowTrigger: Scenario = {
   name: "extension-workflow-trigger",
   order: 170.72,
-  async run(ctx) {
-    const mark = `trg${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9]/g, "");
+  async run(outer) {
+    const mark = `trg${outer.nonce}`.toLowerCase().replace(/[^a-z0-9]/g, "");
     const secretKey = `E2E_TRG_SECRET_${mark.toUpperCase()}`;
     const a = `e2e-trg-a-${mark}`;
     const b = `e2e-trg-b-${mark}`;
-    const configIds: string[] = [];
-    const extensionIds: string[] = [];
-    const taskIds: string[] = [];
-    const personWorkflowIds: string[] = [];
-    let adminUserId: string | undefined;
+    // Its own API and database. The grants need an admin user, and the last admin can never be
+    // removed: in the shared database it would end the first-user admin rule
+    // (`applyDefaultRole`) for every later scenario.
+    const seeded = await seededFixture(mark);
+    const sut = await outer.startFixtureSut(seeded.fixture, {
+      EXTENSION_ALLOW_INLINE_INSTALL: "true",
+      // A hook here runs a script: keep it clear of the 5 s handler limit.
+      EXTENSION_HANDLER_TIMEOUT_MS: "30000",
+    });
+    const ctx: ScenarioContext = {
+      ...outer,
+      api: sut.api,
+      db: sut.db,
+      connectMcp: sut.connectMcp,
+    };
     try {
-      for (const [key, value, isSecret] of [
-        [secretKey, "e2e-trigger-secret", true],
-        ["EXTENSION_ALLOW_INLINE_INSTALL", "true"],
-        ["EXTENSION_HANDLER_TIMEOUT_MS", "30000"],
-      ]) {
-        const flag = await ctx.api("PUT", "/api/config", {
-          body: { scope: "global", key, value, isSecret: isSecret === true },
-        });
-        expectStatus(flag, [200, 201], `set ${key}`);
-        configIds.push(String(asRecord(flag.json).id ?? ""));
-      }
       const admin = await adminToken(ctx.api, `e2e-trg-admin-${mark}`);
-      adminUserId = admin.userId;
       const workerId = await registerWorker(ctx, `trg-${mark}`);
 
       // ---------------------------------------------------------------- the assets
@@ -233,7 +230,6 @@ export const extensionWorkflowTrigger: Scenario = {
         files: { "workflows/route.yaml": oneNode(`${b}-route`, ROUTE_NODE) },
       });
       const bId = asString(asRecord(installedB.extension).id, "extension b id");
-      extensionIds.push(bId);
       expectStatus(await ctx.api("POST", `/api/extensions/${bId}/enable`), [200], "enable b");
       const personWorkflowId = await createWorkflow(ctx, `e2e-trg-person-${mark}`, {
         nodes: [
@@ -244,7 +240,6 @@ export const extensionWorkflowTrigger: Scenario = {
           },
         ],
       });
-      personWorkflowIds.push(personWorkflowId);
 
       const manifest = (version: string) => ({
         name: a,
@@ -350,7 +345,6 @@ export const extensionWorkflowTrigger: Scenario = {
       };
       const installedA = await installInline(ctx.api, { manifest: manifest("1.0.0"), files });
       const aId = asString(asRecord(installedA.extension).id, "extension a id");
-      extensionIds.push(aId);
       const actor = `extension:${aId}@1`;
       const scanned = asRecord(installedA.runtimeOperations);
       expect(
@@ -507,7 +501,6 @@ export const extensionWorkflowTrigger: Scenario = {
       const askTask = ctx.db.get<{ id: string; creatorAgentId: string | null }>(
         sql`SELECT id, "creatorAgentId" FROM agent_tasks WHERE "workflowRunId" = ${personAsk}`,
       );
-      taskIds.push(asString(askTask?.id, "the ask task"));
       expect(askTask?.creatorAgentId === actor, `the ask task: ${JSON.stringify(askTask)}`);
 
       // ---------------------------------------------------------------- retries
@@ -666,7 +659,6 @@ export const extensionWorkflowTrigger: Scenario = {
 
       // ---------------------------------------------------------------- the per-minute limit
       const burst = await probe(`burst/80/${routeId}`);
-      taskIds.push(...((burst.taskIds as string[]) ?? []));
       const triggers = Number(burst.triggers);
       const sends = Number(burst.sends);
       const withinOneMinute = Date.now() - firstCreatingAt < 50_000;
@@ -682,32 +674,26 @@ export const extensionWorkflowTrigger: Scenario = {
         await pollUntil(() => runsOf(ctx, routeId) === triggers, 10_000, 250),
         `burst runs: ${runsOf(ctx, routeId)} of ${triggers}`,
       );
+      await personRetryOfExtensionRun(sut, seeded.runs);
     } finally {
-      for (const taskId of taskIds) await cancelQuietly(ctx, taskId);
-      for (const id of extensionIds) {
-        await ctx.api("POST", `/api/extensions/${id}/disable`);
-        await ctx.api("DELETE", `/api/extensions/${id}`);
-      }
-      for (const id of personWorkflowIds) await ctx.api("DELETE", `/api/workflows/${id}`);
-      if (adminUserId) {
-        await ctx.api("PUT", `/api/users/${adminUserId}/roles`, { body: { roles: ["viewer"] } });
-      }
-      for (const id of configIds) if (id) await ctx.api("DELETE", `/api/config/${id}`);
+      await sut.stop();
     }
-    await personRetryOfExtensionRun(ctx, mark);
   },
 };
 
+type FixtureSut = Awaited<ReturnType<ScenarioContext["startFixtureSut"]>>;
+type SeededRuns = { extension: string; person: string };
+
 /**
- * A failed run that an extension started, with an agent-task node (a direct database write, as
- * a run from before the node rule), and the same run started by a person. A person's retry
- * (HTTP, no node check in the route) reaches BaseExecutor.run: the extension's run stays
- * restricted and creates no task, the person's run creates its task as on main.
+ * The base fixture with a failed run that an extension started, with an agent-task node (a
+ * direct database write, as a run from before the node rule), and the same run started by a
+ * person.
  */
-async function personRetryOfExtensionRun(ctx: ScenarioContext, mark: string): Promise<void> {
+async function seededFixture(mark: string) {
   const workflowId = crypto.randomUUID();
-  const runs = { extension: crypto.randomUUID(), person: crypto.randomUUID() };
-  const now = "2026-12-21T00:00:00.000Z";
+  const runs: SeededRuns = { extension: crypto.randomUUID(), person: crypto.randomUUID() };
+  // Older than any attempt that the retry writes.
+  const now = "2026-01-01T00:00:00.000Z";
   const { fixture } = editDbFixture(
     await loadDbFixture("base-db"),
     `extension-workflow-trigger-${mark}`,
@@ -729,47 +715,61 @@ async function personRetryOfExtensionRun(ctx: ScenarioContext, mark: string): Pr
           [runId, workflowId, now, now, starter],
         );
         db.run(
-          `INSERT INTO workflow_run_steps (id, runId, nodeId, nodeType, status, error, startedAt, finishedAt)
-           VALUES (?, ?, 'ask', 'agent-task', 'failed', 'seeded', ?, ?)`,
-          [crypto.randomUUID(), runId, now, now],
+          `INSERT INTO workflow_run_steps (id, runId, nodeId, nodeType, status, error, startedAt, finishedAt, idempotencyKey)
+           VALUES (?, ?, 'ask', 'agent-task', 'failed', 'seeded', ?, ?, ?)`,
+          [crypto.randomUUID(), runId, now, now, `${runId}:ask:0`],
         );
       }
     },
     { migrate: true },
   );
-  const sut = await ctx.startFixtureSut(fixture);
-  try {
-    const tasksOf = (runId: string) =>
-      Number(
-        sut.db.get<{ n: number | string }>(
-          sql`SELECT count(*) AS n FROM agent_tasks WHERE "workflowRunId" = ${runId}`,
-        )?.n,
-      );
-    const stepOf = (runId: string) =>
-      sut.db.get<{ status: string; error: string | null }>(
-        sql`SELECT status, error FROM workflow_run_steps WHERE "runId" = ${runId}`,
-      );
-    for (const runId of [runs.extension, runs.person]) {
-      expectStatus(
-        await sut.api("POST", `/api/workflow-runs/${runId}/retry`),
-        [200],
-        `a person retries ${runId}`,
-      );
-    }
-    expect(
-      await pollUntil(() => tasksOf(runs.person) === 1, 15_000, 250),
-      `the person's run did not create its task: ${JSON.stringify(stepOf(runs.person))}`,
+  return { fixture, runs };
+}
+
+/**
+ * A person's retry (HTTP, no node check in the route) of the seeded runs reaches BaseExecutor.run:
+ * the extension's run stays restricted and creates no task, the person's run creates its task as
+ * on main.
+ */
+async function personRetryOfExtensionRun(sut: FixtureSut, runs: SeededRuns): Promise<void> {
+  const tasksOf = (runId: string) =>
+    Number(
+      sut.db.get<{ n: number | string }>(
+        sql`SELECT count(*) AS n FROM agent_tasks WHERE "workflowRunId" = ${runId}`,
+      )?.n,
     );
-    expect(
-      await pollUntil(
-        () => String(stepOf(runs.extension)?.error).includes('cannot run "agent-task" nodes'),
-        15_000,
-        250,
-      ),
-      `the extension's run was not restricted: ${JSON.stringify(stepOf(runs.extension))}`,
+  // A retry resets the failed row to pending and runs the node as a new attempt row
+  // (`:ask:1`), on both engines: read the newest attempt.
+  const stepOf = (runId: string) =>
+    sut.db.get<{ status: string; error: string | null }>(
+      sql`SELECT status, error FROM workflow_run_steps WHERE "runId" = ${runId} ORDER BY "startedAt" DESC, "idempotencyKey" DESC LIMIT 1`,
     );
-    expect(tasksOf(runs.extension) === 0, "the extension's run created a task");
-  } finally {
-    await sut.stop();
+  for (const runId of [runs.extension, runs.person]) {
+    expectStatus(
+      await sut.api("POST", `/api/workflow-runs/${runId}/retry`),
+      [200],
+      `a person retries ${runId}`,
+    );
   }
+  expect(
+    await pollUntil(() => tasksOf(runs.person) === 1, 15_000, 250),
+    `the person's run did not create its task: ${JSON.stringify(stepOf(runs.person))}`,
+  );
+  expect(
+    await pollUntil(
+      () => String(stepOf(runs.extension)?.error).includes('cannot run "agent-task" nodes'),
+      15_000,
+      250,
+    ),
+    `the extension's run was not restricted: ${JSON.stringify(stepOf(runs.extension))}`,
+  );
+  const extensionRun = sut.db.get<{ status: string; error: string | null }>(
+    sql`SELECT status, error FROM workflow_runs WHERE id = ${runs.extension}`,
+  );
+  expect(
+    extensionRun?.status === "failed" &&
+      String(extensionRun.error).includes('cannot run "agent-task" nodes') &&
+      tasksOf(runs.extension) === 0,
+    `the extension's run after the retry: ${JSON.stringify(extensionRun)}, ${tasksOf(runs.extension)} task(s)`,
+  );
 }
