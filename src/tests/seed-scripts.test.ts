@@ -673,42 +673,68 @@ describe("dreaming-heartbeat pin harvest targets", () => {
     return { columns, rows: objs.map((o) => columns.map((c) => o[c])) };
   };
 
-  async function runApply(opts: { victimKey: string; planHits: string[] }) {
+  async function runApply(opts: {
+    victimKey: string;
+    planHits: string[];
+    victimAgentId?: string | null;
+  }) {
     const live =
       "# HB\n\n## Tracked Items\n\n📌 **Pin A**: a long pinned note about pin a\n- **Item B**: open\n";
     const next = "# HB\n\n## Tracked Items\n\n- **Item B**: open\n";
     let hb = live;
     const mem = new Map<string, Record<string, unknown>>();
-    const addRow = (id: string, name: string, content: string, key = `swarm/manual/${id}`) =>
+    const addRow = (
+      id: string,
+      name: string,
+      content: string,
+      key = `swarm/manual/${id}`,
+      agentId: string | null = null,
+    ) =>
       mem.set(id, {
         id,
         key,
         name,
-        scope: "swarm",
+        scope: agentId ? "agent" : "swarm",
         source: "manual",
-        agentId: null,
+        agentId,
         totalChunks: 1,
         content,
         expiresAt: null,
         createdAt: new Date().toISOString(),
       });
-    addRow("victim-1", "someone-else", "Curated text someone else owns.", opts.victimKey);
+    addRow(
+      "victim-1",
+      "someone-else",
+      "Curated text someone else owns.",
+      opts.victimKey,
+      opts.victimAgentId ?? null,
+    );
     const edits: Record<string, unknown>[] = [];
     const stores: Record<string, unknown>[] = [];
     const ctx = {
       swarm: {
         async db_query({ sql, params = [] }: { sql: string; params?: unknown[] }) {
           if (sql.includes('SELECT "heartbeatMd" FROM agents')) return table([{ heartbeatMd: hb }]);
-          if (sql.includes("FROM agent_memory WHERE id = $1 OR")) {
-            const hit = [...mem.values()].find((r) => r.id === params[0] || r.name === params[1]);
+          if (sql.includes("FROM agent_memory WHERE (id = $1 OR")) {
+            const hit = [...mem.values()].find(
+              (r) =>
+                !String(r.agentId ?? "").startsWith("extension:") &&
+                (r.id === params[0] || r.name === params[1]),
+            );
             return table(hit ? [hit] : []);
           }
-          if (sql.includes("FROM agent_memory WHERE id = $1 LIMIT 1")) {
+          if (sql.includes("FROM agent_memory WHERE id = $1") && sql.includes("LIMIT 1")) {
             const hit = mem.get(String(params[0]));
-            return table(hit ? [hit] : []);
+            return table(hit && !String(hit.agentId ?? "").startsWith("extension:") ? [hit] : []);
           }
           if (sql.includes("SELECT 1 FROM agent_memory WHERE name = $1")) {
-            return table([...mem.values()].some((r) => r.name === params[0]) ? [{ x: 1 }] : []);
+            return table(
+              [...mem.values()].some(
+                (r) => !String(r.agentId ?? "").startsWith("extension:") && r.name === params[0],
+              )
+                ? [{ x: 1 }]
+                : [],
+            );
           }
           return table([]);
         },

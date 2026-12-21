@@ -25,6 +25,7 @@ import {
 } from "../be/extensions/db";
 import { parseStoredExtensionManifest } from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
+import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
 import { getCatalogEntry, getExtensionCatalog, isCatalogContent } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
@@ -46,6 +47,7 @@ import {
   changeRuntimeGrants,
   extensionRuntimeOperations,
   type GrantConsent,
+  gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
   missingRuntimeGrants,
@@ -54,6 +56,7 @@ import {
   replaceRuntimeGrants,
   revokeRuntimeGrants,
   scanRuntimeOperations,
+  seededMemoryScriptGateMessage,
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
@@ -473,7 +476,7 @@ const activateVersionRoute = route({
     404: { description: "Extension or version not found" },
     409: {
       description:
-        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
+        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or activating a version that carries `memory-store` or `memory-edit` is blocked while edited copies of seeded memory scripts exist, or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
       schema: z.object({
         error: z.string(),
         message: z.string().optional(),
@@ -585,7 +588,10 @@ const runtimeGrantsPutRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
-    409: { description: "The version is not stored, or the content hash is not its content hash" },
+    409: {
+      description:
+        "The version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
+    },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -630,7 +636,10 @@ const runtimeGrantsPatchRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
-    409: { description: "The version is not stored, or the content hash is not its content hash" },
+    409: {
+      description:
+        "The version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
+    },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -916,16 +925,33 @@ export async function handleExtensions(
       existing && contentHash === existing.contentHash
         ? await storedVersionWithContent(existing, contentHash)
         : null;
+    const existingTargetGrants =
+      existing && storedTarget !== null
+        ? await grantedRuntimeOperations(existing.id, storedTarget, contentHash)
+        : [];
+    const carriedGated =
+      existing?.enabled === true && storedTarget !== null && storedTarget !== existing.activeVersion
+        ? gatedMemoryWriteOperations(existingTargetGrants)
+        : [];
+    const needsScriptGateCheck =
+      (consent !== null && gatedMemoryWriteOperations(scanned.used).length > 0) ||
+      carriedGated.length > 0;
+    const modifiedMemoryScripts = needsScriptGateCheck
+      ? await modifiedSeededMemoryReaderScripts()
+      : [];
     const plan = consent
       ? plannedRuntimeGrants(
           storedTarget ?? (existing ? existing.version + 1 : 1),
-          existing && storedTarget !== null
-            ? await grantedRuntimeOperations(existing.id, storedTarget, contentHash)
-            : [],
+          existingTargetGrants,
           scanned.used,
+          modifiedMemoryScripts,
         )
       : { operations: [], skipped: null };
     const granting = plan.operations;
+    const carriedGateSkipped =
+      carriedGated.length > 0 && modifiedMemoryScripts.length > 0
+        ? seededMemoryScriptGateMessage(carriedGated, modifiedMemoryScripts)
+        : null;
     // The operator key and dashboard users activate an upgrade of an enabled extension. An agent
     // that may activate (a Lead) does too, but only for catalog content of this image.
     const mayActivate = () =>
@@ -934,6 +960,7 @@ export async function handleExtensions(
         can({ principal, verb: "extension.activate", source: "http" }).allow);
     const shouldActivate =
       existing?.enabled === true &&
+      carriedGateSkipped === null &&
       (await installGrantsMissing(existing, contentHash, scanned, granting)).length === 0 &&
       mayActivate();
     // Enforce ownership again inside the upsert transaction: validation can yield
@@ -1000,7 +1027,7 @@ export async function handleExtensions(
       assets: result.assets,
       runtimeOperations: await versionRuntimeOperations(extension.id, installedVersion),
       autoGranted: result.autoGranted,
-      autoGrantSkipped: plan.skipped,
+      autoGrantSkipped: plan.skipped ?? carriedGateSkipped,
     });
     return true;
   }

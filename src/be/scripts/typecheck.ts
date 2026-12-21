@@ -484,8 +484,9 @@ export interface DataNamespace {
 
 export interface SwarmSdk {
   // --- memory ---
-  memory_search(args: { query: string; intent: string; scope?: "all" | "agent" | "swarm"; limit?: number; source?: string; keyPrefix?: string }): Promise<unknown>;
-  memory_get(args: { memoryId?: string; id?: string; intent: string }): Promise<unknown>;
+  /** Extensions omit \`scope\` to search their granted read scope (\`agent\`, \`swarm\`, or \`all\`). */
+  memory_search(args: { query: string; intent?: string; scope?: "all" | "agent" | "swarm"; limit?: number; source?: string; keyPrefix?: string }): Promise<unknown>;
+  memory_get(args: { memoryId?: string; id?: string; intent?: string }): Promise<unknown>;
   memory_rate(args: { id?: string; memoryId?: string; useful: boolean; note?: string; taskId?: string; referencesSource?: string }): Promise<unknown>;
   // --- tasks ---
   task_list(args?: Record<string, unknown>): Promise<unknown>;
@@ -593,7 +594,7 @@ export interface SwarmSdk {
 
   // --- write: memory ---
   memory_delete(args: { id: string }): Promise<unknown>;
-  memory_store(args: { content: string; name: string; scope?: "agent" | "swarm"; tags?: string[]; taskId?: string; intent?: string; key?: string }): Promise<unknown>;
+  memory_store(args: { content: string; name?: string; scope?: "agent" | "swarm"; tags?: string[]; taskId?: string; intent?: string; key?: string }): Promise<unknown>;
   memory_edit(args: {
     memoryId?: string;
     key?: string;
