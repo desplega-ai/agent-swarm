@@ -593,7 +593,7 @@
         ]
       },
       "description": "Posts a short summary to a Slack channel when a task completes or fails",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "publisher": "Desplega",
       "verified": true,
       "source": "catalog",
@@ -676,10 +676,11 @@
         "post.task.failed"
       ],
       "operations": [
-        "slack-post"
+        "slack-post",
+        "task-content-read"
       ],
       "assets": [],
-      "contentHash": "1b9c97b618b6182daa1d69baae7c3a32cb025d99b56183001d296d53b56b3c5a"
+      "contentHash": "e71d3f85db9ea5353d393c57f53c47caad18c1af5299e167b7f57f3a7ea207ee"
     }
   },
   "require-ticket-ref": {
