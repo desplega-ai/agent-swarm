@@ -16,6 +16,10 @@
  *   that the running version started. Only from a hook, and the run executes only the nodes of
  *   EXTENSION_RUN_NODE_TYPES (src/workflows/extension-run-nodes.ts).
  * - `script-run` runs only an unchanged script that the extension's package manages.
+ * - The app data tools (`app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`,
+ *   `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`)
+ *   read and write only apps that the extension's package currently manages (`extension_assets`
+ *   state `managed`). Row writes record the extension as the actor.
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
   "db-query", // ctx.swarm.db_query
@@ -32,6 +36,16 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "trigger-workflow", // ctx.swarm.workflow_trigger
   "retry-workflow-run", // ctx.swarm.workflow_retryRun
   "script-run", // ctx.swarm.script_run
+  "app-list", // ctx.swarm.app_list
+  "app-get", // ctx.swarm.app_get
+  "app-query", // ctx.swarm.app_query
+  "app-rows-list", // ctx.swarm.app_rows_list
+  "app-row-get", // ctx.swarm.app_row_get
+  "app-row-create", // ctx.swarm.app_row_create
+  "app-rows-create", // ctx.swarm.app_rows_create
+  "app-row-patch", // ctx.swarm.app_row_patch
+  "app-row-delete", // ctx.swarm.app_row_delete
+  "app-rows-delete", // ctx.swarm.app_rows_delete
 ] as const;
 
 /** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
@@ -57,6 +71,16 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
     "Retry a failed run of a workflow of its own package that its running version started, from a hook",
   "script-run":
     "Run the scripts of its own package from a hook, with all the grants of the extension",
+  "app-list": "List the apps of its own package",
+  "app-get": "Read an app of its own package, its definition and sync status",
+  "app-query": "Run a named query on an app of its own package",
+  "app-rows-list": "List rows of an app of its own package",
+  "app-row-get": "Read a row of an app of its own package",
+  "app-row-create": "Create a row in an app of its own package",
+  "app-rows-create": "Create up to 500 rows in an app of its own package",
+  "app-row-patch": "Update a row in an app of its own package",
+  "app-row-delete": "Delete a row from an app of its own package",
+  "app-rows-delete": "Delete matching rows from an app of its own package",
 };
 
 /**

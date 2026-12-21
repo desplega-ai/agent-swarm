@@ -1,7 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { listApps } from "@/apps/store";
-import { createToolRegistrar, swarmToolOutputSchema, toolOk } from "@/tools/utils";
+import { managedAppIds } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolOk,
+} from "@/tools/utils";
 
 function escapeTableCell(value: unknown): string {
   return String(value ?? "—")
@@ -36,8 +42,12 @@ export const registerAppListTool = (server: McpServer) => {
         apps: z.array(z.unknown()).optional(),
       }),
     },
-    async () => {
-      const apps = await listApps();
+    async (_args, requestInfo) => {
+      const all = await listApps();
+      // An extension sees only the apps that its own package manages.
+      const extension = requestExtension(requestInfo);
+      const own = extension && (await managedAppIds(extension));
+      const apps = own ? all.filter((app) => own.has(app.id)) : all;
       return toolOk(`Found ${apps.length} app(s).`, {
         details: renderApps(apps),
         data: { apps },

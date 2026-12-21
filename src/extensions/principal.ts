@@ -310,7 +310,7 @@ export type PrincipalAssetOwner = { extensionId: string; name: string; record: E
 
 /** The principal-mode installation whose package manages this live asset, if any. */
 export async function principalAssetOwner(
-  kind: "schedule" | "workflow" | "script",
+  kind: "schedule" | "workflow" | "script" | "app",
   assetId: string,
 ): Promise<PrincipalAssetOwner | null> {
   const row = await getStorage().repos.extensions.findAssetByAssetId(kind, assetId);
