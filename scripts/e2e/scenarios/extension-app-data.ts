@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { editDbFixture, sql } from "../db";
-import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import {
+  type ApiClient,
+  asRecord,
+  asRecords,
+  asString,
+  expect,
+  expectStatus,
+  pollUntil,
+} from "../http";
 import type { Scenario } from "../run";
 import {
   adminToken,
@@ -545,6 +553,58 @@ export const extensionAppData: Scenario = {
       // ---------------------------------------------------------------- 2. grant -> own app works
       await grantActiveVersion(api, admin, extAId, OPENED);
 
+      // Subscribe a workflow to app.row.created on appAId to verify the event's origin payload.
+      const rowEventWfRes = await api("POST", "/api/workflows", {
+        body: {
+          name: `e2e-appdata-on-create-${mark}`,
+          definition: {
+            nodes: [
+              {
+                id: "seen",
+                type: "property-match",
+                config: { conditions: [{ field: "trigger.rowId", op: "exists" }] },
+              },
+            ],
+          },
+          triggers: [
+            {
+              type: "event",
+              eventName: "app.row.created",
+              match: { appId: appAId, model: "notes" },
+            },
+          ],
+        },
+      });
+      expectStatus(rowEventWfRes, [201], "create app.row.created subscriber workflow");
+      const rowEventWfId = asString(asRecord(rowEventWfRes.json).id, "row event workflow id");
+
+      const findEventRunForRow = async (rowId: string): Promise<Record<string, unknown>> => {
+        let matched: Record<string, unknown> | undefined;
+        const found = await pollUntil(
+          async () => {
+            const runsRes = await api("GET", `/api/workflows/${rowEventWfId}/runs?limit=20`);
+            if (runsRes.status !== 200) return false;
+            const runs = asRecords(asRecord(runsRes.json), "runs");
+            for (const summary of runs) {
+              const runId = asString(summary.id, "workflow run id");
+              const detailRes = await api("GET", `/api/workflow-runs/${runId}`);
+              if (detailRes.status !== 200) continue;
+              const run = asRecord(asRecord(detailRes.json).run);
+              const triggerData = asRecord(run.triggerData);
+              if (triggerData.rowId === rowId) {
+                matched = triggerData;
+                return true;
+              }
+            }
+            return false;
+          },
+          10_000,
+          200,
+        );
+        expect(found && matched !== undefined, `no app.row.created run found for row ${rowId}`);
+        return matched!;
+      };
+
       const listed = await probe(mcp, `${mark}-list`);
       expect(
         listed.success === true &&
@@ -579,6 +639,19 @@ export const extensionAppData: Scenario = {
         `app-row-create records extension actor: ${JSON.stringify(created)}`,
       );
       const createdRowId = asString(created.row?.id, "created row id");
+
+      // The app.row.created workflow trigger receives an extension origin, not system.
+      const hookEvent = await findEventRunForRow(createdRowId);
+      expect(
+        JSON.stringify(hookEvent.origin) ===
+          JSON.stringify({
+            kind: "extension",
+            extensionId: extAId,
+            extensionVersion: 1,
+            chain: [],
+          }),
+        `hook app-row-create emits extension origin: ${JSON.stringify(hookEvent.origin)}`,
+      );
 
       const rowGot = await probe(mcp, `${mark}-rowget/${appAId}/${createdRowId}`);
       expect(
@@ -650,6 +723,17 @@ export const extensionAppData: Scenario = {
           asRecord(grantedResult.row).createdBy === actor &&
           asRecord(grantedResult.row).text === "allowed-action",
         `granted action created row as extension: ${JSON.stringify(grantedActionBody)}`,
+      );
+      const actionRowId = asString(asRecord(grantedResult.row).id, "action row id");
+      const actionEvent = await findEventRunForRow(actionRowId);
+      const actionOrigin = asRecord(actionEvent.origin);
+      expect(
+        actionOrigin.kind === "script" &&
+          typeof actionOrigin.runId === "string" &&
+          actionOrigin.extensionId === extAId &&
+          actionOrigin.extensionVersion === 1 &&
+          JSON.stringify(actionOrigin.chain) === JSON.stringify([`action:${appAId}/writeNote`]),
+        `app action script row write carries script origin with extension identity: ${JSON.stringify(actionOrigin)}`,
       );
 
       // ---------------------------------------------------------------- 3. foreign apps refused
