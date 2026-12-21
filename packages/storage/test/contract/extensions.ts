@@ -788,6 +788,66 @@ export function extensionsContract(engine: ContractEngine): void {
       expect(await repo.findRunCredential("hash-c3", T0)).toBeNull();
     });
 
+    test("source: stored on insert, defaults to legacy for pre-467 rows, preserved on updates", async () => {
+      expect((await repo.insert(newExtension({ id: "e-default" })))?.source).toBe("legacy");
+      expect(
+        (await repo.insert(newExtension({ id: "e-catalog", source: "catalog" })))?.source,
+      ).toBe("catalog");
+      expect((await repo.insert(newExtension({ id: "e-inline", source: "inline" })))?.source).toBe(
+        "inline",
+      );
+      expect(
+        (await repo.insert(newExtension({ id: "e-builtin", source: "builtin" })))?.source,
+      ).toBe("builtin");
+
+      // A row written before migration 467: the column default applies.
+      await storage.executor.run(sql`
+        INSERT INTO extensions (id, name, description, runtime, "manifestJson", "contentHash", version,
+          "activeVersion", enabled, priority, "configJson", status, "consecutiveFailures",
+          "createdAt", "updatedAt")
+        VALUES ('pre467', 'pre467', 'd', 'api', '{}', 'h1', 1, 1, ${false}, 100, '{}', 'disabled', 0, ${T0}, ${T0})`);
+      expect((await repo.findById("pre467"))?.source).toBe("legacy");
+
+      // Metadata, content, column, and snapshot writes never overwrite source.
+      for (const [id, expected] of [
+        ["pre467", "legacy"],
+        ["e-catalog", "catalog"],
+        ["e-inline", "inline"],
+        ["e-builtin", "builtin"],
+      ] as const) {
+        await repo.updateColumns(id, { priority: 42, description: "edited" }, { actor: "u", now: T0 });
+        await repo.updateMetadata(id, {
+          priority: 43,
+          configJson: '{"k":1}',
+          activeVersion: 1,
+          actor: "u",
+          now: T0,
+        });
+        await repo.updateContent(id, {
+          description: "v2",
+          runtime: "api",
+          manifestJson: "{}",
+          contentHash: "h2",
+          version: 2,
+          activeVersion: 2,
+          priority: 43,
+          configJson: '{"k":1}',
+          actor: "u",
+          now: T0,
+        });
+        await repo.activateSnapshot(id, {
+          description: "v1",
+          runtime: "api",
+          manifestJson: "{}",
+          contentHash: "h1",
+          activeVersion: 1,
+          actor: "u",
+          now: T0,
+        });
+        expect((await repo.findById(id))?.source).toBe(expected);
+      }
+    });
+
     test("statements inside a rolled-back transaction leave no row", async () => {
       await expect(
         storage.transaction(async () => {

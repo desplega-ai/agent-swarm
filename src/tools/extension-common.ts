@@ -8,6 +8,7 @@ export const EXTENSION_TRANSPORT_ERROR =
 const extensionListItemSchema = z.looseObject({
   id: z.string().optional(),
   name: z.string().optional(),
+  source: z.string().optional(),
   version: z.number().optional(),
   activeVersion: z.number().optional(),
   createdByAgentId: z.string().nullable().optional(),
@@ -20,6 +21,7 @@ const extensionListItemSchema = z.looseObject({
 export const extensionToolOutputSchema = swarmToolOutputSchema({
   id: z.string().optional(),
   name: z.string().optional(),
+  source: z.string().optional(),
   version: z.number().optional(),
   activeVersion: z.number().optional(),
   createdByAgentId: z.string().nullable().optional(),
@@ -124,6 +126,7 @@ export function coerceExtensionSummary(entry: unknown) {
     createdByAgentId:
       typeof extension.createdByAgentId === "string" ? extension.createdByAgentId : null,
     name: typeof extension.name === "string" ? extension.name : undefined,
+    ...(typeof extension.source === "string" ? { source: extension.source } : {}),
     version: typeof extension.version === "number" ? extension.version : undefined,
     activeVersion:
       typeof extension.activeVersion === "number" ? extension.activeVersion : undefined,

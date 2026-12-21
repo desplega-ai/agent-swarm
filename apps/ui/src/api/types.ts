@@ -2476,9 +2476,15 @@ export interface Extension {
    * Absent on an older API.
    */
   identityMode?: ExtensionIdentityMode;
+  /**
+   * Where the installation came from: `catalog`, `inline`, `builtin`, or `legacy`
+   * (installed before migration 467). Absent on an older API.
+   */
+  source?: ExtensionSource;
 }
 
 export type ExtensionIdentityMode = "legacy" | "principal";
+export type ExtensionSource = "legacy" | "builtin" | "catalog" | "inline";
 
 /** Row served by `GET /api/extensions/{id}/versions`. */
 export interface ExtensionVersion {

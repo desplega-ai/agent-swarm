@@ -20,6 +20,16 @@ const ASSET_OWNER_BATCH = 500;
 export const EXTENSION_IDENTITY_MODES = ["legacy", "principal"] as const;
 export type ExtensionIdentityMode = (typeof EXTENSION_IDENTITY_MODES)[number];
 
+/**
+ * Provenance of an extension installation.
+ * - `legacy`: installed before migration 467, with no proven source.
+ * - `catalog`: installed from the image's predefined extension catalog.
+ * - `inline`: installed from an inline bundle (manifest and files).
+ * - `builtin`: installed at boot by the trusted built-in installer only.
+ */
+export const EXTENSION_SOURCES = ["legacy", "builtin", "catalog", "inline"] as const;
+export type ExtensionSource = (typeof EXTENSION_SOURCES)[number];
+
 export type ExtensionRow = {
   id: string;
   name: string;
@@ -38,6 +48,7 @@ export type ExtensionRow = {
   agentId: string | null;
   createdByAgentId: string | null;
   identityMode: ExtensionIdentityMode;
+  source: ExtensionSource;
   created_by: string | null;
   updated_by: string | null;
   createdAt: string;
@@ -87,6 +98,8 @@ export type NewExtension = {
   priority: number;
   configJson: string;
   createdByAgentId: string | null;
+  /** Defaults to `legacy` when a low-level caller omits provenance. */
+  source?: ExtensionSource;
   actor: string | null;
   now: string;
 };
@@ -414,16 +427,17 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   }
 
   insert(e: NewExtension): Promise<ExtensionRow | null> {
+    const source: ExtensionSource = e.source ?? "legacy";
     return this.db.get<ExtensionRow>(sql`
       INSERT INTO extensions (
         id, name, description, runtime, "manifestJson", "contentHash", version,
         "activeVersion", enabled, priority, "configJson", status,
-        "consecutiveFailures", "lastError", "agentId", "createdByAgentId", "identityMode",
+        "consecutiveFailures", "lastError", "agentId", "createdByAgentId", "identityMode", source,
         created_by, updated_by, "createdAt", "updatedAt"
       ) VALUES (
         ${e.id}, ${e.name}, ${e.description}, ${e.runtime}, ${jsonText(e.manifestJson)}, ${e.contentHash}, 1,
         1, ${false}, ${e.priority}, ${e.configJson}, 'disabled',
-        0, NULL, NULL, ${e.createdByAgentId}, 'principal',
+        0, NULL, NULL, ${e.createdByAgentId}, 'principal', ${source},
         ${e.actor}, ${e.actor}, ${e.now}, ${e.now}
       )
       RETURNING *`);

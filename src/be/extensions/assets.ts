@@ -68,6 +68,7 @@ import {
   type AgentProfileRow,
   EXTENSION_ASSET_STATES,
   type ExtensionAssetState,
+  type ExtensionSource,
   type ExtensionAssetRow as StoredExtensionAssetRow,
 } from "@desplega/storage";
 import { APP_BUNDLE_FORMAT, AppBundleSchema } from "../../apps/bundle";
@@ -83,7 +84,6 @@ import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
 import {
   type AutomationIntegrationId,
   type ExtensionManifest,
-  ExtensionManifestSchema,
   type ExtensionWorkflowFile,
   type ModelTier,
   type ScheduledTask,
@@ -131,6 +131,7 @@ import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../s
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
+import { parseStoredExtensionManifest, policyForSource } from "./install-policy";
 import { getStorage } from "../storage";
 
 type ScriptPlan = ScriptSpec & { kind: "script"; name: string; hash: string };
@@ -702,11 +703,13 @@ export type VersionItem = (
  */
 function versionItems(
   snapshot: { manifestJson: string; filesJson: string } | null | undefined,
+  source: ExtensionSource = "legacy",
 ): VersionItem[] {
   const items: VersionItem[] = [];
   if (!snapshot) return items;
   try {
-    const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+    const policy = policyForSource(source);
+    const manifest = parseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
     const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
     for (const schedule of manifest.assets.schedules ?? []) {
       const spec = scheduleSpecOf(schedule, files);
@@ -722,7 +725,11 @@ function versionItems(
       const text = files[asset.file];
       if (text === undefined) continue;
       try {
-        const spec = workflowSpecOf(parseWorkflowText(asset.file, text, manifest.name));
+        const spec = workflowSpecOf(
+          parseWorkflowText(asset.file, text, manifest.name, {
+            requireNamePrefix: policy.requireNamePrefix,
+          }),
+        );
         items.push({
           kind: "workflow",
           name: spec.name,
@@ -1445,7 +1452,11 @@ function previousAppOrders(
         : await getStorage().repos.extensions.getVersion(extensionId, version);
     if (!snapshot) return found;
     try {
-      const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+      const extension = await getStorage().repos.extensions.findById(extensionId);
+      const manifest = parseStoredExtensionManifest(
+        extension?.source ?? "legacy",
+        JSON.parse(snapshot.manifestJson),
+      );
       const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
       const scripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
       for (const asset of manifest.assets.apps ?? []) {
@@ -1474,19 +1485,25 @@ export function baselineFinder(
   preferred: number | null,
 ): (row: ExtensionAssetRow) => Promise<VersionItem | undefined> {
   const { extensions } = getStorage().repos;
+  let source: ExtensionSource | undefined;
   let preferredItems: VersionItem[] | undefined;
   let allItems: VersionItem[] | undefined;
   return async (row) => {
     if (row.kind !== "schedule" && row.kind !== "workflow") return undefined;
+    source ??= (await extensions.findById(extensionId))?.source ?? "legacy";
     const wrote = (item: VersionItem) =>
       item.kind === row.kind &&
       item.name === row.name &&
       (item.hash === row.seededHash || item.legacyHash === row.seededHash);
     preferredItems ??=
-      preferred === null ? [] : versionItems(await extensions.getVersion(extensionId, preferred));
+      preferred === null
+        ? []
+        : versionItems(await extensions.getVersion(extensionId, preferred), source);
     const found = preferredItems.find(wrote);
     if (found) return found;
-    allItems ??= (await extensions.listVersions(extensionId)).flatMap((v) => versionItems(v));
+    allItems ??= (await extensions.listVersions(extensionId)).flatMap((v) =>
+      versionItems(v, source),
+    );
     return allItems.find(wrote);
   };
 }

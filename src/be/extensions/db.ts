@@ -1,11 +1,13 @@
 import { bundleContentHash, canonicalFiles, computeContentHash } from "@desplega/extensions/hashes";
 import type { ExtensionRow } from "@desplega/storage";
-import type {
-  Extension,
-  ExtensionManifest,
-  ExtensionRun,
-  ExtensionStatus,
-  ExtensionVersion,
+import {
+  type Extension,
+  type ExtensionManifest,
+  type ExtensionRun,
+  type ExtensionSource,
+  ExtensionSourceSchema,
+  type ExtensionStatus,
+  type ExtensionVersion,
 } from "../../types";
 import { getStorage } from "../storage";
 
@@ -14,6 +16,12 @@ const repo = () => getStorage().repos.extensions;
 export type InstallExtensionArgs = {
   manifest: ExtensionManifest;
   files: Record<string, string>;
+  /**
+   * Trusted installation provenance. HTTP sets `catalog` or `inline`, never from request
+   * input. Only trusted boot installation may pass `builtin`. Defaults to `inline` for direct
+   * callers that pass a bundle object.
+   */
+  source?: Exclude<ExtensionSource, "legacy">;
   priority?: number;
   config?: Record<string, unknown>;
   agentId?: string | null;
@@ -25,6 +33,9 @@ export type InstallExtensionArgs = {
 };
 
 export class ExtensionOwnershipError extends Error {}
+
+/** Raised when a built-in and a non-builtin install collide on the same extension name. */
+export class ExtensionSourceConflictError extends Error {}
 
 export type InstallExtensionResult = {
   extension: Extension;
@@ -39,12 +50,21 @@ function rowToExtension(row: ExtensionRow): Extension {
     lastError: row.lastError ?? null,
     agentId: row.agentId ?? null,
     createdByAgentId: row.createdByAgentId ?? null,
+    source: ExtensionSourceSchema.parse(row.source),
   } as Extension;
 }
 
 export async function installExtension(
   args: InstallExtensionArgs,
 ): Promise<InstallExtensionResult> {
+  const incomingSource: Exclude<ExtensionSource, "legacy"> = args.source ?? "inline";
+  if (
+    incomingSource !== "builtin" &&
+    incomingSource !== "catalog" &&
+    incomingSource !== "inline"
+  ) {
+    throw new Error(`Invalid extension source: ${String(incomingSource)}`);
+  }
   const files = canonicalFiles(args.files);
   const manifestJson = JSON.stringify(args.manifest);
   const filesJson = JSON.stringify(files);
@@ -72,6 +92,16 @@ export async function installExtension(
     if (existing && args.ownerOnly && existing.createdByAgentId !== args.ownerOnly) {
       throw new ExtensionOwnershipError("Forbidden: extension belongs to another owner");
     }
+    if (existing?.source === "builtin" && incomingSource !== "builtin") {
+      throw new ExtensionSourceConflictError(
+        `Extension "${args.manifest.name}" is a built-in extension and cannot be overwritten by a ${incomingSource} install`,
+      );
+    }
+    if (existing && incomingSource === "builtin" && existing.source !== "builtin") {
+      throw new ExtensionSourceConflictError(
+        `Cannot install built-in extension "${args.manifest.name}": an existing ${existing.source} extension already uses that name`,
+      );
+    }
     if (
       existing?.enabled &&
       args.ownerOnly &&
@@ -96,6 +126,7 @@ export async function installExtension(
         priority: args.priority ?? 100,
         configJson: JSON.stringify(args.config ?? {}),
         createdByAgentId: args.agentId ?? null,
+        source: incomingSource,
         actor,
         now,
       });

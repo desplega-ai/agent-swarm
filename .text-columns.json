@@ -1399,6 +1399,9 @@
     "identityMode": {
       "exempt": "enum or fixed-format value"
     },
+    "source": {
+      "exempt": "enum or fixed-format value"
+    },
     "created_by": {
       "exempt": "identifier"
     },

@@ -4553,10 +4553,17 @@ void _manifestShapeGuard;
 void _manifestSchemaGuard;
 
 // Re-exported from @desplega/extensions for the src/ modules that import it from here.
-export { type ExtensionManifest, ExtensionManifestSchema } from "@desplega/extensions/schemas";
+export {
+  type ExtensionManifest,
+  ExtensionManifestSchema,
+  StoredExtensionManifestSchema,
+} from "@desplega/extensions/schemas";
 
 export const ExtensionStatusSchema = z.enum(["disabled", "enabled", "error", "auto-disabled"]);
 export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
+
+export const ExtensionSourceSchema = z.enum(["legacy", "builtin", "catalog", "inline"]);
+export type ExtensionSource = z.infer<typeof ExtensionSourceSchema>;
 
 export const ExtensionSchema = z
   .object({
@@ -4581,6 +4588,9 @@ export const ExtensionSchema = z
       .describe(
         "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
       ),
+    source: ExtensionSourceSchema.describe(
+      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `legacy`: installed before provenance was recorded.",
+    ),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
