@@ -152,7 +152,7 @@ describe("HarnessSwitch", () => {
   test("an agent on a dial level moves to the same level of the new harness", async () => {
     // Claude Optimal: the smart tier's Claude model at high effort.
     storedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "claude-opus-5-5", scope: "agent" },
+      { key: "MODEL_OVERRIDE", value: "claude-opus-5-6", scope: "agent" },
       { key: "REASONING_EFFORT_OVERRIDE", value: "high", scope: "agent" },
     ];
     const view = await mount(tierRows());
