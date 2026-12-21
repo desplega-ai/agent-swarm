@@ -5,6 +5,7 @@ import type { AgentTask } from "@/api/types";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { ModelLabel } from "@/components/shared/model-logo";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { useExtensionCreator } from "@/components/shared/task-creator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatCost } from "@/lib/cost-format";
 import { taskListTitle } from "@/lib/task-title";
@@ -251,9 +252,12 @@ function LineageCard({
   const assignee = task.agentId
     ? (state.agentName(task.agentId) ?? `${task.agentId.slice(0, 8)}…`)
     : "Unassigned";
+  const extensionCreator = useExtensionCreator(task.creatorAgentId);
   const creator =
     task.creatorAgentId && task.creatorAgentId !== task.agentId
-      ? (state.agentName(task.creatorAgentId) ?? `${task.creatorAgentId.slice(0, 8)}…`)
+      ? (extensionCreator?.label ??
+        state.agentName(task.creatorAgentId) ??
+        `${task.creatorAgentId.slice(0, 8)}…`)
       : null;
   const model = task.resolvedModel ?? task.model;
   const cost = task.totalCostUsd ? cardCost(task.totalCostUsd) : null;

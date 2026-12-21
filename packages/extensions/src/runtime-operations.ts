@@ -41,7 +41,8 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "system-one-decide": "Ask System One for a decision",
   "send-task":
     "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
-  "get-task-details": "Read the tasks that the extension sent, with their output and logs",
+  "get-task-details":
+    "Read the tasks that the extension sent, with their output and logs. This includes their retries and the follow-ups of a human reply, of the Lead and of a budget refusal.",
   "list-workflows": "List the workflows of its own package",
   "get-workflow": "Read a workflow of its own package",
   "list-workflow-runs": "List the runs of the workflows of its own package",

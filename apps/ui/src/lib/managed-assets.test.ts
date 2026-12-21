@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { OPERATOR_FIELDS } from "../../../../packages/extensions/src/operator-fields";
-import { canEditField, changedEntries, EDITABLE_FIELDS, refusalFor } from "./managed-assets";
+import { extensionActorId } from "../../../../packages/extensions/src/runtime-operations";
+import {
+  canEditField,
+  changedEntries,
+  EDITABLE_FIELDS,
+  extensionCreatorId,
+  refusalFor,
+} from "./managed-assets";
 
 const managed = { extensionId: "e1", extensionName: "digest", state: "managed" as const };
 
@@ -55,4 +62,13 @@ test("refusalFor keeps only a refusal of this asset that no detach has outdated"
   // A refreshed detach wins over the old refusal.
   expect(refusalFor(refusal, "skill", "a", { ...managed, state: "replaced" })).toBeNull();
   expect(refusalFor(null, "skill", "a", managed)).toBeNull();
+});
+
+test("a task creator names an extension only for the server's extension actor ID", () => {
+  const actor = extensionActorId({ extensionId: "8f2c1d9e-ext", version: 3 });
+  expect(extensionCreatorId(actor)).toBe("8f2c1d9e-ext");
+  expect(extensionCreatorId("agent-1234")).toBeNull();
+  expect(extensionCreatorId("ext:legacy")).toBeNull();
+  expect(extensionCreatorId("extension:no-version")).toBeNull();
+  expect(extensionCreatorId(undefined)).toBeNull();
 });

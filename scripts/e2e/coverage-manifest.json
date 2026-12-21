@@ -468,6 +468,10 @@
       "description": "The task, workflow and script tools for an extension that runs as itself: each is denied without its grant, the install scan lists them and the grant API refuses a denied tool (400); with the grants send-task records the extension as creator with no requester and refuses a requester, Lead-only work, Slack routing and a parent that is not its own task, get-task-details reads only its own task, the workflow tools list, read, list runs and read runs only of workflows of its own package (a person's run of such a workflow acts as the extension), a run of a package workflow with secret or env input fails at start and runs no script while a person's own workflow and a legacy package resolve it, script-run runs only its own package script by name from a hook (not another extension's, a person's, inline source, or from inside a run); a grant row forced into the database opens no denied tool and no tool outside the grantable list, trigger-workflow and retry-workflow-run included",
       "scenarios": ["extension-runtime-ops"]
     },
+    "extension-reboot-retry-creator": {
+      "description": "The reboot retry of a task that a granted principal-mode extension sent keeps the extension's actor ID as creator: the worker claims the task, the API restarts, and the boot sweep fails it and creates the retry",
+      "scenarios": ["extension-reboot-retry-creator"]
+    },
     "extension-asset-ownership": {
       "description": "Extension asset ownership: operator settings merge three ways on upgrade, empty and cleared workflow input survive uninstall and reinstall, the one-time stored-hash conversion from an older release, managedBy on reads, the managed lock (409 managed_by_extension on package edits and deletes over HTTP and MCP, operator settings still save), the detach action (owner or lead, idempotent, audited; upgrades and enable or disable then skip the asset), import refusal over a managed asset, and no recreation of a renamed managed asset on upgrade",
       "scenarios": [

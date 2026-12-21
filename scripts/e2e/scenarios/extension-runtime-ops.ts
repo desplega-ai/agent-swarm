@@ -735,6 +735,83 @@ export const extensionRuntimeOps: Scenario = {
         `the extension's task reached memory: ${memoryRows(extensionTask)} row(s)`,
       );
 
+      // A follow-up of an extension's task keeps the extension as its creator: the Lead
+      // follow-up of a failed task, the HITL follow-up of a human answer and the follow-up of a
+      // budget refusal. The reboot retry needs an API restart with a stale task: unit tests only
+      // (src/tests/extension-creator-copies.test.ts).
+      const copyWorker = await registerWorker(ctx, `ops-copy-${mark}`);
+      const brokeWorker = await registerWorker(ctx, `ops-broke-${mark}`);
+      const sendTo = async (agentId: string) => {
+        const report = await ask(`send/memory/${agentId}`);
+        const id = asString(report.task?.id, `copy source: ${JSON.stringify(report)}`);
+        taskIds.push(id);
+        return id;
+      };
+      const copyOf = async (parentId: string, taskType: string) => {
+        const row = () =>
+          ctx.db.get<{ id: string; creatorAgentId: string | null }>(
+            sql`SELECT id, "creatorAgentId" FROM agent_tasks WHERE "parentTaskId" = ${parentId} AND "taskType" = ${taskType}`,
+          );
+        expect(await pollUntil(() => !!row(), 15_000, 250), `no ${taskType} task of ${parentId}`);
+        const copy = row()!;
+        taskIds.push(copy.id);
+        expect(
+          copy.creatorAgentId === actor,
+          `the ${taskType} copy has creator ${copy.creatorAgentId}`,
+        );
+        return copy.id;
+      };
+      const failing = await sendTo(copyWorker);
+      await claimTask(ctx, copyWorker, failing);
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${failing}/finish`, {
+          agentId: copyWorker,
+          body: { status: "failed", failureReason: `copy check ${mark}` },
+        }),
+        [200],
+        "fail the extension's task",
+      );
+      const leadFollowUp = await copyOf(failing, "follow-up");
+      const asking = await sendTo(copyWorker);
+      const approval = await ctx.api("POST", "/api/approval-requests", {
+        agentId: copyWorker,
+        body: {
+          title: `Copy check ${mark}`,
+          questions: [{ id: "go", type: "approval", label: "Go?", required: true }],
+          approvers: { policy: "any" },
+          sourceTaskId: asking,
+        },
+      });
+      expectStatus(approval, [201], "ask a person on the extension's task");
+      const approvalId = asString(
+        asRecord(asRecord(approval.json).approvalRequest).id,
+        "approval id",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/approval-requests/${approvalId}/respond`, {
+          body: { responses: { go: { approved: true } } },
+        }),
+        [200],
+        "answer the approval",
+      );
+      const hitlFollowUp = await copyOf(asking, "hitl-follow-up");
+      const budgetPath = `/api/budgets/agent/${brokeWorker}`;
+      expectStatus(
+        await ctx.api("PUT", budgetPath, { body: { dailyBudgetUsd: 0 } }),
+        [200],
+        "a zero budget for the refusing worker",
+      );
+      let budgetFollowUp: string;
+      try {
+        const refused = await sendTo(brokeWorker);
+        const polled = await ctx.api("GET", "/api/poll", { agentId: brokeWorker });
+        expectStatus(polled, [200], "poll with a zero budget");
+        budgetFollowUp = await copyOf(refused, "follow-up");
+      } finally {
+        await ctx.api("DELETE", budgetPath);
+      }
+      const copies = [leadFollowUp, hitlFollowUp, budgetFollowUp];
+
       // A gate cannot move a task into the extension's scope, nor take one out of it.
       const viaGate = async (rewrite: string) => {
         const id = await createAssignedTask(
@@ -779,6 +856,9 @@ export const extensionRuntimeOps: Scenario = {
         "the extension did not hear a task that a person created",
       );
       expect(!(await heard(ownTask)), "the extension heard a task that it sent itself");
+      for (const copy of copies) {
+        expect(!(await heard(copy)), `the extension heard a copy of its own task: ${copy}`);
+      }
 
       // No caller other than the extension can claim its actor ID.
       const spoofed = await ctx.api("POST", "/api/tasks", {

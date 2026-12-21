@@ -28,7 +28,7 @@ import { isAgentReachable } from "../be/runtime-pools/reachability";
 import { hasPoolWorkerFor } from "../be/runtime-pools/routing";
 import { getSessionRoot } from "../be/session-shares";
 import { carryUnhandledSteering } from "../be/steering";
-import { dispatchPre } from "../extensions/dispatcher";
+import { dispatchPre, extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import {
   DEFERRED_WAIT_WOKE_EVENT,
@@ -1015,6 +1015,8 @@ export async function createWorkerTaskFollowUp(args: {
         agentId: followUpAgentId,
         routingReason: followUpAgentId ? "skill" : undefined,
         routingSource: followUpAgentId ? "engine_default" : undefined,
+        // It quotes an extension's task, so it stays the extension's task.
+        creatorAgentId: extensionCreatorOf(task.creatorAgentId),
         source: "system",
         taskType: "follow-up",
         priority: changes.priority,
