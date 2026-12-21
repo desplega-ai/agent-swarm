@@ -453,7 +453,37 @@ export type PreflightAssetOptions = {
   runsAsExtension: boolean;
   policy?: ExtensionInstallPolicy;
   builtinMeta?: BuiltinAssetMetadata;
+  /**
+   * The installation that already holds exactly this content. Its scripts passed the checks when
+   * they were installed, so preflight does not run them again (`scriptCheckedAtInstall`).
+   */
+  unchangedExtensionId?: string;
 };
+
+/**
+ * The args schema of a script that passed its checks in an earlier install of the same content,
+ * or null when the checks must run: the script has no tracking row, its live row is gone, has
+ * another ID or source, or is not what the extension wrote. A `replaced` script is the
+ * operator's: reconcile never writes it, so its package source needs no check.
+ */
+async function scriptCheckedAtInstall(
+  row: ExtensionAssetRow | undefined,
+  source: string,
+): Promise<{ argsJsonSchema: string | null } | null> {
+  if (!row) return null;
+  if (row.state === "replaced") return { argsJsonSchema: null };
+  const live = await getScript({ name: row.name, scope: "global" });
+  if (
+    live?.id !== row.assetId ||
+    live.source !== source ||
+    !live.typeChecked ||
+    scriptHash(liveScriptSpec(live)) !== row.seededHash
+  ) {
+    return null;
+  }
+  // The extraction is best effort: a schema that failed then gets another try, as before.
+  return { argsJsonSchema: live.argsJsonSchema ?? (await extractArgsJsonSchema(source)) };
+}
 
 function kindEnabled(
   policy: ExtensionInstallPolicy,
@@ -497,6 +527,11 @@ export async function preflightAssets(
   const enabledScripts = kindEnabled(policy, builtinMeta, "script")
     ? (manifest.assets.scripts ?? [])
     : [];
+  const installedScripts = new Map(
+    (opts.unchangedExtensionId ? await listAssetRows(opts.unchangedExtensionId) : [])
+      .filter((row) => row.kind === "script")
+      .map((row) => [row.name, row]),
+  );
   for (const script of enabledScripts) {
     const source = files[script.file];
     if (source === undefined) {
@@ -508,7 +543,8 @@ export async function preflightAssets(
       diagnostics.push(`script ${script.name}: ${imports.diagnostic}`);
       continue;
     }
-    const typecheck = await typecheckScript(source);
+    const checked = await scriptCheckedAtInstall(installedScripts.get(script.name), source);
+    const typecheck = checked ? { ok: true as const } : await typecheckScript(source);
     if (!typecheck.ok) {
       diagnostics.push(
         ...typecheck.diagnostics.map((line) => `script ${script.name} (${script.file}): ${line}`),
@@ -520,7 +556,7 @@ export async function preflightAssets(
       description: script.description,
       intent: script.intent ?? script.description,
       signatureJson: JSON.stringify(extractScriptSignature(source)),
-      argsJsonSchema: await extractArgsJsonSchema(source),
+      argsJsonSchema: checked ? checked.argsJsonSchema : await extractArgsJsonSchema(source),
       fsMode: "none",
     };
     scripts.push({ kind: "script", name: script.name, ...spec, hash: scriptHash(spec) });
