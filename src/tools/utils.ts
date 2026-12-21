@@ -22,6 +22,7 @@ import { upsertKv } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
 import {
   DETACH_TOOL,
+  ResourceConflictError,
   ResourceForbiddenError,
   ResourceManagedError,
   ResourceNotFoundError,
@@ -310,6 +311,7 @@ export function resourceErrorToToolErr(
   data: SwarmToolData = {},
 ): SwarmToolResult | null {
   if (error instanceof ResourceManagedError) return managedToolErr(managedRefusal(error), data);
+  if (error instanceof ResourceConflictError) return toolErr(error.message);
   if (error instanceof ResourceNotFoundError) return toolErr(error.toolMessage);
   if (!(error instanceof ResourceForbiddenError)) return null;
   return toolErr(

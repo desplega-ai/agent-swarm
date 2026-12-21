@@ -169,6 +169,15 @@ The skill bundles `files/example-output.json`.
 The Lint and Type Check job runs both checks.
 Never hand-edit either file.
 
+### Built-in packages and reserved names
+
+Six package names are reserved for built-in swarm packages in `src/be/extensions/install-policy.ts`: `swarm-core` (required), `swarm-dev-workflow`, `swarm-dreaming`, `swarm-reports`, `swarm-github`, and `swarm-integrations`.
+
+- New catalog or inline installs under a reserved name fail with 409 (over HTTP and MCP). A pre-existing non-built-in row under one of those names keeps working and can still be upgraded, patched, disabled, and uninstalled.
+- Rows with `source: "builtin"` are read-only over HTTP and MCP: install/upgrade overwrites, `PATCH /api/extensions/{id}`, `DELETE /api/extensions/{id}`, `POST /api/extensions/{id}/activate-version`, `PUT`/`PATCH`/`DELETE /api/extensions/{id}/runtime-grants`, and `POST /api/assets/{kind}/{id}/detach` all fail with 409 and write nothing.
+- Optional built-in packages can be disabled and re-enabled over HTTP and MCP. Required `swarm-core` refuses `POST /api/extensions/{id}/disable` with 409.
+- Read routes (`GET /api/extensions`, `GET /api/extensions/{id}`, `GET /api/extensions/catalog`, versions, runs, and `GET /runtime-grants`) stay open and report `source`. No HTTP or MCP caller can set `source: "builtin"`.
+
 ### Assets
 
 `src/be/extensions/assets.ts` owns asset writes.

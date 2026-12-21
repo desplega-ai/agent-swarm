@@ -27,6 +27,14 @@ export class ResourceInvalidError extends Error {
   }
 }
 
+/** The resource state refuses the action (for example, a built-in extension guard). HTTP maps it to 409. */
+export class ResourceConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ResourceConflictError";
+  }
+}
+
 /** The principal may not make this write. HTTP maps it to 403. The messages are safe to show. */
 export class ResourceForbiddenError extends Error {
   readonly toolMessage: string;

@@ -14,6 +14,7 @@ import {
 import {
   activateExtensionVersionSnapshot,
   deleteExtension,
+  ExtensionSourceConflictError,
   getExtensionById,
   getExtensionByName,
   getExtensionVersion,
@@ -26,6 +27,7 @@ import {
   setExtensionState,
 } from "../be/extensions/db";
 import {
+  isRequiredBuiltinExtension,
   parseStoredExtensionManifest,
   safeParseStoredExtensionManifest,
 } from "../be/extensions/install-policy";
@@ -197,6 +199,11 @@ export async function disableExtension(
 ): Promise<Extension> {
   const record = await getExtensionById(id);
   if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
+  if (isRequiredBuiltinExtension(record)) {
+    throw new ExtensionSourceConflictError(
+      `Required built-in extension "${record.name}" cannot be disabled`,
+    );
+  }
   await recordLifecycleRequest(record, "disable", opts.agentId);
   await setAssetsEnabled(id, false, opts.by);
   await removeRegistered(id);
@@ -281,6 +288,11 @@ export async function activateVersionWithGrants(
 ): Promise<{ extension: Extension; autoGranted: string[]; autoGrantSkipped: string | null }> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
+  if (current.source === "builtin") {
+    throw new ExtensionSourceConflictError(
+      `Built-in extension "${current.name}" versions are managed by the swarm and cannot be activated manually`,
+    );
+  }
   const snapshot = await getExtensionVersion(id, version);
   if (!snapshot) {
     throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
@@ -343,6 +355,11 @@ export async function activateVersionWithGrants(
       getStorage().transaction(async () => {
         await assertLocked(id);
         const before = await getExtensionById(id);
+        if (before?.source === "builtin") {
+          throw new ExtensionSourceConflictError(
+            `Built-in extension "${before.name}" versions are managed by the swarm and cannot be activated manually`,
+          );
+        }
         // Before the activation: it keeps the grants of the version that becomes active.
         const autoGranted =
           consent && opts.grant && toGrant.length > 0
@@ -546,6 +563,12 @@ export async function uninstallExtension(
   return await withTrackedAppLocks(id, null, (assertLocked) =>
     getStorage().transaction(async () => {
       await assertLocked(id);
+      const record = await getExtensionById(id);
+      if (record?.source === "builtin") {
+        throw new ExtensionSourceConflictError(
+          `Built-in extension "${record.name}" cannot be uninstalled`,
+        );
+      }
       const assets = await removeAssets(id, opts.agentId);
       await deleteExtension(id, opts.ownerOnly);
       return assets;

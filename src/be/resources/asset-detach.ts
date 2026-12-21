@@ -12,6 +12,7 @@ import { insertExtensionRun } from "../extensions/db";
 import { getStorage } from "../storage";
 import {
   assetLabel,
+  ResourceConflictError,
   ResourceForbiddenError,
   ResourceInvalidError,
   ResourceNotFoundError,
@@ -99,6 +100,11 @@ async function detachInTransaction(
     if (!owner) {
       throw new ResourceNotFoundError(
         `${assetLabel(kind)} "${asset.name}" is not managed by an extension: edit it directly.`,
+      );
+    }
+    if (extension?.source === "builtin") {
+      throw new ResourceConflictError(
+        `Cannot detach ${kind} "${asset.name}" from built-in extension "${owner.extensionName}": built-in assets cannot be detached.`,
       );
     }
     const detached = owner.state === "managed";

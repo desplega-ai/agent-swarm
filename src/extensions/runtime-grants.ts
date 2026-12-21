@@ -560,6 +560,12 @@ export async function replaceRuntimeGrants(input: {
   return await storage.transaction(async () => {
     const extension = await getExtensionById(input.extensionId);
     if (!extension) throw new RuntimeGrantError("Extension not found", 404);
+    if (extension.source === "builtin") {
+      throw new RuntimeGrantError(
+        `Runtime grants cannot be changed on built-in extension "${extension.name}"`,
+        409,
+      );
+    }
     const snapshot = await getExtensionVersion(extension.id, input.version);
     const stale = () =>
       new RuntimeGrantError(
@@ -613,6 +619,12 @@ export async function changeRuntimeGrants(input: {
   return await storage.transaction(async () => {
     const extension = await getExtensionById(input.extensionId);
     if (!extension) throw new RuntimeGrantError("Extension not found", 404);
+    if (extension.source === "builtin") {
+      throw new RuntimeGrantError(
+        `Runtime grants cannot be changed on built-in extension "${extension.name}"`,
+        409,
+      );
+    }
     const snapshot = await getExtensionVersion(extension.id, input.version);
     const stale = () =>
       new RuntimeGrantError(
@@ -658,6 +670,12 @@ export async function revokeRuntimeGrants(extensionId: string): Promise<RuntimeG
   return await getStorage().transaction(async () => {
     const extension = await getExtensionById(extensionId);
     if (!extension) throw new RuntimeGrantError("Extension not found", 404);
+    if (extension.source === "builtin") {
+      throw new RuntimeGrantError(
+        `Runtime grants cannot be changed on built-in extension "${extension.name}"`,
+        409,
+      );
+    }
     await getStorage().repos.extensions.deletePermissions(extension.id);
     await recordGrantChange(extension, extension.activeVersion, "revoked", []);
     return await activeRuntimeGrants(extension);

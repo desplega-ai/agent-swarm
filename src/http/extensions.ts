@@ -23,7 +23,10 @@ import {
   listExtensionVersions,
   updateExtensionMeta,
 } from "../be/extensions/db";
-import { parseStoredExtensionManifest } from "../be/extensions/install-policy";
+import {
+  isReservedBuiltinName,
+  parseStoredExtensionManifest,
+} from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
 import { getCatalogEntry, getExtensionCatalog, isCatalogContent } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
@@ -190,7 +193,7 @@ const installRoute = route({
     404: { description: "Template not found in the catalog" },
     409: {
       description:
-        "The name belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+        "The name is reserved for or belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
     },
   },
   rbac: { permission: "extension.write" },
@@ -359,6 +362,7 @@ const patchRoute = route({
     400: { description: "Extension config validation failed" },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
+    409: { description: "Built-in extensions cannot be modified" },
   },
   rbac: { permission: "extension.write" },
 });
@@ -388,7 +392,7 @@ const deleteRoute = route({
     404: { description: "Extension not found" },
     409: {
       description:
-        "Enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
+        "Built-in extensions cannot be uninstalled, enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
     },
   },
   rbac: { permission: "extension.write" },
@@ -431,6 +435,7 @@ const disableRoute = route({
     200: { description: "Disabled extension", schema: z.object({ extension: ExtensionSchema }) },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
+    409: { description: "Required built-in extensions cannot be disabled" },
   },
   rbac: { permission: "extension.activate" },
 });
@@ -473,7 +478,7 @@ const activateVersionRoute = route({
     404: { description: "Extension or version not found" },
     409: {
       description:
-        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
+        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
       schema: z.object({
         error: z.string(),
         message: z.string().optional(),
@@ -585,7 +590,10 @@ const runtimeGrantsPutRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
-    409: { description: "The version is not stored, or the content hash is not its content hash" },
+    409: {
+      description:
+        "Built-in extension grants cannot be changed, the version is not stored, or the content hash is not its content hash",
+    },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -630,7 +638,10 @@ const runtimeGrantsPatchRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
-    409: { description: "The version is not stored, or the content hash is not its content hash" },
+    409: {
+      description:
+        "Built-in extension grants cannot be changed, the version is not stored, or the content hash is not its content hash",
+    },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -654,6 +665,7 @@ const runtimeGrantsDeleteRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
+    409: { description: "Built-in extension grants cannot be changed" },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -816,6 +828,17 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
   jsonError(res, scrubSecrets(error instanceof Error ? error.message : String(error)), status);
 }
 
+function reservedOrBuiltinInstallMessage(
+  name: string,
+  existing: Extension | null,
+  installSource: "catalog" | "inline",
+): string {
+  if (existing?.source === "builtin") {
+    return `Extension "${name}" is a built-in extension and cannot be overwritten by a ${installSource} install`;
+  }
+  return `Extension name "${name}" is reserved for a built-in extension`;
+}
+
 export async function handleExtensions(
   req: IncomingMessage,
   res: ServerResponse,
@@ -845,8 +868,22 @@ export async function handleExtensions(
       installSource = "inline";
     } else {
       // The body schema guarantees a template here.
-      const template = getCatalogEntry(templateName ?? "");
+      const name = templateName ?? "";
+      const template = getCatalogEntry(name);
       if (!template) {
+        if (isReservedBuiltinName(name)) {
+          const existing = await getExtensionByName(name);
+          const principal = await requirePermission(req, res, agentId, "extension.write", {
+            kind: "extension",
+            extensionId: existing?.id,
+            createdByAgentId: existing?.createdByAgentId,
+          });
+          if (!principal) return true;
+          if (!existing || existing.source === "builtin") {
+            jsonError(res, reservedOrBuiltinInstallMessage(name, existing, "catalog"), 409);
+            return true;
+          }
+        }
         json(
           res,
           {
@@ -874,10 +911,13 @@ export async function handleExtensions(
       extensionResource,
     );
     if (!principal) return true;
-    if (existing?.source === "builtin") {
+    if (
+      existing?.source === "builtin" ||
+      (!existing && isReservedBuiltinName(source.manifest.name))
+    ) {
       jsonError(
         res,
-        `Extension "${existing.name}" is a built-in extension and cannot be overwritten by a ${installSource} install`,
+        reservedOrBuiltinInstallMessage(source.manifest.name, existing, installSource),
         409,
       );
       return true;
@@ -1171,6 +1211,14 @@ export async function handleExtensions(
       createdByAgentId: stored.createdByAgentId,
     });
     if (!principal) return true;
+    if (stored.source === "builtin") {
+      jsonError(
+        res,
+        `Built-in extension "${stored.name}" is managed by the swarm and cannot be modified`,
+        409,
+      );
+      return true;
+    }
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     const ownerOnly = ownerOnlyAgentId(principal);
     // PATCH reloads live code; ordinary owners may edit only disabled drafts.
@@ -1227,6 +1275,10 @@ export async function handleExtensions(
     });
     if (!principal) return true;
     const extension = stored;
+    if (extension.source === "builtin") {
+      jsonError(res, `Built-in extension "${extension.name}" cannot be uninstalled`, 409);
+      return true;
+    }
     if (extension.enabled) {
       jsonError(res, "Disable the extension before uninstalling it", 409);
       return true;
