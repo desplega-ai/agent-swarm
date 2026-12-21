@@ -21,8 +21,25 @@ export const RegistryContentHashSchema = z
     "Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting.",
   );
 
+/**
+ * JSON Schema approximation of `isSafeBundlePath` (relative POSIX path, no
+ * leading slash, no empty/dot/parent segments, no backslash or NUL. Max length
+ * 256 is emitted alongside this pattern). Zod (`ExtensionBundlePathSchema` /
+ * `isSafeBundlePath`) is the validation authority.
+ */
+export const REGISTRY_BUNDLE_PATH_PATTERN =
+  "^(?:(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)(?:/(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)*$";
+
+/**
+ * JSON Schema HTTP(S) URL pattern emitted on media URLs. Zod (`z.url` with the
+ * `http`/`https` protocol check) is the validation authority.
+ */
+export const REGISTRY_HTTP_URL_PATTERN = "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$";
+
 const RegistryTimestampSchema = z.iso.datetime({ offset: true });
-const RegistryHttpUrlSchema = z.url({ protocol: /^https?$/ });
+const RegistryHttpUrlSchema = z
+  .url({ protocol: /^https?$/ })
+  .openapi({ format: "uri", pattern: REGISTRY_HTTP_URL_PATTERN });
 
 export const RegistryPackagePricingSchema = z
   .enum(["free", "paid"])

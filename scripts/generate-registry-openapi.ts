@@ -15,6 +15,7 @@ import {
 } from "@asteasolutions/zod-to-openapi";
 import {
   REGISTRY_API_VERSION,
+  REGISTRY_BUNDLE_PATH_PATTERN,
   REGISTRY_DEFAULT_URL,
   RegistryBundleResponseSchema,
   RegistryErrorResponseSchema,
@@ -123,6 +124,21 @@ export function generateRegistryOpenApiSpec(): string {
     },
     servers: [{ url: REGISTRY_DEFAULT_URL, description: "Production" }],
   });
+
+  // OpenAPI 3.1 / JSON Schema 2020-12 `propertyNames` is not emitted by
+  // zod-to-openapi for z.record(). Attach the bundle-path pattern and 256-char
+  // cap here. Zod (`isSafeBundlePath`) remains the validation authority.
+  const bundleSchema = doc.components?.schemas?.RegistryBundleResponse as
+    | { properties?: { files?: Record<string, unknown> } }
+    | undefined;
+  const filesSchema = bundleSchema?.properties?.files;
+  if (!filesSchema) throw new Error("RegistryBundleResponse schema is missing properties.files");
+  filesSchema.propertyNames = {
+    type: "string",
+    minLength: 1,
+    maxLength: 256,
+    pattern: REGISTRY_BUNDLE_PATH_PATTERN,
+  };
 
   return `${JSON.stringify(doc, null, 2)}\n`;
 }

@@ -515,19 +515,22 @@
           "icon": {
             "type": "string",
             "format": "uri",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$",
             "description": "Optional HTTP(S) URL of a package icon."
           },
           "screenshots": {
             "type": "array",
             "items": {
               "type": "string",
-              "format": "uri"
+              "format": "uri",
+              "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
             },
             "description": "Optional HTTP(S) URLs of package screenshots."
           },
           "video": {
             "type": "string",
             "format": "uri",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$",
             "description": "Optional HTTP(S) URL of a demo video."
           }
         }
@@ -543,7 +546,13 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Map of safe relative POSIX bundle paths (no leading slash, backslashes, null bytes, or empty, dot, or parent segments, at most 256 characters) to UTF-8 file text."
+            "description": "Map of safe relative POSIX bundle paths (no leading slash, backslashes, null bytes, or empty, dot, or parent segments, at most 256 characters) to UTF-8 file text.",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?:(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)(?:/(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)*$"
+            }
           },
           "contentHash": {
             "type": "string",

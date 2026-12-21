@@ -11,6 +11,8 @@ It serves remote extension packages in the same bundle format as `templates/exte
 - Published spec: [registry.openapi.json](/ext/registry.openapi.json) (`https://docs.agent-swarm.dev/ext/registry.openapi.json`)
 - Source in repository: `registry.openapi.json`, generated from `packages/extensions/src/registry.ts` with `bun run docs:registry-openapi`
 
+The Zod schemas in `@desplega/extensions/registry` (including `isSafeBundlePath`) are the validation authority. The JSON Schema patterns in the OpenAPI spec approximate those rules for schema validators and generated clients.
+
 ## Routes
 
 All routes use `GET` under `/v1` and accept an optional `Authorization: Bearer <token>` header.
