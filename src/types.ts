@@ -4589,7 +4589,7 @@ export const ExtensionSchema = z
         "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
       ),
     source: ExtensionSourceSchema.describe(
-      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.",
+      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.",
     ),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -4687,12 +4687,12 @@ export const ExtensionInstallBodySchema = z
       "Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`.",
     ),
     manifest: ExtensionManifestSchema.optional().describe(
-      "Inline bundle manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user.",
+      "Inline extension manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user.",
     ),
     files: z
       .record(z.string(), z.string())
       .optional()
-      .describe("Inline bundle files keyed by relative path. Requires `manifest`."),
+      .describe("Inline extension files keyed by relative path. Requires `manifest`."),
     priority: z.number().int().optional().describe("Handler priority. Lower values run first."),
     config: z.record(z.string(), z.unknown()).optional().describe("Extension configuration."),
   })

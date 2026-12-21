@@ -837,7 +837,7 @@ const runActionRoute = route({
     200: { description: "Action invoked", schema: runActionResultSchema },
     400: {
       description:
-        "Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a package script of a principal-mode extension that cannot run as that extension",
+        "Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a script of a principal-mode extension that cannot run as that extension",
     },
     403: { description: "Permission denied" },
     409: {
@@ -847,7 +847,7 @@ const runActionRoute = route({
     404: { description: "App, action, or parent task not found" },
     429: {
       description:
-        "`code: too_many_runs`: the action runs a package script as its extension, and the extension has no free run slot. Nothing ran: try again later",
+        "`code: too_many_runs`: the action runs an extension script as its extension, and the extension has no free run slot. Nothing ran: try again later",
     },
   },
   rbac: { permission: "app.use" },
@@ -891,7 +891,7 @@ const syncAppRoute = route({
     },
     400: {
       description:
-        "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed)",
+        "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed)",
     },
     403: { description: "Permission denied" },
     409: { description: "App definition needs repair" },

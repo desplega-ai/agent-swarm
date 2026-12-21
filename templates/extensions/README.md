@@ -1,8 +1,8 @@
 # Extension templates
 
-Predefined extension bundles. These templates are the only install source: the API installs an extension by name from this catalog.
+Predefined extensions. These templates are the only install source: the API installs an extension by name from this catalog.
 
-Each folder holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`, the files it references, an optional `README.md`, and an optional `listing.json` (or `listing.yaml`) for marketplace metadata. The folder name must equal the manifest `name`. Point new package files at the published JSON Schemas for editor completion and CI validation:
+Each folder holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`, the files it references, an optional `README.md`, and an optional `listing.json` (or `listing.yaml`) for marketplace metadata. The folder name must equal the manifest `name`. Point new extension files at the published JSON Schemas for editor completion and CI validation:
 
 - YAML manifest: `# yaml-language-server: $schema=https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json` on the first line.
 - JSON manifest: `"$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json"` (existing JSON templates keep `"../manifest.schema.json"` so their `bundleContentHash` does not change for already-installed swarms).

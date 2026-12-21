@@ -635,7 +635,7 @@ export function respondResourceError(res: ServerResponse, error: unknown): boole
 
 /** The 409 of a write that the managed lock refuses, for route `responses`. */
 export const MANAGED_ASSET_CONFLICT =
-  "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach";
+  "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach";
 
 /** The 409 body of the managed lock. `fields` is empty for a delete. */
 function managedErrorBody(error: ResourceManagedError) {

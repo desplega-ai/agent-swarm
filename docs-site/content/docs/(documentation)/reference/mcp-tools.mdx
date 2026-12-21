@@ -1410,9 +1410,9 @@ List durable script workflow runs, optionally filtered by status or agent ID.
 
 ## Extension tools
 
-The `scripts` capability includes tools for trusted TypeScript hook bundles. Extensions run
+The `scripts` capability includes tools for trusted TypeScript hooks and assets. Extensions run
 inside the API server process. See the [extensions guide](/docs/guides/extensions) for the
-bundle format, event contracts, and lead/operator activation workflow.
+extension format, event contracts, and lead/operator activation workflow.
 
 ### extension-list
 
@@ -1432,8 +1432,8 @@ installed state. The catalog (also `GET /api/extensions/catalog`) is the only in
 
 ### extension-install
 
-Install an extension from the catalog by `template` name, or from an inline bundle
-(`manifest` plus `files`). The two forms are mutually exclusive. Inline bundles need
+Install an extension from the catalog by `template` name, or inline
+(`manifest` plus `files`). The two forms are mutually exclusive. Inline installs need
 `EXTENSION_ALLOW_INLINE_INSTALL=true` and a lead, operator, or dashboard-user caller;
 with the flag off the call fails with `inline_install_disabled`, and workers get 403.
 Install creates the extension, its `ext:<name>` agent, and every asset it declares
@@ -1447,8 +1447,8 @@ an extension.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `template` | string | No | Name of a predefined extension from `extension-catalog`. Exclusive with `manifest`/`files` |
-| `manifest` | object | No | Inline bundle manifest. Requires `files` |
-| `files` | object | No | Inline bundle files keyed by relative path. Requires `manifest` |
+| `manifest` | object | No | Inline extension manifest. Requires `files` |
+| `files` | object | No | Inline extension files keyed by relative path. Requires `manifest` |
 | `priority` | integer | No | Handler priority; lower values run first |
 | `config` | object | No | Extension configuration |
 
@@ -1456,7 +1456,7 @@ an extension.
 
 Enable, disable, and version activation require a lead, operator, or dashboard user.
 Workers can delete their own disabled extensions, but cannot activate any extension
-or modify another owner's bundle.
+or modify another owner's extension.
 `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts enable, disable, and version activation
 to operators/dashboard users; leads can still install drafts and delete disabled extensions.
 Extensions execute inside the API process without host isolation.
@@ -1469,7 +1469,7 @@ Extensions execute inside the API process without host isolation.
 | `extension-delete` | `id` (UUID) | Delete a disabled extension and its stored history; disable it first |
 | `extension-asset-detach` | `kind` (`script` \| `schedule` \| `workflow` \| `skill`), `id` | Detach one managed asset from its extension. Idempotent; deletes and copies nothing |
 
-The package fields of an extension-managed asset are read-only: a write to one fails with
+The extension fields of an extension-managed asset are read-only: a write to one fails with
 reason `managed_by_extension`. `extension-asset-detach` makes the asset freely editable, and
 later extension upgrades skip it. It requires the agent that installed the extension, a
 lead, the operator, or a dashboard user.
