@@ -515,7 +515,12 @@ async function markRunFailed(
 /**
  * Retry a failed workflow run from its failed step.
  */
-export async function retryFailedRun(runId: string, registry: ExecutorRegistry): Promise<void> {
+export async function retryFailedRun(
+  runId: string,
+  registry: ExecutorRegistry,
+  /** Called once the reset of the run (back to `running`) is committed, before the walk. */
+  onReset?: () => void,
+): Promise<void> {
   const run = await getWorkflowRun(runId);
   if (!run || run.status !== "failed") throw new Error("Run is not in failed state");
 
@@ -621,6 +626,7 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
     return attempts;
   });
   if (!attempts) throw new Error("Run is not in failed state");
+  onReset?.();
 
   const secretKeys = getSecretInputKeys(workflow.input);
   await walkGraph(workflow.definition, runId, ctx, nodesToRun, registry, workflow.id, secretKeys);

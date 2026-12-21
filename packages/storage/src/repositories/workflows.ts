@@ -445,6 +445,8 @@ export interface WorkflowsRepository {
   getRunOriginChain(runId: string): Promise<string | null>;
   /** Event-triggered runs of the workflow started at or after `since`, skipped runs excluded. */
   countEventRunsSince(workflowId: string, since: string): Promise<number>;
+  /** Runs in progress (running or waiting) whose `triggeredByAgentId` starts with `prefix`. */
+  countActiveRunsStartedBy(prefix: string): Promise<number>;
   /** The run without `context`. */
   getRunSummary(id: string): Promise<WorkflowRunRow | null>;
   /** Summary rows of the given runs, ordered by id. */
@@ -847,6 +849,13 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       sql`SELECT "originChain" FROM workflow_runs WHERE id = ${runId}`,
     );
     return row?.originChain ?? null;
+  }
+
+  async countActiveRunsStartedBy(prefix: string): Promise<number> {
+    const row = await this.db.get<{ n: number | string }>(sql`
+      SELECT COUNT(*) AS n FROM workflow_runs
+       WHERE status IN ('running', 'waiting') AND "triggeredByAgentId" LIKE ${`${prefix}%`}`);
+    return Number(row?.n ?? 0);
   }
 
   async countEventRunsSince(workflowId: string, since: string): Promise<number> {

@@ -688,11 +688,17 @@ function isExtensionCredential(config: SwarmConfig): boolean {
 /**
  * The tool arguments of a REST-routed method, for an extension credential. `bridgeRequestFor`
  * maps the SDK aliases for the REST route, and the tool does not know them, so this maps them
- * again. Of the methods an extension can call, only `kv_set` has one: `ttlSeconds`, which the
- * kv-set tool takes as `expiresInSec`.
+ * again. Of the methods an extension can call, two have one: `ttlSeconds` of `kv_set`, which the
+ * kv-set tool takes as `expiresInSec`, and `id` of `workflow_retryRun`, which the
+ * retry-workflow-run tool takes as `runId`.
  */
 function extensionToolArgs(name: string, args: unknown): unknown {
-  if (name !== "kv_set" || !args || typeof args !== "object" || Array.isArray(args)) return args;
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  if (name === "workflow_retryRun") {
+    const { id, ...rest } = args as Record<string, unknown>;
+    return { ...rest, runId: rest.runId ?? id };
+  }
+  if (name !== "kv_set") return args;
   const { ttlSeconds, ...rest } = args as Record<string, unknown>;
   return ttlSeconds === undefined
     ? rest
