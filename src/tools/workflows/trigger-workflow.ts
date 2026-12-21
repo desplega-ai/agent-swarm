@@ -151,9 +151,13 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
               extensionId: extension.extensionId,
               version: extension.version,
             },
-            requestedByUserId:
-              (await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
-              undefined,
+            onRunCommitted: release ?? undefined,
+            // An extension names no person. Its calls carry no agent today, so the lookup would
+            // find none: the guard keeps that true if the bridge ever passes an agent ID.
+            requestedByUserId: extension
+              ? undefined
+              : ((await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
+                undefined),
             detach: extension ? wait !== true : wait === false,
             // Recorded in the run's own transaction: the key exists if and
             // only if the run committed.

@@ -11,6 +11,7 @@ import {
   initDb,
   listWorkflows,
 } from "../be/db";
+import * as workflowRunsModule from "../be/db/workflow-runs";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import {
@@ -342,6 +343,82 @@ describe("trigger-workflow and retry-workflow-run for a principal-mode extension
     for (const answer of refused) expect(answer.code).toBe("too_many_runs");
     expect(await runIds(hold.id)).toHaveLength(EXTENSION_ACTIVE_RUNS);
   });
+
+  test("an admission ends when the run row commits, not when its walk ends", async () => {
+    const ops = await installPackage("ops");
+    const me = principalOf(ops);
+    const route = (await workflow("ops-route")).id;
+    const failed = (
+      await asExtension(me, "trigger-workflow", { id: (await workflow("ops-fail")).id })
+    ).runId!;
+    await waitForStatus(failed, "failed");
+    // From here every routing node waits for the gate: a walk that reaches one blocks.
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const slow = ["property-match", "code-match"].map((type) => {
+      const executor = getExecutorRegistry().get(type) as unknown as {
+        execute: (...args: unknown[]) => Promise<unknown>;
+      };
+      const real = executor.execute.bind(executor);
+      return spyOn(executor, "execute").mockImplementation(async (...args: unknown[]) => {
+        await gate;
+        return real(...args);
+      });
+    });
+    const within = <T>(call: Promise<T>) =>
+      Promise.race([call, Bun.sleep(1_000).then(() => "still waiting" as const)]);
+    try {
+      // Both calls walk their run at the gate. The next start of the extension does not wait.
+      const walking = [
+        asExtension(me, "trigger-workflow", { id: route, wait: true }),
+        asExtension(me, "retry-workflow-run", { runId: failed }),
+      ];
+      await Bun.sleep(100);
+      expect(await within(asExtension(me, "trigger-workflow", { id: route }))).toMatchObject({
+        success: true,
+      });
+      open();
+      await Promise.all(walking);
+    } finally {
+      open();
+      for (const spy of slow) spy.mockRestore();
+    }
+  });
+
+  test("a count that returns late admits no run past the limit", async () => {
+    const ops = await installPackage("ops");
+    const me = principalOf(ops);
+    const hold = await workflow("ops-hold");
+    for (let i = 0; i < EXTENSION_ACTIVE_RUNS - 1; i++) {
+      expect((await asExtension(me, "trigger-workflow", { id: hold.id })).success).toBe(true);
+    }
+    // The first count reads one place left, then returns only after a second trigger had the time
+    // to count, commit and release.
+    const real = workflowRunsModule.countActiveExtensionStartedRuns;
+    let resume!: () => void;
+    const late = new Promise<void>((resolve) => (resume = resolve));
+    let counts = 0;
+    const count = spyOn(workflowRunsModule, "countActiveExtensionStartedRuns").mockImplementation(
+      async (id) => {
+        const active = await real(id);
+        if (counts++ === 0) await late;
+        return active;
+      },
+    );
+    try {
+      const first = asExtension(me, "trigger-workflow", { id: hold.id });
+      await Bun.sleep(50);
+      const second = asExtension(me, "trigger-workflow", { id: hold.id });
+      await Bun.sleep(300);
+      resume();
+      const answers = await Promise.all([first, second]);
+      expect(answers.filter((a) => a.success === true)).toHaveLength(1);
+      expect(answers.filter((a) => a.code === "too_many_runs")).toHaveLength(1);
+      expect(await runIds(hold.id)).toHaveLength(EXTENSION_ACTIVE_RUNS);
+    } finally {
+      count.mockRestore();
+    }
+  });
 });
 
 describe("the executor wall and the run principal", () => {
@@ -401,6 +478,20 @@ describe("the executor wall and the run principal", () => {
         }
       }
     }
+  });
+
+  test("a starter that claims an extension but does not parse is refused too", async () => {
+    const wf = await createWorkflow({
+      name: "unparsed-starter",
+      definition: { nodes: [{ id: "ask", type: "agent-task", config: { template: "U" } }] },
+    });
+    const runId = await startWorkflowExecution(wf, {}, getExecutorRegistry(), {
+      triggeredByAgentId: "extension:no-version",
+    });
+    await waitForStatus(runId, "failed");
+    const [step] = await getWorkflowRunStepsByRunId(runId);
+    expect(step?.error).toContain('cannot run "agent-task" nodes');
+    expect(await getTaskByWorkflowRunStepId(step!.id)).toBeNull();
   });
 
   test("a run that an agent or a person starts runs the same node, as on main", async () => {

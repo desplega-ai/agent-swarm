@@ -40,7 +40,7 @@ import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./w
 type Json = Record<string, unknown>;
 
 /** The tools that the hooks and scripts call, as the install scan reports them. */
-const OPENED = ["retry-workflow-run", "send-task", "trigger-workflow"];
+const OPENED = ["retry-workflow-run", "script-run", "send-task", "trigger-workflow"];
 
 function hooks(mark: string): string {
   return `
@@ -53,6 +53,7 @@ function summary(result: unknown) {
   const data = answer.data ?? {};
   return {
     success: answer.success,
+    status: answer.status,
     message: answer.message ?? data.message ?? data.error,
     code: data.code,
     runId: data.runId,
@@ -79,6 +80,9 @@ const extension: SwarmExtension = (api) => {
         return block(JSON.stringify(summary(
           await ctx.swarm.workflow_trigger({ id: first, triggerData: { items } }),
         )));
+      }
+      if (op === "run") {
+        return block(JSON.stringify(summary(await ctx.swarm.script_run({ name: first, args: {} }))));
       }
       if (op === "retry") {
         return block(JSON.stringify(summary(await ctx.swarm.workflow_retryRun({ id: first }))));
@@ -181,6 +185,7 @@ function runsOf(ctx: ScenarioContext, workflowId: string): number {
 
 type Report = {
   success?: unknown;
+  status?: unknown;
   message?: unknown;
   code?: unknown;
   runId?: string;
@@ -613,6 +618,17 @@ export const extensionWorkflowTrigger: Scenario = {
           refusedItems.every((item) => Number(item.retryCount) === 0) &&
           (!withinScriptMinute || ranItems + scriptRuns === EXTENSION_SCRIPT_RUNS_PER_MINUTE),
         `the script runs per minute: ${JSON.stringify({ ranItems, scriptRuns, refused: refusedItems.length, fanOuts })}`,
+      );
+      // The same budget: a hook's script-run call is refused once the workflow nodes used it.
+      // script_run throws on a refusal, and the hook reports the error.
+      const hookRun = await ask(`run/${a}-echo`);
+      expect(
+        !withinScriptMinute ||
+          (String(hookRun.threw).includes("failed with 429") &&
+            String(hookRun.threw).includes(
+              `at most ${EXTENSION_SCRIPT_RUNS_PER_MINUTE} script runs`,
+            )),
+        `a hook's script-run after the nodes used the budget: ${JSON.stringify(hookRun)}`,
       );
 
       // ---------------------------------------------------------------- agents, as on main

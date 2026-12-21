@@ -111,6 +111,8 @@ export interface WorkflowExecutionOptions {
    * longer belongs to that active version at pin time (`decideWorkflowRunPrincipal`).
    */
   triggeredByExtension?: { extensionId: string; version: number };
+  /** Called once the new run row is committed, before the walk: ends an admission of the run. */
+  onRunCommitted?: () => void;
   triggerType?: "schedule" | "manual" | "event" | "api";
   /** Set when a `sub-workflow` step starts this run as its child. */
   parentStepId?: string;
@@ -262,6 +264,7 @@ export async function startWorkflowExecution(
       newRunId,
       pinSource,
     );
+    options.onRunCommitted?.();
     if (!created) return runId;
     if (initial.status === "failed" && initial.preflight) {
       if (preflightAlert) await notifyAutomationPreflightFailure(preflight);

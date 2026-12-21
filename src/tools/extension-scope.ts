@@ -46,31 +46,41 @@ export function extensionRunRefusal(): SwarmToolResult | null {
     : null;
 }
 
-/** Starts and retries of each installation that passed the check and still run, in this process. */
-const startingRuns = new Map<string, number>();
+/** The last admission of each installation in this process: the next one waits for it. */
+const admissions = new Map<string, Promise<void>>();
 
 /**
- * A place for one run that the extension starts or retries, or null at EXTENSION_ACTIVE_RUNS: its
- * runs in progress (running or waiting, any version) and its starts in progress in this process.
- * Call the returned release when the start or retry call ends. A run that it created meanwhile
- * may count twice until then, so the check can refuse early, never late.
+ * Admission of one run that the extension starts or retries, or null at EXTENSION_ACTIVE_RUNS runs
+ * in progress (running or waiting, any version). Admissions of one installation are serialized in
+ * this process, from the count until the caller calls the returned release: call it once the run
+ * row is committed (`onRunCommitted`, `onReset`), and again when the call ends. So one process
+ * never admits more than the limit. Several API processes each serialize only their own.
  */
 export async function reserveExtensionRun(
   extension: ExtensionPrincipal,
 ): Promise<(() => void) | null> {
   const id = extension.extensionId;
-  const active = await countActiveExtensionStartedRuns(id);
-  const starting = startingRuns.get(id) ?? 0;
-  if (active + starting >= EXTENSION_ACTIVE_RUNS) return null;
-  startingRuns.set(id, starting + 1);
+  const previous = admissions.get(id) ?? Promise.resolve();
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const mine = previous.then(() => gate);
+  admissions.set(id, mine);
+  await previous;
   let released = false;
-  return () => {
+  const release = () => {
     if (released) return;
     released = true;
-    const left = (startingRuns.get(id) ?? 1) - 1;
-    if (left > 0) startingRuns.set(id, left);
-    else startingRuns.delete(id);
+    open();
+    if (admissions.get(id) === mine) admissions.delete(id);
   };
+  try {
+    if ((await countActiveExtensionStartedRuns(id)) < EXTENSION_ACTIVE_RUNS) return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
+  release();
+  return null;
 }
 
 export function tooManyActiveRuns(): SwarmToolResult {

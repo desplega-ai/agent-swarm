@@ -1,4 +1,7 @@
-import { EXTENSION_RUN_FOREACH_ITEMS } from "@desplega/extensions/runtime-operations";
+import {
+  claimsExtensionActor,
+  EXTENSION_RUN_FOREACH_ITEMS,
+} from "@desplega/extensions/runtime-operations";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
 import {
   extensionScriptRunStarts,
@@ -37,12 +40,17 @@ const refusal = (types: readonly string[]) =>
 const runStarters = new Map<string, string | null>();
 const RUN_STARTERS_KEPT = 1_000;
 
-/** The installation that started or retried run `runId` (its `triggeredByAgentId`), or null. */
+/**
+ * The installation that started or retried run `runId` (its `triggeredByAgentId`), or null. A
+ * value that claims an extension but does not parse counts as a starter too (fail closed).
+ */
 export async function extensionStarterOf(runId: string): Promise<string | null> {
   const known = runStarters.get(runId);
   if (known !== undefined) return known;
   const row = await getWorkflowRunPrincipalRow(runId);
-  const starter = row?.triggeredByAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? null;
+  const actor = row?.triggeredByAgentId;
+  const starter =
+    actor?.match(/^extension:(.+)@\d+$/)?.[1] ?? (claimsExtensionActor(actor) ? actor! : null);
   if (!row) return starter;
   if (runStarters.size >= RUN_STARTERS_KEPT) runStarters.delete(runStarters.keys().next().value!);
   runStarters.set(runId, starter);

@@ -54,7 +54,7 @@ export const registerRetryWorkflowRunTool = (server: McpServer) => {
         const release = extension ? await reserveExtensionRun(extension) : undefined;
         if (release === null) return tooManyActiveRuns();
         try {
-          await retryFailedRun(runId, getExecutorRegistry());
+          await retryFailedRun(runId, getExecutorRegistry(), release ?? undefined);
         } finally {
           release?.();
         }
