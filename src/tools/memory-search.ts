@@ -139,7 +139,6 @@ export const registerMemorySearchTool = (server: McpServer) => {
 
       let effectiveScope: "agent" | "swarm" | "all";
       let ownerId: string;
-      let isLead: boolean;
       if (extension) {
         const resolved = extensionMemorySearchScope(
           extension,
@@ -148,13 +147,12 @@ export const registerMemorySearchTool = (server: McpServer) => {
         if (!resolved.ok) return resolved.error;
         effectiveScope = resolved.scope;
         ownerId = extensionMemoryOwner(extension.extensionId);
-        isLead = false;
       } else {
         effectiveScope = scope as "agent" | "swarm" | "all";
         ownerId = requestInfo.agentId!;
-        const agent = await getAgentById(ownerId);
-        isLead = agent?.isLead ?? false;
       }
+      const agent = extension ? undefined : await getAgentById(ownerId);
+      const isLead = agent?.isLead ?? false;
       const yourAgentId = extension ? undefined : requestInfo.agentId;
 
       // Try vector search first

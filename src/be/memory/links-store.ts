@@ -14,6 +14,7 @@
  * `resolved: false` and no target metadata, indistinguishable from targets
  * the viewer may not see, so nothing leaks. Server-side only.
  */
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { getStorage } from "@/be/storage";
 import type { LinkType, TargetKind } from "./link-resolver";
 
@@ -125,8 +126,11 @@ export async function getLinksForMemory(
       };
     }
     const live = row.targetMemoryId !== null;
+    const hiddenExtensionTarget =
+      claimsExtensionActor(row.targetAgentId) && row.targetAgentId !== viewerAgentId;
     const visible =
       live &&
+      !hiddenExtensionTarget &&
       (isLead ||
         (includeSwarm && row.targetScope === "swarm") ||
         (viewerAgentId !== undefined &&

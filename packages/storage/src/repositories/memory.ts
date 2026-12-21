@@ -593,6 +593,12 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     return prefixOf(alias);
   }
 
+  /** Exclude memories owned by principal-mode extensions (`agentId` starts with `extension:`). */
+  protected notExtensionOwned(alias = ""): SqlQuery {
+    const p = prefixOf(alias);
+    return sql`substr(COALESCE(${p}"agentId", ''), 1, 10) != 'extension:'`;
+  }
+
   /** Search visibility, in the order the conditions are written. */
   protected scopeConditions(
     conditions: SqlQuery[],
@@ -606,14 +612,19 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       if (scope === "agent") {
         conditions.push(sql`${p}"agentId" = ${agentId} AND ${p}scope = 'agent'`);
       } else if (scope === "swarm") {
-        conditions.push(sql`${p}scope = 'swarm'`);
+        conditions.push(sql`${p}scope = 'swarm' AND ${this.notExtensionOwned(alias)}`);
       } else {
-        conditions.push(sql`(${p}"agentId" = ${agentId} OR ${p}scope = 'swarm')`);
+        conditions.push(
+          sql`(${p}"agentId" = ${agentId} OR (${p}scope = 'swarm' AND ${this.notExtensionOwned(alias)}))`,
+        );
       }
-    } else if (scope === "agent") {
-      conditions.push(sql`${p}scope = 'agent'`);
-    } else if (scope === "swarm") {
-      conditions.push(sql`${p}scope = 'swarm'`);
+    } else {
+      if (scope === "agent") {
+        conditions.push(sql`${p}scope = 'agent'`);
+      } else if (scope === "swarm") {
+        conditions.push(sql`${p}scope = 'swarm'`);
+      }
+      conditions.push(sql`(${this.notExtensionOwned(alias)} OR ${p}"agentId" = ${agentId})`);
     }
   }
 
@@ -753,7 +764,10 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     const notLongterm = sql`COALESCE(key, '') != ${longtermRoot} AND substr(COALESCE(key, ''), 1, ${longtermRoot.length + 1}) != ${`${longtermRoot}/`}`;
     const notProtected =
       protectedSources.length > 0 ? sql`source NOT IN (${sqlList(protectedSources)}) AND ` : EMPTY;
-    const owner = agentId !== undefined ? sql`"agentId" = ${agentId} AND ` : EMPTY;
+    const owner =
+      agentId !== undefined
+        ? sql`"agentId" = ${agentId} AND `
+        : sql`${this.notExtensionOwned()} AND `;
     return this.db.query(sql`
       SELECT id, source, name, "createdAt" FROM agent_memory
        WHERE ${owner}${notProtected}${notLongterm}`);
@@ -925,7 +939,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     includeSwarm = true,
   ): Promise<string | null> {
     const scope = includeSwarm
-      ? sql`("agentId" = ${agentId} OR scope = 'swarm')`
+      ? sql`("agentId" = ${agentId} OR (scope = 'swarm' AND ${this.notExtensionOwned()}))`
       : sql`("agentId" = ${agentId} AND scope = 'agent')`;
     const row = await this.db.get<{ id: string }>(
       sql`SELECT id FROM agent_memory WHERE name = ${name} AND ${scope} LIMIT 1`,
@@ -1211,6 +1225,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
         JOIN agent_memory am ON am.id = mr."memoryId"
        WHERE mr.source = 'implicit-citation'
          AND mr."createdAt" > ${cutoff}
+         AND ${this.notExtensionOwned("am")}
        GROUP BY am.source
        ORDER BY ratings DESC`);
     const posterior = (await this.db.get<MemoryUsefulnessRows["posterior"]>(sql`
@@ -1220,7 +1235,8 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
              AVG(CASE WHEN alpha <> 1.0 OR beta <> 1.0
                       THEN alpha / (alpha + beta) END)                    AS "avgPosteriorMeanMoved",
              SUM(CASE WHEN alpha / (alpha + beta) > ${threshold} THEN 1 ELSE 0 END) AS "aboveThreshold"
-        FROM agent_memory`))!;
+        FROM agent_memory
+       WHERE ${this.notExtensionOwned()}`))!;
     const totalRetrievalRows = (await this.db.get<{ n: number }>(
       sql`SELECT COUNT(*) AS n FROM memory_retrieval`,
     ))!.n;
@@ -1272,14 +1288,22 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     if (!visibility.isLead) {
       const includeSwarm = visibility.includeSwarm ?? true;
       if (includeSwarm && visibility.viewerAgentId !== null) {
-        conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} OR m.scope = 'swarm')`);
+        conditions.push(
+          sql`(m."agentId" = ${visibility.viewerAgentId} OR (m.scope = 'swarm' AND ${this.notExtensionOwned("m")}))`,
+        );
       } else if (includeSwarm) {
-        conditions.push(sql`m.scope = 'swarm'`);
+        conditions.push(sql`m.scope = 'swarm' AND ${this.notExtensionOwned("m")}`);
       } else if (visibility.viewerAgentId !== null) {
         conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} AND m.scope = 'agent')`);
       } else {
         conditions.push(sql`1 = 0`);
       }
+    } else if (visibility.viewerAgentId !== null) {
+      conditions.push(
+        sql`(${this.notExtensionOwned("m")} OR m."agentId" = ${visibility.viewerAgentId})`,
+      );
+    } else {
+      conditions.push(this.notExtensionOwned("m"));
     }
     return this.db.query<MemoryBacklinkRow>(sql`
       SELECT ml.id, ml."linkType", ml.strength, ml."sourceText", ml."createdAt",
@@ -1319,8 +1343,8 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
   ): Promise<MemoryKeySummaryRow[]> {
     const visibility =
       visibleToAgentId !== undefined
-        ? sql`AND (m."agentId" = ${visibleToAgentId} OR m.scope = 'swarm')`
-        : EMPTY;
+        ? sql`AND (m."agentId" = ${visibleToAgentId} OR (m.scope = 'swarm' AND ${this.notExtensionOwned("m")}))`
+        : sql`AND ${this.notExtensionOwned("m")}`;
     // substr/length: literal prefix match, so `%`, `_`, `*` in a key are text.
     return this.db.query<MemoryKeySummaryRow>(sql`
       WITH docs AS (
@@ -1392,7 +1416,11 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       conditions.push(sql`COALESCE("agentId", '') = ${filter.agentId ?? ""}`);
     }
     if (filter.visibleToAgentId !== undefined) {
-      conditions.push(sql`("agentId" = ${filter.visibleToAgentId} OR scope = 'swarm')`);
+      conditions.push(
+        sql`("agentId" = ${filter.visibleToAgentId} OR (scope = 'swarm' AND ${this.notExtensionOwned()}))`,
+      );
+    } else if (filter.agentId === undefined) {
+      conditions.push(this.notExtensionOwned());
     }
     return this.db.query<AgentMemoryRowNoEmbedding>(sql`
       SELECT ${CHUNK_COLUMNS} FROM agent_memory WHERE ${sqlJoin(conditions, sql` AND `)}

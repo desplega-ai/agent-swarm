@@ -699,16 +699,26 @@ describe("dreaming-heartbeat pin harvest targets", () => {
       swarm: {
         async db_query({ sql, params = [] }: { sql: string; params?: unknown[] }) {
           if (sql.includes('SELECT "heartbeatMd" FROM agents')) return table([{ heartbeatMd: hb }]);
-          if (sql.includes("FROM agent_memory WHERE id = $1 OR")) {
-            const hit = [...mem.values()].find((r) => r.id === params[0] || r.name === params[1]);
+          if (sql.includes("FROM agent_memory WHERE (id = $1 OR")) {
+            const hit = [...mem.values()].find(
+              (r) =>
+                !String(r.agentId ?? "").startsWith("extension:") &&
+                (r.id === params[0] || r.name === params[1]),
+            );
             return table(hit ? [hit] : []);
           }
-          if (sql.includes("FROM agent_memory WHERE id = $1 LIMIT 1")) {
+          if (sql.includes("FROM agent_memory WHERE id = $1") && sql.includes("LIMIT 1")) {
             const hit = mem.get(String(params[0]));
-            return table(hit ? [hit] : []);
+            return table(hit && !String(hit.agentId ?? "").startsWith("extension:") ? [hit] : []);
           }
           if (sql.includes("SELECT 1 FROM agent_memory WHERE name = $1")) {
-            return table([...mem.values()].some((r) => r.name === params[0]) ? [{ x: 1 }] : []);
+            return table(
+              [...mem.values()].some(
+                (r) => !String(r.agentId ?? "").startsWith("extension:") && r.name === params[0],
+              )
+                ? [{ x: 1 }]
+                : [],
+            );
           }
           return table([]);
         },

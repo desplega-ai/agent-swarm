@@ -688,7 +688,8 @@ async function runScript(args: unknown, ctx: ScriptContext) {
       const harvest = (Array.isArray(draft.movedToMemory) ? draft.movedToMemory : []).filter((m: any) => /^[a-z0-9-]{3,90}$/.test(String(m?.name ?? "")) && String(m?.content ?? "").trim());
       const pinMemories: string[] = harvest.map((m: any) => String(m.name));
       const named = [...new Set(removed.map(memKey).filter((k) => k && !pinMemories.includes(k)))];
-      for (const k of named) if ((await q(`SELECT 1 FROM agent_memory WHERE name = $1 OR id = $2 LIMIT 1`, [k, k])).length) pinMemories.push(k);
+      const notExt = `substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`;
+      for (const k of named) if ((await q(`SELECT 1 FROM agent_memory WHERE (name = $1 OR id = $2) AND ${notExt} LIMIT 1`, [k, k])).length) pinMemories.push(k);
       if (next) {
         reasons.push(
           ...checkDraft({
@@ -874,8 +875,9 @@ async function runScript(args: unknown, ctx: ScriptContext) {
       // The whole document a row belongs to, whether any chunk expires, and whether every chunk was found. Chunks of an
       // explicit key share it. An auto key (scope/source/id) differs per chunk, so its siblings are the rows of the same
       // store: same name, scope, owner, source and totalChunks, one per chunkIndex, created nearest to this row.
+      const notExt = `substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`;
       const docOf = async (id: string) => {
-        const row = (await q(`SELECT id, key, name, scope, source, "agentId", "totalChunks", content, "expiresAt", "createdAt" FROM agent_memory WHERE id = $1 LIMIT 1`, [id]))[0];
+        const row = (await q(`SELECT id, key, name, scope, source, "agentId", "totalChunks", content, "expiresAt", "createdAt" FROM agent_memory WHERE id = $1 AND ${notExt} LIMIT 1`, [id]))[0];
         if (!row) return null;
         const total = Math.max(1, Number(row.totalChunks ?? 1));
         let parts: any[] = [row];
@@ -930,7 +932,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
           if (isPin) for (const k of [name, target]) if (k) held.set(k, { id, text: content });
         };
         try {
-          const ex = await q(`SELECT id, key, name, "totalChunks", content FROM agent_memory WHERE id = $1 OR (name = $2 AND "chunkIndex" = 0) ORDER BY "createdAt" DESC, id LIMIT 1`, [target || name, target || name]);
+          const ex = await q(`SELECT id, key, name, "totalChunks", content FROM agent_memory WHERE (id = $1 OR (name = $2 AND "chunkIndex" = 0)) AND ${notExt} ORDER BY "createdAt" DESC, id LIMIT 1`, [target || name, target || name]);
           const hit = ex[0];
           if (hit && (isPin || target)) {
             // Only a document that already holds every harvested fact counts; a shared opening is not enough.
@@ -949,7 +951,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
               }
             }
             // A row that may not be edited (or an edit that was refused): keep the text in a sibling that points back.
-            const taken = (await q(`SELECT 1 FROM agent_memory WHERE name = $1 LIMIT 1`, [name])).length > 0;
+            const taken = (await q(`SELECT 1 FROM agent_memory WHERE name = $1 AND ${notExt} LIMIT 1`, [name])).length > 0;
             const sibling = taken ? `${name.slice(0, 80)}-${date.slice(5)}` : name;
             const sid = await storeMemory(sibling, `Addendum to memory "${String(hit.name).slice(0, 120)}" (${hit.id}).\n\n${content}`, pinTags);
             keep(sid, "stored-sibling", { target: String(hit.id), sibling, ...(noEdit ? { editRefused: noEdit } : {}) });
@@ -970,7 +972,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
       const durable = new Map<string, string>();
       for (const k of pinNames) {
         const h = held.get(k);
-        const id = h?.id ?? String((await q(`SELECT id FROM agent_memory WHERE id = $1 OR (name = $2 AND "chunkIndex" = 0) ORDER BY "createdAt" DESC, id LIMIT 1`, [k, k]))[0]?.id ?? "");
+        const id = h?.id ?? String((await q(`SELECT id FROM agent_memory WHERE (id = $1 OR (name = $2 AND "chunkIndex" = 0)) AND ${notExt} ORDER BY "createdAt" DESC, id LIMIT 1`, [k, k]))[0]?.id ?? "");
         const doc = id && (h || !failed.has(k)) ? await docOf(id) : null;
         if (!doc || (h ? lacking(doc.chunks, h.text).length > 0 : !doc.complete)) { missingPin.push(k); continue; }
         if (!doc.expiring || durable.has(doc.id)) continue;
