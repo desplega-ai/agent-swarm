@@ -363,6 +363,10 @@ export async function dispatchScheduleTarget(
       if (!workflow.enabled) {
         throw new Error(`Workflow ${schedule.workflowId} is disabled`);
       }
+      // A principal-mode extension's schedule starts a run of its own workflow, which pins the
+      // extension (src/workflows/run-principal.ts). Never its installer or the Lead.
+      const { scheduledWorkflowExtension } = await import("@/extensions/managed-run");
+      const extension = await scheduledWorkflowExtension(schedule, workflow);
       const registry = resolveExecutorRegistry();
       if (!registry) {
         throw new Error("Workflow engine not initialized — cannot dispatch schedule to workflow");
@@ -374,8 +378,10 @@ export async function dispatchScheduleTarget(
       };
       const runId = await startWorkflowExecution(workflow, triggerData, registry, {
         triggerType: "schedule",
-        triggeredByAgentId: await scheduledWorkflowPrincipal(schedule, workflow),
-        requestedByUserId: schedule.createdBy,
+        triggeredByAgentId: extension
+          ? undefined
+          : await scheduledWorkflowPrincipal(schedule, workflow),
+        requestedByUserId: extension ? undefined : schedule.createdBy,
         scheduleId: schedule.id,
       });
       await throwIfWorkflowNeedsSetup(schedule.id, [runId]);
@@ -389,12 +395,22 @@ export async function dispatchScheduleTarget(
       return { triggeredWorkflows: false };
     }
     default: {
+      // A principal-mode extension's schedule creates its task as the extension. Checked first,
+      // so a disabled extension or an edited schedule fires nothing.
+      const { scheduledTaskExtension } = await import("@/extensions/managed-run");
+      const extension = await scheduledTaskExtension(schedule);
       // Legacy path: check implicit workflow bindings, fall back to a standalone task.
       let triggeredWorkflows = false;
       let workflowRunIds: string[] | undefined;
       const registry = resolveExecutorRegistry();
       if (registry) {
-        const runIds = await handleScheduleTrigger(schedule.id, schedule, registry);
+        // A workflow that a person bound to the extension's schedule runs as that workflow
+        // decides: never with the installer as its requester, and never as the `ext:` agent
+        // that created the schedule of a legacy installation.
+        const binding = extension
+          ? { ...schedule, createdBy: undefined, createdByAgentId: undefined }
+          : schedule;
+        const runIds = await handleScheduleTrigger(schedule.id, binding, registry);
         if (runIds.length > 0) {
           await throwIfWorkflowNeedsSetup(schedule.id, runIds);
           triggeredWorkflows = true;
@@ -406,7 +422,7 @@ export async function dispatchScheduleTarget(
       }
       if (!triggeredWorkflows) {
         // Extension hooks must run before the transaction opens (see schedule-task.ts).
-        const prepared = await prepareStandaloneScheduleTask(schedule, extraTags);
+        const prepared = await prepareStandaloneScheduleTask(schedule, extraTags, extension);
         const task = await getStorage().transaction(async () =>
           createStandaloneScheduleTask(schedule, extraTags, prepared),
         );

@@ -4,8 +4,11 @@
 
 import {
   AgentProfilePayloadSchema,
+  type ExtensionIntegrationIdSchema,
   ExtensionManifestSchema,
+  type ExtensionModelTierSchema,
   ExtensionNameSchema,
+  ExtensionPlaceholderNameSchema,
 } from "@desplega/extensions/schemas";
 import { normalizeAssetKey } from "./assets/key";
 import { THEME_IMPORT_FORMATS } from "./themes/import";
@@ -4504,9 +4507,32 @@ export const ExtensionWorkflowFileSchema = z
     cooldown: CooldownConfigSchema.optional(),
     input: z.record(z.string(), InputValueSchema).optional(),
     triggerSchema: z.record(z.string(), z.unknown()).optional(),
+    placeholders: z
+      .array(ExtensionPlaceholderNameSchema)
+      .max(32)
+      .refine((names) => new Set(names).size === names.length, "must not repeat a name")
+      .optional()
+      .describe(
+        "Names of the parameters an operator must set (in `params`) before a run. `{{NAME}}` in the definition renders the value.",
+      ),
+    requires: z
+      .array(AutomationIntegrationIdSchema)
+      .refine((ids) => new Set(ids).size === ids.length, "must not repeat an integration")
+      .optional()
+      .describe("Integrations that must be set up before a run."),
   })
   .strict();
 export type ExtensionWorkflowFile = z.infer<typeof ExtensionWorkflowFileSchema>;
+
+// The package keeps its own copies of these enums (it imports nothing from src/): keep them equal.
+type SameValues<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const _integrationIdsMatch: SameValues<
+  z.infer<typeof ExtensionIntegrationIdSchema>,
+  AutomationIntegrationId
+> = true;
+const _modelTiersMatch: SameValues<z.infer<typeof ExtensionModelTierSchema>, ModelTier> = true;
+void _integrationIdsMatch;
+void _modelTiersMatch;
 
 const _manifestShapeGuard: import("./extensions/contract").ExtensionManifest = {} as z.infer<
   typeof ExtensionManifestSchema

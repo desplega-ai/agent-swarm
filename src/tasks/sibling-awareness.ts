@@ -19,6 +19,7 @@ import {
 } from "../be/db";
 import { applyPreTaskCreate } from "../extensions/apply-task-create";
 import type { TaskCreateEvent, TaskCreateOrigin } from "../extensions/contract";
+import { type RequestInfo, requestExtension } from "../tools/utils";
 import type { AgentTask } from "../types";
 import { TaskCreationBlockedError } from "./errors";
 import {
@@ -151,8 +152,16 @@ export async function withSiblingAwareness(
  * first. Use this from every ingress that has a `contextKey` so cross-ingress
  * sibling coordination is uniform without duplicating the wrapper boilerplate.
  */
-/** Final description and options after extension pre-hooks and sibling wiring. */
-export type PreparedTaskCreate = { description: string; options: CreateTaskOptions };
+/**
+ * Final description and options after extension pre-hooks and sibling wiring.
+ * `creatorExtensionId`: the principal-mode extension that creates the task (its
+ * `requestInfo`), for `createTaskExtended`.
+ */
+export type PreparedTaskCreate = {
+  description: string;
+  options: CreateTaskOptions;
+  creatorExtensionId?: string;
+};
 
 /**
  * Run the `pre.task.create` extension hooks and sibling-awareness wiring without
@@ -167,6 +176,8 @@ export async function prepareTaskWithSiblingAwareness(
     origin?: TaskCreateOrigin;
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
+    /** The caller, when the server creates the task for a principal-mode extension. */
+    requestInfo?: RequestInfo;
   } = {},
 ): Promise<PreparedTaskCreate> {
   const preCreate = await applyPreTaskCreate({
@@ -176,11 +187,14 @@ export async function prepareTaskWithSiblingAwareness(
     origin: args.origin ?? "rest",
     allowCustomModel: args.allowCustomModel,
     slack: args.slack,
+    requestInfo: args.requestInfo,
   });
   if (preCreate.kind === "blocked") {
     throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
   }
-  return await withSiblingAwareness(preCreate.description, preCreate.options);
+  const prepared = await withSiblingAwareness(preCreate.description, preCreate.options);
+  const creatorExtensionId = args.requestInfo && requestExtension(args.requestInfo)?.extensionId;
+  return creatorExtensionId ? { ...prepared, creatorExtensionId } : prepared;
 }
 
 export async function createTaskWithSiblingAwareness(

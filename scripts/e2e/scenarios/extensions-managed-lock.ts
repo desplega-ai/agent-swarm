@@ -29,7 +29,8 @@ import {
  * `managed_by_extension` over HTTP and the same reason over MCP, for every caller. The
  * message names the detach action. Operator settings (schedule cron and priority, workflow
  * cooldown, schedule tags, skill enablement, script key) save, the full dashboard edit-dialog
- * body included. Fields no package declares yet (schedule `taskType`, skill owner) are locked too.
+ * body included. The schedule `taskType` (a package field) and fields no package declares
+ * (skill owner) are locked too.
  *
  * A worker that did not install the extension may not detach. A lead detaches the schedule
  * over MCP, and a second call changes nothing. Both are audited. After the detach the
@@ -362,7 +363,7 @@ export const extensionsManagedLock: Scenario = {
       expectLocked(
         await ctx.api("PUT", `/api/schedules/${scheduleId}`, { body: { taskType: "report" } }),
         ["taskType"],
-        "schedule taskType (lock-only)",
+        "schedule taskType (a package field)",
       );
       expectLocked(await ctx.api("DELETE", `/api/schedules/${scheduleId}`), [], "schedule delete");
 

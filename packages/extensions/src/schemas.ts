@@ -35,18 +35,111 @@ export const ExtensionScriptAssetSchema = z
   .strict();
 export type ExtensionScriptAsset = z.infer<typeof ExtensionScriptAssetSchema>;
 
+/** Integrations an automation can require. The same values as `AutomationIntegrationIdSchema` (src/types.ts). */
+export const ExtensionIntegrationIdSchema = z.enum([
+  "slack",
+  "github",
+  "linear",
+  "jira",
+  "gsc",
+  "agentmail",
+  "agentfs",
+]);
+
+/** Portable model tiers. The same values as `ModelTierSchema` (src/types.ts). */
+export const ExtensionModelTierSchema = z.enum(["smol", "regular", "smart", "ultra"]);
+
+/**
+ * Task types that the swarm gives a meaning of its own (a defer-task wake-up, a resume, a
+ * follow-up, ...). A package cannot declare them: a `deferred` schedule, for example, skips
+ * every `pre.schedule.fire` gate.
+ */
+export const RESERVED_TASK_TYPES: readonly string[] = [
+  "deferred",
+  "resume",
+  "follow-up",
+  "hitl-follow-up",
+  "reroute-decision",
+  "script-run-step",
+  "kapso-inbound",
+];
+
+/** A required parameter name, as `{{NAME}}` renders it. */
+export const ExtensionPlaceholderNameSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z][A-Za-z0-9_]{0,63}$/,
+    "must start with a letter and hold only letters, digits and _ (at most 64 characters)",
+  );
+
+/** Required parameters: the operator sets each value in `params`, and runs wait until then. */
+const PlaceholdersSchema = z
+  .array(ExtensionPlaceholderNameSchema)
+  .max(32)
+  .readonly()
+  .describe(
+    "Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value.",
+  );
+
+/** Integrations that must be set up before it runs. */
+const RequiresSchema = z
+  .array(ExtensionIntegrationIdSchema)
+  .readonly()
+  .describe("Integrations that must be set up before it runs.");
+
 export const ExtensionScheduleAssetSchema = z
   .object({
     name: ExtensionAssetNameSchema.describe("Schedule name. Must start with `<extension name>-`."),
     description: z.string().min(1).optional(),
-    script: ExtensionAssetNameSchema.describe("Name of a script declared in `assets.scripts`."),
+    script: ExtensionAssetNameSchema.optional().describe(
+      "Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`.",
+    ),
+    workflow: ExtensionAssetNameSchema.optional().describe(
+      "Target: the `name` of a workflow file declared in `assets.workflows`.",
+    ),
+    task: ExtensionBundlePathSchema.optional().describe(
+      "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
+    ),
+    taskType: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{0,49}$/, "must be a lowercase slug of at most 50 characters")
+      .optional()
+      .describe("`task` targets only: the type of the task the schedule creates."),
+    tags: z
+      .array(z.string().min(1).max(100))
+      .max(20)
+      .readonly()
+      .optional()
+      .describe(
+        "`task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them.",
+      ),
+    modelTier: ExtensionModelTierSchema.optional().describe(
+      "`task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.",
+    ),
     cronExpression: z.string().min(1).optional(),
     intervalMs: z.number().int().positive().optional(),
     timezone: z.string().min(1).optional(),
-    args: z.record(z.string(), z.unknown()).optional(),
+    args: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("`script` targets only: the script arguments."),
+    placeholders: PlaceholdersSchema.optional(),
+    requires: RequiresSchema.optional(),
   })
   .strict();
 export type ExtensionScheduleAsset = z.infer<typeof ExtensionScheduleAssetSchema>;
+
+/** The schedule's one target. A manifest that passed `ExtensionManifestSchema` has exactly one. */
+export function scheduleTargetOf(
+  schedule: ExtensionScheduleAsset,
+):
+  | { type: "script"; script: string }
+  | { type: "workflow"; workflow: string }
+  | { type: "task"; task: string } {
+  if (schedule.workflow !== undefined) return { type: "workflow", workflow: schedule.workflow };
+  if (schedule.task !== undefined) return { type: "task", task: schedule.task };
+  return { type: "script", script: schedule.script ?? "" };
+}
 
 export const ExtensionWorkflowAssetSchema = z
   .object({
@@ -216,18 +309,76 @@ export const ExtensionManifestSchema = z
       checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
     }
     for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
-      checkName("schedule", schedule.name, ["assets", "schedules", index, "name"]);
-      if (!scriptNames.has(schedule.script)) {
+      const at = ["assets", "schedules", index];
+      checkName("schedule", schedule.name, [...at, "name"]);
+      const targets = (["script", "workflow", "task"] as const).filter(
+        (target) => schedule[target] !== undefined,
+      );
+      if (targets.length !== 1) {
         ctx.addIssue({
           code: "custom",
-          path: ["assets", "schedules", index, "script"],
+          path: at,
+          message: "schedule needs exactly one target: script, workflow or task",
+        });
+      }
+      if (schedule.script !== undefined && !scriptNames.has(schedule.script)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, "script"],
           message: `schedule script "${schedule.script}" is not declared in assets.scripts`,
         });
+      }
+      if (schedule.workflow !== undefined && !schedule.workflow.startsWith(prefix)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, "workflow"],
+          message: `schedule workflow must start with "${prefix}"`,
+        });
+      }
+      if (schedule.task !== undefined && !schedule.task.endsWith(".md")) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, "task"],
+          message: "schedule task must be the path of a Markdown (.md) file",
+        });
+      }
+      // A field of another target: the schedule would silently ignore it.
+      const strays = [
+        ...(schedule.script === undefined && schedule.args !== undefined ? ["args"] : []),
+        ...(schedule.task === undefined
+          ? (["taskType", "tags", "modelTier"] as const).filter(
+              (field) => schedule[field] !== undefined,
+            )
+          : []),
+      ];
+      for (const field of strays) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, field],
+          message: `schedule field "${field}" belongs to another target`,
+        });
+      }
+      if (schedule.taskType !== undefined && RESERVED_TASK_TYPES.includes(schedule.taskType)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, "taskType"],
+          message: `task type "${schedule.taskType}" is reserved for the swarm`,
+        });
+      }
+      for (const field of ["tags", "placeholders", "requires"] as const) {
+        const values = schedule[field] ?? [];
+        if (new Set(values).size !== values.length) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...at, field],
+            message: `schedule ${field} must not repeat a value`,
+          });
+        }
       }
       if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
         ctx.addIssue({
           code: "custom",
-          path: ["assets", "schedules", index],
+          path: at,
           message: "schedule needs exactly one of cronExpression or intervalMs",
         });
       }

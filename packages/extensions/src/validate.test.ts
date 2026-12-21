@@ -253,7 +253,6 @@ describe("manifest schema diagnostics", () => {
       withAssets({ hooks: "hooks.ts", scripts, schedules: [schedule] });
     const badPath =
       "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters";
-    const missingString = "Invalid input: expected string, received undefined";
     const noHooksNoAssets = "An extension needs hooks or at least one asset";
 
     const cases: Array<[label: string, manifest: unknown, diagnostics: string[]]> = [
@@ -280,9 +279,77 @@ describe("manifest schema diagnostics", () => {
         [`assets.skills.0.dir: ${badPath}`],
       ],
       [
-        "schedule without script",
+        "schedule without a target",
         withSchedule({ name: "demo-none", intervalMs: 60 }),
-        [`assets.schedules.0.script: ${missingString}`],
+        ["assets.schedules.0: schedule needs exactly one target: script, workflow or task"],
+      ],
+      [
+        "schedule with two targets",
+        withSchedule({
+          name: "demo-two",
+          script: "demo-run",
+          workflow: "demo-flow",
+          intervalMs: 60,
+        }),
+        ["assets.schedules.0: schedule needs exactly one target: script, workflow or task"],
+      ],
+      [
+        "fields of another target",
+        withSchedule({
+          name: "demo-stray",
+          task: "prompts/daily.md",
+          args: { a: 1 },
+          intervalMs: 60,
+        }),
+        ['assets.schedules.0.args: schedule field "args" belongs to another target'],
+      ],
+      [
+        "task fields on a script target",
+        withSchedule({
+          name: "demo-stray2",
+          script: "demo-run",
+          taskType: "digest",
+          tags: ["a"],
+          modelTier: "smol",
+          intervalMs: 60,
+        }),
+        [
+          'assets.schedules.0.taskType: schedule field "taskType" belongs to another target',
+          'assets.schedules.0.tags: schedule field "tags" belongs to another target',
+          'assets.schedules.0.modelTier: schedule field "modelTier" belongs to another target',
+        ],
+      ],
+      [
+        "reserved task type, repeated placeholders, non-Markdown prompt",
+        withSchedule({
+          name: "demo-task",
+          task: "prompts/daily.txt",
+          taskType: "deferred",
+          placeholders: ["REPO_URL", "REPO_URL"],
+          intervalMs: 60,
+        }),
+        [
+          "assets.schedules.0.task: schedule task must be the path of a Markdown (.md) file",
+          'assets.schedules.0.taskType: task type "deferred" is reserved for the swarm',
+          "assets.schedules.0.placeholders: schedule placeholders must not repeat a value",
+        ],
+      ],
+      [
+        "a bad placeholder name",
+        withSchedule({
+          name: "demo-flow",
+          workflow: "demo-report",
+          placeholders: ["1BAD"],
+          intervalMs: 60,
+        }),
+        [
+          "assets.schedules.0.placeholders.0: must start with a letter and hold only letters, digits and _ (at most 64 characters)",
+        ],
+      ],
+      [
+        "unprefixed workflow target",
+        withSchedule({ name: "demo-flow", workflow: "other-flow", intervalMs: 60 }),
+        ['assets.schedules.0.workflow: schedule workflow must start with "demo-"'],
       ],
       [
         "schedule undeclared script",

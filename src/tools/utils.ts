@@ -102,6 +102,25 @@ export function requestExtension(info: RequestInfo): ExtensionPrincipal | undefi
   return requestInfoExtensions.get(info);
 }
 
+/**
+ * The request info of a call that the server makes on its own for a principal-mode extension,
+ * for example the task of its agent-task schedule: no agent, no session, and the extension as
+ * the caller (`requestExtension`).
+ */
+export function extensionRequestInfo(extension: ExtensionPrincipal): RequestInfo {
+  const info: RequestInfo = {
+    sessionId: undefined,
+    agentId: undefined,
+    runtimeInstanceId: undefined,
+    sourceTaskId: undefined,
+    auditSourceTaskId: undefined,
+    contextKey: undefined,
+    callOrigin: "extension",
+  };
+  requestInfoExtensions.set(info, extension);
+  return info;
+}
+
 export const getRequestInfo = (req: Meta): RequestInfo => {
   const agentIdHeader = req.requestInfo?.headers?.["x-agent-id"];
   const sourceTaskIdHeader = req.requestInfo?.headers?.["x-source-task-id"];
