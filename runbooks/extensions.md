@@ -70,7 +70,9 @@ They can stage code-only versions without replacing the active snapshot.
 `template` names a directory in `templates/extensions/`.
 A body with `manifest` or `files` returns 400 `inline_install_disabled` unless inline install is on (see below).
 An unknown template returns 404 `extension_template_not_found`.
-`GET /api/extensions/catalog` and the `extension-catalog` MCP tool list the templates with asset counts, README, and installed state.
+`GET /api/extensions/catalog` lists the templates with asset counts, README, installed state, and each extension's resolved `listing`.
+`GET /api/extensions/catalog/{name}` returns one catalog extension with the same fields plus `manifest` and `files` (404 when unknown), with the same read permission as the catalog list.
+The `extension-catalog` MCP tool lists the templates with asset counts and installed state.
 The dashboard catalog page is `/settings/extensions/new`.
 
 The install route performs these checks:
@@ -98,11 +100,12 @@ Deletion requires disabling the extension first; workers may delete their own di
 
 ### Manifest format
 
-A template directory holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`.
+A template directory holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`, and exactly one `listing.json`, `listing.yaml`, or `listing.yml`.
 `packages/extensions/src/manifest-format.ts` parses YAML with `Bun.YAML.parse`.
 The directory name must equal the manifest `name`.
 Every file the manifest references must exist.
 The generator embeds the directory's `README.md`.
+It validates the listing against `ExtensionListingSchema`, verifies every listed hook event and asset name against the extension, and computes `publisher`, `verified`, `source`, `events`, `operations`, `assets`, and `contentHash`. The listing is excluded from `bundleContentHash`.
 
 `templates/extensions/manifest.schema.json` is the JSON Schema for editors.
 A YAML manifest references it with `# yaml-language-server: $schema=../manifest.schema.json`.
@@ -145,11 +148,11 @@ The catalog generator and install enforce them.
 
 ### Add a predefined extension
 
-1. Create `templates/extensions/<name>/` with one manifest, the hooks file if it has one, any script, workflow, and skill files, and a `README.md`.
-2. Add the `$schema` reference to the manifest.
+1. Create `templates/extensions/<name>/` with one manifest, one `listing.json` (or `listing.yaml`), the hooks file if it has one, any script, workflow, and skill files, and a `README.md`.
+2. Add the `$schema` reference to the manifest and listing file.
 3. Start every script, schedule, workflow, and skill name with `<name>-`.
 4. Run `bun scripts/extensions/install-template.ts <name> --validate-only` to check the working-tree template.
-5. Run `bun run build:extension-catalog` and commit `src/extensions/catalog.generated.json`.
+5. Run `bun run build:extension-catalog` (validates the listing and computes server-owned fields) and commit `src/extensions/catalog.generated.json`.
 6. Add a row to `templates/extensions/README.md`.
 7. Rebuild the API. The binary embeds the catalog and never reads `templates/` at runtime.
 
