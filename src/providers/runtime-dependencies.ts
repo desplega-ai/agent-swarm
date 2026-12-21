@@ -114,22 +114,26 @@ export async function validateProviderDependencies(
       return;
     case "grok":
     case "fx":
+    case "vibe":
     case "acp": {
-      const { resolveAcpTarget, grokTargetProfile, fxTargetProfile } = await import(
-        "./acp-targets"
-      );
+      const { resolveAcpTarget, grokTargetProfile, fxTargetProfile, vibeTargetProfile } =
+        await import("./acp-targets");
       const target =
         provider === "grok"
           ? grokTargetProfile
           : provider === "fx"
             ? fxTargetProfile
-            : resolveAcpTarget(config);
+            : provider === "vibe"
+              ? vibeTargetProfile
+              : resolveAcpTarget(config);
       const hint =
         provider === "grok"
           ? "Use worker-full, install @xai-official/grok@1.0.116, or set GROK_BINARY to a trusted executable."
           : provider === "fx"
             ? "Use worker-full, install the pinned fx release (Dockerfile.worker FX_VERSION), or set FX_BINARY."
-            : `ACP_TARGET='${target.target}'. ${acpInstallHints[target.target]}`;
+            : provider === "vibe"
+              ? "Use worker-full, install the pinned vibe-acp release (Dockerfile.worker VIBE_VERSION), or set VIBE_BINARY."
+              : `ACP_TARGET='${target.target}'. ${acpInstallHints[target.target]}`;
       requireExecutable(target.command(config)[0]!, hint, target.env(config));
       return;
     }

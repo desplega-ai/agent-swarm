@@ -684,7 +684,8 @@
               "cursor",
               "grok",
               "fx",
-              "antigravity"
+              "antigravity",
+              "vibe"
             ]
           },
           "providerMeta": {
@@ -760,7 +761,8 @@
               "cursor",
               "grok",
               "fx",
-              "antigravity"
+              "antigravity",
+              "vibe"
             ]
           },
           "capabilities": {
@@ -1028,7 +1030,8 @@
               "cursor",
               "grok",
               "fx",
-              "antigravity"
+              "antigravity",
+              "vibe"
             ]
           },
           "harnessProvider": {
@@ -1050,6 +1053,7 @@
               "grok",
               "fx",
               "antigravity",
+              "vibe",
               null
             ]
           },
@@ -1364,6 +1368,7 @@
               "grok",
               "fx",
               "antigravity",
+              "vibe",
               null
             ],
             "default": null
@@ -4764,6 +4769,7 @@
               "grok",
               "fx",
               "antigravity",
+              "vibe",
               "system-one"
             ]
           },
@@ -5378,6 +5384,7 @@
               "grok",
               "fx",
               "antigravity",
+              "vibe",
               null
             ]
           },
@@ -18533,7 +18540,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   },
                   "harness_provider": {
@@ -18551,7 +18559,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   },
                   "runtimeInstanceId": {
@@ -18905,7 +18914,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   }
                 },
@@ -19129,7 +19139,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   },
                   "model": {
@@ -20478,6 +20489,7 @@
                         "grok",
                         "fx",
                         "antigravity",
+                        "vibe",
                         null
                       ]
                     },
@@ -20500,6 +20512,7 @@
                         "grok",
                         "fx",
                         "antigravity",
+                        "vibe",
                         null
                       ]
                     },
@@ -20679,6 +20692,7 @@
                               "grok",
                               "fx",
                               "antigravity",
+                              "vibe",
                               null
                             ]
                           },
@@ -20701,6 +20715,7 @@
                               "grok",
                               "fx",
                               "antigravity",
+                              "vibe",
                               null
                             ]
                           },
@@ -37536,7 +37551,8 @@
                 "cursor",
                 "grok",
                 "fx",
-                "antigravity"
+                "antigravity",
+                "vibe"
               ]
             },
             "required": false,
@@ -37578,7 +37594,8 @@
                               "cursor",
                               "grok",
                               "fx",
-                              "antigravity"
+                              "antigravity",
+                              "vibe"
                             ]
                           },
                           "model": {
@@ -37776,7 +37793,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   },
                   "model": {
@@ -37871,7 +37889,8 @@
                         "cursor",
                         "grok",
                         "fx",
-                        "antigravity"
+                        "antigravity",
+                        "vibe"
                       ]
                     },
                     "model": {
@@ -38105,7 +38124,8 @@
                         "cursor",
                         "grok",
                         "fx",
-                        "antigravity"
+                        "antigravity",
+                        "vibe"
                       ]
                     },
                     "model": {
@@ -38384,7 +38404,8 @@
                         "cursor",
                         "grok",
                         "fx",
-                        "antigravity"
+                        "antigravity",
+                        "vibe"
                       ]
                     },
                     "model": {
@@ -38821,7 +38842,8 @@
                               "cursor",
                               "grok",
                               "fx",
-                              "antigravity"
+                              "antigravity",
+                              "vibe"
                             ]
                           },
                           "tier": {
@@ -41546,7 +41568,8 @@
                               "cursor",
                               "grok",
                               "fx",
-                              "antigravity"
+                              "antigravity",
+                              "vibe"
                             ]
                           },
                           "providers": {
@@ -41569,7 +41592,8 @@
                                     "cursor",
                                     "grok",
                                     "fx",
-                                    "antigravity"
+                                    "antigravity",
+                                    "vibe"
                                   ]
                                 },
                                 "state": {
@@ -41997,7 +42021,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   }
                 },
@@ -42712,7 +42737,8 @@
                                   "cursor",
                                   "grok",
                                   "fx",
-                                  "antigravity"
+                                  "antigravity",
+                                  "vibe"
                                 ]
                               },
                               "state": {
@@ -43981,7 +44007,8 @@
                                   "cursor",
                                   "grok",
                                   "fx",
-                                  "antigravity"
+                                  "antigravity",
+                                  "vibe"
                                 ]
                               },
                               "state": {
@@ -45278,7 +45305,8 @@
                                   "cursor",
                                   "grok",
                                   "fx",
-                                  "antigravity"
+                                  "antigravity",
+                                  "vibe"
                                 ]
                               },
                               "requestedByUserId": {
@@ -46333,7 +46361,8 @@
                           "cursor",
                           "grok",
                           "fx",
-                          "antigravity"
+                          "antigravity",
+                          "vibe"
                         ]
                       },
                       "model": {
@@ -47644,7 +47673,8 @@
                               "cursor",
                               "grok",
                               "fx",
-                              "antigravity"
+                              "antigravity",
+                              "vibe"
                             ]
                           },
                           "requestedByUserId": {
@@ -47910,7 +47940,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   },
                   "claimEpoch": {
@@ -52313,6 +52344,7 @@
                 "grok",
                 "fx",
                 "antigravity",
+                "vibe",
                 "system-one"
               ]
             },
@@ -52404,6 +52436,7 @@
                 "grok",
                 "fx",
                 "antigravity",
+                "vibe",
                 "system-one"
               ]
             },
@@ -52525,6 +52558,7 @@
                 "grok",
                 "fx",
                 "antigravity",
+                "vibe",
                 "system-one"
               ]
             },
@@ -52617,6 +52651,7 @@
                 "grok",
                 "fx",
                 "antigravity",
+                "vibe",
                 "system-one"
               ]
             },
@@ -63665,6 +63700,7 @@
                       "grok",
                       "fx",
                       "antigravity",
+                      "vibe",
                       null
                     ]
                   },
@@ -63804,6 +63840,7 @@
                       "grok",
                       "fx",
                       "antigravity",
+                      "vibe",
                       "system-one"
                     ]
                   },
@@ -67158,7 +67195,8 @@
                                       "cursor",
                                       "grok",
                                       "fx",
-                                      "antigravity"
+                                      "antigravity",
+                                      "vibe"
                                     ]
                                   },
                                   "requestedByUserId": {
@@ -86877,7 +86915,8 @@
                       "cursor",
                       "grok",
                       "fx",
-                      "antigravity"
+                      "antigravity",
+                      "vibe"
                     ]
                   },
                   "maxTasks": {

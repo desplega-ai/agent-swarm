@@ -241,6 +241,7 @@ const LocalHarnessProviderSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ]);
 const AcpRuntimeConfigSchema = z
   .object({
@@ -1371,7 +1372,7 @@ export async function handleAgentsRest(
               })
             )[0]?.value ?? "");
       const allowedLevels =
-        harness_provider === "acp"
+        harness_provider === "acp" || harness_provider === "vibe"
           ? []
           : reasoningCapability(harness_provider, modelForValidation ?? "").levels;
       if (!allowedLevels.includes(reasoning_effort)) {
