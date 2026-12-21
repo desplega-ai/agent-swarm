@@ -16,11 +16,12 @@ import {
   updateScheduledTask,
 } from "../be/db";
 import { trackedAssetLive } from "../be/extensions/assets";
-import { getExtensionById } from "../be/extensions/db";
+import { getExtensionById, installExtension } from "../be/extensions/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { getStorage } from "../be/storage";
 import { extensionTaskCreates, extensionTaskText } from "../extensions/extension-task";
 import {
+  activateVersion,
   ExtensionAssetsInvalidError,
   enableExtension,
   installExtensionWithAssets,
@@ -228,8 +229,13 @@ describe("tasks that a principal-mode package creates are created as the extensi
       enabled: true,
     });
 
-    // A version stored before the check: its pristine schedule holds the type. The fire fails.
+    // A stored version with such a type: activation refuses it, and the active version stays.
     const ops = await installPackage("ops");
+    await installExtension({ ...packageBundle("ops", "lead-session", "2.0.0"), activate: false });
+    await expect(activateVersion(ops.id, 2)).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
+    expect(await getExtensionById(ops.id)).toMatchObject({ activeVersion: 1, enabled: true });
+
+    // A version stored before the check: its pristine schedule holds the type. The fire fails.
     const schedule = (await getScheduledTaskByName("ops-ask"))!;
     await getDbClient().run("UPDATE scheduled_tasks SET taskType = 'review' WHERE id = ?", [
       schedule.id,

@@ -18,7 +18,8 @@ import { createWorkflow, deleteWorkflowQuietly, stepOf, waitForRun } from "./wor
  * - A node config that sets a requester fails the step, also with a value from trigger data.
  * - A blank task text, an offer and a follow-up fail the step and create no task.
  * - The extension's own `post.task.created` hook skips its task and hears the person's task.
- * - The person who started the run reads its task over /mcp-user; another person cannot.
+ * - The person who started the run reads its task over /mcp-user, and cannot cancel or steer it;
+ *   another person cannot read it there.
  * - Control: the same nodes in a person's workflow create the task as before, with the
  *   requester from trigger data and no creator.
  */
@@ -301,19 +302,29 @@ export const extensionRunTaskIdentity: Scenario = {
       people.push(starter.userId, other.userId);
       const started = await run(workflowId("route"), { text: "my run" }, starter.token);
       const startedId = asString(started.task?.id, "the starter's task id");
-      const readAs = async (token: string) => {
+      const callAs = async (token: string, tool: string, args: Json = {}) => {
         const session = await ctx.connectMcp("", { path: "/mcp-user", apiKey: token });
         try {
-          return await session.callTool("get-task-details", { taskId: startedId });
+          return await session.callTool(tool, { taskId: startedId, ...args });
         } finally {
           await session.close();
         }
       };
-      const own = await readAs(starter.token);
-      const foreign = await readAs(other.token);
+      const own = await callAs(starter.token, "get-task-details");
+      const foreign = await callAs(other.token, "get-task-details");
       expect(
         own.isError !== true && foreign.isError === true && json(foreign).includes("not yours"),
         `get-task-details: starter ${json(own).slice(0, 300)} other ${json(foreign).slice(0, 300)}`,
+      );
+      // Read only: the starter cannot cancel or steer the task.
+      const cancelled = await callAs(starter.token, "cancel-task", { reason: "mine?" });
+      const steered = await callAs(starter.token, "steer-task", { message: "go faster" });
+      expect(
+        cancelled.isError === true &&
+          json(cancelled).includes("not yours") &&
+          steered.isError === true &&
+          json(steered).includes("not yours"),
+        `the starter's cancel ${json(cancelled).slice(0, 300)} and steer ${json(steered).slice(0, 300)}`,
       );
 
       // ---------------------------------------------------------------- control: a person's workflow
