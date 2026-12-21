@@ -1,5 +1,10 @@
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
-import { extensionStateNamespace } from "@desplega/extensions/runtime-operations";
+import {
+  extensionMemoryOwner,
+  extensionStateNamespace,
+} from "@desplega/extensions/runtime-operations";
+import { invalidateMemorySearchHealth } from "@/be/memory";
+import { modifiedSeededMemoryReaderScripts } from "@/be/seed-scripts";
 import { getStorage } from "@/be/storage";
 import {
   type AssetPlan,
@@ -26,7 +31,10 @@ import {
   setExtensionState,
 } from "../be/extensions/db";
 import {
+  type BuiltinAssetMetadata,
+  type ExtensionInstallPolicy,
   parseStoredExtensionManifest,
+  policyForSource,
   safeParseStoredExtensionManifest,
 } from "../be/extensions/install-policy";
 import type { Extension, ExtensionSource } from "../types";
@@ -44,11 +52,14 @@ import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bri
 import { revokeExtensionCredentials } from "./principal";
 import {
   addRuntimeGrants,
+  assertMemoryWriteGrantsAllowed,
   type ConsentedGrant,
+  gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
   missingRuntimeGrants,
   plannedRuntimeGrants,
+  seededMemoryScriptGateMessage,
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "./runtime-grants";
@@ -246,7 +257,12 @@ export type ActivationGrant = Omit<ConsentedGrant, "consent"> & { callerMayGrant
 export async function activateVersion(
   id: string,
   version: number,
-  opts: { by?: string | null; agentId?: string; force?: boolean } = {},
+  opts: {
+    by?: string | null;
+    agentId?: string;
+    force?: boolean;
+    builtinMeta?: BuiltinAssetMetadata;
+  } = {},
 ): Promise<Extension> {
   return (await activateVersionWithGrants(id, version, opts)).extension;
 }
@@ -277,7 +293,13 @@ function snapshotContentHash(
 export async function activateVersionWithGrants(
   id: string,
   version: number,
-  opts: { by?: string | null; agentId?: string; force?: boolean; grant?: ActivationGrant } = {},
+  opts: {
+    by?: string | null;
+    agentId?: string;
+    force?: boolean;
+    grant?: ActivationGrant;
+    builtinMeta?: BuiltinAssetMetadata;
+  } = {},
 ): Promise<{ extension: Extension; autoGranted: string[]; autoGrantSkipped: string | null }> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
@@ -285,17 +307,32 @@ export async function activateVersionWithGrants(
   if (!snapshot) {
     throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
   }
+  const policy = policyForSource(current.source);
+  const builtinMeta = policy.name === "builtin" ? opts.builtinMeta : undefined;
+  // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
+  const runsAsExtension =
+    current.identityMode === "principal" || snapshot.identityMode === "principal";
   const plan = await planAssets(
     parseStoredExtensionManifest(current.source, JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
-    // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
-    current.identityMode === "principal" || snapshot.identityMode === "principal",
+    { runsAsExtension, policy, builtinMeta },
   );
+  const existingGranted = runsAsExtension
+    ? await grantedRuntimeOperations(id, version, snapshot.contentHash)
+    : [];
+  // Refuse activating a different version that already carries a gated memory write grant while
+  // edited seeded memory scripts exist, even with force: true.
+  if (runsAsExtension && version !== current.activeVersion) {
+    await assertMemoryWriteGrantsAllowed(existingGranted);
+  }
   const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
   // The operations to grant: the ungranted ones, never an unsupported one.
   const ungranted = missing.length
     ? ((await versionRuntimeOperations(id, version))?.ungranted ?? [])
     : [];
+  const neededGated = gatedMemoryWriteOperations(ungranted);
+  const modifiedMemoryScripts =
+    runsAsExtension && neededGated.length > 0 ? await modifiedSeededMemoryReaderScripts() : [];
   // The catalog check reads the content itself, not only the hash stored next to it.
   const consent =
     opts.grant && ungranted.length > 0
@@ -306,11 +343,7 @@ export async function activateVersionWithGrants(
         )
       : null;
   const grantPlan = consent
-    ? plannedRuntimeGrants(
-        version,
-        await grantedRuntimeOperations(id, version, snapshot.contentHash),
-        ungranted,
-      )
+    ? plannedRuntimeGrants(version, existingGranted, ungranted, modifiedMemoryScripts)
     : { operations: [], skipped: null };
   const toGrant = grantPlan.operations;
   // Another version would run as the extension: refuse while its code uses operations that it
@@ -319,12 +352,17 @@ export async function activateVersionWithGrants(
     const left = missing.filter((operation) => !toGrant.includes(operation));
     if (left.length > 0) {
       const now = await versionRuntimeOperations(id, version);
+      const detail =
+        grantPlan.skipped ??
+        (modifiedMemoryScripts.length > 0
+          ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
+          : null);
       throw new ExtensionGrantsMissingError(
         version,
         left,
         now?.granted ?? [],
         now?.ungranted ?? [],
-        grantPlan.skipped,
+        detail,
       );
     }
   }
@@ -343,6 +381,17 @@ export async function activateVersionWithGrants(
       getStorage().transaction(async () => {
         await assertLocked(id);
         const before = await getExtensionById(id);
+        // Re-check carried grants inside the transaction in case a seeded script was edited
+        // between pre-check and commit.
+        if (
+          before &&
+          version !== before.activeVersion &&
+          (before.identityMode === "principal" || snapshot.identityMode === "principal")
+        ) {
+          await assertMemoryWriteGrantsAllowed(
+            await grantedRuntimeOperations(id, version, snapshot.contentHash),
+          );
+        }
         // Before the activation: it keeps the grants of the version that becomes active.
         const autoGranted =
           consent && opts.grant && toGrant.length > 0
@@ -356,7 +405,12 @@ export async function activateVersionWithGrants(
             : [];
         const row = await activateExtensionVersionSnapshot(id, version, opts.by);
         if (!row) return null;
-        refuseInlineScripts(plan, row.identityMode === "principal");
+        const txPolicy = policyForSource(row.source);
+        const txBuiltinMeta = txPolicy.name === "builtin" ? opts.builtinMeta : undefined;
+        refuseInlineScripts(
+          plan,
+          row.identityMode === "principal" && !txPolicy.allowInlineScriptNodes,
+        );
         await carryLegacyState(before, row);
         const agentId = await legacyAgentId(row);
         await reconcileAssets({
@@ -366,6 +420,8 @@ export async function activateVersionWithGrants(
           previousVersion: before?.activeVersion ?? null,
           actor: opts.by,
           actorAgentId: opts.agentId,
+          policy: txPolicy,
+          builtinMeta: txBuiltinMeta,
         });
         return { extension: row, autoGranted, autoGrantSkipped: grantPlan.skipped };
       }),
@@ -397,9 +453,13 @@ async function restoreEnabled(
 async function planAssets(
   manifest: Parameters<typeof preflightAssets>[0],
   files: Record<string, string>,
-  runsAsExtension: boolean,
+  opts: {
+    runsAsExtension: boolean;
+    policy?: ExtensionInstallPolicy;
+    builtinMeta?: BuiltinAssetMetadata;
+  },
 ): Promise<AssetPlan> {
-  const preflight = await preflightAssets(manifest, files, { runsAsExtension });
+  const preflight = await preflightAssets(manifest, files, opts);
   if (!preflight.ok) throw new ExtensionAssetsInvalidError(preflight.diagnostics);
   return preflight.plan;
 }
@@ -431,16 +491,20 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
  * rolls back the install.
  */
 export async function installExtensionWithAssets(
-  args: InstallExtensionArgs & { grant?: InstallGrant },
+  args: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
 ): Promise<InstallWithAssetsResult> {
   const existing = await getExtensionByName(args.manifest.name);
   const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
-  const plan = await planAssets(
-    args.manifest,
-    args.files,
+  const policy = policyForSource(args.source ?? "inline");
+  const builtinMeta = policy.name === "builtin" ? args.builtinMeta : undefined;
+  const plan = await planAssets(args.manifest, args.files, {
     // A new install and new content store a `principal` version.
-    existing?.contentHash !== contentHash || (await contentRunsAsExtension(existing, contentHash)),
-  );
+    runsAsExtension:
+      existing?.contentHash !== contentHash ||
+      (await contentRunsAsExtension(existing, contentHash)),
+    policy,
+    builtinMeta,
+  });
   // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
     getStorage().transaction(async () => {
@@ -450,7 +514,25 @@ export async function installExtensionWithAssets(
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
       const extension = installed.extension;
-      refuseInlineScripts(plan, await contentRunsAsExtension(extension, contentHash));
+      const txPolicy = policyForSource(extension.source);
+      const txBuiltinMeta = txPolicy.name === "builtin" ? args.builtinMeta : undefined;
+      refuseInlineScripts(
+        plan,
+        (await contentRunsAsExtension(extension, contentHash)) && !txPolicy.allowInlineScriptNodes,
+      );
+      if (
+        before &&
+        extension.activeVersion !== before.activeVersion &&
+        extension.identityMode === "principal"
+      ) {
+        await assertMemoryWriteGrantsAllowed(
+          await grantedRuntimeOperations(
+            extension.id,
+            extension.activeVersion,
+            extension.contentHash,
+          ),
+        );
+      }
       const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
       const autoGranted =
         args.grant && target !== null
@@ -474,6 +556,8 @@ export async function installExtensionWithAssets(
               previousVersion,
               actor: args.createdBy ?? null,
               actorAgentId: args.agentId,
+              policy: txPolicy,
+              builtinMeta: txBuiltinMeta,
             })
           : null;
       return { ...installed, assets, autoGranted };
@@ -547,7 +631,15 @@ export async function uninstallExtension(
     getStorage().transaction(async () => {
       await assertLocked(id);
       const assets = await removeAssets(id, opts.agentId);
-      await deleteExtension(id, opts.ownerOnly);
+      const deleted = await deleteExtension(id, opts.ownerOnly);
+      if (deleted) {
+        const removedMemories = await getStorage().repos.memory.deleteByOwner(
+          extensionMemoryOwner(id),
+        );
+        if (removedMemories > 0) {
+          getStorage().afterCommit(() => invalidateMemorySearchHealth());
+        }
+      }
       return assets;
     }),
   );

@@ -108,25 +108,36 @@ export type SkillSpec = {
   isComplex: boolean;
 };
 
+export type SkillSpecOverrides = {
+  scope?: "global" | "swarm";
+  systemDefault?: boolean;
+  userInvocable?: boolean;
+};
+
 /**
  * `hasFiles`: the skill ships bundled files. Workers fetch `skill_files` only for
  * complex skills, so a skill with files stored as simple loses them on refresh.
  */
-export function skillSpecOf(content: string, parsed: ParsedSkill, hasFiles: boolean): SkillSpec {
+export function skillSpecOf(
+  content: string,
+  parsed: ParsedSkill,
+  hasFiles: boolean,
+  overrides?: SkillSpecOverrides,
+): SkillSpec {
   return {
     name: parsed.name,
     description: parsed.description,
     content,
-    // Global skills are visible only to subscribed agents.
-    scope: "global",
-    systemDefault: false,
+    // Global skills are visible only to subscribed agents; built-in packages use swarm scope.
+    scope: overrides?.scope ?? "global",
+    systemDefault: overrides?.systemDefault ?? false,
     allowedTools: parsed.allowedTools ?? null,
     model: parsed.model ?? null,
     effort: parsed.effort ?? null,
     context: parsed.context ?? null,
     agent: parsed.agent ?? null,
     disableModelInvocation: parsed.disableModelInvocation === true,
-    userInvocable: parsed.userInvocable !== false,
+    userInvocable: overrides?.userInvocable ?? parsed.userInvocable !== false,
     sourceUrl: null,
     sourceRepo: null,
     sourcePath: null,

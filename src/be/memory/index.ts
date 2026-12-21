@@ -34,6 +34,11 @@ export function getMemoryStore(): MemoryStore {
   return memoryStore;
 }
 
+/** Drop cached search health when the store is already instantiated, without booting it. */
+export function invalidateMemorySearchHealth(): void {
+  memoryStore?.invalidateSearchHealth?.();
+}
+
 // The deployment env reader (see ../deployment-env). Unset, no URL counts as
 // operator config, so every one gets the SSRF check.
 export { setDeploymentEnvReader };

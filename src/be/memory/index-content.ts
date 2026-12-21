@@ -5,9 +5,13 @@
  * Callers: the POST /api/memory/index route (file-index hook, session
  * summaries) and the `memory-store` MCP tool (any harness, no file system).
  */
+import {
+  claimsExtensionActor,
+  extensionMemoryOwner,
+} from "@desplega/extensions/runtime-operations";
 import { chunkContent } from "@/be/chunking";
 import { getEmbeddingProvider, getMemoryStore } from "@/be/memory";
-import { assertKeyWritable, type MemoryKeyWriter } from "@/be/memory/key-guard";
+import { assertKeyWritable, MemoryKeyError, type MemoryKeyWriter } from "@/be/memory/key-guard";
 import { refreshLinks, storeLinks } from "@/be/memory/link-resolver";
 import { getStorage } from "@/be/storage";
 import type { AgentMemoryScope, AgentMemorySource } from "@/types";
@@ -50,6 +54,10 @@ export interface IndexMemoryContentParams {
    * a write the server makes on its own: the event then names no actor.
    */
   actorAgentId?: string | null;
+  /** Actor recorded on the initial version row when it differs from `agentId` (extensions). */
+  changedByAgentId?: string | null;
+  /** Whether wikilinks in stored content may resolve against shared swarm memories. Default true. */
+  includeSwarmLinks?: boolean;
 }
 
 export interface IndexMemoryContentResult {
@@ -73,6 +81,19 @@ export async function indexMemoryContent(
   params: IndexMemoryContentParams,
 ): Promise<IndexMemoryContentResult> {
   const { agentId, content, name, scope, source, sourceTaskId, sourcePath, tags } = params;
+
+  if (claimsExtensionActor(agentId)) {
+    const writerPrincipal = params.writer?.principal;
+    if (
+      writerPrincipal?.kind !== "extension" ||
+      agentId !== extensionMemoryOwner(writerPrincipal.extensionId)
+    ) {
+      throw new MemoryKeyError(
+        'memory owner cannot use the reserved "extension:" prefix',
+        "forbidden",
+      );
+    }
+  }
 
   // The key every chunk will carry. Gate it here, before any read or write, so
   // both callers (memory-store and POST /api/memory/index) pass the same check
@@ -147,6 +168,7 @@ export async function indexMemoryContent(
     contextKey: params.contextKey ?? null,
     intent: params.intent ?? "index memory content",
     key: rowKey,
+    ...(params.changedByAgentId !== undefined ? { changedByAgentId: params.changedByAgentId } : {}),
   }));
   const actorAgentId = params.actorAgentId ?? null;
   const memories =
@@ -160,9 +182,13 @@ export async function indexMemoryContent(
 
   // Resolve and store deterministic links (wikilinks, PR refs, agent-fs paths)
   if (agentId) {
+    const linkOptions =
+      params.includeSwarmLinks === undefined
+        ? undefined
+        : { includeSwarm: params.includeSwarmLinks };
     for (const memory of memories) {
       try {
-        await storeLinks(memory.id, agentId, memory.content);
+        await storeLinks(memory.id, agentId, memory.content, linkOptions);
       } catch (err) {
         console.error(`[memory] Link resolution failed for ${memory.id}:`, (err as Error).message);
       }

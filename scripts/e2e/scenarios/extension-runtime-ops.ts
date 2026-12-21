@@ -1172,7 +1172,7 @@ const FORCED_DENIED = [
   "mcp-server-create",
 ];
 // Not grantable: tools that act for an agent, or that no batch has opened yet.
-const FORCED_OUTSIDE = ["cancel-task", "steer-task", "poll-task", "memory-store"];
+const FORCED_OUTSIDE = ["cancel-task", "steer-task", "poll-task", "memory_rate"];
 const FORCED_CONTROL = "list-workflows";
 
 /**

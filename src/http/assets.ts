@@ -197,7 +197,7 @@ const detachAssetRoute = route({
   operationId: "assets_detach_from_extension",
   summary: "Detach an asset from its extension",
   description:
-    "Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
+    "Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
   tags: ["Assets"],
   params: z.object({ kind: ExtensionAssetKindSchema, id: z.string().min(1) }),
   responses: {

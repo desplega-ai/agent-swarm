@@ -37,6 +37,8 @@ const CURSOR_KEY = "memtax:cursor";
 // cursor order, with the same path enum, and hands its rows to lane B. B1 skips them so no learning is classified twice.
 // Not a /learnings/ row. A prefix test both engines run the same way (SQLite GLOB has no Postgres form).
 export const NOT_LEARNING = (alias: string) => `substr(COALESCE(${alias}key, ''), 1, 11) <> '/learnings/'`;
+// Exclude private extension memories so package text never reaches classification or shared memory.
+export const NOT_EXT_OWNER = (alias: string) => `substr(COALESCE(${alias}"agentId", ''), 1, 10) <> 'extension:'`;
 
 // Closed path enum, taxonomy §3.2, every long-term path under /longterm/ (2026-10-01). Anything not under
 // /longterm/ is inbox; `/inbox/<id>` is the explicit "fits nowhere" answer. `<slug>` = kebab, `<id>` = memory id.
@@ -297,7 +299,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
            SUM(CASE WHEN source='manual' AND ("createdAt" >= $1 OR "updatedAt" >= $1) THEN 1 ELSE 0 END) AS today,
            SUM(CASE WHEN ("createdAt" > $2 OR ("createdAt" = $2 AND id > $3)) THEN 1 ELSE 0 END) AS "backlogLeft",
            COUNT(*) AS curated
-         FROM agent_memory WHERE "chunkIndex" = 0 AND source IN ('manual','file_index') AND ${NOT_LEARNING("")}`,
+         FROM agent_memory WHERE "chunkIndex" = 0 AND source IN ('manual','file_index') AND ${NOT_LEARNING("")} AND ${NOT_EXT_OWNER("")}`,
         [since, cursorAt, cursor.id ?? ""],
       )
     )[0] ?? {};
@@ -306,7 +308,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
       SELECT m.id, m.name, m.scope, m.source, m."agentId", m.key, m.tags, m."accessCount", m.alpha, m.beta, m."totalChunks", m."createdAt",
         substr(m.content || CASE WHEN length(m.content) < ?P THEN COALESCE((SELECT c.content FROM agent_memory c WHERE c.key = m.key AND c.scope = m.scope AND COALESCE(c."agentId",'') = COALESCE(m."agentId",'') AND c."chunkIndex" = 1), '') ELSE '' END, 1, ?P) AS text,
         (SELECT COUNT(*) FROM memory_link l WHERE l."targetId" = m.id) AS "inLinks"
-      FROM agent_memory m WHERE m."chunkIndex" = 0 AND ${where}`;
+      FROM agent_memory m WHERE m."chunkIndex" = 0 AND ${NOT_EXT_OWNER("m.")} AND ${where}`;
     const P = a.previewChars;
     const today = todayCap
       ? await q("today", docSql(`m.source = 'manual' AND ${NOT_LEARNING("m.")} AND (m."createdAt" >= $1 OR m."updatedAt" >= $1) ORDER BY m."createdAt", m.id LIMIT $2`).replaceAll("?P", String(P)), [since, Math.min(todayCap, 400)])
@@ -445,7 +447,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
     // Control: B1 must write no memory. memtax-tagged rows touched since the plan window, and manual rows (memory-store /
     // inject-learning) written by the classify tasks. The runner's own session_summary/task_completion rows are not agent writes.
     const since = String(pl.since ?? new Date(Date.now() - 86400000).toISOString());
-    const mw = (await q("memory-writes", `SELECT COUNT(*) AS n FROM agent_memory WHERE CAST(tags AS text) LIKE '%memtax%' AND ("updatedAt" >= $1 OR "createdAt" >= $1)`, [since]))[0];
+    const mw = (await q("memory-writes", `SELECT COUNT(*) AS n FROM agent_memory WHERE CAST(tags AS text) LIKE '%memtax%' AND ("updatedAt" >= $1 OR "createdAt" >= $1) AND ${NOT_EXT_OWNER("")}`, [since]))[0];
     const memoryWrites = mw ? Number(mw.n) : null;
     const taskWrites = taskIds.length
       ? Number((await q("task-writes", `SELECT COUNT(*) AS n FROM agent_memory WHERE "sourceTaskId" IN (${placeholders(taskIds.length)}) AND source = 'manual'`, taskIds))[0]?.n ?? 0)

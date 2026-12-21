@@ -493,12 +493,13 @@ export default async function compoundInsights(args: any, ctx: any) {
   // SQL-light counts plus JS-side embedding similarity where available; prod
   // SQLite does not expose a scalar cosine_similarity() function.
   if (includeMemoryHealth) {
+    const notExt = `substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`;
     const memRows = rowsToObjects(
       await query(
         `SELECT scope, source, count(*) as cnt,
                      sum(case when "accessCount" = 0 then 1 else 0 end) AS "zeroAccess",
                      sum(case when "sourceTaskId" IS NOT NULL OR "sourcePath" IS NOT NULL then 1 else 0 end) AS referenced
-              FROM agent_memory GROUP BY scope, source ORDER BY scope, source`,
+              FROM agent_memory WHERE ${notExt} GROUP BY scope, source ORDER BY scope, source`,
       ),
     );
     const totalMem = memRows.reduce((s: number, r: any) => s + (r.cnt ?? 0), 0);
@@ -531,7 +532,8 @@ export default async function compoundInsights(args: any, ctx: any) {
                      round(CAST(alpha / nullif(alpha + beta, 0) AS numeric), 3) AS usefulness,
                      substr(content, 1, 180) AS preview
               FROM agent_memory
-              WHERE source IN ('session_summary','task_completion')
+              WHERE ${notExt}
+                AND source IN ('session_summary','task_completion')
                 AND "accessCount" >= 5
                 AND alpha <= beta
               ORDER BY "accessCount" DESC, beta DESC, id ASC LIMIT 10`,
@@ -548,7 +550,8 @@ export default async function compoundInsights(args: any, ctx: any) {
       await query(
         `SELECT source, count(*) as count
               FROM agent_memory
-              WHERE "accessCount" = 0
+              WHERE ${notExt}
+                AND "accessCount" = 0
                 AND ("sourceTaskId" IS NOT NULL OR "sourcePath" IS NOT NULL)
                 AND "createdAt" < $1
               GROUP BY source ORDER BY count DESC, source ASC`,
@@ -560,7 +563,8 @@ export default async function compoundInsights(args: any, ctx: any) {
       await query(
         `SELECT id, name, source, "accessCount", embedding
               FROM agent_memory
-              WHERE source IN ('session_summary','task_completion')
+              WHERE ${notExt}
+                AND source IN ('session_summary','task_completion')
                 AND embedding IS NOT NULL
               ORDER BY "accessCount" DESC, id ASC LIMIT 30`,
       ),

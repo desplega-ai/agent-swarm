@@ -28,7 +28,7 @@
       "type": "object",
       "properties": {
         "hooks": {
-          "description": "Bundle path of the hooks file. Optional: a package can ship only assets.",
+          "description": "Relative file path of the hooks file. Optional: an extension can ship only assets.",
           "type": "string",
           "minLength": 1
         },
@@ -47,7 +47,7 @@
               "file": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of the script source."
+                "description": "Relative file path of the script source."
               },
               "description": {
                 "type": "string",
@@ -96,7 +96,7 @@
                 "maxLength": 200
               },
               "task": {
-                "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
+                "description": "Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
                 "type": "string",
                 "minLength": 1
               },
@@ -207,7 +207,7 @@
               "file": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                "description": "Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
               }
             },
             "required": [
@@ -225,7 +225,7 @@
               "dir": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                "description": "Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
               }
             },
             "required": [
@@ -250,7 +250,7 @@
               "dir": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+                "description": "Relative directory path holding the template `config.json` and the files that its `files` map declares."
               }
             },
             "required": [
@@ -270,7 +270,7 @@
               "file": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+                "description": "Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
               }
             },
             "required": [
@@ -312,7 +312,7 @@
     "assets"
   ],
   "additionalProperties": false,
-  "$id": "https://github.com/desplega-ai/agent-swarm/blob/main/templates/extensions/manifest.schema.json",
+  "$id": "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json",
   "title": "Agent Swarm extension manifest",
-  "description": "Manifest for a predefined agent-swarm extension (templates/extensions/<name>/manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`: a declared script, `workflow`: a workflow of the bundle, or `task`: a Markdown task prompt), which this schema checks. A schedule also needs exactly one of cronExpression or intervalMs, and its target must exist in the bundle: build and install enforce those rules, not this schema."
+  "description": "Manifest for an Agent Swarm extension (manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`, `workflow`, or `task`), which this schema checks. Zod (`ExtensionManifestSchema` and `isSafeBundlePath`) is the validation authority for refinements not expressible in JSON Schema."
 }

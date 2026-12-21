@@ -66,7 +66,7 @@ const hashFail = (
 ): VerifyBundleHashResult => ({ ok: false, reason, diagnostics, computedHash });
 
 /**
- * Verify a bundle against its `contentHash` (and an optional `expectedHash`
+ * Verify extension files against `contentHash` (and an optional `expectedHash`
  * approved from the registry list). Pure, no I/O: parses `manifest` through
  * `ExtensionManifestSchema`, checks file paths with `isSafeBundlePath`, and
  * compares `bundleContentHash(manifest, files)` with the declared hashes.
@@ -88,9 +88,9 @@ export function verifyBundleHash(
   const fileDiagnostics: string[] = [];
   for (const [filePath, content] of Object.entries(input.files)) {
     if (!isSafeBundlePath(filePath)) {
-      fileDiagnostics.push(`Unsafe bundle file path: ${JSON.stringify(filePath)}`);
+      fileDiagnostics.push(`Unsafe extension file path: ${JSON.stringify(filePath)}`);
     } else if (typeof content !== "string") {
-      fileDiagnostics.push(`Bundle file ${JSON.stringify(filePath)} content must be a string`);
+      fileDiagnostics.push(`Extension file ${JSON.stringify(filePath)} content must be a string`);
     }
   }
   if (fileDiagnostics.length > 0) return hashFail("invalid_files", fileDiagnostics);
@@ -104,14 +104,14 @@ export function verifyBundleHash(
   if (computed !== input.contentHash) {
     return hashFail(
       "hash_mismatch",
-      [`Bundle contentHash mismatch: declared ${input.contentHash}, computed ${computed}`],
+      [`Extension contentHash mismatch: declared ${input.contentHash}, computed ${computed}`],
       computed,
     );
   }
   if (expectedHash !== undefined && computed !== expectedHash) {
     return hashFail(
       "hash_mismatch",
-      [`Bundle hash mismatch: expected ${expectedHash}, computed ${computed}`],
+      [`Extension hash mismatch: expected ${expectedHash}, computed ${computed}`],
       computed,
     );
   }

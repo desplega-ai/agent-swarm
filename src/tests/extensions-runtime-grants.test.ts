@@ -11,13 +11,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EXTENSION_RUNTIME_OPERATIONS } from "@desplega/extensions/runtime-operations";
+import {
+  EXTENSION_RUNTIME_OPERATIONS,
+  EXTENSION_SCOPE_OPERATIONS,
+} from "@desplega/extensions/runtime-operations";
 import { closeDatabase, startPostgres } from "../be/db/runtime";
 import {
   activateExtensionVersionSnapshot,
   installExtension,
   listExtensionRuns,
 } from "../be/extensions/db";
+import { SEED_SCRIPTS, SEEDED_MEMORY_READER_SCRIPTS } from "../be/seed-scripts";
 import { getStorage } from "../be/storage";
 import { activateVersionWithGrants, installExtensionWithAssets } from "../extensions/lifecycle";
 import {
@@ -32,12 +36,24 @@ const pgAdminUrl = process.env.STORAGE_TEST_POSTGRES_URL;
 
 describe("runtime grant operations", () => {
   test("list only operations that the extension runtime exposes today", () => {
+    const scopeOps = new Set<string>(EXTENSION_SCOPE_OPERATIONS);
     for (const operation of EXTENSION_RUNTIME_OPERATIONS) {
+      if (scopeOps.has(operation)) {
+        expect(isMcpToolAllowedForScripts(operation)).toBe(false);
+        continue;
+      }
       expect(isMcpToolAllowedForScripts(operation)).toBe(true);
     }
     for (const kvTool of ["kv-get", "kv-set", "kv-incr", "kv-delete"]) {
       expect(isMcpToolAllowedForScripts(kvTool)).toBe(true);
     }
+  });
+
+  test("SEEDED_MEMORY_READER_SCRIPTS lists every seeded script that references agent_memory", () => {
+    const expected = SEED_SCRIPTS.filter((script) => /agent_memory/i.test(script.source))
+      .map((script) => script.name)
+      .sort();
+    expect([...SEEDED_MEMORY_READER_SCRIPTS].sort()).toEqual(expected);
   });
 });
 

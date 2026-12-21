@@ -7,6 +7,7 @@
     "./agent-profiles": "./src/agent-profiles.ts",
     "./bundle-path": "./src/bundle-path.ts",
     "./hashes": "./src/hashes.ts",
+    "./listing": "./src/listing.ts",
     "./manifest-format": "./src/manifest-format.ts",
     "./operator-fields": "./src/operator-fields.ts",
     "./registry": "./src/registry.ts",
