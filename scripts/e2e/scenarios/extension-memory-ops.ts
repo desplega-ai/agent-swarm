@@ -12,6 +12,7 @@ import {
   callTool,
   createPinnedTask,
   ensureLead,
+  expectToolError,
   expectToolOk,
   registerAgent,
 } from "./knowledge-helpers";
@@ -103,7 +104,9 @@ const extension: SwarmExtension = (api) => {
     const raw = args.key.slice(${mark.length + 1});
     const slash = raw.indexOf("/");
     const op = slash === -1 ? raw : raw.slice(0, slash);
-    const payload = slash === -1 ? {} : JSON.parse(raw.slice(slash + 1));
+    const encoded = slash === -1 ? "" : raw.slice(slash + 1).replace(/-/g, "+").replace(/_/g, "/");
+    const padded = encoded + "=".repeat((4 - (encoded.length % 4)) % 4);
+    const payload = encoded ? JSON.parse(atob(padded)) : {};
     let result: unknown;
     try {
       if (op === "store") {
@@ -254,11 +257,13 @@ export const extensionMemoryOps: Scenario = {
       connectMcp: sut.connectMcp,
     };
 
+    let workerSession: Awaited<ReturnType<ScenarioContext["connectMcp"]>> | undefined;
     try {
       const admin = await adminToken(ctx.api, `e2e-mem-admin-${mark}`);
       const workerId = await registerAgent(ctx, `emem-worker-${mark}`);
       const leadId = await ensureLead(ctx);
-      const workerSession = await ctx.connectMcp(workerId);
+      const session = await ctx.connectMcp(workerId);
+      workerSession = session;
       const workerTaskId = await createPinnedTask(ctx, workerId, `emem foreign task ${mark}`);
 
       // Trigger hook via kv-get on workerSession and parse JSON from block reason.
@@ -267,21 +272,20 @@ export const extensionMemoryOps: Scenario = {
         op: string,
         payload: Record<string, unknown>,
       ): Promise<Report> => {
-        const res = await callTool(workerSession, "kv-get", {
-          key: `${prefix}-${op}/${JSON.stringify(payload)}`,
-        });
-        expect(res.isError === true, `${prefix} ${op} did not block: ${JSON.stringify(res)}`);
-        const text = String(res.text ?? "");
-        const start = text.indexOf("{");
-        const end = text.lastIndexOf("}");
-        expect(start !== -1 && end > start, `${prefix} ${op} had no JSON body: ${text}`);
-        return JSON.parse(text.slice(start, end + 1)) as Report;
+        const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+        const outcome = expectToolError(
+          await callTool(session, "kv-get", {
+            key: `${prefix}-${op}/${encoded}`,
+          }),
+          `${prefix} ${op}`,
+        );
+        return JSON.parse(outcome.message) as Report;
       };
 
       // ----------------------------------------------------------- Seed agent & swarm memories
       const privateName = `Private agent ${mark}`;
       const privateStored = expectToolOk(
-        await callTool(workerSession, "memory-store", {
+        await callTool(session, "memory-store", {
           name: privateName,
           content: `Worker private note ${mark}: narwhal${mark} eats figs.`,
           scope: "agent",
@@ -293,7 +297,7 @@ export const extensionMemoryOps: Scenario = {
 
       const swarmTargetName = `Swarm target ${mark}`;
       const swarmTargetStored = expectToolOk(
-        await callTool(workerSession, "memory-store", {
+        await callTool(session, "memory-store", {
           name: swarmTargetName,
           content: `Shared swarm target ${mark}: pangolin${mark} climbs trees.`,
           scope: "swarm",
@@ -304,7 +308,7 @@ export const extensionMemoryOps: Scenario = {
       await waitForEmbedding(ctx, swarmTargetId);
 
       const swarmLinkedStored = expectToolOk(
-        await callTool(workerSession, "memory-store", {
+        await callTool(session, "memory-store", {
           name: `Swarm linked ${mark}`,
           content: `Shared swarm linked ${mark}: see [[${swarmTargetName}]] and [[${privateName}]].`,
           scope: "swarm",
@@ -597,7 +601,7 @@ export const extensionMemoryOps: Scenario = {
 
       // Self-skip on post.memory.changed: extA heard worker's new write, never its own.
       const heardSwarm = expectToolOk(
-        await callTool(workerSession, "memory-store", {
+        await callTool(session, "memory-store", {
           name: `Worker heard check ${mark}`,
           content: `Worker heard check ${mark}: platypus${mark}.`,
           scope: "swarm",
@@ -799,6 +803,7 @@ export const extensionMemoryOps: Scenario = {
         `forced memory_rate row opened the tool: HTTP ${forcedRate.status} ${forcedRate.text.slice(0, 300)}`,
       );
     } finally {
+      await workerSession?.close().catch(() => {});
       await sut.stop();
     }
   },
