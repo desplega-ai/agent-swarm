@@ -203,9 +203,9 @@ const PLAN_MAX_STEPS = 100;
 const PLAN_STEP_MAX = 200;
 
 // Ends at the number, so `/files` and `#issuecomment-1` links count as the PR itself.
-// Only GitLab nests projects in subgroups.
+// Only GitLab nests projects in subgroups; its project path ends at the first `/-/`.
 const PR_URL_RE =
-  /https?:\/\/[^\s/]+\/(?:([^\s/]+\/[^\s/]+)\/pull|([^\s/]+(?:\/[^\s/]+)+)\/-\/merge_requests)\/(\d+)(?=[\s)\]>,.;:!?#/'"`]|$)/g;
+  /https?:\/\/[^\s/]+\/(?:([^\s/]+\/[^\s/]+)\/pull|([^\s/]+(?:\/(?!-\/)[^\s/]+)+)\/-\/merge_requests)\/(\d+)(?=[\s)\]>,.;:!?#/'"`]|$)/g;
 const PREVIEW_URL_RE = /preview[^\n]{0,40}?(https?:\/\/[^\s)\]>'"`]+)/gi;
 
 /** PR / MR URLs (labelled `owner/repo#N`) and URLs a line calls a preview. */

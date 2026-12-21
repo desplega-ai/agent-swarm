@@ -343,7 +343,8 @@ describe("session plan and externalUrls (items 1 and 4)", () => {
     ]);
     expect(
       extractSessionLinks(
-        "https://github.com/acme/api/pull/123abc https://github.com/acme/api/blob/main/pull/3",
+        "https://github.com/acme/api/pull/123abc https://github.com/acme/api/blob/main/pull/3 " +
+          "https://gitlab.com/acme/api/-/blob/main/docs/-/merge_requests/7",
       ),
     ).toEqual([]);
   });
