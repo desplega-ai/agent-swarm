@@ -232,6 +232,8 @@ import {
 } from "../utils/secret-scrubber";
 import {
   codexPlanFromClaim,
+  isSubscriptionCredential,
+  PLAN_SUBSCRIPTION_KEY_TYPES,
   planAllowsModelFamily,
   SUBSCRIPTION_KEY_TYPES,
 } from "../utils/subscription-plans";
@@ -4298,6 +4300,11 @@ export async function getSessionCostSummary(opts: {
   // `session_costs` deliberately carries no `userId` column — a task can be
   // re-attributed after the fact, so the human requester is resolved by joining
   // through the task (same shape as `getDailySpendForUser`).
+  const labels = await getCredentialLabels();
+  // A Mistral key with a Mistral plan set is a subscription; its type alone is not.
+  const subscriptionCredentials = [...labels.values()]
+    .filter((label) => PLAN_SUBSCRIPTION_KEY_TYPES.includes(label.keyType) && label.plan)
+    .map(({ keyType, keySuffix }) => ({ keyType, keySuffix }));
   const filter: SessionCostSummaryFilter = {
     startDate: opts.startDate,
     endDate: opts.endDate,
@@ -4309,6 +4316,7 @@ export async function getSessionCostSummary(opts: {
           ? { kind: "user", userId: opts.userId }
           : undefined,
     subscriptionKeyTypes: SUBSCRIPTION_KEY_TYPES,
+    subscriptionCredentials,
   };
   const totalsRow = await getStorage().repos.sessions.costSummaryTotals(filter);
 
@@ -4359,7 +4367,6 @@ export async function getSessionCostSummary(opts: {
   let byCredential: SessionCostByCredentialRow[] = [];
   if (groupBy === "both") {
     const rows = await getStorage().repos.sessions.costSummaryByCredential(filter);
-    const labels = await getCredentialLabels();
     byCredential = rows.map((row) => {
       const label =
         row.keyType && row.keySuffix
@@ -4368,7 +4375,7 @@ export async function getSessionCostSummary(opts: {
       return {
         ...row,
         name: label?.name ?? null,
-        subscription: row.keyType !== null && SUBSCRIPTION_KEY_TYPES.includes(row.keyType),
+        subscription: isSubscriptionCredential(row.keyType, label?.plan),
         plan: label?.plan ?? null,
         planSource: label?.planSource ?? null,
       };
@@ -4386,25 +4393,24 @@ function credentialKey(keyType: string, keySuffix: string): string {
  * Name and plan per credential (keyType + keySuffix), merged over its scope
  * rows. A manual plan wins over a detected one.
  */
-async function getCredentialLabels(): Promise<
-  Map<string, { name: string | null; plan: string | null; planSource: PlanSource | null }>
-> {
-  const rows = (await getStorage().repos.config.listKeyLabels()) as {
-    keyType: string;
-    keySuffix: string;
-    name: string | null;
-    plan: string | null;
-    planSource: PlanSource | null;
-  }[];
-  const labels = new Map<
-    string,
-    { name: string | null; plan: string | null; planSource: PlanSource | null }
-  >();
+type CredentialLabel = {
+  keyType: string;
+  keySuffix: string;
+  name: string | null;
+  plan: string | null;
+  planSource: PlanSource | null;
+};
+
+async function getCredentialLabels(): Promise<Map<string, CredentialLabel>> {
+  const rows = (await getStorage().repos.config.listKeyLabels()) as CredentialLabel[];
+  const labels = new Map<string, CredentialLabel>();
   for (const row of rows) {
     const key = credentialKey(row.keyType, row.keySuffix);
     const seen = labels.get(key);
     if (!seen) {
       labels.set(key, {
+        keyType: row.keyType,
+        keySuffix: row.keySuffix,
         name: row.name,
         plan: row.planSource === "estimated" ? null : row.plan,
         planSource: row.planSource,

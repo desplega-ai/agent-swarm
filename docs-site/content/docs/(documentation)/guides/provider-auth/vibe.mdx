@@ -11,6 +11,8 @@ For the adapter internals, see [Harness Providers](/docs/guides/harness-provider
 
 Create a Vibe CLI key in [Code › Extensions › Vibe CLI](https://chat.mistral.ai/code/extensions). It bills your plan's Vibe allowance (Free, paid or pay-as-you-go). A Mistral Studio API key from console.mistral.ai works too, but it bills per token. See [Vibe API keys](https://docs.mistral.ai/vibe/code/cli/api-keys-profiles).
 
+The swarm cannot tell the two kinds of key apart. Set your Mistral plan on a Vibe CLI key (**Set plan** on its row): the Usage page then lists it under Subscriptions and compares its runs with the plan's cost. A key without a plan stays pay-as-you-go.
+
 ## Configure the worker
 
 ```bash
