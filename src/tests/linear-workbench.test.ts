@@ -325,6 +325,28 @@ describe("session plan and externalUrls (items 1 and 4)", () => {
       { label: "Preview", url: "https://app-git-x.vercel.app" },
     ]);
     expect(extractSessionLinks("no links here, https://github.com/acme/app/issues/1")).toEqual([]);
+    // A sub-page, query or anchor still names the PR; a GitLab project can sit in subgroups.
+    expect(
+      extractSessionLinks(
+        "https://github.com/acme/api/pull/12/files https://github.com/acme/api/pull/13#issuecomment-1 " +
+          "https://github.com/acme/api/pull/14?w=1 https://github.com/acme/api/pull/12 " +
+          "https://gitlab.com/acme/platform/api/-/merge_requests/7/diffs",
+      ),
+    ).toEqual([
+      { label: "acme/api#12", url: "https://github.com/acme/api/pull/12" },
+      { label: "acme/api#13", url: "https://github.com/acme/api/pull/13" },
+      { label: "acme/api#14", url: "https://github.com/acme/api/pull/14" },
+      {
+        label: "acme/platform/api#7",
+        url: "https://gitlab.com/acme/platform/api/-/merge_requests/7",
+      },
+    ]);
+    expect(
+      extractSessionLinks(
+        "https://github.com/acme/api/pull/123abc https://github.com/acme/api/blob/main/pull/3 " +
+          "https://gitlab.com/acme/api/-/blob/main/docs/-/merge_requests/7",
+      ),
+    ).toEqual([]);
   });
 });
 
