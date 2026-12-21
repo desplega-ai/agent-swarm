@@ -34,6 +34,15 @@ import type { ExtensionPrincipal, RbacCheck, RbacDecision, RbacResource } from "
 const EXTENSION_TOOL_VERBS: Readonly<Record<string, readonly PermissionVerb[]>> = {
   "send-task": ["task.parent.attach"],
   "get-task-details": ["task.read.own"],
+  "app-get": ["app.use"],
+  "app-query": ["app.use"],
+  "app-rows-list": ["app.use"],
+  "app-row-get": ["app.use"],
+  "app-row-create": ["app.use"],
+  "app-rows-create": ["app.use"],
+  "app-row-patch": ["app.use"],
+  "app-row-delete": ["app.use"],
+  "app-rows-delete": ["app.use"],
   "memory-edit": ["memory.edit.any"],
   "memory-delete": ["memory.delete.any"],
 };
@@ -44,14 +53,18 @@ function granted(principal: ExtensionPrincipal, operation: string): boolean {
 }
 
 /**
- * A task is in scope when the extension created it. An owned resource (memory) is in scope only
- * when it is in the extension's private scope (`scope: "agent"` and `ownerAgentId: extension:<id>`).
- * Every other resource kind is out of scope.
+ * A task is in scope when the extension created it. An app is in scope when the extension's
+ * package currently manages it (`managedByExtensionId`). An owned resource (memory) is in scope
+ * only when it is in the extension's private scope (`scope: "agent"` and `ownerAgentId:
+ * extension:<id>`). Every other resource kind is out of scope.
  */
 function inExtensionScope(principal: ExtensionPrincipal, resource: RbacResource | undefined) {
   if (!resource || resource.kind === "none") return true;
   if (resource.kind === "task") {
     return isExtensionActor(resource.creatorAgentId, principal.extensionId);
+  }
+  if (resource.kind === "app") {
+    return resource.managedByExtensionId === principal.extensionId;
   }
   if (resource.kind === "owned") {
     return (
@@ -121,6 +134,9 @@ function extensionDenyReason(verb: PermissionVerb, resource: RbacResource | unde
   }
   if (resource?.kind === "task") {
     return `an extension gets '${verb}' only on a task that it created, inside a granted tool`;
+  }
+  if (resource?.kind === "app") {
+    return `an extension gets '${verb}' only on an app that its package manages, inside a granted tool`;
   }
   if (resource?.kind === "owned") {
     return `an extension gets '${verb}' only on a resource that it owns, inside a granted tool`;
