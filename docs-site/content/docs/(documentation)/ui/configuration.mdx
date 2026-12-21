@@ -3,6 +3,10 @@ title: "Configuration"
 description: "Manage operator-facing swarm settings from the dashboard — feature flags, thresholds, and defaults grouped by subsystem"
 ---
 
+kosa8 requires `KOSA8_API_KEY` and an HTTPS worker URL. A deployment `KOSA8_API_KEY` seeds the `builtin-kosa8` controller; without it, seeding creates no kosa8 controller.
+This provider does not use kosa8's heartbeat lease, so `KOSA8_DELETE_AFTER_SEC` in controller configuration is the safety net when the API stops: kosa8 deletes the sandbox that many seconds after it was created, whatever happens to the controller.
+See the [runtime provider runbook](https://github.com/desplega-ai/agent-swarm/blob/main/runbooks/runtime-providers.md#kosa8) for details.
+
 The **Configuration** page (Settings → Configuration, at `/settings/configuration` in the dashboard) surfaces the environment variables that shape how your swarm behaves — steering, memory retrieval, heartbeat and crash recovery, harness selection, integration toggles, security, workflow limits, and branding — as editable settings, so you can tune a running deployment without shelling into the host to edit `.env` files.
 
 ![The Configuration settings page](/ui/configuration-page.png)

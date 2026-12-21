@@ -110,6 +110,7 @@ export const MODEL_TIERS = ModelTierSchema.options;
  * Keep the two lists in sync — see
  * `thoughts/taras/plans/2026-07-01-agent-reasoning-effort-runtime-control.md`.
  */
+  "kosa8",
 export const ReasoningEffortSchema = z.enum(["off", "low", "medium", "high", "xhigh", "max"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 

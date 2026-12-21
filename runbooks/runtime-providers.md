@@ -1,5 +1,26 @@
 # Runtime providers
 
+## kosa8
+
+`KOSA8_API_KEY` is required. The key selects its org. `KOSA8_API_URL` selects another API endpoint (default `https://api.kosa8.com`).
+`KOSA8_REGION` picks a region (`us-ash1`, `eu-hel1`, or `us` / `eu`); without it, kosa8 uses the org default.
+With `KOSA8_API_KEY` in the API environment, seeding creates a `builtin-kosa8` controller and copies that key into its encrypted configuration.
+Without the key, seeding creates no kosa8 controller. Other controllers require their own stored key.
+`KOSA8_START_TIMEOUT_SEC`, and `KOSA8_TEARDOWN_TIMEOUT_SEC` apply only to the builtin kosa8 controller.
+Controller config overrides these defaults. Other kosa8 controllers set these values in controller config.
+
+The worker env is set on the sandbox at create. kosa8 keeps the values on the sandbox's host and never logs or returns them; the command line carries none.
+kosa8 takes at most 64 env vars per sandbox, so a larger worker env fails the provision before anything is created.
+The adapter stores the background command's id in the `kosa8.worker-exec` label.
+
+Pool `resources` select the smallest kosa8 size that covers them: 2 vCPU and 4 GiB, 4 and 8, 8 and 16, or 16 and 32.
+Larger requests fail. Without `resources`, kosa8 boots the image at 2 vCPU and 4 GiB.
+`KOSA8_DELETE_AFTER_SEC` (60 to 7776000) sets a lifetime after which kosa8 deletes the sandbox in any state.
+
+A running sandbox reports its worker command: `running`, `exited` for exit code 0, or `failed` for other exit codes. Without the `kosa8.worker-exec` label it reports `starting`.
+Pause sleeps the sandbox: kosa8 saves memory, processes, and disk and frees its RAM. Resume wakes it, and the worker continues where it was.
+The supervisor does not pause kosa8 runtimes in this release.
+
 An agent binds to a runtime pool. The pool chooses a controller that manages runtimes on an infrastructure target.
 The API owns database rows. Adapters in `src/runtime-providers/` call infrastructure APIs and must remain DB-free.
 Controllers can use the same adapters inside the API or in a separate process.
@@ -17,6 +38,7 @@ Use that controller's ID as the pool's placement.
 Mint a token with operator or authorized user credentials:
 
 ```bash
+bun run test:root -- src/tests/runtime-provider-registration.test.ts src/tests/runtime-providers-docker.test.ts src/tests/runtime-providers-e2b.test.ts src/tests/runtime-providers-boxd.test.ts src/tests/runtime-providers-kosa8.test.ts
 curl -s -X POST "$API/api/runtime-controllers/<controller-id>/token" \
   -H "Authorization: Bearer $AGENT_SWARM_API_KEY"
 ```
@@ -47,6 +69,7 @@ Commands carry an ID, operation, and payload. Results carry the same ID and succ
 Provision commands use `RUNTIME_PROVISION_TIMEOUT_SEC`, with a default of 300 seconds.
 Other commands have a 60-second timeout. A timeout fails only that command and preserves the socket.
 The remote protocol includes renewal, pause, and resume for E2B lease management.
+The remote controller CLI accepts static, Docker, E2B, boxd, and kosa8 providers. Kubernetes requires a built-in controller.
 The remote controller CLI accepts static, Docker, E2B, and boxd providers. Kubernetes requires a built-in controller.
 The API pings every 15 seconds and checks token validity.
 The CLI client also pings every 15 seconds. It drops a socket that receives no frame (message, ping, or pong) for 45 seconds and reconnects, so a network cut is detected within 60 seconds.
@@ -84,6 +107,7 @@ They do not increment provision failures, apply backoff, or change the pool circ
 | `docker` | `DockerRuntimeProvider` | Creates and starts worker containers through a local Unix socket. |
 | `e2b` | `E2BRuntimeProvider` | Creates worker sandboxes and starts `/docker-entrypoint.sh` as a tracked background process. |
 | `boxd` | `BoxdRuntimeProvider` | Creates isolated boxd microVMs and runs the worker image in each machine's Docker daemon. |
+| `kosa8` | `Kosa8RuntimeProvider` | Creates kosa8 Cloud microVM sandboxes booted from the worker image and starts `/docker-entrypoint.sh` as a background command. |
 | `k8s` | `KubernetesRuntimeProvider` | Creates worker pods through a built-in controller using the Kubernetes API. |
 
 Kubernetes controllers require `placement: "builtin"`. Remote Kubernetes controllers remain unsupported.
@@ -166,8 +190,10 @@ The controller sets `handle.controllerId`. Adapters never set it.
 
 Controllers supply a stable `ownerId` for their swarm. Keep this value stable across restarts.
 Adapters stamp `swarm.owner`, `swarm.runtime-id`, `swarm.pool-id`, and `swarm.agent-id` on every created runtime.
+These labels override user labels. Docker uses container labels, E2B uses sandbox metadata, boxd uses machine labels, and kosa8 uses sandbox labels.
 These labels override user labels. Docker uses container labels, E2B uses sandbox metadata, and boxd uses machine labels.
 Listing requires both the runtime label and the matching owner label. Runtimes without an owner label remain excluded.
+Two swarms on one Docker host, E2B team, boxd org, or kosa8 org must use different owner IDs.
 Two swarms on one Docker host, E2B team, or boxd org must use different owner IDs.
 Termination and status use explicit handles. Controllers must obtain those handles from their own records or owner-filtered lists.
 
@@ -345,6 +371,7 @@ Pools accept `cache: { mountPath: "/home/worker/.cache" }` or `null` (the defaul
 `RuntimeProviderTraits.persistentCache` is optional; absent means unsupported.
 The supervisor passes `ProvisionRequest.cache: { key, mountPath }`
 only to a controller that advertises the capability. The working disk still has
+`ephemeralDisk: true`. Docker is the first supported adapter; static, E2B, boxd, and kosa8
 `ephemeralDisk: true`. Docker is the first supported adapter; static, E2B, and boxd
 reject cache configuration until their adapters implement it.
 
@@ -555,6 +582,7 @@ The script exits unsuccessfully unless the task completes and its runtime disapp
 Omit `--owner-id` to generate an isolated owner. Use `--keep` to inspect the runtime after the task.
 Optional E2B smoke uses `--provider e2b`, an E2B template, and an HTTPS URL reachable by the sandbox.
 Optional boxd smoke uses `--provider boxd`, `BOXD_API_KEY` in the environment, a worker image, and an HTTPS URL reachable by the machine.
+Optional kosa8 smoke uses `--provider kosa8`, `KOSA8_API_KEY` in the environment, a worker image, and an HTTPS URL reachable by the sandbox.
 
 ## Push delivery
 

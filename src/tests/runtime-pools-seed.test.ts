@@ -26,6 +26,7 @@ beforeAll(async () => {
   await cleanup();
   initDb(path);
 });
+  ["kosa8", "KOSA8_API_KEY", "k8c_live_"],
 afterAll(async () => {
   closeDb();
   await cleanup();
