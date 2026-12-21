@@ -64,7 +64,7 @@ import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { carryUnhandledSteering, promotePendingSteeringForTask } from "../be/steering";
 import { getStorage } from "../be/storage";
 import type { HeartbeatAction, HeartbeatClassification } from "../extensions/contract";
-import { dispatchPre, extensionIdForCreator } from "../extensions/dispatcher";
+import { dispatchPre, extensionCreatorOf, extensionIdForCreator } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import {
   createPoolStarvationDecisionTask,
@@ -1100,6 +1100,8 @@ export async function runRebootSweep(): Promise<void> {
 
             const retryTask = await createTaskExtended(task.task, {
               parentTaskId: task.id,
+              // The retry runs the extension's text again, so it stays the extension's task.
+              creatorAgentId: extensionCreatorOf(task.creatorAgentId),
               agentId: preferredAgentId,
               routingReason:
                 preferredAgentId === undefined

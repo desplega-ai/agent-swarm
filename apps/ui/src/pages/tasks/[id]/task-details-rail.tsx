@@ -11,7 +11,6 @@ import type {
 } from "@/api/types";
 import { useGitHubWebUrl } from "@/app/status-context";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
-import { AgentLink } from "@/components/shared/agent-link";
 import { BitbucketMark } from "@/components/shared/bitbucket-mark";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { CopyValueButton } from "@/components/shared/copy-value-button";
@@ -20,6 +19,7 @@ import { EffortMark } from "@/components/shared/effort-mark";
 import { RelativeTime } from "@/components/shared/relative-time";
 import { SessionId } from "@/components/shared/session-id";
 import { TaskAttachmentsSection } from "@/components/shared/task-attachments-section";
+import { TaskCreatorLink } from "@/components/shared/task-creator";
 import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
 import { MiddleTruncation } from "@/components/ui/middle-truncation";
 import { Progress } from "@/components/ui/progress";
@@ -589,7 +589,10 @@ export function TaskDetailsRail({
           </RailRow>
           {task.creatorAgentId && task.creatorAgentId !== task.agentId ? (
             <RailRow label="Created by">
-              <AgentLink agentId={task.creatorAgentId} className={NARROW_INLINE_TARGET} />
+              <TaskCreatorLink
+                creatorAgentId={task.creatorAgentId}
+                className={NARROW_INLINE_TARGET}
+              />
             </RailRow>
           ) : null}
           {/* The task that started this one. The page's transcript lists the

@@ -11,10 +11,11 @@ import { api } from "../client";
 /** Run-log tail refresh cadence while the detail page is mounted. */
 const RUNS_REFETCH_MS = 10_000;
 
-export function useExtensions() {
+export function useExtensions({ enabled = true }: ExtensionQueryOptions = {}) {
   return useQuery({
     queryKey: ["extensions"],
     queryFn: () => api.fetchExtensions(),
+    enabled,
   });
 }
 

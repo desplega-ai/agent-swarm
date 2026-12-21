@@ -1,3 +1,4 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { isInTransaction } from "../be/db-client";
 import { setAssetsEnabled } from "../be/extensions/assets";
 import { insertExtensionRun, recordExtensionFailure, setExtensionState } from "../be/extensions/db";
@@ -105,6 +106,15 @@ export function extensionIdForCreator(
   creatorAgentId: string | null | undefined,
 ): string | undefined {
   return creatorAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? extensionIdForAgent(creatorAgentId);
+}
+
+/**
+ * The creator that a retry, resume or follow-up of a task keeps: its stored `extensionActorId`.
+ * The copy then stays the extension's task for the memory gate, the self-skip above and the
+ * grant scope. Any other creator gives `undefined`: each path keeps its own rule for it.
+ */
+export function extensionCreatorOf(creatorAgentId: string | null | undefined): string | undefined {
+  return creatorAgentId && claimsExtensionActor(creatorAgentId) ? creatorAgentId : undefined;
 }
 
 /**

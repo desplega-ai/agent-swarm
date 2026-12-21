@@ -89,6 +89,14 @@ export function extensionHref(extensionId: string): string {
   return `/settings/extensions/${encodeURIComponent(extensionId)}`;
 }
 
+/**
+ * The extension that created a task, from its `creatorAgentId`: the extension's actor ID
+ * `extension:<id>@<version>` (`extensionActorId` on the server). Null for an agent creator.
+ */
+export function extensionCreatorId(creatorAgentId: string | null | undefined): string | null {
+  return creatorAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? null;
+}
+
 /** Detail page of an asset, by ID. */
 export function assetHref(kind: ExtensionAssetKind, id: string): string {
   const encoded = encodeURIComponent(id);

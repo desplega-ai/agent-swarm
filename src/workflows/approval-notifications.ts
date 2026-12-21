@@ -14,6 +14,7 @@ import {
   updateApprovalRequestNotifications,
 } from "../be/db";
 import { approvalCancellationNotificationKey } from "../be/db/approvals";
+import { extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import { getSlackApp } from "../slack/app";
 import { buildApprovalAnswerButtons } from "../slack/approval-buttons";
@@ -629,6 +630,8 @@ export async function createApprovalFollowUpTask(
     routingReason: sourceTask.agentId ? "continuity" : undefined,
     routingSource: sourceTask.agentId ? "engine_default" : undefined,
     parentTaskId: request.sourceTaskId,
+    // The follow-up continues an extension's task, so it stays the extension's task.
+    creatorAgentId: extensionCreatorOf(sourceTask.creatorAgentId),
     source: "system",
     taskType: "hitl-follow-up",
     tags: ["hitl", "follow-up"],

@@ -12,6 +12,7 @@
 // (see plan §5.1). Operators audit via
 // `SELECT ... FROM budget_refusal_notifications WHERE follow_up_task_id IS NULL`.
 
+import { extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import type { AgentTask } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -27,7 +28,13 @@ export interface BudgetRefusalContext {
   /** The task that was refused (provides Slack context, description). */
   task: Pick<
     AgentTask,
-    "id" | "task" | "requestedByUserId" | "slackChannelId" | "slackThreadTs" | "slackUserId"
+    | "id"
+    | "task"
+    | "requestedByUserId"
+    | "slackChannelId"
+    | "slackThreadTs"
+    | "slackUserId"
+    | "creatorAgentId"
   >;
   /** Refusing agent id. */
   agentId: string;
@@ -117,6 +124,8 @@ export async function emitBudgetRefusalSideEffects(
           agentId: leadAgent.id,
           routingReason: "skill",
           routingSource: "engine_default",
+          // It quotes an extension's task, so it stays the extension's task.
+          creatorAgentId: extensionCreatorOf(ctx.task.creatorAgentId),
           source: "system",
           taskType: "follow-up",
           parentTaskId: ctx.task.id,
