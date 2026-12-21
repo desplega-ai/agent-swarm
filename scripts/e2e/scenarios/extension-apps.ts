@@ -7,6 +7,7 @@ import {
   asString,
   expect,
   expectStatus,
+  pollUntil,
 } from "../http";
 import type { FixtureSut, Scenario } from "../run";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
@@ -838,7 +839,19 @@ async function legacyPackage(
 /** Reads the swarm database with its grant, and writes its own state (no grant needed). */
 const PROBE = `import type { ScriptContext } from "swarm-sdk";
 
-export default async function probe(args: { value?: string; model?: string }, ctx: ScriptContext) {
+export default async function probe(
+  args: { value?: string; model?: string; holdMs?: number },
+  ctx: ScriptContext,
+) {
+  // Hold the run slot: mark the start, then wait for the release key, at most holdMs.
+  if (args.holdMs) {
+    await ctx.swarm.kv_set({ key: \`started-\${args.value}\`, value: true });
+    const deadline = Date.now() + args.holdMs;
+    while (Date.now() < deadline && !(await ctx.swarm.kv_getOrNull({ key: "release" }))) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return { held: args.value ?? null };
+  }
   let read = false;
   try {
     const result = (await ctx.swarm.db_query({ sql: "SELECT 1 AS one" })) as { success?: boolean };
@@ -967,12 +980,114 @@ async function appScripts(sut: FixtureSut, mark: string, workerId: string) {
     `the runs record the extension as their actor: ${JSON.stringify(recorded)}`,
   );
 
+  // App runs hold at most 4 of the 8 run slots and never wait. Four held actions take them.
+  const namespace = encodeURIComponent(`extension:${extensionId}`);
+  const lead = await api("POST", "/api/agents", {
+    body: { name: `e2e-appsrun-lead-${mark}`, role: "lead", isLead: true, status: "online" },
+  });
+  expectStatus(lead, [201], "register a lead");
+  const leadId = asString(asRecord(lead.json).id, "lead id");
+  const held = [1, 2, 3, 4].map((n) =>
+    api("POST", `/api/apps/${appId}/actions/probe`, {
+      body: { input: { value: `held-${n}`, holdMs: 25_000 } },
+    }),
+  );
+  const started = async () => {
+    for (const n of [1, 2, 3, 4]) {
+      const marker = await api(
+        "GET",
+        `/api/kv/_/${namespace}/${encodeURIComponent(`started-held-${n}`)}`,
+      );
+      if (marker.status !== 200) return false;
+    }
+    return true;
+  };
+  try {
+    expect(await pollUntil(started, 20_000, 200), "the four held actions did not start");
+    const heldRows = actors().length;
+    // A fifth action is refused at once with 429, and writes no run row.
+    const busy = await api("POST", `/api/apps/${appId}/actions/probe`, {
+      body: { input: { value: "busy" } },
+    });
+    expectStatus(busy, [429], "an action while the app slots are taken");
+    expect(
+      asRecord(busy.json).code === "too_many_runs" && actors().length === heldRows,
+      `busy action: ${busy.text.slice(0, 300)} rows ${actors().length}`,
+    );
+    // A sync pass fails at once with the code, and does not wait for a slot.
+    const syncStart = Date.now();
+    const busySync = await api("POST", `/api/apps/${appId}/sync`, { body: { model: "feed" } });
+    expectStatus(busySync, [200], "a sync while the app slots are taken");
+    const busyPass = asRecords(asRecord(busySync.json), "passes")[0];
+    expect(
+      busyPass?.code === "too_many_runs" &&
+        String(busyPass.error).startsWith("too_many_runs: ") &&
+        Date.now() - syncStart < 5_000,
+      `busy sync: ${busySync.text.slice(0, 400)}`,
+    );
+    // A timer fire of an app-sync-run schedule skips: no count toward auto-disable.
+    const scheduled = await api("POST", "/api/schedules", {
+      agentId: workerId,
+      body: {
+        name: `${name}-busy-sync`,
+        intervalMs: 1_000,
+        targetType: "script",
+        scriptName: "app-sync-run",
+        scriptArgs: { appId, model: "feed" },
+      },
+    });
+    expectStatus(scheduled, [201], "create a scheduled sync");
+    const scheduleId = asString(asRecord(scheduled.json).id, "schedule id");
+    try {
+      const fired = () =>
+        db.get<{ error: string | null }>(
+          sql`SELECT error FROM script_runs WHERE "scheduleId" = ${scheduleId} AND status = 'failed'`,
+        );
+      expect(await pollUntil(() => fired() !== undefined, 15_000, 200), "the schedule never fired");
+      // The scheduler records the outcome after the fire's run row: wait for it.
+      const readSchedule = async () => {
+        const read = asRecord((await api("GET", `/api/schedules/${scheduleId}`)).json);
+        return asRecord(read.schedule ?? read);
+      };
+      expect(
+        await pollUntil(async () => Boolean((await readSchedule()).lastErrorAt), 10_000, 200),
+        "the schedule recorded no outcome of its fire",
+      );
+      const row = await readSchedule();
+      const shown = { ...row, scriptArgs: undefined, key: undefined };
+      expect(
+        String(fired()?.error).includes("too_many_runs") &&
+          row.enabled === true &&
+          (row.consecutiveErrors ?? 0) === 0 &&
+          String(row.lastErrorMessage).includes("too_many_runs"),
+        `the busy scheduled sync counted as an error: ${fired()?.error} ${JSON.stringify(shown)}`,
+      );
+    } finally {
+      await api("DELETE", `/api/schedules/${scheduleId}`);
+    }
+  } finally {
+    // Ends the holds. Only the Lead may write the extension's own namespace.
+    const released = await api("PUT", `/api/kv/_/${namespace}/release`, {
+      agentId: leadId,
+      body: { value: true },
+    });
+    expectStatus(released, [200], "release the held actions");
+  }
+  const releasedAt = Date.now();
+  const done = await Promise.all(held);
+  expect(
+    done.every((response) => response.status === 200) &&
+      actors().length === 10 &&
+      Date.now() - releasedAt < 5_000,
+    `the held actions: ${done.map((response) => response.status).join(",")} rows ${actors().length}`,
+  );
+
   // A disabled installation runs nothing.
   expectStatus(await api("POST", `/api/extensions/${extensionId}/disable`), [200], "disable");
   const disabled = await api("POST", `/api/apps/${appId}/actions/probe`, { body: { input: {} } });
   expectNotRunnable(disabled, "the action of a disabled installation");
   expect(
-    disabled.text.includes("the extension is disabled") && actors().length === 6,
+    disabled.text.includes("the extension is disabled") && actors().length === 10,
     `disabled refusal: ${disabled.text.slice(0, 300)}`,
   );
   expectStatus(await api("POST", `/api/extensions/${extensionId}/enable`), [200], "enable again");
@@ -987,7 +1102,7 @@ async function appScripts(sut: FixtureSut, mark: string, workerId: string) {
     await api("POST", `/api/apps/${appId}/sync`, { body: { model: "feed" } }),
     "a sync of a detached package app",
   );
-  expect(actors().length === 6, `the detached app ran the script: ${JSON.stringify(actors())}`);
+  expect(actors().length === 10, `the detached app ran the script: ${JSON.stringify(actors())}`);
   expectStatus(await api("POST", `/api/extensions/${extensionId}/disable`), [200], "disable");
   expectStatus(await api("DELETE", `/api/extensions/${extensionId}`), [200], "uninstall");
 }
@@ -1062,7 +1177,11 @@ export const extensionApps: Scenario = {
     const fixture = await legacyExtensionsFixture(`extension-apps-${mark}`, [
       { id: legacy.id, name: legacyName, ...legacyBundle, enabled: true },
     ]);
-    const sut = await ctx.startFixtureSut(fixture, { EXTENSION_ALLOW_INLINE_INSTALL: "true" });
+    // A 1 s scheduler tick, so a schedule fires while four actions hold the app slots.
+    const sut = await ctx.startFixtureSut(fixture, {
+      EXTENSION_ALLOW_INLINE_INSTALL: "true",
+      SCHEDULER_INTERVAL_MS: "1000",
+    });
     try {
       await legacyPackage(sut, legacy);
       await invalidPackages(sut, mark);

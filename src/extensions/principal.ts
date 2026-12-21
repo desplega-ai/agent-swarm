@@ -361,7 +361,7 @@ export async function principalScriptRefusal(script: {
   if (!owner) return null;
   return (
     `script "${script.name}" belongs to extension "${owner.name}" and runs only as that extension, ` +
-    "from a schedule or workflow of the extension that nobody changed. " +
+    "from a schedule or workflow of the extension that nobody changed, or from an app action or sync source of an app that the extension manages. " +
     "Detach the script from the extension too, or use another script here."
   );
 }

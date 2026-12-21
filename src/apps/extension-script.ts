@@ -22,13 +22,14 @@ const appScriptRuns = createConcurrencyGate(EXTENSION_APP_SCRIPT_RUNS, 0);
  * Run the package script of an app action or a sync source as its extension (`appScriptBinding`
  * in src/extensions/managed-run.ts), as a schedule runs it: the extension's grants, no agent, no
  * secrets, connections or agent-fs, no file system. It never waits for a run slot: at the limit it
- * throws TooManyScriptRunsError at once.
+ * throws TooManyScriptRunsError at once. `onSlot` runs in the slot, before the credential.
  */
 export async function runAppScriptAsExtension(
   verified: VerifiedScriptRun,
   script: Pick<ScriptRecord, "source" | "executor">,
   args: unknown,
   provenance: ScriptRunProvenance,
+  onSlot?: () => Promise<void>,
 ): Promise<RunScriptOutput> {
   let started = false;
   try {
@@ -39,6 +40,7 @@ export async function runAppScriptAsExtension(
         verified.binding,
         provenance,
         "other",
+        onSlot ? { onSlot: () => onSlot() } : {},
       );
     });
   } catch (error) {

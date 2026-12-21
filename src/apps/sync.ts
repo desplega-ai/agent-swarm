@@ -67,6 +67,11 @@ export type SyncPassResult = {
   durationMs: number;
   invokedBy?: string;
   error?: string;
+  /**
+   * `too_many_runs`: the extension had no free run slot, so the package script did not start.
+   * Set only by the pass itself, never from script output.
+   */
+  code?: "too_many_runs";
   /** Set together when single-flight short-circuited this trigger — no pull, no writes. */
   skipped?: true;
   alreadyRunning?: true;
@@ -109,7 +114,10 @@ const MAX_ERROR_DETAIL_CHARS = 500;
 
 /** A pass failure with a message meant for an operator; never carries row churn. */
 class SyncPassError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code?: SyncPassResult["code"],
+  ) {
     super(message);
     this.name = "SyncPassError";
   }
@@ -355,7 +363,7 @@ async function pullAsExtension(
     output = await runAppScriptAsExtension(verified, script, input, { sourceScriptRunId: runId });
   } catch (error) {
     if (error instanceof TooManyScriptRunsError) {
-      throw new SyncPassError(`${error.code}: ${error.message}`);
+      throw new SyncPassError(`${error.code}: ${error.message}`, "too_many_runs");
     }
     throw error;
   }
@@ -1070,7 +1078,8 @@ async function executePass(args: {
         : error instanceof Error
           ? `${error.name}: ${error.message}`
           : String(error);
-    return finish({ ...base, ...counts, pulled, error: message });
+    const code = error instanceof SyncPassError ? error.code : undefined;
+    return finish({ ...base, ...counts, pulled, error: message, ...(code ? { code } : {}) });
   }
 }
 

@@ -230,6 +230,8 @@ const SyncPassResultSchema = z.object({
   durationMs: z.number(),
   invokedBy: z.string().optional(),
   error: z.string().optional(),
+  /** `too_many_runs`: the extension had no free run slot, so the package script did not start. */
+  code: z.literal("too_many_runs").optional(),
   skipped: z.literal(true).optional(),
   alreadyRunning: z.literal(true).optional(),
 });

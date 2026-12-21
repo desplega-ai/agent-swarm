@@ -1,21 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { runAppAction } from "../apps/action-runner";
 import { EXTENSION_APP_SCRIPT_RUNS } from "../apps/extension-script";
 import { type AppRecord, getApp } from "../apps/store";
-import { runAppSync } from "../apps/sync";
-import { closeDb, createAgent, createScheduledTask, getDbClient, initDb } from "../be/db";
-import { getScript, upsertScriptByName } from "../be/scripts/db";
+import { closeDb, getDbClient, initDb } from "../be/db";
+import { getScript } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { runScriptAsExtensionWithRunCredential } from "../be/scripts/run-credential";
-import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import {
   enableExtension,
   installExtensionWithAssets,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
 import { appScriptBinding, type VerifiedScriptRun } from "../extensions/managed-run";
-import { executeScheduleScript } from "../scheduler/scheduler";
 import * as scriptLoader from "../scripts-runtime/loader";
 
 const TEST_DB_PATH = `./test-extension-app-scripts-${process.pid}.sqlite`;
@@ -162,11 +158,11 @@ describe("package scripts of extension apps", () => {
     ).toEqual({ refusal: expect.stringContaining("changed while the run started") });
   });
 
-  // Runs held open under controlled concurrency: the API cannot keep four script runs in
-  // progress while a fifth call, a sync and a scheduled sync arrive.
-  test("app runs hold at most half of the run slots, and never wait", async () => {
+  // The 429, the sync refusal and the skipped scheduled sync are in extension-apps.ts. The
+  // fairness half needs a run of the extension that starts while app runs hold their slots: a
+  // hook, workflow or schedule run started in process at that moment.
+  test("the extension's own runs keep a slot while app runs hold theirs", async () => {
     const feeds = await installPackage("feeds");
-    const lead = await createAgent({ name: "app-scripts-lead", isLead: true, status: "idle" });
     const release = Promise.withResolvers<void>();
     let held = 0;
     const runScript = spyOn(scriptLoader, "runScript").mockImplementation(async (input) => {
@@ -182,34 +178,7 @@ describe("package scripts of extension apps", () => {
     try {
       for (let i = 0; i < 100 && held < EXTENSION_APP_SCRIPT_RUNS; i++) await Bun.sleep(10);
       expect(held).toBe(EXTENSION_APP_SCRIPT_RUNS);
-
-      // An interactive action is refused at once with 429: nothing ran.
-      expect(await action(feeds.app)).toMatchObject({
-        status: 429,
-        body: { code: "too_many_runs", error: expect.stringContaining("app actions and syncs") },
-      });
-      const sync = await runAppSync({ appId: feeds.app.id });
-      expect(sync.passes[0]?.error).toStartWith("too_many_runs: ");
-
-      // A scheduled sync that only the limit refused skips its fire: no error of the schedule.
-      const { script: appSyncRun } = await upsertScriptByName({
-        name: "app-sync-run",
-        scope: "global",
-        source: appSyncRunSrc as unknown as string,
-        description: "Sync",
-        intent: "Sync",
-        signatureJson: "{}",
-        embeddingMode: "skip",
-      });
-      const schedule = await createScheduledTask({
-        name: "feeds-sync",
-        intervalMs: 60_000,
-        targetType: "script",
-        scriptName: appSyncRun.name,
-        scriptArgs: { appId: feeds.app.id },
-        createdByAgentId: lead.id,
-      });
-      await expect(executeScheduleScript(schedule)).rejects.toBeInstanceOf(TooManyScriptRunsError);
+      expect(await action(feeds.app)).toMatchObject({ status: 429 });
 
       // The extension's own runs (hooks, workflows, schedules) still find a slot.
       const binding = (await appScriptBinding(

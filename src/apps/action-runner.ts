@@ -12,7 +12,7 @@ import { EXTENSION_SCRIPT_NOT_RUNNABLE, extensionActorId } from "../extensions/p
 import { resolveTemplate } from "../prompts/resolver";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { ontologyChain } from "../utils/origin-chain";
-import { getCurrentRunProvenance } from "../utils/request-auth-context";
+import { getCurrentRunProvenance, type ScriptRunProvenance } from "../utils/request-auth-context";
 import { scrubObject } from "../utils/secret-scrubber";
 import { checkOrigin } from "../workflows/origin-guard";
 import { matchesFilter } from "../workflows/wait-filter";
@@ -223,21 +223,30 @@ export async function runAppAction({
     // action's response already carries the result and the detailed error.
     const runId = crypto.randomUUID();
     const scriptInput = { ...action.args, ...input, app: { id: app.id }, caller };
+    // The chain makes rows the script writes carry this action. An untracked
+    // run gets no sourceScriptRunId, so no child points at a missing parent.
+    const provenance: ScriptRunProvenance = {
+      objectChain: [...callerChain, self],
+      depth: (getCurrentRunProvenance()?.depth ?? 0) + 1,
+    };
     let recorded = false;
-    try {
-      await recordInlineScriptRun({
-        id: runId,
-        agentId: runAsAgentId,
-        source: script.source,
-        args: { app: { id: app.id }, action: name },
-        scriptName: script.name,
-        status: "running",
-        startedAt: new Date().toISOString(),
-      });
-      recorded = true;
-    } catch {
-      // swallow: the row is observability and the wait handle; the action still runs, untracked.
-    }
+    const record = async () => {
+      try {
+        await recordInlineScriptRun({
+          id: runId,
+          agentId: runAsAgentId,
+          source: script.source,
+          args: { app: { id: app.id }, action: name },
+          scriptName: script.name,
+          status: "running",
+          startedAt: new Date().toISOString(),
+        });
+        recorded = true;
+        provenance.sourceScriptRunId = runId;
+      } catch {
+        // swallow: the row is observability and the wait handle; the action still runs, untracked.
+      }
+    };
     const finish = async (status: "completed" | "failed") => {
       if (!recorded) return;
       try {
@@ -251,23 +260,21 @@ export async function runAppAction({
         // swallow: the action already ran.
       }
     };
-    // The chain makes rows the script writes carry this action. An untracked
-    // run gets no sourceScriptRunId, so no child points at a missing parent.
-    const provenance = {
-      ...(recorded ? { sourceScriptRunId: runId } : {}),
-      objectChain: [...callerChain, self],
-      depth: (getCurrentRunProvenance()?.depth ?? 0) + 1,
-    };
     let output: Awaited<ReturnType<typeof runSavedScriptAsAgent>>;
     try {
-      output = extension
-        ? await runAppScriptAsExtension(extension, script, scriptInput, provenance)
-        : await runSavedScriptAsAgent({
-            script,
-            input: scriptInput,
-            agentId: runAsAgentId,
-            provenance,
-          });
+      if (extension) {
+        // The row is written in the run slot, before the credential: a call that the run limit
+        // refuses writes no row.
+        output = await runAppScriptAsExtension(extension, script, scriptInput, provenance, record);
+      } else {
+        await record();
+        output = await runSavedScriptAsAgent({
+          script,
+          input: scriptInput,
+          agentId: runAsAgentId,
+          provenance,
+        });
+      }
     } catch (err) {
       await finish("failed");
       // The extension has no free run slot: the caller may try again, nothing ran.
