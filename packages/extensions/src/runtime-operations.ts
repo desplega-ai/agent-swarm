@@ -90,8 +90,21 @@ export function createCallLimiter(limit = EXTENSION_CREATE_CALLS_PER_MINUTE, win
   };
 }
 
-/** The most `script-run` calls one installation may make per minute. */
+/**
+ * The most script runs one installation may start per minute, in one process: its `script-run`
+ * calls and the `swarm-script` nodes of the workflow runs that it starts or retries, together.
+ */
 export const EXTENSION_SCRIPT_RUNS_PER_MINUTE = 60;
+
+/**
+ * The most workflow runs that one installation started or retried and that are in progress
+ * (running or waiting) at once. `trigger-workflow` and `retry-workflow-run` refuse past it. Runs
+ * that a person, a schedule or a webhook starts do not count.
+ */
+export const EXTENSION_ACTIVE_RUNS = 8;
+
+/** The most items of one `foreach` in a workflow run that an installation started or retried. */
+export const EXTENSION_RUN_FOREACH_ITEMS = 16;
 
 /**
  * The most script runs of one installation that may be in progress at once, in one process. The

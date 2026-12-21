@@ -72,7 +72,7 @@ import { runWithNodeDeadline } from "./node-timeout";
 import { overEventRateCap, RATE_CAP_ERROR } from "./origin-guard";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { renderWorkflowParams } from "./run-definition";
-import { decideWorkflowRunPrincipal } from "./run-principal";
+import { decideWorkflowRunPrincipal, ExtensionStartRefusedError } from "./run-principal";
 import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
@@ -101,10 +101,11 @@ export interface WorkflowExecutionOptions {
    */
   triggeredByAgentId?: string;
   /**
-   * A principal-mode extension that starts a workflow of its own package. When the workflow no
-   * longer belongs to it at pin time, the run's nodes refuse (`decideWorkflowRunPrincipal`).
+   * A principal-mode extension (and its version) that starts a workflow of its own package. The
+   * start throws ExtensionStartRefusedError, with no run, when the workflow needs setup or no
+   * longer belongs to that active version at pin time (`decideWorkflowRunPrincipal`).
    */
-  triggeredByExtensionId?: string;
+  triggeredByExtension?: { extensionId: string; version: number };
   triggerType?: "schedule" | "manual" | "event" | "api";
   /** Set when a `sub-workflow` step starts this run as its child. */
   parentStepId?: string;
@@ -186,6 +187,10 @@ export async function startWorkflowExecution(
     workflowPreflightInput(workflow),
     await getAutomationSetupStates(),
   );
+  // The shared setup failure run has no starter, so the extension could not read it.
+  if (preflight.state === "needs_setup" && options.triggeredByExtension) {
+    throw new ExtensionStartRefusedError(preflight.failureReason!, "needs_setup");
+  }
   if (preflight.state === "needs_setup" && !options.parentStepId) {
     const { runId, recorded } = await getStorage().transaction(async () => {
       const failure = await recordWorkflowPreflightFailure({
@@ -416,8 +421,12 @@ async function createRunWithInitialState(
     const principal = await decideWorkflowRunPrincipal(
       pinSource,
       options.triggeredByAgentId,
-      options.triggeredByExtensionId,
+      options.triggeredByExtension,
     );
+    // Thrown inside the transaction: no run row, and no idempotency record.
+    if (options.triggeredByExtension && principal.ok === false) {
+      throw new ExtensionStartRefusedError(principal.error);
+    }
     await createWorkflowRun({
       id: runId,
       workflowId: workflow.id,

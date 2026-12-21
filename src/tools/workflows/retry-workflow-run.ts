@@ -2,7 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getWorkflowRun } from "@/be/db";
 import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
-import { extensionOwnsRun, extensionRunRefusal, outOfScope } from "@/tools/extension-scope";
+import {
+  extensionOwnsRun,
+  extensionRunRefusal,
+  outOfScope,
+  reserveExtensionRun,
+  tooManyActiveRuns,
+} from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -45,7 +51,13 @@ export const registerRetryWorkflowRunTool = (server: McpServer) => {
         }
         if (!(await getWorkflowRunSummary(runId)))
           return toolErr(`Workflow run not found: ${runId}`);
-        await retryFailedRun(runId, getExecutorRegistry());
+        const release = extension ? await reserveExtensionRun(extension) : undefined;
+        if (release === null) return tooManyActiveRuns();
+        try {
+          await retryFailedRun(runId, getExecutorRegistry());
+        } finally {
+          release?.();
+        }
         return toolOk(`Retrying workflow run ${runId}.`);
       } catch (err) {
         return toolErr(String(err));

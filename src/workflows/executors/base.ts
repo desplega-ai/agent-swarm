@@ -123,7 +123,8 @@ export abstract class BaseExecutor<
 
     // Every executor call passes here: steps, foreach bodies, retries and validation.
     const refused = await extensionRunNodeRefusal(this.type, configResult.data, input.meta?.runId);
-    if (refused) return { status: "failed", error: `Forbidden: ${refused}.` };
+    // No retry can pass it: the node's retry policy and a validation retry must not repeat it.
+    if (refused) return { status: "failed", error: refused, retryable: false };
 
     let result: ExecutorResult<z.infer<TOutput>>;
     try {

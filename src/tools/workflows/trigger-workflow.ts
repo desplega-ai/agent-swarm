@@ -11,7 +11,13 @@ import {
 } from "@/be/db/workflow-idempotency";
 import { extensionActorId } from "@/extensions/principal";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/http/idempotency-key";
-import { extensionManages, extensionRunRefusal, outOfScope } from "@/tools/extension-scope";
+import {
+  extensionManages,
+  extensionRunRefusal,
+  outOfScope,
+  reserveExtensionRun,
+  tooManyActiveRuns,
+} from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -22,6 +28,7 @@ import {
 import { getExecutorRegistry, startWorkflowExecution } from "@/workflows";
 import { TriggerSchemaError } from "@/workflows/engine";
 import { extensionStartRefusal } from "@/workflows/extension-run-nodes";
+import { ExtensionStartRefusedError } from "@/workflows/run-principal";
 
 /**
  * Answer from the run already accepted under this key, or null when there is
@@ -67,7 +74,8 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
           .optional()
           .describe(
             "Default true: return after the run's instant steps ran, when it finishes or parks at its first async step. " +
-              "false: return as soon as the run is created and walk it in the background. Use false from a script or step that only needs the runId.",
+              "false: return as soon as the run is created and walk it in the background. Use false from a script or step that only needs the runId. " +
+              "An extension's call defaults to false: its hook has a short time limit, and a pre hook holds the request of its event.",
           ),
         idempotencyKey: z
           .string()
@@ -131,19 +139,22 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
         // The executor refuses such nodes too: the definition can change after this check.
         const refused = extension && extensionStartRefusal(workflow);
         if (refused) return toolErr(`Forbidden: ${refused}.`, { data: { code: "forbidden" } });
+        const release = extension ? await reserveExtensionRun(extension) : undefined;
+        if (release === null) return tooManyActiveRuns();
         let accepted: { runId: string; skipped: boolean } | undefined;
         let runId: string;
         try {
           runId = await startWorkflowExecution(workflow, triggerData ?? {}, getExecutorRegistry(), {
             triggerType: "manual",
             triggeredByAgentId: extension ? extensionActorId(extension) : requestInfo.agentId,
-            triggeredByExtensionId: extension?.extensionId,
-            // An extension names no person: the run records only the extension.
-            requestedByUserId: extension
-              ? undefined
-              : ((await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
-                undefined),
-            detach: wait === false,
+            triggeredByExtension: extension && {
+              extensionId: extension.extensionId,
+              version: extension.version,
+            },
+            requestedByUserId:
+              (await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
+              undefined,
+            detach: extension ? wait !== true : wait === false,
             // Recorded in the run's own transaction: the key exists if and
             // only if the run committed.
             accept: claim
@@ -166,7 +177,17 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
             const replayed = await replayAcceptedTrigger(claim);
             if (replayed) return replayed;
           }
+          if (err instanceof ExtensionStartRefusedError) {
+            return toolErr(
+              err.code === "needs_setup"
+                ? `Workflow "${workflow.name}" needs setup, so no run started: ${err.message}`
+                : `Forbidden: ${err.message}.`,
+              { data: { code: err.code } },
+            );
+          }
           throw err;
+        } finally {
+          release?.();
         }
 
         // Check if the run was skipped due to cooldown

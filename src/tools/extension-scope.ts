@@ -1,6 +1,13 @@
-import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
+import {
+  EXTENSION_ACTIVE_RUNS,
+  TooManyScriptRunsError,
+} from "@desplega/extensions/runtime-operations";
 import { recordInlineScriptRun } from "@/be/db";
-import { getWorkflowRunPrincipalRow, getWorkflowRunSummary } from "@/be/db/workflow-runs";
+import {
+  countActiveExtensionStartedRuns,
+  getWorkflowRunPrincipalRow,
+  getWorkflowRunSummary,
+} from "@/be/db/workflow-runs";
 import { getScript } from "@/be/scripts/db";
 import { runScriptAsExtensionWithRunCredential } from "@/be/scripts/run-credential";
 import { getStorage } from "@/be/storage";
@@ -37,6 +44,40 @@ export function extensionRunRefusal(): SwarmToolResult | null {
         data: { code: "forbidden" },
       })
     : null;
+}
+
+/** Starts and retries of each installation that passed the check and still run, in this process. */
+const startingRuns = new Map<string, number>();
+
+/**
+ * A place for one run that the extension starts or retries, or null at EXTENSION_ACTIVE_RUNS: its
+ * runs in progress (running or waiting, any version) and its starts in progress in this process.
+ * Call the returned release when the start or retry call ends. A run that it created meanwhile
+ * may count twice until then, so the check can refuse early, never late.
+ */
+export async function reserveExtensionRun(
+  extension: ExtensionPrincipal,
+): Promise<(() => void) | null> {
+  const id = extension.extensionId;
+  const active = await countActiveExtensionStartedRuns(id);
+  const starting = startingRuns.get(id) ?? 0;
+  if (active + starting >= EXTENSION_ACTIVE_RUNS) return null;
+  startingRuns.set(id, starting + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (startingRuns.get(id) ?? 1) - 1;
+    if (left > 0) startingRuns.set(id, left);
+    else startingRuns.delete(id);
+  };
+}
+
+export function tooManyActiveRuns(): SwarmToolResult {
+  return toolErr(
+    `Too many runs: an extension may have at most ${EXTENSION_ACTIVE_RUNS} workflow runs that it started or retried in progress (running or waiting) at once. Wait for one to end, or ask an operator to cancel one.`,
+    { data: { code: "too_many_runs" } },
+  );
 }
 
 /** True when the extension's package manages the live workflow or script. */

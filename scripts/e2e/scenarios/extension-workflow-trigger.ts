@@ -1,4 +1,9 @@
-import { sql } from "../db";
+import {
+  EXTENSION_ACTIVE_RUNS,
+  EXTENSION_RUN_FOREACH_ITEMS,
+  EXTENSION_SCRIPT_RUNS_PER_MINUTE,
+} from "@desplega/extensions/runtime-operations";
+import { editDbFixture, loadDbFixture, sql, sqlList } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { cancelQuietly } from "./core-helpers";
@@ -22,7 +27,14 @@ import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./w
  * - It retries a failed run that it started, not a person's run, and not a run of an older version.
  * - A script node of its own workflow that starts the workflow again is refused: a run never
  *   starts a run. An agent's trigger records the agent, as on main.
+ * - `wait` defaults to false for an extension, and an explicit `wait: true` still waits. A
+ *   workflow that needs setup is refused with no run.
+ * - At most EXTENSION_ACTIVE_RUNS of its runs are in progress: a start or a retry past it is
+ *   refused. A foreach of more than EXTENSION_RUN_FOREACH_ITEMS items fails before it writes its
+ *   items, and its swarm-script nodes share the script runs per minute with its script-run calls.
  * - Its starts, retries and sends share one count of 60 per minute.
+ * - A person's retry of a run that an extension started (a fixture: the run row exists before
+ *   the API starts) still meets the node rule in the executor.
  */
 
 type Json = Record<string, unknown>;
@@ -56,7 +68,16 @@ const extension: SwarmExtension = (api) => {
     try {
       if (op === "trigger") {
         return block(JSON.stringify(summary(
-          await ctx.swarm.workflow_trigger({ id: first, triggerData: { id: first }, wait: false }),
+          await ctx.swarm.workflow_trigger({ id: first, triggerData: { id: first } }),
+        )));
+      }
+      if (op === "triggerwait") {
+        return block(JSON.stringify(summary(await ctx.swarm.workflow_trigger({ id: first, wait: true }))));
+      }
+      if (op === "items") {
+        const items = Array.from({ length: Number(second) }, (_, i) => ({ id: "item" + i }));
+        return block(JSON.stringify(summary(
+          await ctx.swarm.workflow_trigger({ id: first, triggerData: { items } }),
         )));
       }
       if (op === "retry") {
@@ -69,9 +90,10 @@ const extension: SwarmExtension = (api) => {
         const taskIds: string[] = [];
         let refusal: unknown;
         for (let i = 0; i < Number(first) && refusal === undefined; i++) {
+          // Each run ends before the next call, so the runs in progress stay below their limit.
           const answer = (
             i % 2 === 0
-              ? await ctx.swarm.workflow_trigger({ id: second, wait: false })
+              ? await ctx.swarm.workflow_trigger({ id: second, wait: true })
               : await ctx.swarm.task_send({ task: "e2e trigger ${mark} burst " + i, allowDuplicate: true })
           ) as Answer;
           if (answer.success !== true) refusal = answer.message ?? answer.data?.error ?? answer.status;
@@ -95,8 +117,12 @@ export default extension;
 
 const ECHO_SCRIPT = `import type { ScriptContext } from "swarm-sdk";
 
-export default async function echo(args: { label?: string; fail?: string }, _ctx: ScriptContext) {
+export default async function echo(
+  args: { label?: string; fail?: string; ms?: number },
+  _ctx: ScriptContext,
+) {
   if (args.fail) throw new Error("echo failed on purpose");
+  if (args.ms) await new Promise((resolve) => setTimeout(resolve, args.ms));
   return { echo: args.label ?? "none" };
 }
 `;
@@ -128,6 +154,9 @@ const scriptNode = (script: string, args: Json) => `    - id: step
         scope: global
         args: ${JSON.stringify(args)}
 `;
+
+/** How long the flow workflow's script sleeps. */
+const FLOW_MS = 2_000;
 
 const ROUTE_NODE = `    - id: route
       type: property-match
@@ -223,16 +252,30 @@ export const extensionWorkflowTrigger: Scenario = {
             { name: `${a}-echo`, file: "scripts/echo.ts", description: "Echo" },
             { name: `${a}-self`, file: "scripts/self.ts", description: "Start itself" },
           ],
-          workflows: ["flow", "fail", "route", "ask", "each", "event", "leaky", "self"].map(
-            (name) => ({ file: `workflows/${name}.yaml` }),
-          ),
+          workflows: [
+            "flow",
+            "fail",
+            "route",
+            "ask",
+            "each",
+            "event",
+            "leaky",
+            "self",
+            "hold",
+            "wide",
+            "setup",
+          ].map((name) => ({ file: `workflows/${name}.yaml` })),
         },
       });
       const files = {
         "hooks.ts": hooks(mark),
         "scripts/echo.ts": ECHO_SCRIPT,
         "scripts/self.ts": SELF_SCRIPT,
-        "workflows/flow.yaml": oneNode(`${a}-flow`, scriptNode(`${a}-echo`, { label: "flow" })),
+        // Long enough to see whether the trigger waited for it.
+        "workflows/flow.yaml": oneNode(
+          `${a}-flow`,
+          scriptNode(`${a}-echo`, { label: "flow", ms: FLOW_MS }),
+        ),
         "workflows/fail.yaml": oneNode(`${a}-fail`, scriptNode(`${a}-echo`, { fail: "yes" })),
         "workflows/route.yaml": oneNode(`${a}-route`, ROUTE_NODE),
         "workflows/ask.yaml": oneNode(
@@ -274,6 +317,31 @@ export const extensionWorkflowTrigger: Scenario = {
           `${a}-self`,
           scriptNode(`${a}-self`, { id: "{{trigger.id}}" }),
         ),
+        "workflows/hold.yaml": oneNode(
+          `${a}-hold`,
+          `    - id: hold
+      type: wait
+      config:
+        mode: time
+        durationMs: 86400000
+`,
+        ),
+        "workflows/wide.yaml": oneNode(
+          `${a}-wide`,
+          `    - id: each
+      type: foreach
+      config:
+        over: "{{trigger.items}}"
+        itemKey: id
+        body:
+          type: swarm-script
+          config:
+            scriptName: ${a}-echo
+            scope: global
+            args: { "label": "wide" }
+`,
+        ),
+        "workflows/setup.yaml": oneNode(`${a}-setup`, ROUTE_NODE, "placeholders: [DESTINATION]\n"),
       };
       const installedA = await installInline(ctx.api, { manifest: manifest("1.0.0"), files });
       const aId = asString(asRecord(installedA.extension).id, "extension a id");
@@ -301,6 +369,16 @@ export const extensionWorkflowTrigger: Scenario = {
         creating += 1;
         firstCreatingAt ||= Date.now();
       };
+      // Script runs that runs of the extension started: one per swarm-script node that ran.
+      let scriptRuns = 0;
+      let firstScriptAt = 0;
+      const ranScript = () => {
+        scriptRuns += 1;
+        firstScriptAt ||= Date.now();
+      };
+      const statusOf = (runId: string) =>
+        ctx.db.get<{ status: string }>(sql`SELECT status FROM workflow_runs WHERE id = ${runId}`)
+          ?.status;
       const probe = async (key: string): Promise<Json> => {
         const session = await ctx.connectMcp(workerId);
         try {
@@ -314,7 +392,7 @@ export const extensionWorkflowTrigger: Scenario = {
         }
       };
       const ask = async (key: string): Promise<Report> => {
-        if (/^(trigger|retry)\//.test(key)) counted();
+        if (/^(trigger|triggerwait|items|retry)\//.test(key)) counted();
         return (await probe(key)) as Report;
       };
       const expectForbidden = (report: Report, label: string, pattern?: string) =>
@@ -342,9 +420,25 @@ export const extensionWorkflowTrigger: Scenario = {
       granted = true;
 
       // ---------------------------------------------------------------- its own workflow
+      // `wait` defaults to false for an extension: the answer comes while the script sleeps.
+      const askedAt = Date.now();
       const started = await ask(`trigger/${flowId}`);
+      const answeredIn = Date.now() - askedAt;
       const ownRun = asString(started.runId, `trigger its workflow: ${JSON.stringify(started)}`);
+      const statusAtAnswer = statusOf(ownRun);
+      ranScript();
+      expect(
+        answeredIn < FLOW_MS && statusAtAnswer === "running",
+        `the trigger waited for the run: ${answeredIn} ms, run ${statusAtAnswer}`,
+      );
       await waitForRun(ctx, ownRun, "completed", 30_000, "the extension's run");
+      const waited = await ask(`triggerwait/${flowId}`);
+      const waitedRun = asString(waited.runId, `wait: true: ${JSON.stringify(waited)}`);
+      ranScript();
+      expect(
+        statusOf(waitedRun) === "completed",
+        `wait: true answered before the run ended: ${statusOf(waitedRun)}`,
+      );
       const runRow = ctx.db.get<{
         principal: string;
         triggeredByAgentId: string | null;
@@ -387,6 +481,18 @@ export const extensionWorkflowTrigger: Scenario = {
         expectForbidden(await ask(`trigger/${id}`), `the ${name} workflow`, pattern);
         expect(runsOf(ctx, id) === 0, `the refused ${name} trigger left a run`);
       }
+      // A workflow that needs setup: a clear refusal and no run, not the shared setup failure run.
+      const setupId = idOf(ctx, `${a}-setup`);
+      // A package workflow with an unset placeholder installs disabled: an operator enables it.
+      const enabled = await ctx.api("PUT", `/api/workflows/${setupId}`, {
+        body: { enabled: true },
+      });
+      expectStatus(enabled, [200], "an operator enables the workflow that needs setup");
+      const setup = await ask(`trigger/${setupId}`);
+      expect(
+        setup.success === false && setup.code === "needs_setup" && runsOf(ctx, setupId) === 0,
+        `a workflow that needs setup: ${JSON.stringify(setup)}, ${runsOf(ctx, setupId)} run(s)`,
+      );
       // A person runs the agent-task workflow as on main: the node creates its task as the
       // extension, in the same count.
       const askId = idOf(ctx, `${a}-ask`);
@@ -401,8 +507,10 @@ export const extensionWorkflowTrigger: Scenario = {
 
       // ---------------------------------------------------------------- retries
       const failed = asString((await ask(`trigger/${failId}`)).runId, "the failing run");
+      ranScript();
       await waitForRun(ctx, failed, "failed", 30_000, "the extension's failing run");
       const retried = await ask(`retry/${failed}`);
+      ranScript();
       expect(retried.success === true, `retry its failed run: ${JSON.stringify(retried)}`);
       const attempts = () =>
         Number(
@@ -423,11 +531,88 @@ export const extensionWorkflowTrigger: Scenario = {
       // ---------------------------------------------------------------- the loop
       // The script node of its own workflow starts the same workflow again: refused.
       const looped = asString((await ask(`trigger/${selfId}`)).runId, "the self run");
+      ranScript();
       counted(); // The script node's call passed the grant check before the tool refused it.
       const loopDetail = await waitForRun(ctx, looped, "completed", 30_000, "the self run");
       expect(
         JSON.stringify(loopDetail.steps).includes("only from a hook") && runsOf(ctx, selfId) === 1,
         `a run started its own workflow: ${runsOf(ctx, selfId)} run(s), ${JSON.stringify(loopDetail.steps).slice(0, 600)}`,
+      );
+
+      // ---------------------------------------------------------------- runs in progress
+      // A run that waits a day stays in progress: at most EXTENSION_ACTIVE_RUNS of them.
+      const holdId = idOf(ctx, `${a}-hold`);
+      const activeNow = Number(
+        ctx.db.get<{ n: number | string }>(
+          sql`SELECT count(*) AS n FROM workflow_runs WHERE "triggeredByAgentId" LIKE ${`extension:${aId}@%`} AND status IN ('running', 'waiting')`,
+        )?.n,
+      );
+      const held: string[] = [];
+      try {
+        for (let i = activeNow; i < EXTENSION_ACTIVE_RUNS; i++) {
+          held.push(asString((await ask(`trigger/${holdId}`)).runId, `held run ${i}`));
+        }
+        const full = await ask(`trigger/${holdId}`);
+        const fullRetry = await ask(`retry/${failed}`);
+        for (const [report, label] of [
+          [full, "a start"],
+          [fullRetry, "a retry"],
+        ] as const) {
+          expect(
+            report.success === false &&
+              report.code === "too_many_runs" &&
+              String(report.message).includes(`at most ${EXTENSION_ACTIVE_RUNS}`),
+            `${label} past the runs in progress: ${JSON.stringify(report)}`,
+          );
+        }
+      } finally {
+        for (const runId of held) await ctx.api("POST", `/api/workflow-runs/${runId}/cancel`);
+      }
+
+      // ---------------------------------------------------------------- fan-out and script runs
+      // Trigger data cannot fan a run out: the foreach fails before it writes its items.
+      const wideId = idOf(ctx, `${a}-wide`);
+      const tooWide = asString(
+        (await ask(`items/${wideId}/${EXTENSION_RUN_FOREACH_ITEMS + 1}`)).runId,
+        "the too wide run",
+      );
+      const tooWideDetail = await waitForRun(ctx, tooWide, "failed", 30_000, "the too wide run");
+      expect(
+        tooWideDetail.steps.length === 1 &&
+          JSON.stringify(tooWideDetail.steps).includes(
+            `at most ${EXTENSION_RUN_FOREACH_ITEMS} items`,
+          ),
+        `the too wide foreach: ${JSON.stringify(tooWideDetail.steps).slice(0, 600)}`,
+      );
+      // Each script item takes one of the script runs per minute that its other runs used too.
+      const fanOuts = Math.ceil(
+        (EXTENSION_SCRIPT_RUNS_PER_MINUTE - scriptRuns + 1) / EXTENSION_RUN_FOREACH_ITEMS,
+      );
+      const wide: string[] = [];
+      for (let i = 0; i < fanOuts; i++) {
+        wide.push(
+          asString(
+            (await ask(`items/${wideId}/${EXTENSION_RUN_FOREACH_ITEMS}`)).runId,
+            `fan-out ${i}`,
+          ),
+        );
+      }
+      for (const runId of wide) {
+        await waitForRun(ctx, runId, ["completed", "failed"], 60_000, "a fan-out run");
+      }
+      const items = ctx.db.query<{ status: string; error: string | null; retryCount: number }>(
+        sql`SELECT status, error, "retryCount" FROM workflow_run_steps WHERE "runId" IN (${sqlList(wide)}) AND "nodeId" LIKE 'each#%'`,
+      );
+      const ranItems = items.filter((item) => item.status === "completed").length;
+      const refusedItems = items.filter((item) =>
+        String(item.error).includes(`at most ${EXTENSION_SCRIPT_RUNS_PER_MINUTE} script runs`),
+      );
+      const withinScriptMinute = Date.now() - firstScriptAt < 50_000;
+      expect(
+        refusedItems.length > 0 &&
+          refusedItems.every((item) => Number(item.retryCount) === 0) &&
+          (!withinScriptMinute || ranItems + scriptRuns === EXTENSION_SCRIPT_RUNS_PER_MINUTE),
+        `the script runs per minute: ${JSON.stringify({ ranItems, scriptRuns, refused: refusedItems.length, fanOuts })}`,
       );
 
       // ---------------------------------------------------------------- agents, as on main
@@ -493,5 +678,82 @@ export const extensionWorkflowTrigger: Scenario = {
       }
       for (const id of configIds) if (id) await ctx.api("DELETE", `/api/config/${id}`);
     }
+    await personRetryOfExtensionRun(ctx, mark);
   },
 };
+
+/**
+ * A failed run that an extension started, with an agent-task node (a direct database write, as
+ * a run from before the node rule), and the same run started by a person. A person's retry
+ * (HTTP, no node check in the route) reaches BaseExecutor.run: the extension's run stays
+ * restricted and creates no task, the person's run creates its task as on main.
+ */
+async function personRetryOfExtensionRun(ctx: ScenarioContext, mark: string): Promise<void> {
+  const workflowId = crypto.randomUUID();
+  const runs = { extension: crypto.randomUUID(), person: crypto.randomUUID() };
+  const now = "2026-12-21T00:00:00.000Z";
+  const { fixture } = editDbFixture(
+    await loadDbFixture("base-db"),
+    `extension-workflow-trigger-${mark}`,
+    (db) => {
+      db.run("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)", [
+        workflowId,
+        `e2e-trg-fixture-${mark}`,
+        JSON.stringify({
+          nodes: [{ id: "ask", type: "agent-task", config: { template: `e2e trigger ${mark}` } }],
+        }),
+      ]);
+      for (const [runId, starter] of [
+        [runs.extension, "extension:fixture-extension@1"],
+        [runs.person, null],
+      ] as const) {
+        db.run(
+          `INSERT INTO workflow_runs (id, workflowId, status, triggerData, context, error, startedAt, finishedAt, triggeredByAgentId)
+           VALUES (?, ?, 'failed', '{}', '{"trigger":{}}', 'seeded', ?, ?, ?)`,
+          [runId, workflowId, now, now, starter],
+        );
+        db.run(
+          `INSERT INTO workflow_run_steps (id, runId, nodeId, nodeType, status, error, startedAt, finishedAt)
+           VALUES (?, ?, 'ask', 'agent-task', 'failed', 'seeded', ?, ?)`,
+          [crypto.randomUUID(), runId, now, now],
+        );
+      }
+    },
+    { migrate: true },
+  );
+  const sut = await ctx.startFixtureSut(fixture);
+  try {
+    const tasksOf = (runId: string) =>
+      Number(
+        sut.db.get<{ n: number | string }>(
+          sql`SELECT count(*) AS n FROM agent_tasks WHERE "workflowRunId" = ${runId}`,
+        )?.n,
+      );
+    const stepOf = (runId: string) =>
+      sut.db.get<{ status: string; error: string | null }>(
+        sql`SELECT status, error FROM workflow_run_steps WHERE "runId" = ${runId}`,
+      );
+    for (const runId of [runs.extension, runs.person]) {
+      expectStatus(
+        await sut.api("POST", `/api/workflow-runs/${runId}/retry`),
+        [200],
+        `a person retries ${runId}`,
+      );
+    }
+    expect(
+      await pollUntil(() => tasksOf(runs.person) === 1, 15_000, 250),
+      `the person's run did not create its task: ${JSON.stringify(stepOf(runs.person))}`,
+    );
+    expect(
+      await pollUntil(
+        () => String(stepOf(runs.extension)?.error).includes('cannot run "agent-task" nodes'),
+        15_000,
+        250,
+      ),
+      `the extension's run was not restricted: ${JSON.stringify(stepOf(runs.extension))}`,
+    );
+    expect(tasksOf(runs.extension) === 0, "the extension's run created a task");
+  } finally {
+    await sut.stop();
+  }
+}

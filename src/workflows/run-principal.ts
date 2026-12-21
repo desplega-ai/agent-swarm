@@ -26,15 +26,23 @@ export type WorkflowRunPrincipal =
 export async function decideWorkflowRunPrincipal(
   workflow: Workflow | null,
   triggeredByAgentId: string | null | undefined,
-  triggeredByExtensionId?: string,
+  triggeredByExtension?: { extensionId: string; version: number },
 ): Promise<WorkflowRunPrincipal> {
   // A principal-mode extension's workflow runs as that extension, never as an agent, the
   // operator key or the caller that triggered the run.
   const owner = workflow ? await principalAssetOwner("workflow", workflow.id) : null;
-  // An extension starts only its own workflow: one that left its package after the check never
-  // runs its nodes with another identity.
-  if (triggeredByExtensionId && owner?.extensionId !== triggeredByExtensionId) {
-    return { ok: false, error: "the workflow no longer belongs to the extension that started it" };
+  // An extension starts only its own workflow, as its active version: a workflow that left its
+  // package, or a version that is no longer active, after the check gets no run.
+  if (
+    triggeredByExtension &&
+    (owner?.extensionId !== triggeredByExtension.extensionId ||
+      owner.record.activeVersion !== triggeredByExtension.version)
+  ) {
+    return {
+      ok: false,
+      error:
+        "the workflow no longer belongs to the active version of the extension that started it",
+    };
   }
   if (owner) {
     return { ok: "extension", extensionId: owner.extensionId, version: owner.record.activeVersion };
@@ -51,6 +59,17 @@ export async function decideWorkflowRunPrincipal(
       `workflow "${workflow.name}" was last edited by agent ${editor}, not by its creator ${creator}, when this run started. ` +
       "Its swarm-script and sub-workflow nodes run as the creator, so they stay blocked until the creator or a lead saves the workflow and a new run starts.",
   };
+}
+
+/** An extension's start that the engine refuses before it creates a run. */
+export class ExtensionStartRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly code: "forbidden" | "needs_setup" = "forbidden",
+  ) {
+    super(message);
+    this.name = "ExtensionStartRefusedError";
+  }
 }
 
 /**

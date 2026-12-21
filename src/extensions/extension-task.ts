@@ -2,6 +2,7 @@ import {
   createCallLimiter,
   EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_CREATE_OPERATIONS,
+  EXTENSION_SCRIPT_RUNS_PER_MINUTE,
   isExtensionActor,
   withExtensionSenderLine,
 } from "@desplega/extensions/runtime-operations";
@@ -99,3 +100,12 @@ export function extensionTaskText(
 export const extensionTaskCreates = createCallLimiter();
 
 export const TOO_MANY_EXTENSION_TASKS = `Too many requests: an extension may make at most ${EXTENSION_CREATE_CALLS_PER_MINUTE} ${EXTENSION_CREATE_OPERATIONS.join(", ")} calls per minute, agent-task nodes of its workflows included.`;
+
+/**
+ * Script runs per installation in the last minute, per API process: its `script-run` calls and
+ * the `swarm-script` nodes of the workflow runs that it starts or retries (extension-run-nodes.ts).
+ * A run that a person, a schedule or a webhook starts does not count.
+ */
+export const extensionScriptRunStarts = createCallLimiter(EXTENSION_SCRIPT_RUNS_PER_MINUTE);
+
+export const TOO_MANY_EXTENSION_SCRIPT_RUNS = `Too many requests: an extension may start at most ${EXTENSION_SCRIPT_RUNS_PER_MINUTE} script runs per minute: its script-run calls and the swarm-script nodes of the workflow runs that it starts, together.`;

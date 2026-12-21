@@ -1,8 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  EXTENSION_CREATE_CALLS_PER_MINUTE,
-  extensionActorId,
-} from "@desplega/extensions/runtime-operations";
+import { EXTENSION_ACTIVE_RUNS, extensionActorId } from "@desplega/extensions/runtime-operations";
 import {
   closeDb,
   createAgent,
@@ -16,7 +13,6 @@ import {
 } from "../be/db";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
-import { extensionTaskCreates } from "../extensions/extension-task";
 import {
   enableExtension,
   installExtensionWithAssets,
@@ -46,7 +42,7 @@ const ROUTE = `definition:
         conditions: [{ field: "trigger.kind", op: "neq", value: "never" }]
 `;
 
-/** A package of a routing workflow, a failing one, an agent-task one and one with secret input. */
+/** A package of a routing workflow, a failing one, an agent-task one and one that waits a day. */
 function packageBundle(name: string) {
   return {
     manifest: {
@@ -59,7 +55,7 @@ function packageBundle(name: string) {
           { file: "workflows/route.yaml" },
           { file: "workflows/fail.yaml" },
           { file: "workflows/ask.yaml" },
-          { file: "workflows/leaky.yaml" },
+          { file: "workflows/hold.yaml" },
         ],
       },
     },
@@ -84,11 +80,16 @@ definition:
       config:
         template: "Handle {{trigger.text}}"
 `,
-      "workflows/leaky.yaml": `name: ${name}-leaky
-description: Secret input
-input:
-  token: "secret.E2E_UNIT_TOKEN"
-${ROUTE}`,
+      "workflows/hold.yaml": `name: ${name}-hold
+description: Waits a day
+definition:
+  nodes:
+    - id: hold
+      type: wait
+      config:
+        mode: time
+        durationMs: 86400000
+`,
     },
   };
 }
@@ -210,6 +211,9 @@ describe("the node rule of a run that an extension starts", () => {
 });
 
 describe("trigger-workflow and retry-workflow-run for a principal-mode extension", () => {
+  // The black-box cases (grant, scope, node refusals, retries, the loop, the limits) are in
+  // scripts/e2e/scenarios/extension-workflow-trigger.ts. These need in-process control: a race
+  // between the check and the pin, a run row that only a direct write makes, concurrent calls.
   beforeAll(async () => {
     await removeDbFiles();
     initDb(TEST_DB_PATH);
@@ -242,57 +246,7 @@ describe("trigger-workflow and retry-workflow-run for a principal-mode extension
     await client.run("DELETE FROM workflows");
   });
 
-  test("starts only its own workflow, as itself, and refuses the rest alike", async () => {
-    const ops = await installPackage("ops");
-    await installPackage("peer");
-    const person = await createWorkflow({
-      name: "person-route",
-      definition: { nodes: [{ id: "r", type: "property-match", config: { conditions: [] } }] },
-    });
-    const me = principalOf(ops);
-    const route = await workflow("ops-route");
-
-    const started = await asExtension(me, "trigger-workflow", { id: route.id });
-    expect(started.success).toBe(true);
-    const runId = started.runId!;
-    await waitForStatus(runId, "completed");
-    expect(await getWorkflowRunPrincipalRow(runId)).toEqual({
-      triggeredByAgentId: extensionActorId(me),
-      principal: JSON.stringify({ ok: "extension", extensionId: ops.id, version: 1 }),
-    });
-    // No person: the run context names no requester.
-    expect((await getWorkflowRun(runId))?.context?.swarm).toBeUndefined();
-
-    // Another package's workflow, a person's workflow and an unknown ID: one refusal.
-    const refusals = [];
-    for (const id of [(await workflow("peer-route")).id, person.id, crypto.randomUUID()]) {
-      const refused = await asExtension(me, "trigger-workflow", { id });
-      expect(refused).toMatchObject({ success: false, code: "forbidden" });
-      refusals.push(String(refused.message).replace(id, "<id>"));
-      expect(await runIds(id)).toEqual([]);
-    }
-    expect(new Set(refusals).size).toBe(1);
-
-    // A node outside the rule and secret input: refused before a run exists.
-    for (const [name, reason] of [
-      ["ops-ask", 'cannot run "agent-task" nodes'],
-      ["ops-leaky", "cannot hold config.read.secrets"],
-    ]) {
-      const id = (await workflow(name)).id;
-      const refused = await asExtension(me, "trigger-workflow", { id });
-      expect(refused).toMatchObject({ success: false, code: "forbidden" });
-      expect(refused.message).toContain(reason);
-      expect(await runIds(id)).toEqual([]);
-    }
-
-    // From inside a script run of the extension: refused, so a workflow cannot start itself.
-    const looped = await asExtension(me, "trigger-workflow", { id: route.id }, true);
-    expect(looped).toMatchObject({ success: false, code: "forbidden" });
-    expect(looped.message).toContain("only from a hook");
-    expect(await runIds(route.id)).toEqual([runId]);
-  });
-
-  test("a workflow that leaves the package before the run pins it runs as nobody", async () => {
+  test("a workflow that leaves the package before the pin gets no run", async () => {
     const ops = await installPackage("ops");
     const route = await workflow("ops-route");
     // The scope check sees the package. Every later read sees the workflow outside it.
@@ -302,16 +256,23 @@ describe("trigger-workflow and retry-workflow-run for a principal-mode extension
       async (kind, id) => (reads++ === 0 ? real(kind, id) : null),
     );
     try {
-      const started = await asExtension(principalOf(ops), "trigger-workflow", { id: route.id });
-      expect(started.success).toBe(true);
-      const row = await getWorkflowRunPrincipalRow(started.runId!);
-      expect(JSON.parse(row!.principal!)).toEqual({
-        ok: false,
-        error: "the workflow no longer belongs to the extension that started it",
-      });
+      const refused = await asExtension(principalOf(ops), "trigger-workflow", { id: route.id });
+      expect(refused).toMatchObject({ success: false, code: "forbidden" });
+      expect(refused.message).toContain("no longer belongs to the active version");
+      expect(await runIds(route.id)).toEqual([]);
     } finally {
       owner.mockRestore();
     }
+  });
+
+  test("a version that is no longer active gets no run", async () => {
+    const ops = await installPackage("ops");
+    const route = await workflow("ops-route");
+    // The hook of version 2 calls while version 1 is active (an activation in between).
+    const refused = await asExtension(principalOf(ops, 2), "trigger-workflow", { id: route.id });
+    expect(refused).toMatchObject({ success: false, code: "forbidden" });
+    expect(refused.message).toContain("no longer belongs to the active version");
+    expect(await runIds(route.id)).toEqual([]);
   });
 
   test("scopes its idempotency key to the extension", async () => {
@@ -334,36 +295,26 @@ describe("trigger-workflow and retry-workflow-run for a principal-mode extension
     expect(claims.map((row) => row.principal)).toEqual([`extension:${ops.id}`]);
   });
 
-  test("retries only a run that its running version started", async () => {
+  test("retries from a hook only, on a run of its version, with the run's own definition", async () => {
     const ops = await installPackage("ops");
     const me = principalOf(ops);
     const fail = await workflow("ops-fail");
     const own = (await asExtension(me, "trigger-workflow", { id: fail.id })).runId!;
     await waitForStatus(own, "failed");
-    // A person's run of the same package workflow acts as the extension, but is not its own.
-    const persons = await startWorkflowExecution(fail, {}, getExecutorRegistry(), {
-      triggerType: "manual",
-    });
-    await waitForStatus(persons, "failed");
-
-    for (const [principal, runId, label] of [
-      [me, persons, "a person's run"],
-      [principalOf(ops, 2), own, "a run of an older version"],
-    ] as const) {
-      const refused = await asExtension(principal, "retry-workflow-run", { runId });
-      expect(refused, label).toMatchObject({ success: false, code: "forbidden" });
-      expect((await getWorkflowRun(runId))?.status, label).toBe("failed");
-    }
     const fromRun = await asExtension(me, "retry-workflow-run", { runId: own }, true);
+    expect(fromRun).toMatchObject({ success: false, code: "forbidden" });
     expect(fromRun.message).toContain("only from a hook");
 
-    const retried = await asExtension(me, "retry-workflow-run", { runId: own });
-    expect(retried.success).toBe(true);
-    const steps = await getWorkflowRunStepsByRunId(own);
-    expect(steps.filter((s) => s.status === "failed")).toHaveLength(1);
-
-    // A run of its own with a node outside the rule (a direct write, or a run from before the
-    // rule): refused before the retry resets it.
+    // Direct writes: a run that names version 2 as its starter but acts as version 1, and a run
+    // of its own whose definition holds a node outside the rule. Neither is retried.
+    const mixed = await startWorkflowExecution(fail, {}, getExecutorRegistry(), {
+      triggeredByAgentId: extensionActorId(principalOf(ops, 2)),
+    });
+    await waitForStatus(mixed, "failed");
+    const otherVersion = await asExtension(principalOf(ops, 2), "retry-workflow-run", {
+      runId: mixed,
+    });
+    expect(otherVersion).toMatchObject({ success: false, code: "forbidden" });
     const ask = await workflow("ops-ask");
     const old = await startWorkflowExecution(ask, {}, getExecutorRegistry(), {
       triggeredByAgentId: extensionActorId(me),
@@ -376,34 +327,20 @@ describe("trigger-workflow and retry-workflow-run for a principal-mode extension
     expect(JSON.stringify(await getWorkflowRunStepsByRunId(old))).toBe(stepsBefore);
   });
 
-  test("counts its starts and retries with send-task in one budget per minute", async () => {
+  test("keeps at most EXTENSION_ACTIVE_RUNS runs in progress, also for concurrent calls", async () => {
     const ops = await installPackage("ops");
     const me = principalOf(ops);
-    const route = await workflow("ops-route");
-    for (let i = 0; i < EXTENSION_CREATE_CALLS_PER_MINUTE - 1; i++) {
-      expect(extensionTaskCreates.take(ops.id)).toBe(true);
-    }
-    expect((await asExtension(me, "trigger-workflow", { id: route.id })).success).toBe(true);
-    for (const [tool, args] of [
-      ["trigger-workflow", { id: route.id }],
-      ["retry-workflow-run", { runId: crypto.randomUUID() }],
-      ["send-task", { task: "one more" }],
-    ] as const) {
-      await expect(asExtension(me, tool, args)).rejects.toThrow("at most 60");
-    }
-    expect(await runIds(route.id)).toHaveLength(1);
-  });
-
-  test("a grant is needed, with guidance", async () => {
-    const ops = await installPackage("ops");
-    const route = await workflow("ops-route");
-    for (const tool of ["trigger-workflow", "retry-workflow-run"]) {
-      await expect(
-        asExtension({ ...principalOf(ops), operations: [] }, tool, { id: route.id }),
-      ).rejects.toThrow(
-        `no runtime grant for "${tool}". An admin grants it with PUT /api/extensions/${ops.id}/runtime-grants`,
-      );
-    }
+    const hold = await workflow("ops-hold");
+    const answers = await Promise.all(
+      Array.from({ length: EXTENSION_ACTIVE_RUNS + 3 }, () =>
+        asExtension(me, "trigger-workflow", { id: hold.id }),
+      ),
+    );
+    expect(answers.filter((a) => a.success === true)).toHaveLength(EXTENSION_ACTIVE_RUNS);
+    const refused = answers.filter((a) => a.success !== true);
+    expect(refused).toHaveLength(3);
+    for (const answer of refused) expect(answer.code).toBe("too_many_runs");
+    expect(await runIds(hold.id)).toHaveLength(EXTENSION_ACTIVE_RUNS);
   });
 });
 
@@ -423,8 +360,9 @@ describe("the executor wall and the run principal", () => {
     // trigger-workflow refuses such a definition before a run starts: this wall guards the
     // executor calls that no tool checks (a definition that changed, a retry, a foreach item).
     const registry = getExecutorRegistry();
+    const retry = { maxRetries: 2, strategy: "static", baseDelayMs: 0, maxDelayMs: 0 };
     for (const [name, nodes] of [
-      ["direct", [{ id: "ask", type: "agent-task", config: { template: "X" } }]],
+      ["direct", [{ id: "ask", type: "agent-task", config: { template: "X" }, retry }]],
       [
         "body",
         [
@@ -450,7 +388,11 @@ describe("the executor wall and the run principal", () => {
       await waitForStatus(runId, "failed");
       const steps = await getWorkflowRunStepsByRunId(runId);
       expect(JSON.stringify(steps.map((s) => s.error))).toContain('cannot run \\"agent-task\\"');
-      for (const step of steps) expect(await getTaskByWorkflowRunStepId(step.id)).toBeNull();
+      for (const step of steps) {
+        expect(await getTaskByWorkflowRunStepId(step.id)).toBeNull();
+        // A refusal is final: the node's retry policy does not repeat it.
+        expect([step.retryCount, step.nextRetryAt ?? null]).toEqual([0, null]);
+      }
       if (name === "direct") {
         await retryFailedRun(runId, registry);
         await waitForStatus(runId, "failed");
@@ -480,14 +422,20 @@ describe("the executor wall and the run principal", () => {
     }
   });
 
-  test("a workflow that left the extension's package runs no node as anyone", async () => {
+  test("a workflow outside the starter's package or version gets no principal", async () => {
     const wf = await createWorkflow({
       name: "not-a-package-workflow",
       definition: { nodes: [{ id: "r", type: "property-match", config: { conditions: [] } }] },
     });
-    expect(await decideWorkflowRunPrincipal(wf, "extension:ext-1@1", "ext-1")).toEqual({
+    expect(
+      await decideWorkflowRunPrincipal(wf, "extension:ext-1@1", {
+        extensionId: "ext-1",
+        version: 1,
+      }),
+    ).toEqual({
       ok: false,
-      error: "the workflow no longer belongs to the extension that started it",
+      error:
+        "the workflow no longer belongs to the active version of the extension that started it",
     });
     expect(await decideWorkflowRunPrincipal(wf, undefined)).toEqual({ ok: true });
   });

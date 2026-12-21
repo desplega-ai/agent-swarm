@@ -1,5 +1,9 @@
-import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
+import { EXTENSION_RUN_FOREACH_ITEMS } from "@desplega/extensions/runtime-operations";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
+import {
+  extensionScriptRunStarts,
+  TOO_MANY_EXTENSION_SCRIPT_RUNS,
+} from "../extensions/extension-task";
 import { extensionServerRefInputMessage, serverRefInputKeys } from "./input";
 
 /**
@@ -29,15 +33,46 @@ function allowedInExtensionRun(type: string, config: unknown): boolean {
 const refusal = (types: readonly string[]) =>
   `a run that an extension starts cannot run ${types.map((type) => `"${type}"`).join(", ")} nodes, only swarm-script, property-match, code-match, foreach and time-mode wait nodes`;
 
-/** The refusal of one node in run `runId`, or null when the node may run. */
+/** The installation that started each recent run, or null. A run's starter never changes. */
+const runStarters = new Map<string, string | null>();
+const RUN_STARTERS_KEPT = 1_000;
+
+/** The installation that started or retried run `runId` (its `triggeredByAgentId`), or null. */
+export async function extensionStarterOf(runId: string): Promise<string | null> {
+  const known = runStarters.get(runId);
+  if (known !== undefined) return known;
+  const row = await getWorkflowRunPrincipalRow(runId);
+  const starter = row?.triggeredByAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? null;
+  if (!row) return starter;
+  if (runStarters.size >= RUN_STARTERS_KEPT) runStarters.delete(runStarters.keys().next().value!);
+  runStarters.set(runId, starter);
+  return starter;
+}
+
+/**
+ * The error of one refused executor call in run `runId`, or null when it may run. In a run that an
+ * extension started: a node outside EXTENSION_RUN_NODE_TYPES, a `foreach` of more than
+ * EXTENSION_RUN_FOREACH_ITEMS items, or a `swarm-script` node past the script runs per minute of
+ * the extension (it takes one). A run of a person, a schedule or a webhook is never refused here.
+ */
 export async function extensionRunNodeRefusal(
   type: string,
   config: unknown,
   runId: string | undefined,
 ): Promise<string | null> {
-  if (!runId || allowedInExtensionRun(type, config)) return null;
-  const row = await getWorkflowRunPrincipalRow(runId);
-  return claimsExtensionActor(row?.triggeredByAgentId) ? refusal([type]) : null;
+  const limited = type === "swarm-script" || type === "foreach";
+  if (!runId || (!limited && allowedInExtensionRun(type, config))) return null;
+  const extensionId = await extensionStarterOf(runId);
+  if (!extensionId) return null;
+  if (!allowedInExtensionRun(type, config)) return `Forbidden: ${refusal([type])}.`;
+  const items = (config as { over?: unknown[] } | undefined)?.over?.length ?? 0;
+  if (type === "foreach" && items > EXTENSION_RUN_FOREACH_ITEMS) {
+    return `Forbidden: a run that an extension starts may run a foreach of at most ${EXTENSION_RUN_FOREACH_ITEMS} items, not ${items}.`;
+  }
+  if (type === "swarm-script" && !extensionScriptRunStarts.take(extensionId)) {
+    return TOO_MANY_EXTENSION_SCRIPT_RUNS;
+  }
+  return null;
 }
 
 type DefinitionNode = {
