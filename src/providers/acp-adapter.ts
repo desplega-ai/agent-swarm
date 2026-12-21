@@ -174,6 +174,8 @@ function boundedAcpLogScalar(value: unknown): unknown {
 class SwarmAcpClient {
   /** Latest cumulative USD cost the target reported for the session. */
   reportedCostUsd: number | null = null;
+  /** Latest cumulative token counts the target reported in a `usage_update` (`updateCost` hook). */
+  reportedUsage: Partial<CostData> | null = null;
   private readonly updateListeners = new Set<(update: SessionUpdate) => void>();
 
   constructor(
@@ -194,6 +196,8 @@ class SwarmAcpClient {
     this.emit({ type: "raw_log", content: serializeAcpLog(params) });
     const costUsd = acpReportedCostUsd(params.update);
     if (costUsd !== null) this.reportedCostUsd = costUsd;
+    const usage = this.target?.updateCost?.(params.update);
+    if (usage) this.reportedUsage = usage;
     for (const event of translateAcpSessionNotification(params)) {
       this.emit(this.target?.rewriteEvent?.(event, params.update) ?? event);
     }
@@ -432,6 +436,7 @@ class ACPSession implements ProviderSession {
       model: this.config.model,
       isError,
       provider: this.providerName,
+      ...this.client.reportedUsage,
       ...targetCost,
     };
   }

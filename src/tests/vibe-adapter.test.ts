@@ -13,7 +13,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyRateLimitOutcome } from "../commands/rate-limit-outcome";
-import { vibeTargetProfile } from "../providers/acp-targets";
+import { vibeTargetProfile, vibeUpdateCost } from "../providers/acp-targets";
 import { createProviderAdapter } from "../providers/index";
 import type { ProviderSessionConfig } from "../providers/types";
 import { buildVibeConfigToml, checkVibeCredentials, VibeAdapter } from "../providers/vibe-adapter";
@@ -142,6 +142,8 @@ class FakeVibe {
       throw new RequestError(-31001, "You're out of Vibe allowance. It resets on December 1, 2026.", { reason: "usage_limit" });
     }
     await this.connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "3 agents" } } });
+    // The session's running totals, as vibe-acp 3.2.7 sent them in a live task.
+    await this.connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: "usage_update", used: 29490, size: 400000, _meta: { steps: 6, promptTokens: 210289, completionTokens: 1434, cachedTokens: 182784, totalTokens: 211723, tokensPerSecond: 0, lastTurnDuration: 0, lastTurnTotalTokens: 29490 } } });
     return { stopReason: "end_turn" };
   }
   async cancel() {}
@@ -214,7 +216,14 @@ describe("VibeAdapter", () => {
       // The fake exits with code 3 when stdout is a file, as vibe-acp refuses to start.
       expect(result.isError).toBe(false);
       expect(result.output).toBe("3 agents");
-      expect(result.cost).toMatchObject({ provider: "vibe" });
+      // Token counts come from the last usage_update; promptTokens includes cache reads.
+      expect(result.cost).toMatchObject({
+        provider: "vibe",
+        inputTokens: 210289 - 182784,
+        cacheReadTokens: 182784,
+        outputTokens: 1434,
+        numTurns: 6,
+      });
 
       const capture = JSON.parse(readFileSync(join(config.cwd, "capture.json"), "utf8"));
       expect(capture.env).toEqual({
@@ -312,6 +321,26 @@ describe("VibeAdapter", () => {
     } finally {
       server.close();
     }
+  });
+
+  test("usage_update _meta becomes the swarm's token counts; other updates carry none", () => {
+    expect(
+      vibeUpdateCost({
+        sessionUpdate: "usage_update",
+        used: 100,
+        size: 400000,
+        _meta: { steps: 2, promptTokens: 1000, completionTokens: 50, cachedTokens: 800 },
+      } as never),
+    ).toEqual({ inputTokens: 200, cacheReadTokens: 800, outputTokens: 50, numTurns: 2 });
+    expect(
+      vibeUpdateCost({ sessionUpdate: "usage_update", used: 100, size: 400000 } as never),
+    ).toBeUndefined();
+    expect(
+      vibeUpdateCost({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "hi" },
+      } as never),
+    ).toBeUndefined();
   });
 
   test("the target profile runs vibe-acp unless VIBE_BINARY names another executable", () => {
