@@ -2525,6 +2525,17 @@
             ],
             "description": "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted."
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "legacy",
+              "builtin",
+              "catalog",
+              "inline",
+              "registry"
+            ],
+            "description": "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -2550,6 +2561,7 @@
           "agentId",
           "createdByAgentId",
           "identityMode",
+          "source",
           "createdAt",
           "updatedAt"
         ]
@@ -2985,6 +2997,290 @@
           "readme",
           "installed"
         ]
+      },
+      "StoredExtensionManifest": {
+        "type": "object",
+        "properties": {
+          "$schema": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "description": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+          },
+          "runtime": {
+            "type": "string",
+            "enum": [
+              "api",
+              "worker"
+            ]
+          },
+          "assets": {
+            "type": "object",
+            "properties": {
+              "hooks": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Bundle path of the hooks file. Optional: a package can ship only assets."
+              },
+              "scripts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Global script name. Must start with `<extension name>-`."
+                    },
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of the script source."
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "intent": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Defaults to `description`."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "file",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "schedules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Schedule name. Must start with `<extension name>-`."
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "script": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`."
+                    },
+                    "workflow": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Target: the `name` of a workflow file declared in `assets.workflows`."
+                    },
+                    "task": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
+                    },
+                    "taskType": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "description": "Built-in schedule task type label (never a reserved swarm task type)."
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "maxItems": 20,
+                      "description": "`task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them."
+                    },
+                    "modelTier": {
+                      "type": "string",
+                      "enum": [
+                        "smol",
+                        "regular",
+                        "smart",
+                        "ultra"
+                      ],
+                      "description": "`task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent."
+                    },
+                    "cronExpression": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "intervalMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "args": {
+                      "type": "object",
+                      "additionalProperties": {},
+                      "description": "`script` targets only: the script arguments."
+                    },
+                    "placeholders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                      },
+                      "maxItems": 32,
+                      "description": "Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value."
+                    },
+                    "requires": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "slack",
+                          "github",
+                          "linear",
+                          "jira",
+                          "gsc",
+                          "agentmail",
+                          "agentfs"
+                        ]
+                      },
+                      "description": "Integrations that must be set up before it runs."
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "workflows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                    }
+                  },
+                  "required": [
+                    "dir"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "agentProfiles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name."
+                    },
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "dir"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Reusable worker profiles. Installing one creates no agent and runs no setup script."
+              },
+              "apps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows."
+              }
+            },
+            "additionalProperties": false
+          },
+          "homepage": {
+            "type": "string",
+            "format": "uri"
+          },
+          "author": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolSources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mcp",
+                "native"
+              ]
+            },
+            "minItems": 1,
+            "description": "Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `\"mcp\"` for swarm MCP tools, `\"native\"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `[\"mcp\"]`."
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "version",
+          "runtime",
+          "assets"
+        ],
+        "additionalProperties": false
       },
       "ExtensionLiveAsset": {
         "type": "object",
@@ -28620,7 +28916,7 @@
             }
           },
           "409": {
-            "description": "The ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+            "description": "The name belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
             "content": {
               "application/json": {
                 "schema": {
@@ -28760,7 +29056,7 @@
                       "$ref": "#/components/schemas/Extension"
                     },
                     "manifest": {
-                      "$ref": "#/components/schemas/ExtensionManifest"
+                      "$ref": "#/components/schemas/StoredExtensionManifest"
                     },
                     "files": {
                       "type": "object",

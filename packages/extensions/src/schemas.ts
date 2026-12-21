@@ -152,6 +152,21 @@ export const ExtensionScheduleAssetSchema = z
   .strict();
 export type ExtensionScheduleAsset = z.infer<typeof ExtensionScheduleAssetSchema>;
 
+/**
+ * Built-in schedule entry schema used only for trusted built-in manifests and stored response
+ * reads. Keeps the exact same strict keys as `ExtensionScheduleAssetSchema`, while permitting
+ * legacy seeded human-readable `taskType` titles (still never a reserved task type).
+ */
+const BuiltinScheduleAssetSchema = ExtensionScheduleAssetSchema.extend({
+  taskType: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe("Built-in schedule task type label (never a reserved swarm task type)."),
+}).strict();
+
 /** The schedule's one target. A manifest that passed `ExtensionManifestSchema` has exactly one. */
 export function scheduleTargetOf(
   schedule: ExtensionScheduleAsset,
@@ -272,7 +287,23 @@ export const AgentProfilePayloadSchema = z
   .openapi("AgentProfilePayload");
 export type AgentProfilePayload = z.infer<typeof AgentProfilePayloadSchema>;
 
-export const ExtensionManifestSchema = z
+export type ManifestParseOptions = {
+  /** Default true. Only the trusted built-in policy waives the `<extension name>-` prefix. */
+  requireNamePrefix?: boolean;
+  /**
+   * Default false. Only the trusted built-in policy permits legacy seeded schedule metadata:
+   * human-readable `taskType` titles (still never a reserved task type) and `tags`/`taskType`
+   * on script or workflow schedules.
+   */
+  allowBuiltinScheduleMetadata?: boolean;
+};
+
+type ManifestRefineFlags = {
+  requireNamePrefix: boolean;
+  allowBuiltinScheduleMetadata: boolean;
+};
+
+const ExtensionManifestBaseSchema = z
   .object({
     $schema: z.string().optional(),
     name: ExtensionNameSchema,
@@ -316,112 +347,172 @@ export const ExtensionManifestSchema = z
         'Which tool calls reach this extension\'s `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`.',
       ),
   })
-  .strict()
-  .superRefine((manifest, ctx) => {
-    // Every list besides `hooks` is an asset kind, so a new kind counts here too.
-    const { hooks, ...assetLists } = manifest.assets;
-    if (hooks === undefined && !Object.values(assetLists).some((list) => list?.length)) {
+  .strict();
+
+type ExtensionManifestBase = z.infer<typeof ExtensionManifestBaseSchema>;
+
+function refineExtensionManifest(
+  manifest: ExtensionManifestBase,
+  ctx: z.RefinementCtx,
+  flags: ManifestRefineFlags,
+): void {
+  // Every list besides `hooks` is an asset kind, so a new kind counts here too.
+  const { hooks, ...assetLists } = manifest.assets;
+  if (hooks === undefined && !Object.values(assetLists).some((list) => list?.length)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["assets"],
+      message: "An extension needs hooks or at least one asset",
+    });
+  }
+  const prefix = `${manifest.name}-`;
+  const scriptNames = new Set<string>();
+  const seen = new Set<string>();
+  const checkName = (kind: string, name: string, path: (string | number)[]) => {
+    if (flags.requireNamePrefix && !name.startsWith(prefix)) {
+      ctx.addIssue({ code: "custom", path, message: `${kind} name must start with "${prefix}"` });
+    }
+    const key = `${kind}:${name}`;
+    if (seen.has(key)) {
+      ctx.addIssue({ code: "custom", path, message: `duplicate ${kind} name "${name}"` });
+    }
+    seen.add(key);
+  };
+  for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
+    checkName("script", script.name, ["assets", "scripts", index, "name"]);
+    scriptNames.add(script.name);
+  }
+  for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
+    checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
+  }
+  for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
+    const at = ["assets", "schedules", index];
+    checkName("schedule", schedule.name, [...at, "name"]);
+    const targets = (["script", "workflow", "task"] as const).filter(
+      (target) => schedule[target] !== undefined,
+    );
+    if (targets.length !== 1) {
       ctx.addIssue({
         code: "custom",
-        path: ["assets"],
-        message: "An extension needs hooks or at least one asset",
+        path: at,
+        message: "schedule needs exactly one target: script, workflow or task",
       });
     }
-    const prefix = `${manifest.name}-`;
-    const scriptNames = new Set<string>();
-    const seen = new Set<string>();
-    const checkName = (kind: string, name: string, path: (string | number)[]) => {
-      if (!name.startsWith(prefix)) {
-        ctx.addIssue({ code: "custom", path, message: `${kind} name must start with "${prefix}"` });
-      }
-      const key = `${kind}:${name}`;
-      if (seen.has(key)) {
-        ctx.addIssue({ code: "custom", path, message: `duplicate ${kind} name "${name}"` });
-      }
-      seen.add(key);
-    };
-    for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
-      checkName("script", script.name, ["assets", "scripts", index, "name"]);
-      scriptNames.add(script.name);
+    if (schedule.script !== undefined && !scriptNames.has(schedule.script)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...at, "script"],
+        message: `schedule script "${schedule.script}" is not declared in assets.scripts`,
+      });
     }
-    for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
-      checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
+    if (
+      flags.requireNamePrefix &&
+      schedule.workflow !== undefined &&
+      !schedule.workflow.startsWith(prefix)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...at, "workflow"],
+        message: `schedule workflow must start with "${prefix}"`,
+      });
     }
-    for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
-      const at = ["assets", "schedules", index];
-      checkName("schedule", schedule.name, [...at, "name"]);
-      const targets = (["script", "workflow", "task"] as const).filter(
-        (target) => schedule[target] !== undefined,
-      );
-      if (targets.length !== 1) {
-        ctx.addIssue({
-          code: "custom",
-          path: at,
-          message: "schedule needs exactly one target: script, workflow or task",
-        });
-      }
-      if (schedule.script !== undefined && !scriptNames.has(schedule.script)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [...at, "script"],
-          message: `schedule script "${schedule.script}" is not declared in assets.scripts`,
-        });
-      }
-      if (schedule.workflow !== undefined && !schedule.workflow.startsWith(prefix)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [...at, "workflow"],
-          message: `schedule workflow must start with "${prefix}"`,
-        });
-      }
-      if (schedule.task !== undefined && !schedule.task.endsWith(".md")) {
-        ctx.addIssue({
-          code: "custom",
-          path: [...at, "task"],
-          message: "schedule task must be the path of a Markdown (.md) file",
-        });
-      }
-      // A field of another target: the schedule would silently ignore it.
-      const strays = [
-        ...(schedule.script === undefined && schedule.args !== undefined ? ["args"] : []),
-        ...(schedule.task === undefined
-          ? (["taskType", "tags", "modelTier"] as const).filter(
-              (field) => schedule[field] !== undefined,
-            )
-          : []),
-      ];
-      for (const field of strays) {
+    if (schedule.task !== undefined && !schedule.task.endsWith(".md")) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...at, "task"],
+        message: "schedule task must be the path of a Markdown (.md) file",
+      });
+    }
+    // A field of another target: the schedule would silently ignore it.
+    const taskOnlyFields: readonly ("taskType" | "tags" | "modelTier")[] =
+      flags.allowBuiltinScheduleMetadata ? ["modelTier"] : ["taskType", "tags", "modelTier"];
+    const strays = [
+      ...(schedule.script === undefined && schedule.args !== undefined ? ["args"] : []),
+      ...(schedule.task === undefined
+        ? taskOnlyFields.filter((field) => schedule[field] !== undefined)
+        : []),
+    ];
+    for (const field of strays) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...at, field],
+        message: `schedule field "${field}" belongs to another target`,
+      });
+    }
+    if (
+      schedule.taskType !== undefined &&
+      RESERVED_TASK_TYPES.includes(schedule.taskType.toLowerCase())
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...at, "taskType"],
+        message: `task type "${schedule.taskType}" is reserved for the swarm`,
+      });
+    }
+    for (const field of ["tags", "placeholders", "requires"] as const) {
+      const values = schedule[field] ?? [];
+      if (new Set(values).size !== values.length) {
         ctx.addIssue({
           code: "custom",
           path: [...at, field],
-          message: `schedule field "${field}" belongs to another target`,
-        });
-      }
-      if (schedule.taskType !== undefined && RESERVED_TASK_TYPES.includes(schedule.taskType)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [...at, "taskType"],
-          message: `task type "${schedule.taskType}" is reserved for the swarm`,
-        });
-      }
-      for (const field of ["tags", "placeholders", "requires"] as const) {
-        const values = schedule[field] ?? [];
-        if (new Set(values).size !== values.length) {
-          ctx.addIssue({
-            code: "custom",
-            path: [...at, field],
-            message: `schedule ${field} must not repeat a value`,
-          });
-        }
-      }
-      if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
-        ctx.addIssue({
-          code: "custom",
-          path: at,
-          message: "schedule needs exactly one of cronExpression or intervalMs",
+          message: `schedule ${field} must not repeat a value`,
         });
       }
     }
-  })
-  .openapi("ExtensionManifest");
+    if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: at,
+        message: "schedule needs exactly one of cronExpression or intervalMs",
+      });
+    }
+  }
+}
+
+const BuiltinExtensionManifestBaseSchema = ExtensionManifestBaseSchema.extend({
+  assets: ExtensionManifestBaseSchema.shape.assets
+    .extend({
+      schedules: z.array(BuiltinScheduleAssetSchema).readonly().optional(),
+    })
+    .strict(),
+}).strict();
+
+export const ExtensionManifestSchema = ExtensionManifestBaseSchema.superRefine((manifest, ctx) =>
+  refineExtensionManifest(manifest, ctx, {
+    requireNamePrefix: true,
+    allowBuiltinScheduleMetadata: false,
+  }),
+).openapi("ExtensionManifest");
 export type ExtensionManifest = z.infer<typeof ExtensionManifestSchema>;
+
+/** Stored manifest response schema (GET /api/extensions/{id}); never for external install input. */
+export const StoredExtensionManifestSchema = BuiltinExtensionManifestBaseSchema.superRefine(
+  (manifest, ctx) =>
+    refineExtensionManifest(manifest, ctx, {
+      requireNamePrefix: false,
+      allowBuiltinScheduleMetadata: true,
+    }),
+).openapi("StoredExtensionManifest");
+
+/** Parse a manifest under trusted policy options (strict by default; unknown keys always refused). */
+export function parseExtensionManifest(
+  input: unknown,
+  options: ManifestParseOptions = {},
+): z.ZodSafeParseResult<ExtensionManifest> {
+  const requireNamePrefix = options.requireNamePrefix ?? true;
+  const allowBuiltinScheduleMetadata = options.allowBuiltinScheduleMetadata ?? false;
+  if (requireNamePrefix && !allowBuiltinScheduleMetadata) {
+    return ExtensionManifestSchema.safeParse(input);
+  }
+  if (!requireNamePrefix && allowBuiltinScheduleMetadata) {
+    return StoredExtensionManifestSchema.safeParse(input);
+  }
+  const base = allowBuiltinScheduleMetadata
+    ? BuiltinExtensionManifestBaseSchema
+    : ExtensionManifestBaseSchema;
+  return base
+    .superRefine((manifest, ctx) =>
+      refineExtensionManifest(manifest, ctx, { requireNamePrefix, allowBuiltinScheduleMetadata }),
+    )
+    .safeParse(input);
+}

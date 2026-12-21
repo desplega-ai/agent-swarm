@@ -9,12 +9,20 @@ import {
   SCRIPT_STDLIB_MODULE_TYPES,
   typecheckWithAmbient,
 } from "../scripts/typecheck";
+import {
+  defaultPolicy,
+  type ExtensionInstallPolicy,
+  manifestParseOptionsForPolicy,
+} from "./install-policy";
 
-export async function validateBundle(input: {
-  manifest: unknown;
-  files: Record<string, string>;
-}): Promise<BundleValidationResult> {
-  const structure = validateBundleStructure(input);
+export async function validateBundle(
+  input: {
+    manifest: unknown;
+    files: Record<string, string>;
+  },
+  policy: ExtensionInstallPolicy = defaultPolicy,
+): Promise<BundleValidationResult> {
+  const structure = validateBundleStructure(input, manifestParseOptionsForPolicy(policy));
   if (!structure.ok) return structure;
   const { manifest } = structure;
   // A package without hooks ships only assets: preflightAssets checks its scripts.
