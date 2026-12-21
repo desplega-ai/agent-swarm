@@ -2656,7 +2656,7 @@
                     "taskType": {
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9-]{0,49}$",
-                      "description": "`task` targets only: the type of the task the schedule creates."
+                      "description": "`task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage."
                     },
                     "tags": {
                       "type": "array",
