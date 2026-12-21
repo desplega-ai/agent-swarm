@@ -371,8 +371,12 @@ export interface MemoryRepository {
     learningsRoot: string,
   ): Promise<{ id: string; key: string } | null>;
   findSwarmIdByKey(key: string): Promise<string | null>;
-  /** One id whose name matches, own or swarm scope (engine order picks). */
-  findIdByNameVisible(name: string, agentId: string): Promise<string | null>;
+  /** One id whose name matches, own or (when includeSwarm is true) swarm scope (engine order picks). */
+  findIdByNameVisible(
+    name: string,
+    agentId: string,
+    includeSwarm?: boolean,
+  ): Promise<string | null>;
   getScopeOwner(id: string): Promise<{ scope: string; agentId: string | null } | null>;
   getPosteriorsByIds(ids: string[]): Promise<{ id: string; alpha: number; beta: number }[]>;
   /** Bump accessedAt/accessCount on each id. */
@@ -524,7 +528,7 @@ export interface MemoryRepository {
   /** createdAt, then id. `viewerAgentId` undefined means a lead (no visibility filter). */
   listBacklinks(
     memoryId: string,
-    visibility: { isLead: boolean; viewerAgentId: string | null },
+    visibility: { isLead: boolean; viewerAgentId: string | null; includeSwarm?: boolean },
   ): Promise<MemoryBacklinkRow[]>;
   /** One-hop memory neighbours. Order unspecified (callers reduce per neighbour). */
   listGraphNeighbors(parentIds: string[], filter: MemoryFilter): Promise<MemoryGraphNeighborRow[]>;
@@ -915,9 +919,16 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     return row?.id ?? null;
   }
 
-  async findIdByNameVisible(name: string, agentId: string): Promise<string | null> {
+  async findIdByNameVisible(
+    name: string,
+    agentId: string,
+    includeSwarm = true,
+  ): Promise<string | null> {
+    const scope = includeSwarm
+      ? sql`("agentId" = ${agentId} OR scope = 'swarm')`
+      : sql`("agentId" = ${agentId} AND scope = 'agent')`;
     const row = await this.db.get<{ id: string }>(
-      sql`SELECT id FROM agent_memory WHERE name = ${name} AND ("agentId" = ${agentId} OR scope = 'swarm') LIMIT 1`,
+      sql`SELECT id FROM agent_memory WHERE name = ${name} AND ${scope} LIMIT 1`,
     );
     return row?.id ?? null;
   }
@@ -1251,7 +1262,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
 
   listBacklinks(
     memoryId: string,
-    visibility: { isLead: boolean; viewerAgentId: string | null },
+    visibility: { isLead: boolean; viewerAgentId: string | null; includeSwarm?: boolean },
   ): Promise<MemoryBacklinkRow[]> {
     const conditions = [
       sql`ml."targetKind" = 'memory'`,
@@ -1259,7 +1270,16 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowIso})`,
     ];
     if (!visibility.isLead) {
-      conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} OR m.scope = 'swarm')`);
+      const includeSwarm = visibility.includeSwarm ?? true;
+      if (includeSwarm && visibility.viewerAgentId !== null) {
+        conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} OR m.scope = 'swarm')`);
+      } else if (includeSwarm) {
+        conditions.push(sql`m.scope = 'swarm'`);
+      } else if (visibility.viewerAgentId !== null) {
+        conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} AND m.scope = 'agent')`);
+      } else {
+        conditions.push(sql`1 = 0`);
+      }
     }
     return this.db.query<MemoryBacklinkRow>(sql`
       SELECT ml.id, ml."linkType", ml.strength, ml."sourceText", ml."createdAt",

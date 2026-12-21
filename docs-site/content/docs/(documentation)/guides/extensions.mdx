@@ -372,6 +372,9 @@ The task requester is never consent, because a lead can name any requester on a 
 | `trigger-workflow` | `ctx.swarm.workflow_trigger` on a workflow of its own package, from a hook only. The run acts as the extension and records it as the starter. `wait` defaults to false for an extension. A workflow that needs setup is refused, with no run. |
 | `retry-workflow-run` | `ctx.swarm.workflow_retryRun` on a failed run that its running version started, from a hook only. |
 | `script-run` | `ctx.swarm.script_run` with the `name` of an unchanged script of its own package, from a hook only. No inline source, and a script run cannot start another one. |
+| `memory-store`, `memory-edit`, `memory-delete` | Store, edit, move, or delete private memories owned by this extension (`scope: "agent"`, `agentId: "extension:<id>"`). Refuses `scope: "swarm"`, `/longterm` and `/learnings` keys, and foreign `taskId` values. Up to 60 calls per minute per installation. |
+| `memory-search`, `memory-get` | Search and read only the private memories that this extension created. |
+| `memory-read-swarm` | Read shared `swarm` memories that agents and people wrote, through `ctx.swarm.memory_search` and `ctx.swarm.memory_get`. Private memories of agents and people stay unreadable. |
 | `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` calls on that one exact namespace |
 
 An extension may make at most 60 creating calls per minute, per API process: its `send-task`, `trigger-workflow` and `retry-workflow-run` calls and the `agent-task` nodes of its workflow runs. It does not hear the task events of the tasks it sends.

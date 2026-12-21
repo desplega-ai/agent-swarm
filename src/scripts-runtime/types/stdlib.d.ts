@@ -549,15 +549,16 @@ declare module "swarm-sdk" {
 
   export interface SwarmSdk {
     // --- memory ---
+    /** Extensions omit `scope` to search their granted read scope (`agent`, `swarm`, or `all`). */
     memory_search(args: {
       query: string;
-      intent: string;
+      intent?: string;
       scope?: "all" | "agent" | "swarm";
       limit?: number;
       source?: string;
       keyPrefix?: string;
     }): Promise<unknown>;
-    memory_get(args: { memoryId?: string; id?: string; intent: string }): Promise<unknown>;
+    memory_get(args: { memoryId?: string; id?: string; intent?: string }): Promise<unknown>;
     memory_rate(args: {
       id?: string;
       memoryId?: string;
@@ -821,7 +822,7 @@ declare module "swarm-sdk" {
     memory_delete(args: { id: string }): Promise<unknown>;
     memory_store(args: {
       content: string;
-      name: string;
+      name?: string;
       scope?: "agent" | "swarm";
       tags?: string[];
       taskId?: string;

@@ -63,6 +63,8 @@ export interface GetLinksOptions {
   viewerAgentId?: string;
   /** Leads see all linked-memory metadata regardless of scope. Default false. */
   isLead?: boolean;
+  /** Whether shared swarm-scope linked memories are visible. Default true. */
+  includeSwarm?: boolean;
 }
 
 type OutgoingRow = {
@@ -101,7 +103,7 @@ export async function getLinksForMemory(
   memoryId: string,
   options: GetLinksOptions = {},
 ): Promise<MemoryLinksResult> {
-  const { viewerAgentId, isLead = false } = options;
+  const { viewerAgentId, isLead = false, includeSwarm = true } = options;
   const repo = getStorage().repos.memory;
 
   // Outgoing links. The LEFT JOIN resolves memory-kind targets to a live
@@ -125,7 +127,11 @@ export async function getLinksForMemory(
     const live = row.targetMemoryId !== null;
     const visible =
       live &&
-      (isLead || row.targetScope === "swarm" || (row.targetAgentId ?? "") === viewerAgentId);
+      (isLead ||
+        (includeSwarm && row.targetScope === "swarm") ||
+        (viewerAgentId !== undefined &&
+          row.targetScope === "agent" &&
+          row.targetAgentId === viewerAgentId));
     // Redact targetId for every memory-kind row the viewer can't see: exposing
     // a stored UUID would leak private memory ids (live-but-hidden AND
     // expired/deleted targets, which store the once-resolved UUID) and let a
@@ -162,6 +168,7 @@ export async function getLinksForMemory(
   const inbound = (await repo.listBacklinks(memoryId, {
     isLead,
     viewerAgentId: viewerAgentId ?? null,
+    includeSwarm,
   })) as BacklinkRow[];
 
   const backlinks: MemoryBacklinkView[] = inbound.map((row) => ({

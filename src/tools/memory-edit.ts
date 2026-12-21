@@ -1,3 +1,4 @@
+import { extensionActorId, extensionMemoryOwner } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
@@ -20,7 +21,18 @@ import {
   toolWriter,
 } from "@/be/memory/write-gate";
 import { can } from "@/rbac";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  extensionForbiddenMemoryKey,
+  extensionHasOperation,
+  outOfScope,
+} from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { type AgentMemory, AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
 
 // Loose, format-pin-free mirror of AgentMemorySchema for MCP output validation.
@@ -136,21 +148,38 @@ export const registerMemoryEditTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
+      const extension = requestExtension(requestInfo);
+      if (!extension && !requestInfo.agentId) {
         return toolErr("Agent ID required. Are you registered in the swarm?");
       }
+      const yourAgentId = extension ? undefined : requestInfo.agentId;
 
       if (!memoryId && !(key && scope)) {
         return toolErr("memoryId or key+scope required.", {
-          data: { yourAgentId: requestInfo.agentId },
+          data: { yourAgentId },
         });
       }
 
+      if (extension) {
+        if (scope !== undefined && scope !== "agent") {
+          return toolErr(
+            'Forbidden: an extension can edit only its own memories, not "swarm" scope.',
+            { data: { code: "forbidden" } },
+          );
+        }
+        const keyRefusal = extensionForbiddenMemoryKey(newKey);
+        if (keyRefusal) return keyRefusal;
+      }
+
       try {
-        const agent = await getAgentById(requestInfo.agentId);
-        const principal = {
+        const ownerId = extension
+          ? extensionMemoryOwner(extension.extensionId)
+          : requestInfo.agentId!;
+        const actorId = extension ? extensionActorId(extension) : requestInfo.agentId!;
+        const agent = extension ? undefined : await getAgentById(ownerId);
+        const principal = extension ?? {
           kind: "agent" as const,
-          agentId: requestInfo.agentId,
+          agentId: ownerId,
           isLead: agent?.isLead ?? false,
         };
         if (newKey) assertKeyWritable(newKey, "key", { principal, source: "mcp" });
@@ -163,9 +192,11 @@ export const registerMemoryEditTool = (server: McpServer) => {
         if (memoryId) {
           const memory = await store.peek(memoryId);
           if (!memory) {
-            return toolErr(`Memory "${memoryId}" not found.`, {
-              data: { yourAgentId: requestInfo.agentId },
-            });
+            return extension
+              ? outOfScope("memory", memoryId)
+              : toolErr(`Memory "${memoryId}" not found.`, {
+                  data: { yourAgentId },
+                });
           }
           target = memory;
           const decision = can({
@@ -175,23 +206,34 @@ export const registerMemoryEditTool = (server: McpServer) => {
             source: "mcp",
           });
           if (!decision.allow) {
-            return toolErr(
-              "Permission denied. You can only edit your own memories unless you are the lead.",
-              {
-                data: { yourAgentId: requestInfo.agentId },
-              },
-            );
+            return extension
+              ? outOfScope("memory", memoryId)
+              : toolErr(
+                  "Permission denied. You can only edit your own memories unless you are the lead.",
+                  { data: { yourAgentId } },
+                );
           }
         }
         // A key+scope edit resolves its row the way store.edit does, so the hook
-        // judges the row the edit will write.
-        if (!target && key && scope && gated) {
-          target = await store.peekByKey(key, scope, requestInfo.agentId);
+        // judges the row the edit will write (and extensions pass through can()).
+        if (!target && key && scope && (gated || extension)) {
+          target = await store.peekByKey(key, scope, ownerId);
           // Refuse here as store.edit would: a row stored after this read was never judged.
           if (!target) {
-            return toolErr("Memory edit failed: memory not found", {
-              data: { yourAgentId: requestInfo.agentId },
+            return extension
+              ? outOfScope("memory", key)
+              : toolErr("Memory edit failed: memory not found", {
+                  data: { yourAgentId },
+                });
+          }
+          if (extension) {
+            const decision = can({
+              principal,
+              verb: "memory.edit.any",
+              resource: { kind: "owned", ownerAgentId: target.agentId, scope: target.scope },
+              source: "mcp",
             });
+            if (!decision.allow) return outOfScope("memory", key);
           }
         }
         const contentEdited =
@@ -208,14 +250,17 @@ export const registerMemoryEditTool = (server: McpServer) => {
           const moving = newKey !== undefined && newKey !== target.key;
           const veto = await gateMemoryWrite({
             operation: moving ? "move" : "edit",
-            writer: toolWriter(requestInfo, principal),
+            writer: toolWriter(requestInfo, {
+              agentId: actorId,
+              isLead: !extension && (agent?.isLead ?? false),
+            }),
             target: await memoryDocumentTarget(target),
             ...(nextContent !== undefined ? { content: nextContent } : {}),
             ...(moving ? { newKey } : {}),
           });
           if (veto) {
             return toolErr(memoryWriteBlockedMessage(moving ? "move" : "edit", veto), {
-              data: { yourAgentId: requestInfo.agentId },
+              data: { yourAgentId },
             });
           }
         }
@@ -224,7 +269,7 @@ export const registerMemoryEditTool = (server: McpServer) => {
           id: memoryId,
           key,
           scope,
-          agentId: requestInfo.agentId,
+          agentId: ownerId,
           mode,
           content,
           oldString,
@@ -234,7 +279,8 @@ export const registerMemoryEditTool = (server: McpServer) => {
           // The edit commits only if the row is still the one judged (or, for a
           // refused edit, the one it was refused against).
           ...(gated && target ? { judged: judgedRow(target) } : {}),
-          changedByAgentId: requestInfo.agentId,
+          changedByAgentId: actorId,
+          actorAgentId: actorId,
           newKey,
         });
 
@@ -247,8 +293,11 @@ export const registerMemoryEditTool = (server: McpServer) => {
             // Edit path: prune links derived from removed content (sequel links survive).
             await refreshLinks(
               result.memory.id,
-              result.memory.agentId ?? requestInfo.agentId,
+              result.memory.agentId ?? ownerId,
               result.memory.content,
+              extension
+                ? { includeSwarm: extensionHasOperation(extension, "memory-read-swarm") }
+                : undefined,
             );
           } catch (err) {
             console.error(
@@ -264,7 +313,7 @@ export const registerMemoryEditTool = (server: McpServer) => {
             : `Memory "${result.memory.id}" unchanged.`,
           {
             data: {
-              yourAgentId: requestInfo.agentId,
+              yourAgentId,
               memory: result.memory,
               changed: result.changed,
               previousVersion: result.previousVersion,
@@ -274,10 +323,10 @@ export const registerMemoryEditTool = (server: McpServer) => {
         );
       } catch (err) {
         if (err instanceof MemoryKeyError) {
-          return toolErr(err.message, { data: { yourAgentId: requestInfo.agentId } });
+          return toolErr(err.message, { data: { yourAgentId } });
         }
         return toolErr(`Memory edit failed: ${(err as Error).message}`, {
-          data: { yourAgentId: requestInfo.agentId },
+          data: { yourAgentId },
         });
       }
     },

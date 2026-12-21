@@ -50,7 +50,7 @@ describe("can() with an extension principal", () => {
       missing: "extension.runtime",
     });
     // Any other tool stays denied, whatever is granted: also a denied tool with a grant row.
-    for (const op of ["cancel-task", "steer-task", "task-action-run", "memory-store"]) {
+    for (const op of ["cancel-task", "steer-task", "task-action-run", "memory_rate"]) {
       expect(allows(extension(ALL_GRANTS), "extension.runtime", operation(op))).toBe(false);
     }
     for (const op of ["set-config", "manage-user", "extension-enable", "script-upsert"]) {
@@ -91,6 +91,49 @@ describe("can() with an extension principal", () => {
     expect(allows(running("get-task-details"), "task.parent.attach", own)).toBe(false);
     expect(allows(running("send-task"), "task.requester.assign", { kind: "none" })).toBe(false);
     expect(allows(running("cancel-task"), "task.cancel.own", own)).toBe(false);
+  });
+
+  test("memory read and write grants stay limited to own memories or explicit swarm read", () => {
+    const running = (tool: string, operations: readonly string[] = [tool]) => ({
+      ...extension(operations),
+      tool,
+    });
+    const ownMem: RbacResource = { kind: "owned", ownerAgentId: "extension:ext-1", scope: "agent" };
+    const swarmMem: RbacResource = {
+      kind: "owned",
+      ownerAgentId: "extension:ext-1",
+      scope: "swarm",
+    };
+    const otherExtMem: RbacResource = {
+      kind: "owned",
+      ownerAgentId: "extension:ext-2",
+      scope: "agent",
+    };
+    const agentMem: RbacResource = { kind: "owned", ownerAgentId: "agent-1", scope: "agent" };
+
+    // memory-read-swarm lets memory-search and memory-get reach the tool gate on its own.
+    expect(
+      allows(extension(["memory-read-swarm"]), "extension.runtime", operation("memory-search")),
+    ).toBe(true);
+    expect(
+      allows(extension(["memory-read-swarm"]), "extension.runtime", operation("memory-get")),
+    ).toBe(true);
+    expect(
+      allows(extension(["memory-read-swarm"]), "extension.runtime", operation("memory-store")),
+    ).toBe(false);
+
+    // memory.edit.any and memory.delete.any pass only inside their granted tool on own agent-scope rows.
+    expect(allows(running("memory-edit"), "memory.edit.any", ownMem)).toBe(true);
+    expect(allows(running("memory-delete"), "memory.delete.any", ownMem)).toBe(true);
+    for (const bad of [swarmMem, otherExtMem, agentMem, { kind: "owned" as const }]) {
+      expect(allows(running("memory-edit"), "memory.edit.any", bad)).toBe(false);
+      expect(allows(running("memory-delete"), "memory.delete.any", bad)).toBe(false);
+    }
+    expect(allows(running("memory-edit"), "memory.delete.any", ownMem)).toBe(false);
+    expect(allows(running("memory-delete"), "memory.edit.any", ownMem)).toBe(false);
+    expect(allows(running("memory-store"), "memory.write.consolidated", { kind: "none" })).toBe(
+      false,
+    );
   });
 
   test("the KV state operations need no grant, and each call is limited to one namespace", () => {

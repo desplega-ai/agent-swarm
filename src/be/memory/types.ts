@@ -124,6 +124,8 @@ export interface MemoryInput {
   contextKey?: string | null;
   intent?: string | null;
   key?: string | null;
+  /** Actor recorded on the initial agent_memory_version row. Defaults to `agentId`. */
+  changedByAgentId?: string | null;
 }
 
 /** The rows of one keyed document: every chunk shares these four fields. */

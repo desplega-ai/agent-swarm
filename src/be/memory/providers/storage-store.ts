@@ -461,7 +461,7 @@ export class StorageMemoryStore implements MemoryStore {
         contentHash,
         intent: input.intent ?? "create memory",
         operation: "create",
-        changedByAgentId: input.agentId ?? null,
+        changedByAgentId: input.changedByAgentId ?? input.agentId ?? null,
         now,
       });
       // Same transaction: a backfill sees the memory row only with its FTS row.

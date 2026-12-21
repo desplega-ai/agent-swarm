@@ -1,0 +1,805 @@
+import { createHash } from "node:crypto";
+import { editDbFixture, sql } from "../db";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
+import type { Scenario, ScenarioContext } from "../run";
+import {
+  adminToken,
+  grantActiveVersion,
+  installInline,
+  legacyExtensionsFixture,
+} from "./extension-helpers";
+import {
+  callTool,
+  createPinnedTask,
+  ensureLead,
+  expectToolOk,
+  registerAgent,
+} from "./knowledge-helpers";
+
+/**
+ * Memory tools (`memory-store`, `memory-edit`, `memory-delete`, `memory-search`, `memory-get`,
+ * and `memory-read-swarm`) for a principal-mode extension, on an isolated API and database with
+ * the e2e stub embedding server.
+ *
+ * Proves:
+ * - Without grants, every memory tool is refused (403); `memory_rate` is not grantable (400).
+ * - The install scan detects own memory ops, `memory-read-swarm` (for `scope: "swarm"`), and
+ *   marks `memory_rate` unsupported.
+ * - With own-memory grants only, the extension stores, searches, reads, edits, moves, and deletes
+ *   only its own `scope: "agent"` memories (`agent_memory.agentId = "extension:<id>"`, version
+ *   rows and events record `"extension:<id>@<version>"`). It cannot write `scope: "swarm"`,
+ *   `/longterm`, `/learnings`, or a foreign `taskId`, cannot search/read/edit/delete another
+ *   extension's memory, an agent's private memory, or a shared swarm memory, and does not resolve
+ *   wikilinks to swarm memories. Its writes skip its own `post.memory.changed` handler and stay
+ *   invisible to agent prompt recall. Upgrading to v2 preserves access to v1 memories.
+ * - With `memory-read-swarm` alone, the extension searches and reads shared `scope: "swarm"`
+ *   memories without bumping `accessCount`, redacts private linked targets, and cannot read its
+ *   own private memories, another extension's memories, or an agent's private memories.
+ * - With combined own + `memory-read-swarm` grants, `scope: "all"` returns own + swarm memories
+ *   and still excludes another extension's and any agent's private memories.
+ * - A forced `memory_rate` row in `extension_permissions` still cannot open `memory_rate`.
+ */
+
+const OWN_MEMORY_GRANTS = [
+  "memory-store",
+  "memory-edit",
+  "memory-delete",
+  "memory-search",
+  "memory-get",
+];
+
+function memoryHooks(mark: string, versionTag = "v1"): string {
+  return `
+import { block, type SwarmExtension } from "swarm-extension";
+
+type Answer = { success?: boolean; status?: number; message?: string; data?: Record<string, any> };
+
+function summary(result: unknown) {
+  const answer = (result ?? {}) as Answer;
+  const data = answer.data ?? {};
+  return {
+    success: answer.success,
+    status: answer.status,
+    message: answer.message ?? data.message ?? data.error,
+    code: data.code,
+    memoryIds: data.memoryIds,
+    memory: data.memory
+      ? {
+          id: data.memory.id,
+          agentId: data.memory.agentId,
+          scope: data.memory.scope,
+          key: data.memory.key,
+          name: data.memory.name,
+          content: data.memory.content,
+          version: data.memory.version,
+        }
+      : undefined,
+    links: Array.isArray(data.links)
+      ? data.links.map((l: Record<string, unknown>) => ({
+          linkType: l.linkType,
+          targetKind: l.targetKind,
+          targetId: l.targetId,
+          resolved: l.resolved,
+          target: l.target,
+        }))
+      : undefined,
+    backlinks: Array.isArray(data.backlinks)
+      ? data.backlinks.map((b: Record<string, unknown>) => ({ from: b.from }))
+      : undefined,
+    resultIds: Array.isArray(data.results)
+      ? data.results.map((r: { id: string }) => r.id)
+      : undefined,
+    version: data.version,
+    changed: data.changed,
+  };
+}
+
+// ${versionTag}
+const extension: SwarmExtension = (api) => {
+  api.on("pre.tool.call", async (event, ctx) => {
+    const args = (event.args ?? {}) as { key?: unknown };
+    if (event.tool !== "kv-get" || typeof args.key !== "string") return;
+    if (!args.key.startsWith("${mark}-")) return;
+    const raw = args.key.slice(${mark.length + 1});
+    const slash = raw.indexOf("/");
+    const op = slash === -1 ? raw : raw.slice(0, slash);
+    const payload = slash === -1 ? {} : JSON.parse(raw.slice(slash + 1));
+    let result: unknown;
+    try {
+      if (op === "store") {
+        result = await ctx.swarm.memory_store(payload);
+      } else if (op === "search") {
+        result = await ctx.swarm.memory_search(payload);
+      } else if (op === "search-swarm") {
+        result = await ctx.swarm.memory_search({ query: payload.query, scope: "swarm" });
+      } else if (op === "get") {
+        result = await ctx.swarm.memory_get(payload);
+      } else if (op === "edit") {
+        result = await ctx.swarm.memory_edit(payload);
+      } else if (op === "delete") {
+        result = await ctx.swarm.memory_delete(payload);
+      } else if (op === "rate") {
+        result = await ctx.swarm.memory_rate(payload);
+      } else if (op === "heard") {
+        const value = await ctx.state.get("heard:" + String(payload.id));
+        return block(JSON.stringify({ heard: value ?? null }));
+      } else {
+        return;
+      }
+    } catch (error) {
+      return block(
+        JSON.stringify({ threw: error instanceof Error ? error.message : String(error) }),
+      );
+    }
+    return block(JSON.stringify(summary(result)));
+  });
+
+  api.on("post.memory.changed", async (event, ctx) => {
+    if (event.action === "purged") return;
+    await ctx.state.set("heard:" + event.memory.id, event.action);
+  });
+};
+
+export default extension;
+`;
+}
+
+type Report = {
+  success?: unknown;
+  status?: unknown;
+  message?: unknown;
+  code?: unknown;
+  threw?: unknown;
+  memoryIds?: string[];
+  memory?: {
+    id: string;
+    agentId: string | null;
+    scope: string;
+    key: string | null;
+    name: string;
+    content: string;
+    version: number;
+  };
+  links?: Array<{
+    linkType: string;
+    targetKind: string;
+    targetId: string;
+    resolved: boolean;
+    target?: { id: string; name: string; scope: string };
+  }>;
+  backlinks?: Array<{ from: { id: string; name: string; scope: string } }>;
+  resultIds?: string[];
+  version?: number;
+  changed?: boolean;
+  heard?: string | null;
+};
+
+async function waitForEmbedding(ctx: ScenarioContext, memoryId: string): Promise<void> {
+  const ready = await pollUntil(
+    () =>
+      ctx.db.get<{ n: number }>(
+        sql`SELECT count(*) AS n FROM agent_memory WHERE id = ${memoryId} AND "embeddingModel" IS NOT NULL`,
+      )?.n === 1,
+    15_000,
+    200,
+  );
+  expect(ready, `memory ${memoryId} never received an embedding`);
+}
+
+export const extensionMemoryOps: Scenario = {
+  name: "extension-memory-ops",
+  order: 170.73,
+  async run(outer) {
+    const mark = `emem${outer.nonce}`.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const extAName = `e2e-mem-a-${mark}`;
+    const extBName = `e2e-mem-b-${mark}`;
+    const forcedId = `forced-mem-${mark}`;
+    const forcedToken = `aseext_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")}`;
+    const seeded = await legacyExtensionsFixture(`extension-memory-ops-seed-${mark}`, [
+      {
+        id: forcedId,
+        name: `e2e-mem-forced-${mark}`,
+        manifest: {
+          name: `e2e-mem-forced-${mark}`,
+          description: "Forced memory_rate grant check",
+          version: "1.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: {
+          "hooks.ts":
+            'import type { SwarmExtension } from "swarm-extension";\nconst e: SwarmExtension = () => {};\nexport default e;\n',
+        },
+        enabled: true,
+      },
+    ]);
+    const now = new Date().toISOString();
+    const base = editDbFixture(seeded, `extension-memory-ops-${mark}`, (db) => {
+      db.run(`UPDATE extensions SET identityMode = 'principal' WHERE id = ?`, [forcedId]);
+      db.run(`UPDATE extension_versions SET identityMode = 'principal' WHERE extensionId = ?`, [
+        forcedId,
+      ]);
+      const contentHash = db.get<{ contentHash: string }>(
+        "SELECT contentHash FROM extension_versions WHERE extensionId = ? AND version = 1",
+        [forcedId],
+      )?.contentHash;
+      if (!contentHash) throw new Error("forced memory fixture: version 1 missing");
+      db.run(
+        `INSERT INTO extension_permissions (extensionId, version, operation, contentHash, createdAt)
+         VALUES (?, 1, 'memory_rate', ?, ?)`,
+        [forcedId, contentHash, now],
+      );
+      db.run(
+        `INSERT INTO extension_run_credentials (id, tokenHash, extensionId, version, contentHash, expiresAt, createdAt)
+         VALUES (?, ?, ?, 1, ?, ?, ?)`,
+        [
+          `${forcedId}-credential`,
+          createHash("sha256").update(forcedToken).digest("hex"),
+          forcedId,
+          contentHash,
+          new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          now,
+        ],
+      );
+    }).fixture;
+    const sut = await outer.startFixtureSut(base, {
+      ...outer.llm.env,
+      EXTENSION_ALLOW_INLINE_INSTALL: "true",
+      EXTENSION_HANDLER_TIMEOUT_MS: "30000",
+    });
+    const ctx: ScenarioContext = {
+      ...outer,
+      api: sut.api,
+      db: sut.db,
+      connectMcp: sut.connectMcp,
+    };
+
+    try {
+      const admin = await adminToken(ctx.api, `e2e-mem-admin-${mark}`);
+      const workerId = await registerAgent(ctx, `emem-worker-${mark}`);
+      const leadId = await ensureLead(ctx);
+      const workerSession = await ctx.connectMcp(workerId);
+      const workerTaskId = await createPinnedTask(ctx, workerId, `emem foreign task ${mark}`);
+
+      // Trigger hook via kv-get on workerSession and parse JSON from block reason.
+      const invoke = async (
+        prefix: string,
+        op: string,
+        payload: Record<string, unknown>,
+      ): Promise<Report> => {
+        const res = await callTool(workerSession, "kv-get", {
+          key: `${prefix}-${op}/${JSON.stringify(payload)}`,
+        });
+        expect(res.isError === true, `${prefix} ${op} did not block: ${JSON.stringify(res)}`);
+        const text = String(res.text ?? "");
+        const start = text.indexOf("{");
+        const end = text.lastIndexOf("}");
+        expect(start !== -1 && end > start, `${prefix} ${op} had no JSON body: ${text}`);
+        return JSON.parse(text.slice(start, end + 1)) as Report;
+      };
+
+      // ----------------------------------------------------------- Seed agent & swarm memories
+      const privateName = `Private agent ${mark}`;
+      const privateStored = expectToolOk(
+        await callTool(workerSession, "memory-store", {
+          name: privateName,
+          content: `Worker private note ${mark}: narwhal${mark} eats figs.`,
+          scope: "agent",
+        }),
+        "store worker private memory",
+      );
+      const agentPrivateId = String((privateStored.data.memoryIds as string[])[0]);
+      await waitForEmbedding(ctx, agentPrivateId);
+
+      const swarmTargetName = `Swarm target ${mark}`;
+      const swarmTargetStored = expectToolOk(
+        await callTool(workerSession, "memory-store", {
+          name: swarmTargetName,
+          content: `Shared swarm target ${mark}: pangolin${mark} climbs trees.`,
+          scope: "swarm",
+        }),
+        "store swarm target memory",
+      );
+      const swarmTargetId = String((swarmTargetStored.data.memoryIds as string[])[0]);
+      await waitForEmbedding(ctx, swarmTargetId);
+
+      const swarmLinkedStored = expectToolOk(
+        await callTool(workerSession, "memory-store", {
+          name: `Swarm linked ${mark}`,
+          content: `Shared swarm linked ${mark}: see [[${swarmTargetName}]] and [[${privateName}]].`,
+          scope: "swarm",
+        }),
+        "store swarm linked memory",
+      );
+      const swarmLinkedId = String((swarmLinkedStored.data.memoryIds as string[])[0]);
+      await waitForEmbedding(ctx, swarmLinkedId);
+
+      // ----------------------------------------------------------- Install extensions A and B
+      const markB = `${mark}b`;
+      const installedB = await installInline(ctx.api, {
+        manifest: {
+          name: extBName,
+          description: "Other extension",
+          version: "1.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": memoryHooks(markB) },
+      });
+      const extBId = asString(asRecord(installedB.extension).id, "extB id");
+      await grantActiveVersion(ctx.api, admin, extBId, ["memory-store", "memory-get"]);
+      expectStatus(await ctx.api("POST", `/api/extensions/${extBId}/enable`), [200], "enable extB");
+      const bStored = await invoke(markB, "store", {
+        name: `ExtB note ${mark}`,
+        content: `Extension B private ${mark}: capybara${mark} swims daily.`,
+      });
+      expect(bStored.success === true, `extB store failed: ${JSON.stringify(bStored)}`);
+      const extBMemId = asString(bStored.memoryIds?.[0], "extB memory id");
+      await waitForEmbedding(ctx, extBMemId);
+
+      const installedA = await installInline(ctx.api, {
+        manifest: {
+          name: extAName,
+          description: "Memory ops e2e",
+          version: "1.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": memoryHooks(mark, "v1") },
+      });
+      const extAId = asString(asRecord(installedA.extension).id, "extA id");
+      const opsScan = asRecord(installedA.runtimeOperations);
+      expect(
+        JSON.stringify(opsScan.used) ===
+          JSON.stringify([
+            "memory-delete",
+            "memory-edit",
+            "memory-get",
+            "memory-read-swarm",
+            "memory-search",
+            "memory-store",
+          ]),
+        `install scan used: ${JSON.stringify(opsScan)}`,
+      );
+      expect(
+        JSON.stringify(opsScan.unsupported) === JSON.stringify(["memory_rate"]),
+        `install scan unsupported: ${JSON.stringify(opsScan)}`,
+      );
+
+      // Grant API refuses memory_rate with 400.
+      const grantsA = asRecord(
+        (await ctx.api("GET", `/api/extensions/${extAId}/runtime-grants`)).json,
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/extensions/${extAId}/runtime-grants`, {
+          apiKey: admin.token,
+          body: {
+            version: grantsA.activeVersion,
+            contentHash: grantsA.activeContentHash,
+            operations: ["memory_rate"],
+          },
+        }),
+        [400],
+        "grant memory_rate must be refused",
+      );
+
+      expectStatus(await ctx.api("POST", `/api/extensions/${extAId}/enable`), [200], "enable extA");
+
+      // ----------------------------------------------------------- 1. No grant: every op refused
+      for (const [op, payload] of [
+        ["store", { content: "blocked", name: "blocked" }],
+        ["search", { query: "blocked" }],
+        ["get", { id: swarmTargetId }],
+        ["edit", { memoryId: swarmTargetId, content: "x", intent: "test" }],
+        ["delete", { id: swarmTargetId }],
+        ["rate", { id: swarmTargetId, useful: true }],
+      ] as const) {
+        const res = await invoke(mark, op, payload);
+        expect(
+          res.success === false && res.status === 403,
+          `no-grant ${op} was not 403: ${JSON.stringify(res)}`,
+        );
+        if (op !== "rate") {
+          expect(
+            String(res.message).includes("/runtime-grants"),
+            `no-grant ${op} missing grant hint: ${JSON.stringify(res)}`,
+          );
+        }
+      }
+
+      // ----------------------------------------------------------- 2. Own-memory grants only
+      await grantActiveVersion(ctx.api, admin, extAId, OWN_MEMORY_GRANTS);
+
+      // Store own memory (contains a wikilink to swarmTargetName to test link isolation).
+      const stored1 = await invoke(mark, "store", {
+        name: `ExtA fact ${mark}`,
+        content: `Extension A fact ${mark}: axolotl${mark} regenerates; see [[${swarmTargetName}]].`,
+        intent: "store own memory",
+      });
+      expect(stored1.success === true, `extA store1 failed: ${JSON.stringify(stored1)}`);
+      const extAMem1 = asString(stored1.memoryIds?.[0], "extAMem1 id");
+      await waitForEmbedding(ctx, extAMem1);
+
+      const mem1Row = ctx.db.get<{ agentId: string; scope: string; source: string }>(
+        sql`SELECT "agentId", scope, source FROM agent_memory WHERE id = ${extAMem1}`,
+      );
+      expect(
+        mem1Row?.agentId === `extension:${extAId}` &&
+          mem1Row.scope === "agent" &&
+          mem1Row.source === "manual",
+        `extAMem1 DB row: ${JSON.stringify(mem1Row)}`,
+      );
+      const v1Row = ctx.db.get<{ changedByAgentId: string; operation: string }>(
+        sql`SELECT "changedByAgentId", operation FROM agent_memory_version WHERE memory_id = ${extAMem1} AND version = 1`,
+      );
+      expect(
+        v1Row?.changedByAgentId === `extension:${extAId}@1` && v1Row.operation === "create",
+        `extAMem1 v1 audit row: ${JSON.stringify(v1Row)}`,
+      );
+
+      // Store a keyed memory in a custom namespace.
+      const keyedKey = `/notes/ext-${mark}`;
+      const storedKeyed = await invoke(mark, "store", {
+        name: `ExtA keyed ${mark}`,
+        content: `Extension A keyed ${mark}: quetzal${mark} nests high.`,
+        key: keyedKey,
+      });
+      expect(storedKeyed.success === true, `extA keyed store: ${JSON.stringify(storedKeyed)}`);
+      const extAKeyed = asString(storedKeyed.memoryIds?.[0], "extAKeyed id");
+      await waitForEmbedding(ctx, extAKeyed);
+
+      // Store refusals: swarm scope, /longterm key or name, /learnings key, foreign taskId.
+      for (const [label, payload] of [
+        ["swarm scope", { name: "bad", content: "bad", scope: "swarm" }],
+        ["/longterm key", { name: "bad", content: "bad", key: "/longterm/facts/bad" }],
+        ["/learnings key", { name: "bad", content: "bad", key: "/learnings/bad" }],
+        ["/longterm name", { name: "/longterm/facts/badname", content: "bad" }],
+        ["foreign taskId", { name: "bad", content: "bad", taskId: workerTaskId }],
+      ] as const) {
+        const res = await invoke(mark, "store", payload);
+        expect(
+          res.success === false && res.code === "forbidden",
+          `store refusal (${label}): ${JSON.stringify(res)}`,
+        );
+      }
+
+      // Search with own grant only: omitted scope and scope="agent" return own memories only.
+      const searchOwn = await invoke(mark, "search", { query: `axolotl${mark}` });
+      expect(
+        searchOwn.success === true && (searchOwn.resultIds ?? []).includes(extAMem1),
+        `own search missed extAMem1: ${JSON.stringify(searchOwn)}`,
+      );
+      for (const forbidden of [extBMemId, agentPrivateId, swarmTargetId, swarmLinkedId]) {
+        expect(
+          !(searchOwn.resultIds ?? []).includes(forbidden),
+          `own search leaked ${forbidden}: ${JSON.stringify(searchOwn)}`,
+        );
+      }
+      // Searching for another extension's or agent's or swarm's unique token returns none of them.
+      for (const [label, token] of [
+        ["extB", `capybara${mark}`],
+        ["worker private", `narwhal${mark}`],
+        ["swarm", `pangolin${mark}`],
+      ] as const) {
+        const res = await invoke(mark, "search", { query: token, scope: "agent" });
+        expect(res.success === true, `search agent (${label}): ${JSON.stringify(res)}`);
+        for (const forbidden of [extBMemId, agentPrivateId, swarmTargetId, swarmLinkedId]) {
+          expect(
+            !(res.resultIds ?? []).includes(forbidden),
+            `search agent (${label}) leaked ${forbidden}`,
+          );
+        }
+      }
+      // Explicit scope="swarm" or "all" without memory-read-swarm is refused.
+      for (const badScope of ["swarm", "all"] as const) {
+        const res = await invoke(mark, "search", { query: `pangolin${mark}`, scope: badScope });
+        expect(
+          res.success === false && res.code === "forbidden",
+          `search scope=${badScope} without swarm grant: ${JSON.stringify(res)}`,
+        );
+      }
+
+      // memory-get: own succeeds and redacts swarm wikilink; foreign/swarm/unknown all refused identically.
+      const gotOwn = await invoke(mark, "get", { id: extAMem1 });
+      expect(
+        gotOwn.success === true && gotOwn.memory?.id === extAMem1,
+        `get own failed: ${JSON.stringify(gotOwn)}`,
+      );
+      const swarmLinkOnOwn = (gotOwn.links ?? []).find((l) => l.linkType === "wikilink");
+      expect(
+        swarmLinkOnOwn !== undefined && swarmLinkOnOwn.resolved === false && !swarmLinkOnOwn.target,
+        `wikilink leaked swarm target without memory-read-swarm: ${JSON.stringify(gotOwn.links)}`,
+      );
+      const unknownId = crypto.randomUUID();
+      for (const [label, id] of [
+        ["extB", extBMemId],
+        ["worker private", agentPrivateId],
+        ["swarm", swarmTargetId],
+        ["unknown", unknownId],
+      ] as const) {
+        const res = await invoke(mark, "get", { id });
+        expect(
+          res.success === false && res.code === "forbidden",
+          `get (${label}) was not forbidden: ${JSON.stringify(res)}`,
+        );
+      }
+
+      // memory-edit: edit own by id, edit+move own by key+scope; refuse foreign, swarm, /longterm.
+      const edited1 = await invoke(mark, "edit", {
+        memoryId: extAMem1,
+        mode: "exact",
+        oldString: "regenerates",
+        newString: "regenerates limbs",
+        intent: "refine own memory",
+      });
+      expect(
+        edited1.success === true && edited1.version === 2,
+        `edit own by id: ${JSON.stringify(edited1)}`,
+      );
+      const v2Row = ctx.db.get<{ changedByAgentId: string }>(
+        sql`SELECT "changedByAgentId" FROM agent_memory_version WHERE memory_id = ${extAMem1} AND version = 2`,
+      );
+      expect(
+        v2Row?.changedByAgentId === `extension:${extAId}@1`,
+        `edit v2 actor: ${JSON.stringify(v2Row)}`,
+      );
+
+      const movedKey = `/notes/ext-moved-${mark}`;
+      const moved = await invoke(mark, "edit", {
+        key: keyedKey,
+        scope: "agent",
+        newKey: movedKey,
+        intent: "move own keyed memory",
+      });
+      expect(
+        moved.success === true && moved.memory?.key === movedKey,
+        `move own by key: ${JSON.stringify(moved)}`,
+      );
+
+      for (const [label, payload] of [
+        [
+          "move to /longterm",
+          { memoryId: extAMem1, newKey: "/longterm/facts/nope", intent: "bad" },
+        ],
+        ["move to /learnings", { memoryId: extAMem1, newKey: "/learnings/nope", intent: "bad" }],
+        ["edit swarm scope", { key: movedKey, scope: "swarm", content: "x", intent: "bad" }],
+        ["edit extB", { memoryId: extBMemId, content: "x", intent: "bad" }],
+        ["edit worker private", { memoryId: agentPrivateId, content: "x", intent: "bad" }],
+        ["edit swarm by id", { memoryId: swarmTargetId, content: "x", intent: "bad" }],
+      ] as const) {
+        const res = await invoke(mark, "edit", payload);
+        expect(
+          res.success === false && res.code === "forbidden",
+          `edit refusal (${label}): ${JSON.stringify(res)}`,
+        );
+      }
+
+      // memory-delete: refuse foreign/swarm, delete own keyed memory via { id }.
+      for (const [label, id] of [
+        ["extB", extBMemId],
+        ["worker private", agentPrivateId],
+        ["swarm", swarmTargetId],
+      ] as const) {
+        const res = await invoke(mark, "delete", { id });
+        expect(
+          res.success === false && res.code === "forbidden",
+          `delete refusal (${label}): ${JSON.stringify(res)}`,
+        );
+      }
+      const deleted = await invoke(mark, "delete", { id: extAKeyed });
+      expect(deleted.success === true, `delete own failed: ${JSON.stringify(deleted)}`);
+      expect(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT count(*) AS n FROM agent_memory WHERE id = ${extAKeyed}`,
+        )?.n === 0,
+        "deleted own memory still exists in DB",
+      );
+
+      // Self-skip on post.memory.changed: extA heard worker's new write, never its own.
+      const heardSwarm = expectToolOk(
+        await callTool(workerSession, "memory-store", {
+          name: `Worker heard check ${mark}`,
+          content: `Worker heard check ${mark}: platypus${mark}.`,
+          scope: "swarm",
+        }),
+        "store memory to verify post.memory.changed",
+      );
+      const heardSwarmId = String((heardSwarm.data.memoryIds as string[])[0]);
+      const sawWorkerWrite = await pollUntil(
+        async () => (await invoke(mark, "heard", { id: heardSwarmId })).heard === "stored",
+        5_000,
+        200,
+      );
+      expect(sawWorkerWrite, "extA did not hear worker's memory write");
+      expect(
+        (await invoke(mark, "heard", { id: extAMem1 })).heard === null,
+        "extA heard its own memory store/edit",
+      );
+      expect(
+        (await invoke(mark, "heard", { id: extAKeyed })).heard === null,
+        "extA heard its own memory delete",
+      );
+
+      // Agent prompt recall (POST /api/memory/search) never returns extension memories.
+      for (const [label, agentId] of [
+        ["worker", workerId],
+        ["lead", leadId],
+      ] as const) {
+        const recall = await ctx.api("POST", "/api/memory/search", {
+          agentId,
+          body: { query: `axolotl${mark}`, scope: "all", limit: 10 },
+        });
+        expectStatus(recall, [200], `prompt recall as ${label}`);
+        const ids = ((asRecord(recall.json).results as Array<{ id: string }>) ?? []).map(
+          (r) => r.id,
+        );
+        expect(
+          !ids.includes(extAMem1),
+          `prompt recall (${label}) leaked extension memory: ${JSON.stringify(ids)}`,
+        );
+      }
+
+      // ----------------------------------------------------------- 3. Version upgrade keeps own memories
+      const installedV2 = await installInline(ctx.api, {
+        manifest: {
+          name: extAName,
+          description: "Memory ops e2e v2",
+          version: "2.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": memoryHooks(mark, "v2") },
+      });
+      const v2Hash = asString(asRecord(installedV2.runtimeOperations).contentHash, "v2 hash");
+      expectStatus(
+        await ctx.api("PUT", `/api/extensions/${extAId}/runtime-grants`, {
+          apiKey: admin.token,
+          body: { version: 2, contentHash: v2Hash, operations: OWN_MEMORY_GRANTS },
+        }),
+        [200],
+        "grant v2 own memory ops",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extAId}/activate-version`, {
+          body: { version: 2, force: true },
+        }),
+        [200],
+        "activate v2",
+      );
+      const v2Edit = await invoke(mark, "edit", {
+        memoryId: extAMem1,
+        mode: "exact",
+        oldString: "regenerates limbs",
+        newString: "regenerates limbs cleanly",
+        intent: "v2 edit of v1 memory",
+      });
+      expect(
+        v2Edit.success === true && v2Edit.version === 3,
+        `v2 could not edit v1 memory: ${JSON.stringify(v2Edit)}`,
+      );
+      const v3Row = ctx.db.get<{ changedByAgentId: string }>(
+        sql`SELECT "changedByAgentId" FROM agent_memory_version WHERE memory_id = ${extAMem1} AND version = 3`,
+      );
+      expect(
+        v3Row?.changedByAgentId === `extension:${extAId}@2`,
+        `v2 edit actor row: ${JSON.stringify(v3Row)}`,
+      );
+
+      // ----------------------------------------------------------- 4. memory-read-swarm ALONE
+      await grantActiveVersion(ctx.api, admin, extAId, ["memory-read-swarm"]);
+
+      const swarmSearch = await invoke(mark, "search-swarm", { query: `pangolin${mark}` });
+      expect(
+        swarmSearch.success === true && (swarmSearch.resultIds ?? []).includes(swarmTargetId),
+        `swarm-only search missed swarmTargetId: ${JSON.stringify(swarmSearch)}`,
+      );
+      for (const forbidden of [extAMem1, extBMemId, agentPrivateId]) {
+        expect(
+          !(swarmSearch.resultIds ?? []).includes(forbidden),
+          `swarm-only search leaked ${forbidden}`,
+        );
+      }
+      // Omitted scope defaults to swarm when only memory-read-swarm is granted.
+      const swarmDefault = await invoke(mark, "search", { query: `pangolin${mark}` });
+      expect(
+        swarmDefault.success === true && (swarmDefault.resultIds ?? []).includes(swarmTargetId),
+        `swarm-only omitted-scope search: ${JSON.stringify(swarmDefault)}`,
+      );
+      // Explicit scope="agent" or "all" without memory-search is refused.
+      for (const badScope of ["agent", "all"] as const) {
+        const res = await invoke(mark, "search", { query: `axolotl${mark}`, scope: badScope });
+        expect(
+          res.success === false && res.code === "forbidden",
+          `swarm-only search scope=${badScope}: ${JSON.stringify(res)}`,
+        );
+      }
+
+      // memory-get on shared swarm memory works, resolves swarm links, redacts private links, and does not bump accessCount.
+      const beforeAccess =
+        ctx.db.get<{ accessCount: number }>(
+          sql`SELECT "accessCount" FROM agent_memory WHERE id = ${swarmLinkedId}`,
+        )?.accessCount ?? 0;
+      const gotSwarm = await invoke(mark, "get", { id: swarmLinkedId });
+      expect(
+        gotSwarm.success === true && gotSwarm.memory?.id === swarmLinkedId,
+        `swarm-only get failed: ${JSON.stringify(gotSwarm)}`,
+      );
+      const afterAccess =
+        ctx.db.get<{ accessCount: number }>(
+          sql`SELECT "accessCount" FROM agent_memory WHERE id = ${swarmLinkedId}`,
+        )?.accessCount ?? 0;
+      expect(
+        afterAccess === beforeAccess,
+        `extension read bumped shared swarm accessCount: ${beforeAccess} -> ${afterAccess}`,
+      );
+      const swarmTargetLink = (gotSwarm.links ?? []).find((l) => l.target?.id === swarmTargetId);
+      const privateLink = (gotSwarm.links ?? []).find((l) => l.targetId === privateName);
+      expect(
+        swarmTargetLink?.resolved === true,
+        `swarm link not resolved: ${JSON.stringify(gotSwarm.links)}`,
+      );
+      expect(
+        privateLink !== undefined && privateLink.resolved === false && !privateLink.target,
+        `private link leaked: ${JSON.stringify(gotSwarm.links)}`,
+      );
+      // Private memories (even extA's own without memory-get!) are refused.
+      for (const [label, id] of [
+        ["own without memory-get", extAMem1],
+        ["extB", extBMemId],
+        ["worker private", agentPrivateId],
+      ] as const) {
+        const res = await invoke(mark, "get", { id });
+        expect(
+          res.success === false && res.code === "forbidden",
+          `swarm-only get (${label}): ${JSON.stringify(res)}`,
+        );
+      }
+
+      // ----------------------------------------------------------- 5. Combined own + swarm read
+      await grantActiveVersion(ctx.api, admin, extAId, [
+        "memory-search",
+        "memory-get",
+        "memory-read-swarm",
+      ]);
+      const combinedOwn = await invoke(mark, "search", { query: `axolotl${mark}`, scope: "all" });
+      const combinedSwarm = await invoke(mark, "search", {
+        query: `pangolin${mark}`,
+        scope: "all",
+      });
+      expect(
+        combinedOwn.success === true && (combinedOwn.resultIds ?? []).includes(extAMem1),
+        `combined search missed own: ${JSON.stringify(combinedOwn)}`,
+      );
+      expect(
+        combinedSwarm.success === true && (combinedSwarm.resultIds ?? []).includes(swarmTargetId),
+        `combined search missed swarm: ${JSON.stringify(combinedSwarm)}`,
+      );
+      for (const ids of [combinedOwn.resultIds ?? [], combinedSwarm.resultIds ?? []]) {
+        expect(!ids.includes(extBMemId) && !ids.includes(agentPrivateId), "combined search leaked");
+      }
+      expect(
+        (await invoke(mark, "get", { id: extAMem1 })).success === true &&
+          (await invoke(mark, "get", { id: swarmTargetId })).success === true,
+        "combined get failed on own or swarm",
+      );
+      expect(
+        (await invoke(mark, "get", { id: extBMemId })).code === "forbidden" &&
+          (await invoke(mark, "get", { id: agentPrivateId })).code === "forbidden",
+        "combined get leaked foreign or private memory",
+      );
+
+      // ----------------------------------------------------------- 6. Forced DB grant for memory_rate
+      const forcedRate = await ctx.api("POST", "/api/mcp-bridge", {
+        apiKey: forcedToken,
+        body: { tool: "memory_rate", args: { id: swarmTargetId, useful: true } },
+      });
+      expect(
+        forcedRate.status === 403 &&
+          String(asRecord(forcedRate.json).error).includes('no runtime grant for "memory_rate"'),
+        `forced memory_rate row opened the tool: HTTP ${forcedRate.status} ${forcedRate.text.slice(0, 300)}`,
+      );
+    } finally {
+      await sut.stop();
+    }
+  },
+};

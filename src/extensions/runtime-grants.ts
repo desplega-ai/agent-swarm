@@ -247,6 +247,7 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       bindings.set(scope, names.set(name, names.has(name) ? null : value));
     };
     const kvArguments: ts.Expression[] = [];
+    const memorySearchArguments: Array<ts.Expression | undefined> = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node)) {
         const list = ts.isVariableDeclarationList(node.parent) ? node.parent : undefined;
@@ -274,6 +275,8 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         const tool = methods[node.expression.name.text];
         if (tool && state.includes(tool)) {
           if (node.arguments[0]) kvArguments.push(node.arguments[0]);
+        } else if (tool === "memory-search") {
+          memorySearchArguments.push(node.arguments[0]);
         } else if (tool && grantable.includes(tool)) used.add(tool);
         else if (tool) unsupported.add(tool);
       }
@@ -288,9 +291,9 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       }
       return null;
     };
-    for (const argument of kvArguments) {
+    const readObjectString = (argument: ts.Expression, propName: string): string | null => {
       const options = unwrap(argument);
-      if (!ts.isObjectLiteralExpression(options)) continue;
+      if (!ts.isObjectLiteralExpression(options)) return null;
       for (const property of options.properties) {
         let value: ts.Expression | null = null;
         if (
@@ -298,20 +301,32 @@ export function scanRuntimeOperations(files: Record<string, string>): {
           (ts.isIdentifier(property.name) ||
             ts.isStringLiteral(property.name) ||
             ts.isNoSubstitutionTemplateLiteral(property.name)) &&
-          property.name.text === "namespace"
+          property.name.text === propName
         ) {
           value = unwrap(property.initializer);
-        } else if (
-          ts.isShorthandPropertyAssignment(property) &&
-          property.name.text === "namespace"
-        ) {
+        } else if (ts.isShorthandPropertyAssignment(property) && property.name.text === propName) {
           value = property.name;
         }
         if (!value) continue;
-        const namespace = literalText(value) ?? (ts.isIdentifier(value) ? resolve(value) : null);
-        if (namespace === null) continue;
-        const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
-        if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
+        return literalText(value) ?? (ts.isIdentifier(value) ? resolve(value) : null);
+      }
+      return null;
+    };
+    for (const argument of kvArguments) {
+      const namespace = readObjectString(argument, "namespace");
+      if (namespace === null) continue;
+      const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
+      if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
+    }
+    for (const argument of memorySearchArguments) {
+      const scope = argument ? readObjectString(argument, "scope") : null;
+      if (scope === "swarm") {
+        used.add("memory-read-swarm");
+      } else if (scope === "all") {
+        used.add("memory-search");
+        used.add("memory-read-swarm");
+      } else {
+        used.add("memory-search");
       }
     }
   }

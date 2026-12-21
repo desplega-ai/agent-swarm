@@ -1,3 +1,4 @@
+import { extensionMemoryOwner } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
@@ -14,7 +15,14 @@ import {
 import { rerank } from "@/be/memory/reranker";
 import { dropReviewTaskCompletions, isReviewTaskId } from "@/be/memory/review-recall-filter";
 import { searchMemoryCandidates } from "@/be/memory/search-candidates";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionMemorySearchScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import type { AgentMemorySource } from "@/types";
 import { AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
 
@@ -73,6 +81,43 @@ export const memorySearchOutputSchema = swarmToolOutputSchema({
     .optional(),
 });
 
+export const memorySearchInputSchema = z.object({
+  query: z.string().min(1).describe("Natural language search query."),
+  intent: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional reason for searching for this memory. E.g. 'looking for auth pattern to fix login bug'.",
+    ),
+  scope: z
+    .enum(["all", "agent", "swarm"])
+    .default("all")
+    .describe("Search scope: 'all' (own + swarm), 'agent' (own only), 'swarm' (shared only)."),
+  limit: z.number().int().min(1).max(50).default(10).describe("Max results to return."),
+  source: AgentMemorySourceSchema.optional().describe("Filter by memory source type."),
+  keyPrefix: z
+    .string()
+    .min(1)
+    .max(MEMORY_KEY_MAX_LENGTH)
+    .optional()
+    .describe(
+      "Only return memories whose key starts with this text, for example '/longterm/facts/' or '/longterm/entities/people/'. Matched literally, case-sensitive. Include the trailing '/' to stay inside one folder.",
+    ),
+});
+
+/**
+ * Input schema for an extension principal: `scope` stays optional with no default so the tool
+ * can distinguish an omitted scope (defaults to the extension's granted read scope) from an
+ * explicit request for "all" or "swarm".
+ */
+export const memorySearchExtensionInputSchema = memorySearchInputSchema.extend({
+  scope: z
+    .enum(["all", "agent", "swarm"])
+    .optional()
+    .describe("Search scope: 'agent' (own only), 'swarm' (shared swarm only), or 'all' (both)."),
+});
+
 export const registerMemorySearchTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "memory-search",
@@ -83,41 +128,34 @@ export const registerMemorySearchTool = (server: McpServer) => {
       // Search updates access telemetry for every logical document returned.
       annotations: { readOnlyHint: false },
 
-      inputSchema: z.object({
-        query: z.string().min(1).describe("Natural language search query."),
-        intent: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "Optional reason for searching for this memory. E.g. 'looking for auth pattern to fix login bug'.",
-          ),
-        scope: z
-          .enum(["all", "agent", "swarm"])
-          .default("all")
-          .describe(
-            "Search scope: 'all' (own + swarm), 'agent' (own only), 'swarm' (shared only).",
-          ),
-        limit: z.number().int().min(1).max(50).default(10).describe("Max results to return."),
-        source: AgentMemorySourceSchema.optional().describe("Filter by memory source type."),
-        keyPrefix: z
-          .string()
-          .min(1)
-          .max(MEMORY_KEY_MAX_LENGTH)
-          .optional()
-          .describe(
-            "Only return memories whose key starts with this text, for example '/longterm/facts/' or '/longterm/entities/people/'. Matched literally, case-sensitive. Include the trailing '/' to stay inside one folder.",
-          ),
-      }),
+      inputSchema: memorySearchInputSchema,
       outputSchema: memorySearchOutputSchema,
     },
     async ({ query, intent, scope, limit, source, keyPrefix }, requestInfo, _meta) => {
-      if (!requestInfo.agentId) {
+      const extension = requestExtension(requestInfo);
+      if (!extension && !requestInfo.agentId) {
         return toolErr("Agent ID required. Are you registered in the swarm?");
       }
 
-      const agent = await getAgentById(requestInfo.agentId);
-      const isLead = agent?.isLead ?? false;
+      let effectiveScope: "agent" | "swarm" | "all";
+      let ownerId: string;
+      let isLead: boolean;
+      if (extension) {
+        const resolved = extensionMemorySearchScope(
+          extension,
+          scope as "agent" | "swarm" | "all" | undefined,
+        );
+        if (!resolved.ok) return resolved.error;
+        effectiveScope = resolved.scope;
+        ownerId = extensionMemoryOwner(extension.extensionId);
+        isLead = false;
+      } else {
+        effectiveScope = scope as "agent" | "swarm" | "all";
+        ownerId = requestInfo.agentId!;
+        const agent = await getAgentById(ownerId);
+        isLead = agent?.isLead ?? false;
+      }
+      const yourAgentId = extension ? undefined : requestInfo.agentId;
 
       // Try vector search first
       const provider = getEmbeddingProvider();
@@ -130,9 +168,9 @@ export const registerMemorySearchTool = (server: McpServer) => {
       const candidates = await searchMemoryCandidates(
         store,
         queryEmbedding ?? new Float32Array(0),
-        requestInfo.agentId,
+        ownerId,
         {
-          scope: scope as "agent" | "swarm" | "all",
+          scope: effectiveScope,
           limit: candidateLimit,
           source,
           isLead,
@@ -143,8 +181,8 @@ export const registerMemorySearchTool = (server: McpServer) => {
       );
       // Default-on 1-hop memory_link neighbor expansion (disable with
       // MEMORY_GRAPH_EXPANSION=0|false).
-      const graphExpanded = await expandCandidatesWithGraph(candidates, requestInfo.agentId, {
-        scope: scope as "agent" | "swarm" | "all",
+      const graphExpanded = await expandCandidatesWithGraph(candidates, ownerId, {
+        scope: effectiveScope,
         source,
         keyPrefix,
         isLead,
@@ -159,7 +197,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
         // `memory_retrieval` row per returned memory so server-side raters
         // (ImplicitCitationRater) can score them at task completion.
         // Plan: thoughts/taras/plans/2026-05-05-memory-rater-v1.5/step-2.md §3
-        if (requestInfo.sourceTaskId) {
+        if (!extension && requestInfo.sourceTaskId && requestInfo.agentId) {
           try {
             await recordRetrievals(
               requestInfo.sourceTaskId,
@@ -178,15 +216,18 @@ export const registerMemorySearchTool = (server: McpServer) => {
           }
         }
 
-        const consumedIds = dedupeMemoryDocumentIds(ranked);
-        try {
-          await recordMemoryAccesses(consumedIds);
-        } catch (err) {
-          console.error("[memory-search] recordMemoryAccesses failed:", (err as Error).message);
+        // Extension reads do not bump accessCount so hooks cannot skew agent recall rankings.
+        const consumedIds = extension ? [] : dedupeMemoryDocumentIds(ranked);
+        if (consumedIds.length > 0) {
+          try {
+            await recordMemoryAccesses(consumedIds);
+          } catch (err) {
+            console.error("[memory-search] recordMemoryAccesses failed:", (err as Error).message);
+          }
         }
         const consumedIdSet = new Set(consumedIds);
 
-        const inTaskContext = !!requestInfo.sourceTaskId;
+        const inTaskContext = !extension && !!requestInfo.sourceTaskId;
         const mapped = ranked.map((r) => ({
           id: r.id,
           name: r.name,
@@ -207,13 +248,13 @@ export const registerMemorySearchTool = (server: McpServer) => {
         // (src/tools/utils.ts), keyed off rateHint presence in the results.
         return toolOk(`Found ${mapped.length} memories matching "${query}".`, {
           details: renderResults(mapped),
-          data: { yourAgentId: requestInfo.agentId, results: mapped },
+          data: { yourAgentId, results: mapped },
         });
       }
 
       // Fallback: list recent memories (no OPENAI_API_KEY and no FTS hit)
-      const listed = await store.list(requestInfo.agentId, {
-        scope: scope as "agent" | "swarm" | "all",
+      const listed = await store.list(ownerId, {
+        scope: effectiveScope,
         limit,
         isLead,
         source,
@@ -223,11 +264,13 @@ export const registerMemorySearchTool = (server: McpServer) => {
         ? await dropReviewTaskCompletions(listed)
         : listed;
 
-      const consumedIds = dedupeMemoryDocumentIds(recent);
-      try {
-        await recordMemoryAccesses(consumedIds);
-      } catch (err) {
-        console.error("[memory-search] recordMemoryAccesses failed:", (err as Error).message);
+      const consumedIds = extension ? [] : dedupeMemoryDocumentIds(recent);
+      if (consumedIds.length > 0) {
+        try {
+          await recordMemoryAccesses(consumedIds);
+        } catch (err) {
+          console.error("[memory-search] recordMemoryAccesses failed:", (err as Error).message);
+        }
       }
       const consumedIdSet = new Set(consumedIds);
 
@@ -246,7 +289,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
         `Embedding unavailable (no OPENAI_API_KEY). Showing ${mapped.length} most recent memories.`,
         {
           details: renderResults(mapped),
-          data: { yourAgentId: requestInfo.agentId, results: mapped },
+          data: { yourAgentId, results: mapped },
         },
       );
     },

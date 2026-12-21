@@ -16,6 +16,10 @@
  *   that the running version started. Only from a hook, and the run executes only the nodes of
  *   EXTENSION_RUN_NODE_TYPES (src/workflows/extension-run-nodes.ts).
  * - `script-run` runs only an unchanged script that the extension's package manages.
+ * - The memory tools (`memory-search`, `memory-get`, `memory-store`, `memory-edit`,
+ *   `memory-delete`) act only on private memories that the extension itself created.
+ *   `memory-read-swarm` is a separate grant for reading shared swarm memories through
+ *   `memory-search` and `memory-get`.
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
   "db-query", // ctx.swarm.db_query
@@ -32,7 +36,19 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "trigger-workflow", // ctx.swarm.workflow_trigger
   "retry-workflow-run", // ctx.swarm.workflow_retryRun
   "script-run", // ctx.swarm.script_run
+  "memory-search", // ctx.swarm.memory_search (own memories)
+  "memory-get", // ctx.swarm.memory_get (own memories)
+  "memory-read-swarm", // shared swarm memories on ctx.swarm.memory_search and ctx.swarm.memory_get
+  "memory-store", // ctx.swarm.memory_store (own memories)
+  "memory-edit", // ctx.swarm.memory_edit (own memories)
+  "memory-delete", // ctx.swarm.memory_delete (own memories)
 ] as const;
+
+/**
+ * Grantable operations in EXTENSION_RUNTIME_OPERATIONS that widen the scope of existing tools
+ * rather than naming a standalone MCP tool.
+ */
+export const EXTENSION_SCOPE_OPERATIONS = ["memory-read-swarm"] as const;
 
 /** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
 export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
@@ -57,6 +73,13 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
     "Retry a failed run of a workflow of its own package that its running version started, from a hook",
   "script-run":
     "Run the scripts of its own package from a hook, with all the grants of the extension",
+  "memory-search": "Search the memories that this extension created",
+  "memory-get": "Read the memories that this extension created",
+  "memory-read-swarm":
+    "Read shared swarm memories that agents and people wrote, through memory-search and memory-get. Private memories of agents and people stay unreadable.",
+  "memory-store": "Store private memories owned by this extension",
+  "memory-edit": "Edit or move memories that this extension created",
+  "memory-delete": "Delete memories that this extension created",
 };
 
 /**
@@ -72,6 +95,16 @@ export const EXTENSION_CREATE_OPERATIONS = [
 
 /** The most creating calls (EXTENSION_CREATE_OPERATIONS) one installation may make per minute. */
 export const EXTENSION_CREATE_CALLS_PER_MINUTE = 60;
+
+/** Memory write operations that share a per-minute limit per installation. */
+export const EXTENSION_MEMORY_WRITE_OPERATIONS = [
+  "memory-store",
+  "memory-edit",
+  "memory-delete",
+] as const;
+
+/** The most memory writes (EXTENSION_MEMORY_WRITE_OPERATIONS) one installation may make per minute. */
+export const EXTENSION_MEMORY_WRITES_PER_MINUTE = 60;
 
 /**
  * A sliding window of creating calls per installation, in one process. `take` records a call and
@@ -309,6 +342,15 @@ export const EXTENSION_STATE_OPERATIONS = [
 /** The private KV namespace of one installation. The API refuses writes from every other caller. */
 export function extensionStateNamespace(extensionId: string): string {
   return `extension:${extensionId}`;
+}
+
+/**
+ * The owner ID stored in `agent_memory.agentId` for memories that an installation creates.
+ * Uses `extension:<id>` so memories persist across version upgrades and no agent or header can
+ * claim it (`claimsExtensionActor`). Version rows and events record `extensionActorId`.
+ */
+export function extensionMemoryOwner(extensionId: string): string {
+  return extensionStateNamespace(extensionId);
 }
 
 /**
