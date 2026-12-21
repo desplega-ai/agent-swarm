@@ -202,14 +202,16 @@ const sessionWrites = new Map<string, Promise<void>>();
 const PLAN_MAX_STEPS = 100;
 const PLAN_STEP_MAX = 200;
 
+// Ends at the number, so `/files` and `#issuecomment-1` links count as the PR itself.
+// Only GitLab nests projects in subgroups.
 const PR_URL_RE =
-  /https?:\/\/[^\s/]+\/([^\s/]+\/[^\s/]+)\/(?:pull|-\/merge_requests)\/(\d+)(?=[\s)\]>,.;:!?'"`]|$)/g;
+  /https?:\/\/[^\s/]+\/(?:([^\s/]+\/[^\s/]+)\/pull|([^\s/]+(?:\/[^\s/]+)+)\/-\/merge_requests)\/(\d+)(?=[\s)\]>,.;:!?#/'"`]|$)/g;
 const PREVIEW_URL_RE = /preview[^\n]{0,40}?(https?:\/\/[^\s)\]>'"`]+)/gi;
 
 /** PR / MR URLs (labelled `owner/repo#N`) and URLs a line calls a preview. */
 export function extractSessionLinks(text: string): { label: string; url: string }[] {
   const links = new Map<string, string>();
-  for (const m of text.matchAll(PR_URL_RE)) links.set(m[0], `${m[1]}#${m[2]}`);
+  for (const m of text.matchAll(PR_URL_RE)) links.set(m[0], `${m[1] ?? m[2]}#${m[3]}`);
   for (const m of text.matchAll(PREVIEW_URL_RE)) {
     const url = m[1]!.replace(/[.,;:!?]+$/, "");
     if (!links.has(url)) links.set(url, "Preview");
