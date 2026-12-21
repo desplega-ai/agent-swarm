@@ -1,0 +1,122 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Notify on complete",
+  "category": "Slack",
+  "tags": ["slack", "notifications", "tasks", "alerts"],
+  "highlights": [
+    "Post one Slack message per finished task",
+    "Include failed tasks, or leave them out",
+    "Set the length of the output excerpt"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "integration",
+      "label": "Slack",
+      "note": "A connected Slack app",
+      "integration": "slack"
+    }
+  ],
+  "settings": [
+    {
+      "key": "channelId",
+      "hint": "The Slack channel that gets the summaries",
+      "type": "text",
+      "required": true,
+      "placeholder": "C0123456789"
+    },
+    {
+      "key": "includeFailed",
+      "hint": "Also post when a task fails",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "maxOutputChars",
+      "hint": "Longest output excerpt in a message, 40 to 2000",
+      "type": "number",
+      "default": 400
+    }
+  ],
+  "related": ["task-digest", "slack-agent-router", "slack-reply-gate"],
+  "featured": true,
+  "featuredRank": 3,
+  "hooks": [
+    {
+      "event": "post.task.completed",
+      "summary": "Posts a clipped completion summary with the task title and short ID to the configured Slack channel, then increments the completed notification counter.",
+      "example": {
+        "input": {
+          "task": {
+            "id": "4e91c0ab-7c1d-4d91-9b0a-22a1d880f104",
+            "title": "Run nightly dependency audit"
+          },
+          "output": "Checked 42 dependencies. No high or critical advisories found."
+        },
+        "decision": {
+          "action": "observe",
+          "sideEffects": [
+            "Posts completion summary to Slack channel C0123456789 via slack_post",
+            "Increments extension state counter notified:completed"
+          ]
+        }
+      }
+    },
+    {
+      "event": "post.task.failed",
+      "summary": "Posts the failure reason to the configured Slack channel when includeFailed is enabled, then increments the failed notification counter.",
+      "example": {
+        "input": {
+          "task": {
+            "id": "9a14d2ef-3b02-4a8e-b811-77c4e12093bb",
+            "title": "Sync staging fixtures"
+          },
+          "failureReason": "Database connection timed out after 30s"
+        },
+        "decision": {
+          "action": "observe",
+          "sideEffects": [
+            "Posts failure alert to Slack channel C0123456789 via slack_post",
+            "Increments extension state counter notified:failed"
+          ]
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "task",
+        "taskState": "completed",
+        "header": "Task completed",
+        "body": "\"Fix the login redirect\"",
+        "detail": "Hook: post.task.completed"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Posts",
+        "detail": "Operation: slack-post"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "message",
+        "tone": "done",
+        "badge": "#eng-updates",
+        "tag": "Slack",
+        "body": "Posted a summary to #eng-updates",
+        "detail": "Can also include failed tasks"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "done" }
+    ]
+  }
+}

@@ -720,6 +720,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "465_extension_agent_profiles.sql");
       // 466 rebuilds extension_assets, which this fixture does not create.
       markMigrationApplied(database, "466_extension_apps.sql");
+      // 468 alters approval_requests, which this fixture does not create.
+      markMigrationApplied(database, "468_approval_request_actor.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

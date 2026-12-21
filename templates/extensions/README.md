@@ -1,11 +1,12 @@
 # Extension templates
 
-Predefined extension bundles. These templates are the only install source: the API installs an extension by name from this catalog.
+Predefined extensions. These templates are the only install source: the API installs an extension by name from this catalog.
 
-Each folder holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`, the files it references, and a README with its config. The folder name must equal the manifest `name`. Point the manifest at `manifest.schema.json` for editor completion:
+Each folder holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`, one `listing.json` (or `listing.yaml` / `listing.yml`) for marketplace metadata, the files the manifest references, and an optional `README.md`. The folder name must equal the manifest `name`. The listing file is validated by `bun run build:extension-catalog` against `ExtensionListingSchema` and against the extension's hook events and declared assets, and it is excluded from `bundleContentHash`. Point new extension files at the published JSON Schemas for editor completion and CI validation:
 
-- YAML: `# yaml-language-server: $schema=../manifest.schema.json` on the first line.
-- JSON: `"$schema": "../manifest.schema.json"`.
+- YAML manifest: `# yaml-language-server: $schema=https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json` on the first line.
+- JSON manifest: `"$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json"` (existing JSON templates keep `"../manifest.schema.json"` so their `bundleContentHash` does not change for already-installed swarms).
+- JSON listing: `"$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json"`.
 
 | Name | Event | What it does |
 |---|---|---|
@@ -22,7 +23,7 @@ Each folder holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json
 
 A template can ship scripts, schedules, workflows (`workflows/*.yaml` or `.json`), and skills (`skills/<dir>/SKILL.md` plus optional `files/**`). Every asset name starts with `<name>-`, including the workflow `name` and the `SKILL.md` frontmatter `name`. Schedules, workflows, and skills stay off until the extension is enabled. An extension skill is global: install it on each agent with `skill-install` after you enable the extension.
 
-Install one by name with `POST /api/extensions/install`, the `extension-install` MCP tool, or the catalog page at Settings, Extensions, Install extension. Then enable it:
+Install one by name with `POST /api/extensions/install`, the `extension-install` MCP tool, or the catalog page at Settings, Extensions, Install extension. Inspect catalog listings with `GET /api/extensions/catalog` and full files with `GET /api/extensions/catalog/{name}`. Then enable it:
 
 ```bash
 bun scripts/extensions/install-template.ts require-ticket-ref --config '{"pattern":"\\bDES-\\d+\\b"}'
@@ -37,6 +38,6 @@ After you add or edit a template, regenerate the catalog and commit it. The API 
 bun run build:extension-catalog
 ```
 
-If you change `ExtensionManifestSchema` in `packages/extensions/src/schemas.ts`, also run `bun run build:extension-schema` to regenerate `manifest.schema.json`.
+If you change `ExtensionManifestSchema` in `packages/extensions/src/schemas.ts`, run `bun run build:extension-schema` to regenerate `templates/extensions/manifest.schema.json` and `docs-site/public/schemas/v1/extension-manifest.schema.json`. If you change `ExtensionListingSchema` in `packages/extensions/src/listing.ts`, run `bun run build:extension-listing-schema`.
 
 The hook contract is served at `GET /api/extensions/type-defs`. The `swarm-extensions` seeded skill teaches agents the same flow.

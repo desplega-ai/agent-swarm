@@ -169,7 +169,7 @@ export class PostgresWorkflowsRepository extends BaseWorkflowsRepository {
     // json_array_length is 0 for a JSON value that is not an array.
     return this.db.query<ApprovalRequestSummaryRow>(sql`
       SELECT id, title, "workflowRunId", "workflowRunStepId", "sourceTaskId", status, "resolvedBy",
-             "resolvedAt", "timeoutSeconds", "expiresAt", created_by, "createdAt", "updatedAt",
+             "resolvedAt", "timeoutSeconds", "expiresAt", "createdByAgentId", created_by, "createdAt", "updatedAt",
              (CASE WHEN jsonb_typeof(questions) = 'array' THEN jsonb_array_length(questions) ELSE 0 END)
                AS "questionCount"
         FROM approval_requests${this.approvalListTail(f)}`);

@@ -162,7 +162,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
     const { live, liveSha } = await liveOf(cut);
     let memory: ScoreEnv["memory"] = null;
     if (t.kind === "memory") {
-      const m = await q("memPresent", `SELECT COUNT(*) n, SUM(CASE WHEN source = 'file_index' AND "sourcePath" = $1 THEN 1 ELSE 0 END) same FROM agent_memory WHERE name = $2`, [String(t.sourcePath ?? ""), String(cut.probe)]);
+      const m = await q("memPresent", `SELECT COUNT(*) n, SUM(CASE WHEN source = 'file_index' AND "sourcePath" = $1 THEN 1 ELSE 0 END) same FROM agent_memory WHERE name = $2 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [String(t.sourcePath ?? ""), String(cut.probe)]);
       memory = { present: Number(m[0]?.n ?? 0), reindexedSamePath: Number(m[0]?.same ?? 0) };
     }
     const revertState = t.kind === "heartbeat" ? hbState : trimStates.find((s: any) => s.agentId === t.agentId && s.field === t.field && s.runId === cut.runId) ?? null;

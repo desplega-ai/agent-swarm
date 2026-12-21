@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import { ResolvedExtensionListingSchema } from "@desplega/extensions/listing";
 import {
   EXTENSION_RUNTIME_OPERATIONS,
   MAX_RUNTIME_GRANTS,
+  TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
@@ -28,7 +30,13 @@ import {
   parseStoredExtensionManifest,
 } from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
-import { getCatalogEntry, getExtensionCatalog, isCatalogContent } from "../extensions/catalog";
+import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
+import {
+  type ExtensionCatalogEntry,
+  getCatalogEntry,
+  getExtensionCatalog,
+  isCatalogContent,
+} from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
 import {
@@ -46,9 +54,11 @@ import {
 import { ExtensionConfigError } from "../extensions/loader";
 import {
   activeRuntimeGrants,
+  activeTaskContentGrant,
   changeRuntimeGrants,
   extensionRuntimeOperations,
   type GrantConsent,
+  gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
   missingRuntimeGrants,
@@ -57,6 +67,7 @@ import {
   replaceRuntimeGrants,
   revokeRuntimeGrants,
   scanRuntimeOperations,
+  seededMemoryScriptGateMessage,
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
@@ -89,7 +100,7 @@ const idParamsSchema = z.object({ id: z.string().min(1) });
 class InlineInstallDisabledError extends Error {}
 
 /**
- * Inline bundles run arbitrary code with API-process privileges once enabled, so they stay off
+ * Inline extensions run arbitrary code with API-process privileges once enabled, so they stay off
  * until the operator opts in. Runs before schema validation so a disabled install names the
  * switch instead of reporting manifest errors. Read per request: a `swarm_config` reload applies.
  */
@@ -101,7 +112,7 @@ function gateInlineInstall(body: unknown): unknown {
     !isEnvFlagEnabled("EXTENSION_ALLOW_INLINE_INSTALL", false)
   ) {
     throw new InlineInstallDisabledError(
-      'Inline extension bundles are disabled (EXTENSION_ALLOW_INLINE_INSTALL is off). Install a predefined extension by name: {"template": "<name>"} (see GET /api/extensions/catalog).',
+      'Inline extension installs are disabled (EXTENSION_ALLOW_INLINE_INSTALL is off). Install a predefined extension by name: {"template": "<name>"} (see GET /api/extensions/catalog).',
     );
   }
   return body;
@@ -131,7 +142,7 @@ const VersionRuntimeOperationsSchema = z
     used: z
       .array(z.string())
       .describe(
-        "Grantable runtime operations that the version's hook and script code calls on a `swarm` receiver (`ctx.swarm.<method>(` or `swarm.<method>(`), from a syntax scan of its source: comments and strings name nothing. A shared `kv-namespace:ext:<namespace>` counts only as the `namespace` argument of a KV call, as a string literal or a `const` with one. An install or activation with consent grants these operations. The grants decide each call at run time: a call that the scan misses is denied.",
+        "Grantable runtime operations that the version's hook and script code uses, from a syntax scan of its source: `ctx.swarm.<method>(` or `swarm.<method>(` calls, shared `kv-namespace:ext:<namespace>` arguments, and `task-content-read` when a task hook reads full task content or cannot be proven to read only reduced fields. Comments and strings name nothing. An install or activation with consent grants these operations. The grants decide each call and hook payload at run time.",
       ),
     granted: z.array(z.string()).describe("Operations granted to this version and content hash"),
     ungranted: z
@@ -165,9 +176,9 @@ const installRoute = route({
   path: "/api/extensions/install",
   pattern: ["api", "extensions", "install"],
   operationId: "extensions_install",
-  summary: "Install an extension from the catalog or an inline bundle",
+  summary: "Install an extension from the catalog or inline",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -187,9 +198,9 @@ const installRoute = route({
     },
     400: {
       description:
-        "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or bundle validation failed",
+        "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or extension validation failed",
     },
-    403: { description: "Permission denied, including inline bundles from workers" },
+    403: { description: "Permission denied, including inline installs from workers" },
     404: { description: "Template not found in the catalog" },
     409: {
       description:
@@ -210,8 +221,14 @@ const ExtensionCatalogItemSchema = z
     installed: z
       .object({ id: z.string(), version: z.number().int(), enabled: z.boolean() })
       .nullable(),
+    listing: ResolvedExtensionListingSchema,
   })
   .openapi("ExtensionCatalogItem");
+
+const ExtensionCatalogDetailSchema = ExtensionCatalogItemSchema.extend({
+  manifest: ExtensionManifestSchema,
+  files: z.record(z.string(), z.string()),
+}).openapi("ExtensionCatalogDetail");
 
 const catalogRoute = route({
   method: "get",
@@ -222,9 +239,28 @@ const catalogRoute = route({
   tags: ["Extensions"],
   responses: {
     200: {
-      description: "Predefined extensions with their installed state",
+      description: "Predefined extensions with their installed state and resolved listing",
       schema: z.object({ extensions: z.array(ExtensionCatalogItemSchema) }),
     },
+  },
+});
+
+const catalogDetailRoute = route({
+  method: "get",
+  path: "/api/extensions/catalog/{name}",
+  pattern: ["api", "extensions", "catalog", null],
+  operationId: "extensions_catalog_get",
+  summary: "Get one predefined extension from the catalog",
+  description:
+    "Returns one predefined catalog extension with its resolved listing, manifest, files, README, and installed state.",
+  tags: ["Extensions"],
+  params: z.object({ name: z.string().min(1) }),
+  responses: {
+    200: {
+      description: "Predefined catalog extension details",
+      schema: ExtensionCatalogDetailSchema,
+    },
+    404: { description: "Catalog extension not found" },
   },
 });
 
@@ -266,7 +302,7 @@ const ExtensionLiveAssetSchema = z
     state: z
       .enum(["managed", "replaced"])
       .describe(
-        "`managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.",
+        "`managed`: the extension owns the extension fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.",
       ),
   })
   .openapi("ExtensionLiveAsset");
@@ -276,12 +312,12 @@ const getRoute = route({
   path: "/api/extensions/{id}",
   pattern: ["api", "extensions", null],
   operationId: "extensions_get",
-  summary: "Get an extension bundle",
+  summary: "Get an extension",
   tags: ["Extensions"],
   params: idParamsSchema,
   responses: {
     200: {
-      description: "Extension bundle",
+      description: "Extension",
       schema: z.object({
         extension: ExtensionSchema,
         manifest: StoredExtensionManifestSchema,
@@ -478,7 +514,7 @@ const activateVersionRoute = route({
     404: { description: "Extension or version not found" },
     409: {
       description:
-        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
+        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), or activating a version that carries `memory-store` or `memory-edit` is blocked while edited copies of seeded memory scripts exist, or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
       schema: z.object({
         error: z.string(),
         message: z.string().optional(),
@@ -592,7 +628,7 @@ const runtimeGrantsPutRoute = route({
     404: { description: "Extension not found" },
     409: {
       description:
-        "Built-in extension grants cannot be changed, the version is not stored, or the content hash is not its content hash",
+        "Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
     },
   },
   rbac: { permission: "extension.grant" },
@@ -640,7 +676,7 @@ const runtimeGrantsPatchRoute = route({
     404: { description: "Extension not found" },
     409: {
       description:
-        "Built-in extension grants cannot be changed, the version is not stored, or the content hash is not its content hash",
+        "Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
     },
   },
   rbac: { permission: "extension.grant" },
@@ -673,6 +709,22 @@ const runtimeGrantsDeleteRoute = route({
 /** Operator-supplied config may carry tokens; scrub before it leaves the API. */
 function redactExtension<T extends { configJson: string }>(extension: T): T {
   return { ...extension, configJson: scrubSecrets(extension.configJson) };
+}
+
+function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | undefined) {
+  const { hooks: _hooks, ...declared } = entry.manifest.assets;
+  return {
+    name: entry.manifest.name,
+    description: entry.manifest.description,
+    version: entry.manifest.version,
+    manifestFile: entry.manifestFile,
+    assets: Object.fromEntries(
+      Object.entries(declared).map(([kind, list]) => [kind, list?.length ?? 0]),
+    ),
+    readme: entry.readme,
+    installed: row ? { id: row.id, version: row.version, enabled: row.enabled } : null,
+    listing: entry.listing,
+  };
 }
 
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
@@ -956,25 +1008,51 @@ export async function handleExtensions(
       existing && contentHash === existing.contentHash
         ? await storedVersionWithContent(existing, contentHash)
         : null;
+    const existingTargetGrants =
+      existing && storedTarget !== null
+        ? await grantedRuntimeOperations(existing.id, storedTarget, contentHash)
+        : [];
+    const carriedGated =
+      existing?.enabled === true && storedTarget !== null && storedTarget !== existing.activeVersion
+        ? gatedMemoryWriteOperations(existingTargetGrants)
+        : [];
+    const needsScriptGateCheck =
+      (consent !== null && gatedMemoryWriteOperations(scanned.used).length > 0) ||
+      carriedGated.length > 0;
+    const modifiedMemoryScripts = needsScriptGateCheck
+      ? await modifiedSeededMemoryReaderScripts()
+      : [];
     const plan = consent
       ? plannedRuntimeGrants(
           storedTarget ?? (existing ? existing.version + 1 : 1),
-          existing && storedTarget !== null
-            ? await grantedRuntimeOperations(existing.id, storedTarget, contentHash)
-            : [],
+          existingTargetGrants,
           scanned.used,
+          modifiedMemoryScripts,
         )
       : { operations: [], skipped: null };
     const granting = plan.operations;
+    const carriedGateSkipped =
+      carriedGated.length > 0 && modifiedMemoryScripts.length > 0
+        ? seededMemoryScriptGateMessage(carriedGated, modifiedMemoryScripts)
+        : null;
     // The operator key and dashboard users activate an upgrade of an enabled extension. An agent
     // that may activate (a Lead) does too, but only for catalog content of this image.
     const mayActivate = () =>
       principal.kind !== "agent" ||
       (isCatalogContent(validation.manifest.name, contentHash) &&
         can({ principal, verb: "extension.activate", source: "http" }).allow);
+    const carriedTaskContent =
+      existing && contentHash !== existing.contentHash
+        ? (await activeTaskContentGrant(existing)) !== null
+        : false;
+    const effectiveGranting = carriedTaskContent
+      ? [...granting, TASK_CONTENT_READ_OPERATION]
+      : granting;
     const shouldActivate =
       existing?.enabled === true &&
-      (await installGrantsMissing(existing, contentHash, scanned, granting)).length === 0 &&
+      carriedGateSkipped === null &&
+      (await installGrantsMissing(existing, contentHash, scanned, effectiveGranting)).length ===
+        0 &&
       mayActivate();
     // Enforce ownership again inside the upsert transaction: validation can yield
     // while another agent installs the same name.
@@ -1040,7 +1118,7 @@ export async function handleExtensions(
       assets: result.assets,
       runtimeOperations: await versionRuntimeOperations(extension.id, installedVersion),
       autoGranted: result.autoGranted,
-      autoGrantSkipped: plan.skipped,
+      autoGrantSkipped: plan.skipped ?? carriedGateSkipped,
     });
     return true;
   }
@@ -1056,22 +1134,27 @@ export async function handleExtensions(
     const parsed = await catalogRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const installed = new Map((await listExtensions()).map((row) => [row.name, row]));
-    const extensions = Object.values(getExtensionCatalog()).map((entry) => {
-      const row = installed.get(entry.manifest.name);
-      const { hooks: _hooks, ...declared } = entry.manifest.assets;
-      return {
-        name: entry.manifest.name,
-        description: entry.manifest.description,
-        version: entry.manifest.version,
-        manifestFile: entry.manifestFile,
-        assets: Object.fromEntries(
-          Object.entries(declared).map(([kind, list]) => [kind, list?.length ?? 0]),
-        ),
-        readme: entry.readme,
-        installed: row ? { id: row.id, version: row.version, enabled: row.enabled } : null,
-      };
-    });
+    const extensions = Object.values(getExtensionCatalog()).map((entry) =>
+      catalogItemResponse(entry, installed.get(entry.manifest.name)),
+    );
     catalogRoute.respond(res, 200, { extensions });
+    return true;
+  }
+
+  if (catalogDetailRoute.match(req.method, pathSegments)) {
+    const parsed = await catalogDetailRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const entry = getCatalogEntry(parsed.params.name);
+    if (!entry) {
+      jsonError(res, "Catalog extension not found", 404);
+      return true;
+    }
+    const row = (await getExtensionByName(entry.manifest.name)) ?? undefined;
+    catalogDetailRoute.respond(res, 200, {
+      ...catalogItemResponse(entry, row),
+      manifest: entry.manifest,
+      files: entry.files,
+    });
     return true;
   }
 

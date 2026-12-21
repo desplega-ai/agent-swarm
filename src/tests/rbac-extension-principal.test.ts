@@ -12,6 +12,10 @@ import {
   type RbacPrincipal,
   type RbacResource,
 } from "../rbac";
+import {
+  extensionChatTargetRefusal,
+  extensionSlackConversationRefusal,
+} from "../tools/extension-scope";
 
 // An extension principal (extensions stack, step 6a) passes only what its runtime grants allow.
 // It never falls back to agent, Lead or operator rules.
@@ -50,7 +54,7 @@ describe("can() with an extension principal", () => {
       missing: "extension.runtime",
     });
     // Any other tool stays denied, whatever is granted: also a denied tool with a grant row.
-    for (const op of ["cancel-task", "steer-task", "task-action-run", "memory-store"]) {
+    for (const op of ["cancel-task", "steer-task", "task-action-run", "memory_rate"]) {
       expect(allows(extension(ALL_GRANTS), "extension.runtime", operation(op))).toBe(false);
     }
     for (const op of ["set-config", "manage-user", "extension-enable", "script-upsert"]) {
@@ -149,6 +153,49 @@ describe("can() with an extension principal", () => {
     });
   });
 
+  test("memory read and write grants stay limited to own memories or explicit swarm read", () => {
+    const running = (tool: string, operations: readonly string[] = [tool]) => ({
+      ...extension(operations),
+      tool,
+    });
+    const ownMem: RbacResource = { kind: "owned", ownerAgentId: "extension:ext-1", scope: "agent" };
+    const swarmMem: RbacResource = {
+      kind: "owned",
+      ownerAgentId: "extension:ext-1",
+      scope: "swarm",
+    };
+    const otherExtMem: RbacResource = {
+      kind: "owned",
+      ownerAgentId: "extension:ext-2",
+      scope: "agent",
+    };
+    const agentMem: RbacResource = { kind: "owned", ownerAgentId: "agent-1", scope: "agent" };
+
+    // memory-read-swarm lets memory-search and memory-get reach the tool gate on its own.
+    expect(
+      allows(extension(["memory-read-swarm"]), "extension.runtime", operation("memory-search")),
+    ).toBe(true);
+    expect(
+      allows(extension(["memory-read-swarm"]), "extension.runtime", operation("memory-get")),
+    ).toBe(true);
+    expect(
+      allows(extension(["memory-read-swarm"]), "extension.runtime", operation("memory-store")),
+    ).toBe(false);
+
+    // memory.edit.any and memory.delete.any pass only inside their granted tool on own agent-scope rows.
+    expect(allows(running("memory-edit"), "memory.edit.any", ownMem)).toBe(true);
+    expect(allows(running("memory-delete"), "memory.delete.any", ownMem)).toBe(true);
+    for (const bad of [swarmMem, otherExtMem, agentMem, { kind: "owned" as const }]) {
+      expect(allows(running("memory-edit"), "memory.edit.any", bad)).toBe(false);
+      expect(allows(running("memory-delete"), "memory.delete.any", bad)).toBe(false);
+    }
+    expect(allows(running("memory-edit"), "memory.delete.any", ownMem)).toBe(false);
+    expect(allows(running("memory-delete"), "memory.edit.any", ownMem)).toBe(false);
+    expect(allows(running("memory-store"), "memory.write.consolidated", { kind: "none" })).toBe(
+      false,
+    );
+  });
+
   test("the KV state operations need no grant, and each call is limited to one namespace", () => {
     for (const op of EXTENSION_STATE_OPERATIONS) {
       expect(allows(extension(), "extension.runtime", operation(op))).toBe(true);
@@ -180,6 +227,107 @@ describe("can() with an extension principal", () => {
   test("a tool's own Slack check passes only with the slack-post grant", () => {
     expect(allows(extension(), "integration.slack.post")).toBe(false);
     expect(allows(extension(["slack-post"]), "integration.slack.post")).toBe(true);
+  });
+
+  test("chat and human input tool checks pass only inside their granted tool and scope", () => {
+    const running = (tool: string, operations: readonly string[] = [tool]) => ({
+      ...extension(operations),
+      tool,
+    });
+    expect(allows(running("slack-start-thread"), "integration.slack.thread.start")).toBe(true);
+    expect(allows(running("slack-start-thread", []), "integration.slack.thread.start")).toBe(false);
+    expect(allows(extension(["slack-start-thread"]), "integration.slack.thread.start")).toBe(false);
+
+    expect(allows(running("slack-update"), "integration.slack.update")).toBe(true);
+    expect(allows(running("slack-update", []), "integration.slack.update")).toBe(false);
+    expect(allows(extension(["slack-update"]), "integration.slack.update")).toBe(false);
+
+    expect(allows(running("chat-post"), "integration.chat.post")).toBe(true);
+    expect(allows(running("chat-post", []), "integration.chat.post")).toBe(false);
+    expect(allows(extension(["chat-post"]), "integration.chat.post")).toBe(false);
+
+    const ownApproval: RbacResource = { kind: "owned", ownerAgentId: "extension:ext-1@1" };
+    const otherExtApproval: RbacResource = { kind: "owned", ownerAgentId: "extension:ext-2@1" };
+    const agentApproval: RbacResource = { kind: "owned", ownerAgentId: "agent-1" };
+    const unownedApproval: RbacResource = { kind: "owned", ownerAgentId: null };
+    expect(allows(running("cancel-approval-request"), "approval.cancel.any", ownApproval)).toBe(
+      true,
+    );
+    for (const bad of [otherExtApproval, agentApproval, unownedApproval]) {
+      expect(allows(running("cancel-approval-request"), "approval.cancel.any", bad)).toBe(false);
+    }
+    expect(allows(running("cancel-approval-request", []), "approval.cancel.any", ownApproval)).toBe(
+      false,
+    );
+    expect(allows(extension(["cancel-approval-request"]), "approval.cancel.any", ownApproval)).toBe(
+      false,
+    );
+    // An extension can never gain approval.respond or closed chat verbs, even with every grant.
+    for (const closedVerb of [
+      "approval.respond",
+      "integration.slack.read",
+      "integration.slack.upload",
+      "integration.slack.delete",
+      "integration.chat.read",
+      "integration.chat.dm",
+      "integration.chat.manage",
+    ] as const) {
+      expect(allows(running("chat-post", ALL_GRANTS), closedVerb, { kind: "none" })).toBe(false);
+      expect(allows(running("cancel-approval-request", ALL_GRANTS), closedVerb, ownApproval)).toBe(
+        false,
+      );
+    }
+    // Memory tools still require agent scope and cannot reuse approval actor ownership.
+    expect(allows(running("memory-edit"), "memory.edit.any", ownApproval)).toBe(false);
+    expect(allows(running("memory-delete"), "memory.delete.any", ownApproval)).toBe(false);
+  });
+
+  test("chat target helpers enforce Teams @thread.tacv2 channels and Slack non-DM conversations", () => {
+    const b64u = (v: string) => Buffer.from(v, "utf8").toString("base64url");
+    const svc = b64u("https://smba.trafficmanager.net/amer/");
+    expect(
+      extensionChatTargetRefusal("teams", `teams:${b64u("19:abc@thread.tacv2")}:${svc}`),
+    ).toBeNull();
+    expect(
+      extensionChatTargetRefusal(
+        "teams",
+        `teams:${b64u("19:abc@thread.tacv2;messageid=12345")}:${svc}`,
+      ),
+    ).toBeNull();
+    // Group chats (@thread.v2) and personal DMs are refused even with a caller-supplied :channel suffix.
+    for (const badTeams of [
+      `teams:${b64u("19:abc@thread.v2")}:${svc}`,
+      `teams:${b64u("19:abc@thread.v2")}:${svc}:channel`,
+      `teams:${b64u("19:abc@thread.tacv2")}:${svc}:personal`,
+      `teams:${b64u("19:abc@thread.tacv2")}:${svc}:groupChat`,
+      `teams:${b64u("19:user_app@unq.gbl.spaces")}:${svc}`,
+      `teams:${b64u("a:personal-id")}:${svc}`,
+      `teams:${b64u("29:personal-id")}:${svc}`,
+    ]) {
+      expect(extensionChatTargetRefusal("teams", badTeams)).toMatchObject({
+        ok: false,
+        data: { code: "forbidden" },
+      });
+    }
+
+    // Slack conversations.info verification: allow real channels, refuse is_im, is_mpim, missing, empty.
+    expect(
+      extensionSlackConversationRefusal("C01", { is_im: false, is_mpim: false, is_channel: true }),
+    ).toBeNull();
+    expect(
+      extensionSlackConversationRefusal("G01", { is_im: false, is_mpim: false, is_group: true }),
+    ).toBeNull();
+    for (const badSlack of [
+      undefined,
+      {},
+      { is_im: true, is_mpim: false },
+      { is_im: false, is_mpim: true, is_group: true },
+    ]) {
+      expect(extensionSlackConversationRefusal("G01", badSlack)).toMatchObject({
+        ok: false,
+        data: { code: "forbidden" },
+      });
+    }
   });
 
   test("every other verb is denied, with every grant: no operator or Lead fallback", () => {

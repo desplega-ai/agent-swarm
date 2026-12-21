@@ -570,6 +570,40 @@ declare module "swarm-extension" {
       }[];
     };
   }
+  /**
+   * Task fields kept in hook payloads when a principal-mode extension lacks `task-content-read`.
+   */
+  export type ReducedTaskKey =
+    | "id"
+    | "status"
+    | "createdAt"
+    | "lastUpdatedAt"
+    | "finishedAt"
+    | "notifiedAt"
+    | "offeredAt"
+    | "acceptedAt"
+    | "deferredAt"
+    | "deferredUntil"
+    | "poolWakeAt"
+    | "agentId"
+    | "parentTaskId"
+    | "taskType"
+    | "tags"
+    | "source"
+    | "creatorAgentId";
+  /**
+   * A task row as hooks see it. With the `task-content-read` grant (or in legacy mode), every
+   * field of `AgentTask` is present. Without the grant in principal mode, only `ReducedTaskKey`
+   * fields are present and every other field is omitted (`undefined`).
+   */
+  export type HookTask = Pick<AgentTask, ReducedTaskKey> & Partial<Omit<AgentTask, ReducedTaskKey>>;
+  /**
+   * An active session as `pre.heartbeat.remediate` sees it. Without `task-content-read` in
+   * principal mode, `taskDescription` is omitted (`undefined`).
+   */
+  export type HookActiveSession = Omit<ActiveSession, "taskDescription"> & {
+    taskDescription?: string | null;
+  };
   /** A pre.task.create hook blocked a task before it was created. */
   export interface TaskBlockedEvent {
     /** The extension that blocked, or whose model/agent rewrite was rejected. */
@@ -577,15 +611,17 @@ declare module "swarm-extension" {
       id: string;
       name: string;
     };
-    /** The scrubbed block reason. */
-    reason: string;
+    /** The scrubbed block reason. Omitted without `task-content-read` in principal mode. */
+    reason?: string;
     origin: TaskCreateOrigin;
     source?: AgentTask["source"];
+    /** Requester markers. Without `task-content-read`, `userId` and `slackUserId` are omitted. */
     requester: {
       userId?: string;
       agentId?: string;
       slackUserId?: string;
     };
+    /** Without `task-content-read`, only `scheduleId`, `workflowRunId`, `workflowRunStepId` and `parentTaskId` are kept. */
     context?: {
       contextKey?: string;
       scheduleId?: string;
@@ -597,8 +633,8 @@ declare module "swarm-extension" {
       slackChannelId?: string;
       slackThreadTs?: string;
     };
-    /** The original task description, scrubbed and cut to 500 characters. */
-    description: string;
+    /** The original task description, scrubbed and cut to 500 characters. Omitted without `task-content-read`. */
+    description?: string;
   }
   export type TaskCreateModify = Partial<
     Pick<
@@ -638,26 +674,32 @@ declare module "swarm-extension" {
     description?: string;
   };
   export interface TaskFollowUpEvent {
-    completedTask: AgentTask;
+    completedTask: HookTask;
     status: "completed" | "failed";
+    /** Omitted without `task-content-read` in principal mode. */
     output?: string;
+    /** Omitted without `task-content-read` in principal mode. */
     failureReason?: string;
     workerAgentId: string;
     leadAgentId: string;
-    summary: string;
+    /** The rendered follow-up summary. Omitted without `task-content-read` in principal mode. */
+    summary?: string;
   }
   export interface TaskSteerEvent {
-    task: AgentTask;
-    message: string;
+    task: HookTask;
+    /** The steering message. Omitted without `task-content-read` in principal mode. */
+    message?: string;
     mode: SteerMode;
     source: SteeringSource;
+    /** Without `task-content-read` in principal mode, `userId` is omitted. */
     sender: {
       kind: "user" | "agent" | "system";
       userId?: string;
       agentId?: string;
     };
+    /** Omitted without `task-content-read` in principal mode. */
     messageTimestamps?: string[];
-    /** Slack ingress metadata; not persisted or writable through modify. */
+    /** Slack ingress metadata; not persisted or writable through modify. Omitted without `task-content-read`. */
     slack?: {
       channelId: string;
       threadTs: string;
@@ -790,8 +832,8 @@ declare module "swarm-extension" {
   export type HeartbeatClassification = "no-session" | "stale-session" | "fresh-stalled";
   export type HeartbeatAction = "supersede-resume" | "fail" | "record";
   export interface HeartbeatRemediateEvent {
-    task: AgentTask;
-    session?: ActiveSession;
+    task: HookTask;
+    session?: HookActiveSession;
     classification: HeartbeatClassification;
     proposedAction: HeartbeatAction;
     reason: string;
@@ -818,30 +860,34 @@ declare module "swarm-extension" {
     args: unknown;
   }
   export interface TaskEvent {
-    task: AgentTask;
+    task: HookTask;
   }
   export interface TaskCompletedEvent extends TaskEvent {
-    output: string;
+    /** Omitted without `task-content-read` in principal mode. */
+    output?: string;
   }
   export interface TaskFailedEvent extends TaskEvent {
-    failureReason: string;
+    /** Omitted without `task-content-read` in principal mode. */
+    failureReason?: string;
   }
   export interface TaskSupersededEvent extends TaskEvent {
     supersededBy: string;
   }
   export interface TaskProgressEvent extends TaskEvent {
-    progress: string;
+    /** Omitted without `task-content-read` in principal mode. */
+    progress?: string;
   }
   export interface TaskSkippedEvent extends TaskEvent {
-    /** Why the task was skipped. */
-    reason: string;
+    /** Why the task was skipped. Omitted without `task-content-read` in principal mode. */
+    reason?: string;
   }
   /** A finished task was reopened in place. `task` is the reopened row. */
   export interface TaskReopenedEvent extends TaskEvent {
     previousStatus: AgentTask["status"];
     previousAgentId?: string;
+    /** Omitted without `task-content-read` in principal mode. */
     previousFailureReason?: string;
-    /** The reason given for the reopen. */
+    /** The reason given for the reopen. Omitted without `task-content-read` in principal mode. */
     reason?: string;
   }
   /** A workflow run, top-level or child, turned terminal. Sent once per live-to-terminal change, never for `running` or `waiting`; a retried run reuses its `runId` and can finish again. */

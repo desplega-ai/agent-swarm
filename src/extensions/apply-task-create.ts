@@ -105,9 +105,10 @@ export async function applyPreTaskCreate(
     extension: TaskBlockedEvent["extension"],
   ): ApplyPreTaskCreateResult => {
     const { options, requestInfo } = args;
+    const scrubbedReason = scrubSecrets(reason);
     const event: TaskBlockedEvent = {
       extension,
-      reason: scrubSecrets(reason),
+      reason: scrubbedReason,
       origin,
       source: options.source,
       requester: scrubFields({
@@ -139,7 +140,7 @@ export async function applyPreTaskCreate(
         scrubSecrets(error instanceof Error ? error.message : String(error)),
       );
     }
-    return { kind: "blocked", reason: event.reason, extension };
+    return { kind: "blocked", reason: scrubbedReason, extension };
   };
 
   // The last extension that rewrote `model` or `agentId`. The final pair is re-checked

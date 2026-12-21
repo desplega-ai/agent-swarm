@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  createCallLimiter,
+  EXTENSION_CHAT_POST_OPERATIONS,
+  EXTENSION_CHAT_POSTS_PER_MINUTE,
   EXTENSION_CREATE_OPERATIONS,
+  EXTENSION_MEMORY_WRITE_OPERATIONS,
+  EXTENSION_MEMORY_WRITES_PER_MINUTE,
   EXTENSION_STATE_OPERATIONS,
   isGrantableRuntimeOperation,
 } from "@desplega/extensions/runtime-operations";
@@ -29,6 +34,7 @@ import { extensionRequestPrincipal, extensionRequestProvenance } from "../extens
 import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
 import { getTasksExtensionInputSchema } from "../tools/get-tasks";
+import { memorySearchExtensionInputSchema } from "../tools/memory-search";
 import {
   markExtensionRequestOrigin,
   markScriptSdkRequestOrigin,
@@ -96,7 +102,14 @@ export async function isReadOnlyBridgeTool(toolName: string): Promise<boolean> {
  */
 const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
   "get-tasks": getTasksExtensionInputSchema,
+  "memory-search": memorySearchExtensionInputSchema,
 };
+
+const extensionMemoryWrites = createCallLimiter(EXTENSION_MEMORY_WRITES_PER_MINUTE);
+const TOO_MANY_EXTENSION_MEMORY_WRITES = `Too many requests: an extension may make at most ${EXTENSION_MEMORY_WRITES_PER_MINUTE} ${EXTENSION_MEMORY_WRITE_OPERATIONS.join(", ")} calls per minute.`;
+
+const extensionChatPosts = createCallLimiter(EXTENSION_CHAT_POSTS_PER_MINUTE);
+const TOO_MANY_EXTENSION_CHAT_POSTS = `Too many requests: an extension may make at most ${EXTENSION_CHAT_POSTS_PER_MINUTE} ${EXTENSION_CHAT_POST_OPERATIONS.join(", ")} calls per minute.`;
 
 export class InProcessToolInvocationError extends Error {
   constructor(
@@ -155,6 +168,20 @@ export async function invokeToolInProcess(args: {
     // Each run is a process: its own budget, so a hook cannot start runs without limit.
     if (args.toolName === "script-run" && !extensionScriptRunStarts.take(extension.extensionId)) {
       throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_SCRIPT_RUNS, 429);
+    }
+    // Bound memory writes and the background embeddings they queue per installation.
+    if (
+      (EXTENSION_MEMORY_WRITE_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionMemoryWrites.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_MEMORY_WRITES, 429);
+    }
+    // Bound chat posts and human approval requests per installation in their own budget.
+    if (
+      (EXTENSION_CHAT_POST_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionChatPosts.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_CHAT_POSTS, 429);
     }
   }
   if (!isMcpToolAllowedForScripts(args.toolName)) {

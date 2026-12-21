@@ -51,6 +51,7 @@ import {
 import {
   EXTENSION_TASK_TYPES,
   type ExtensionScheduleAsset,
+  RESERVED_TASK_TYPES,
   scheduleTargetOf,
 } from "@desplega/extensions/schemas";
 import { type ParsedSkill, parseSkillContent } from "@desplega/extensions/skill-parser";
@@ -131,12 +132,28 @@ import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../s
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
+import { resolveSeededEnabled } from "../seed/automation-toggle";
+import { renderDialectSections } from "../seed-skills/render";
 import { getStorage } from "../storage";
-import { parseStoredExtensionManifest, policyForSource } from "./install-policy";
+import {
+  type BuiltinAssetMetadata,
+  defaultPolicy,
+  type ExtensionInstallPolicy,
+  parseStoredExtensionManifest,
+  policyForSource,
+} from "./install-policy";
+import { managedOwner } from "./ownership";
 
 type ScriptPlan = ScriptSpec & { kind: "script"; name: string; hash: string };
 
-type SchedulePlan = { kind: "schedule"; name: string; spec: ScheduleSpec; hash: string };
+type SchedulePlan = {
+  kind: "schedule";
+  name: string;
+  spec: ScheduleSpec;
+  hash: string;
+  /** Built-in script or workflow schedules may seed a display taskType outside package content. */
+  initialTaskType?: string;
+};
 
 export type WorkflowSpec = {
   name: string;
@@ -382,6 +399,7 @@ function planApp(
   text: string,
   prefix: string,
   packageScripts: ReadonlySet<string>,
+  requireNamePrefix = true,
 ): AppPlan {
   const bundle = AppBundleSchema.safeParse(parseStructuredText(file, text));
   if (!bundle.success) {
@@ -389,7 +407,7 @@ function planApp(
     throw new Error(`not a ${APP_BUNDLE_FORMAT} bundle: ${issues.join("; ")}`);
   }
   const { app, rows, scripts } = bundle.data;
-  if (!app.name.startsWith(prefix)) {
+  if (requireNamePrefix && !app.name.startsWith(prefix)) {
     throw new Error(`app name "${app.name}" must start with "${prefix}"`);
   }
   if (Object.values(rows).some((list) => list.length > 0)) {
@@ -431,20 +449,90 @@ function planApp(
 
 // ─── Preflight (outside any transaction) ────────────────────────────────────
 
+export type PreflightAssetOptions = {
+  runsAsExtension: boolean;
+  policy?: ExtensionInstallPolicy;
+  builtinMeta?: BuiltinAssetMetadata;
+  /**
+   * The installation that already holds exactly this content. Its scripts passed the checks when
+   * they were installed, so preflight does not run them again (`scriptCheckedAtInstall`).
+   */
+  unchangedExtensionId?: string;
+};
+
+/**
+ * The args schema of a script that passed its checks in an earlier install of the same content,
+ * or null when the checks must run: the script has no tracking row, its live row is gone, has
+ * another ID or source, or is not what the extension wrote. A `replaced` script is the
+ * operator's: reconcile never writes it, so its package source needs no check.
+ */
+async function scriptCheckedAtInstall(
+  row: ExtensionAssetRow | undefined,
+  source: string,
+): Promise<{ argsJsonSchema: string | null } | null> {
+  if (!row) return null;
+  if (row.state === "replaced") return { argsJsonSchema: null };
+  const live = await getScript({ name: row.name, scope: "global" });
+  if (
+    live?.id !== row.assetId ||
+    live.source !== source ||
+    !live.typeChecked ||
+    scriptHash(liveScriptSpec(live)) !== row.seededHash
+  ) {
+    return null;
+  }
+  // The extraction is best effort: a schema that failed then gets another try, as before.
+  return { argsJsonSchema: live.argsJsonSchema ?? (await extractArgsJsonSchema(source)) };
+}
+
+function kindEnabled(
+  policy: ExtensionInstallPolicy,
+  builtinMeta: BuiltinAssetMetadata | undefined,
+  kind: ExtensionAssetKind,
+): boolean {
+  return (
+    !policy.filterDisabledKinds || !builtinMeta?.enabledKinds || builtinMeta.enabledKinds.has(kind)
+  );
+}
+
+function effectiveDialect(
+  policy: ExtensionInstallPolicy,
+  builtinMeta: BuiltinAssetMetadata | undefined,
+): string | null {
+  if (!policy.renderDialectSections) return null;
+  return builtinMeta?.dialect ?? getStorage().capabilities.dbQueryDialect;
+}
+
+function hasTimezonePlaceholder(spec: ScheduleSpec): boolean {
+  return (spec.requiredParams ?? []).some((param) => spec.timezone.includes(`{{${param}}}`));
+}
+
 /**
  * `runsAsExtension`: the version runs as its extension once active (principal mode). Then a
- * workflow may not run an inline `script` node (src/workflows/extension-inline-script.ts).
+ * workflow may not run an inline `script` node (src/workflows/extension-inline-script.ts) unless
+ * the trusted policy permits it.
  */
 export async function preflightAssets(
   manifest: ExtensionManifest,
   files: Record<string, string>,
-  opts: { runsAsExtension: boolean },
+  opts: PreflightAssetOptions = { runsAsExtension: true },
 ): Promise<PreflightResult> {
+  const policy = opts.policy ?? defaultPolicy;
+  const builtinMeta = policy.name === "builtin" ? opts.builtinMeta : undefined;
+  const dialect = effectiveDialect(policy, builtinMeta);
   const diagnostics: string[] = [];
   const prefix = `${manifest.name}-`;
 
   const scripts: ScriptPlan[] = [];
-  for (const script of manifest.assets.scripts ?? []) {
+  const enabledScripts = kindEnabled(policy, builtinMeta, "script")
+    ? (manifest.assets.scripts ?? [])
+    : [];
+  const installedScripts = new Map(
+    (opts.unchangedExtensionId ? await listAssetRows(opts.unchangedExtensionId) : [])
+      .filter((row) => row.kind === "script")
+      .map((row) => [row.name, row]),
+  );
+  for (const script of enabledScripts) {
     const source = files[script.file];
     if (source === undefined) {
       diagnostics.push(`script ${script.name}: file "${script.file}" is missing from the bundle`);
@@ -455,7 +543,8 @@ export async function preflightAssets(
       diagnostics.push(`script ${script.name}: ${imports.diagnostic}`);
       continue;
     }
-    const typecheck = await typecheckScript(source);
+    const checked = await scriptCheckedAtInstall(installedScripts.get(script.name), source);
+    const typecheck = checked ? { ok: true as const } : await typecheckScript(source);
     if (!typecheck.ok) {
       diagnostics.push(
         ...typecheck.diagnostics.map((line) => `script ${script.name} (${script.file}): ${line}`),
@@ -467,24 +556,37 @@ export async function preflightAssets(
       description: script.description,
       intent: script.intent ?? script.description,
       signatureJson: JSON.stringify(extractScriptSignature(source)),
-      argsJsonSchema: await extractArgsJsonSchema(source),
+      argsJsonSchema: checked ? checked.argsJsonSchema : await extractArgsJsonSchema(source),
       fsMode: "none",
     };
     scripts.push({ kind: "script", name: script.name, ...spec, hash: scriptHash(spec) });
   }
 
   const workflows: WorkflowPlan[] = [];
-  for (const asset of manifest.assets.workflows ?? []) {
+  const workflowNames = new Set<string>();
+  const workflowsEnabled = kindEnabled(policy, builtinMeta, "workflow");
+  const schedulesEnabled = kindEnabled(policy, builtinMeta, "schedule");
+  const workflowEntries =
+    workflowsEnabled || schedulesEnabled ? (manifest.assets.workflows ?? []) : [];
+  for (const asset of workflowEntries) {
     const text = files[asset.file];
     if (text === undefined) {
-      diagnostics.push(`workflow ${asset.file}: file is missing from the bundle`);
+      if (workflowsEnabled) {
+        diagnostics.push(`workflow ${asset.file}: file is missing from the bundle`);
+      }
       continue;
     }
     let parsed: ExtensionWorkflowFile;
     try {
-      parsed = parseWorkflowText(asset.file, text, manifest.name);
+      parsed = parseWorkflowText(asset.file, text, manifest.name, {
+        requireNamePrefix: policy.requireNamePrefix,
+      });
     } catch (error) {
-      diagnostics.push(errorText(error));
+      if (workflowsEnabled) diagnostics.push(errorText(error));
+      continue;
+    }
+    if (!workflowsEnabled) {
+      workflowNames.add(parsed.name);
       continue;
     }
     const validation = validateDefinition(parsed.definition, getExecutorRegistry());
@@ -493,18 +595,21 @@ export async function preflightAssets(
       continue;
     }
     // No `continue`: the workflow keeps its name for the schedule target check below.
-    const inlineScripts = opts.runsAsExtension ? inlineScriptNodeIds(parsed.definition) : [];
+    const inlineScripts =
+      opts.runsAsExtension && !policy.allowInlineScriptNodes
+        ? inlineScriptNodeIds(parsed.definition)
+        : [];
     if (inlineScripts.length > 0) {
       diagnostics.push(inlineScriptDiagnostic(parsed.name, inlineScripts));
     }
     const spec = workflowSpecOf(parsed);
+    workflowNames.add(parsed.name);
     workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
   }
 
   // After the workflows: a workflow target names a workflow file of this bundle.
-  const workflowNames = new Set(workflows.map((workflow) => workflow.name));
   const schedules: SchedulePlan[] = [];
-  for (const schedule of manifest.assets.schedules ?? []) {
+  for (const schedule of schedulesEnabled ? (manifest.assets.schedules ?? []) : []) {
     const target = scheduleTargetOf(schedule);
     if (target.type === "workflow" && !workflowNames.has(target.workflow)) {
       diagnostics.push(
@@ -512,15 +617,34 @@ export async function preflightAssets(
       );
       continue;
     }
+    if (
+      schedule.taskType !== undefined &&
+      RESERVED_TASK_TYPES.includes(schedule.taskType.toLowerCase())
+    ) {
+      diagnostics.push(
+        `schedule ${schedule.name}: task type "${schedule.taskType}" is reserved for the swarm.`,
+      );
+      continue;
+    }
     if (target.type === "task") {
       // The extension creates the task as itself: only a plain type, never one with a meaning.
-      if (schedule.taskType !== undefined && !EXTENSION_TASK_TYPES.includes(schedule.taskType)) {
+      if (
+        schedule.taskType !== undefined &&
+        !policy.allowBuiltinScheduleMetadata &&
+        !EXTENSION_TASK_TYPES.includes(schedule.taskType)
+      ) {
         diagnostics.push(
           `schedule ${schedule.name}: task type "${schedule.taskType}" is not one that an extension may declare. Use one of ${EXTENSION_TASK_TYPES.join(", ")}.`,
         );
         continue;
       }
-      const prompt = files[target.task];
+      const rawPrompt = files[target.task];
+      const prompt =
+        rawPrompt === undefined
+          ? undefined
+          : dialect
+            ? renderDialectSections(rawPrompt, dialect)
+            : rawPrompt;
       if (prompt === undefined || prompt.trim().length === 0) {
         diagnostics.push(
           `schedule ${schedule.name}: task prompt "${target.task}" is empty or missing`,
@@ -536,23 +660,38 @@ export async function preflightAssets(
         continue;
       }
     }
-    const spec = scheduleSpecOf(schedule, files);
+    const spec = scheduleSpecOf(schedule, files, dialect);
+    // Disabled built-in schedules can await a required timezone placeholder. Validate cron
+    // in UTC until setup supplies a real zone, keeping the placeholder in the stored spec.
+    const timing =
+      policy.allowDisabledTimezonePlaceholder && hasTimezonePlaceholder(spec)
+        ? timingOf({ ...spec, timezone: "UTC" })
+        : timingOf(spec);
     try {
-      calculateNextRun(timingOf(spec));
+      calculateNextRun(timing);
     } catch (error) {
       diagnostics.push(`schedule ${schedule.name}: ${errorText(error)}`);
       continue;
     }
-    schedules.push({ kind: "schedule", name: schedule.name, spec, hash: scheduleHash(spec) });
+    schedules.push({
+      kind: "schedule",
+      name: schedule.name,
+      spec,
+      hash: scheduleHash(spec),
+      ...(policy.allowBuiltinScheduleMetadata && target.type !== "task" && schedule.taskType
+        ? { initialTaskType: schedule.taskType }
+        : {}),
+    });
   }
 
   const skills: SkillPlan[] = [];
-  for (const dir of skillDirs(manifest)) {
-    const content = files[`${dir}/SKILL.md`];
-    if (content === undefined) {
+  for (const dir of kindEnabled(policy, builtinMeta, "skill") ? skillDirs(manifest) : []) {
+    const rawContent = files[`${dir}/SKILL.md`];
+    if (rawContent === undefined) {
       diagnostics.push(`skill ${dir}: SKILL.md is missing from the bundle`);
       continue;
     }
+    const content = dialect ? renderDialectSections(rawContent, dialect) : rawContent;
     let parsed: ParsedSkill;
     try {
       parsed = parseSkillContent(content);
@@ -560,7 +699,7 @@ export async function preflightAssets(
       diagnostics.push(`skill ${dir}: ${errorText(error)}`);
       continue;
     }
-    if (!parsed.name.startsWith(prefix)) {
+    if (policy.requireNamePrefix && !parsed.name.startsWith(prefix)) {
       diagnostics.push(`skill ${dir}: name "${parsed.name}" must start with "${prefix}"`);
       continue;
     }
@@ -572,7 +711,20 @@ export async function preflightAssets(
         content: fileContent,
       }))
       .sort((a, b) => a.path.localeCompare(b.path));
-    const spec = skillSpecOf(content, parsed, skillFiles.length > 0);
+    const skillMeta =
+      policy.skillScope === "swarm" ? builtinMeta?.skills?.[parsed.name] : undefined;
+    const spec = skillSpecOf(
+      content,
+      parsed,
+      skillFiles.length > 0,
+      policy.skillScope === "swarm"
+        ? {
+            scope: "swarm",
+            systemDefault: skillMeta?.systemDefault ?? false,
+            userInvocable: skillMeta?.userInvocable ?? parsed.userInvocable !== false,
+          }
+        : undefined,
+    );
     skills.push({
       kind: "skill",
       name: parsed.name,
@@ -583,7 +735,10 @@ export async function preflightAssets(
   }
 
   const agentProfiles: AgentProfilePlan[] = [];
-  for (const { name, dir } of manifest.assets.agentProfiles ?? []) {
+  const enabledProfiles = kindEnabled(policy, builtinMeta, "agent-profile")
+    ? (manifest.assets.agentProfiles ?? [])
+    : [];
+  for (const { name, dir } of enabledProfiles) {
     try {
       const { payload } = parseAgentProfile(dir, files);
       const spec: AgentProfileSpec = { name, description: payload.description, payload };
@@ -595,14 +750,14 @@ export async function preflightAssets(
 
   const apps: AppPlan[] = [];
   const packageScripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
-  for (const asset of manifest.assets.apps ?? []) {
+  for (const asset of kindEnabled(policy, builtinMeta, "app") ? (manifest.assets.apps ?? []) : []) {
     const text = files[asset.file];
     if (text === undefined) {
       diagnostics.push(`app ${asset.file}: file is missing from the bundle`);
       continue;
     }
     try {
-      apps.push(planApp(asset.file, text, prefix, packageScripts));
+      apps.push(planApp(asset.file, text, prefix, packageScripts, policy.requireNamePrefix));
     } catch (error) {
       diagnostics.push(`app ${asset.file}: ${errorText(error)}`);
     }
@@ -627,6 +782,7 @@ export async function preflightAssets(
 function scheduleSpecOf(
   schedule: ExtensionScheduleAsset,
   files: Record<string, string>,
+  dialect: string | null = null,
 ): ScheduleSpec {
   const target = scheduleTargetOf(schedule);
   const declared = {
@@ -649,14 +805,16 @@ function scheduleSpecOf(
       scriptName: "",
       scriptArgs: {},
       workflowName: target.workflow,
+      ...(nonEmpty(schedule.tags) ? { tags: nonEmpty(schedule.tags) } : {}),
       ...declared,
     };
   }
   if (target.type === "task") {
+    const rawPrompt = files[target.task] ?? "";
     return {
       ...common,
       targetType: "agent-task",
-      taskTemplate: files[target.task] ?? "",
+      taskTemplate: dialect ? renderDialectSections(rawPrompt, dialect) : rawPrompt,
       scriptName: "",
       scriptArgs: {},
       ...(schedule.taskType ? { taskType: schedule.taskType } : {}),
@@ -671,6 +829,7 @@ function scheduleSpecOf(
     taskTemplate: null,
     scriptName: target.script,
     scriptArgs: schedule.args ?? {},
+    ...(nonEmpty(schedule.tags) ? { tags: nonEmpty(schedule.tags) } : {}),
     ...declared,
   };
 }
@@ -704,15 +863,19 @@ export type VersionItem = (
 function versionItems(
   snapshot: { manifestJson: string; filesJson: string } | null | undefined,
   source: ExtensionSource = "legacy",
+  dialectOverride?: string,
 ): VersionItem[] {
   const items: VersionItem[] = [];
   if (!snapshot) return items;
   try {
     const policy = policyForSource(source);
+    const dialect = policy.renderDialectSections
+      ? (dialectOverride ?? getStorage().capabilities.dbQueryDialect)
+      : null;
     const manifest = parseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
     const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
     for (const schedule of manifest.assets.schedules ?? []) {
-      const spec = scheduleSpecOf(schedule, files);
+      const spec = scheduleSpecOf(schedule, files, dialect);
       items.push({
         kind: "schedule",
         name: spec.name,
@@ -818,6 +981,10 @@ export type Live = {
   legacyHash: string;
   /** Scripts only: the content hash of the live source, the version a run of it executes. */
   contentHash?: string;
+  /** Scripts only: filesystem mode checked independently when adopting by hash. */
+  fsMode?: ScriptRecord["fsMode"];
+  /** Scripts only: scratch flag checked independently when adopting by hash. */
+  isScratch?: boolean;
   /** Every setting of the kind (`settingFields`). */
   settings: Settings;
   /** Null for scripts, which have no enabled state. */
@@ -830,14 +997,20 @@ type Actor = string | null;
 type Adapter<P extends Plan> = {
   /**
    * The live row with this name, whoever owns it. `trackedId` is the asset ID of the tracking
-   * row, when there is one: an app, whose names are not unique, resolves it first.
+   * row, when there is one: apps and skills resolve it first.
    */
-  find(name: string, trackedId?: string): Promise<Live | null>;
+  find(name: string, trackedId?: string, policy?: ExtensionInstallPolicy): Promise<Live | null>;
   /**
    * `agentId`: the `ext:` agent of a legacy installation; null in principal mode.
    * `extensionId`: the installation that writes it (an app binds its scripts through it).
    */
-  create(plan: P, agentId: string | null, actor: Actor, extensionId: string): Promise<string>;
+  create(
+    plan: P,
+    agentId: string | null,
+    actor: Actor,
+    extensionId: string,
+    policy?: ExtensionInstallPolicy,
+  ): Promise<string>;
   /** Write the new package content and the merged settings that change. */
   update(
     plan: P,
@@ -846,6 +1019,7 @@ type Adapter<P extends Plan> = {
     agentId: string | null,
     actor: Actor,
     extensionId: string,
+    policy?: ExtensionInstallPolicy,
   ): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
   /** Apps: the asset holds user data (rows, user config, favorites): removing it releases it. */
@@ -873,24 +1047,31 @@ const scriptAdapter: Adapter<ScriptPlan> = {
       hash,
       legacyHash: hash,
       contentHash: script.contentHash,
+      fsMode: script.fsMode,
+      isScratch: script.isScratch,
       settings,
       enabled: null,
     };
   },
-  async create(plan, agentId, actor) {
-    return await writeScript(plan, agentId, actor);
+  async create(plan, agentId, actor, _extensionId, policy) {
+    return await writeScript(plan, agentId, actor, policy);
   },
-  async update(plan, _live, _settings, agentId, actor) {
+  async update(plan, _live, _settings, agentId, actor, _extensionId, policy) {
     // upsertScriptByName keeps the original creator and records agentId on the new version.
     // The package declares no script setting, so the merge never changes one.
-    await writeScript(plan, agentId, actor);
+    await writeScript(plan, agentId, actor, policy);
   },
   async remove(row) {
     await deleteScript({ name: row.name, scope: "global" });
   },
 };
 
-async function writeScript(plan: ScriptPlan, agentId: string | null, actor: Actor) {
+async function writeScript(
+  plan: ScriptPlan,
+  agentId: string | null,
+  actor: Actor,
+  policy: ExtensionInstallPolicy = defaultPolicy,
+) {
   const result = await upsertScriptByName({
     name: plan.name,
     scope: "global",
@@ -908,11 +1089,14 @@ async function writeScript(plan: ScriptPlan, agentId: string | null, actor: Acto
     embeddingMode: "skip",
     createdBy: actor,
   });
-  // Embedding calls out to a provider; never inside the write lock.
+  // Embedding calls out to a provider; never inside the write lock. Built-ins skip inline
+  // embedding and rely on the post-listen backfill path.
   const script = result.script;
-  getStorage().afterCommit(async () => {
-    await embedScript(script);
-  });
+  if (policy.scriptEmbeddingMode === "after-commit") {
+    getStorage().afterCommit(async () => {
+      await embedScript(script);
+    });
+  }
   return script.id;
 }
 
@@ -989,7 +1173,10 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
             tags: plan.spec.tags,
             modelTier: plan.spec.modelTier as ModelTier | undefined,
           }
-        : {}),
+        : {
+            ...(plan.initialTaskType ? { taskType: plan.initialTaskType } : {}),
+            ...(plan.spec.tags ? { tags: plan.spec.tags } : {}),
+          }),
       requiredParams: plan.spec.requiredParams,
       requires: plan.spec.requires as AutomationIntegrationId[] | undefined,
       enabled: false,
@@ -999,10 +1186,13 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
     });
     return schedule.id;
   },
-  async update(plan, live, settings, agentId, actor) {
+  async update(plan, live, settings, agentId, actor, _extensionId, policy) {
     const spec = plan.spec;
     const timing = { ...live.settings, ...settings } as Parameters<typeof timingOf>[0];
     const retimed = TIMING_FIELDS.some((field) => Object.hasOwn(settings, field));
+    const timezonePending =
+      policy?.allowDisabledTimezonePlaceholder === true &&
+      hasTimezonePlaceholder({ ...spec, timezone: timing.timezone });
     await updateScheduledTask(live.id, {
       description: spec.description ?? "",
       ...scheduleTargetColumns(spec, live.targetType !== spec.targetType),
@@ -1010,7 +1200,9 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
       requires: (spec.requires ?? []) as AutomationIntegrationId[],
       ...(settings as Partial<UpdateScheduledTaskData>),
       // Same rule as PUT /api/schedules: new timing on an enabled schedule moves its next run.
-      ...(live.enabled && retimed ? { nextRunAt: calculateNextRun(timingOf(timing)) } : {}),
+      ...(live.enabled && retimed
+        ? { nextRunAt: timezonePending ? null : calculateNextRun(timingOf(timing)) }
+        : {}),
       updatedBy: actor,
       updatedByAgentId: agentId,
     });
@@ -1106,15 +1298,20 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
   },
 };
 
-async function findSkillByName(name: string) {
-  // Any scope: an extension skill must not shadow a same-named skill anywhere.
-  const id = await getStorage().repos.skills.findOldestSkillIdByName(name);
+async function findSkillByName(name: string, skillScope: ExtensionInstallPolicy["skillScope"]) {
+  // External extension skills use global scope and must not shadow a same-named skill anywhere.
+  // Built-in swarm skills match only ownerless swarm skills so personal agent skills do not collide.
+  const id =
+    skillScope === "swarm"
+      ? await getStorage().repos.skills.findOwnerlessSkillId(name, "swarm")
+      : await getStorage().repos.skills.findOldestSkillIdByName(name);
   return id ? await getSkillById(id) : null;
 }
 
 const skillAdapter: Adapter<SkillPlan> = {
-  async find(name) {
-    const skill = await findSkillByName(name);
+  async find(name, trackedId, policy = defaultPolicy) {
+    const tracked = trackedId ? await getSkillById(trackedId) : null;
+    const skill = tracked?.name === name ? tracked : await findSkillByName(name, policy.skillScope);
     if (!skill) return null;
     const files = (await getSkillFiles(skill.id)).map((file) => ({
       path: file.path,
@@ -1125,6 +1322,7 @@ const skillAdapter: Adapter<SkillPlan> = {
   },
   async create(plan, agentId, actor) {
     const { spec } = plan;
+    const ownerless = spec.scope === "swarm";
     const skill = await createSkill({
       ...spec,
       allowedTools: spec.allowedTools ?? undefined,
@@ -1137,10 +1335,10 @@ const skillAdapter: Adapter<SkillPlan> = {
       sourcePath: spec.sourcePath ?? undefined,
       sourceHash: spec.sourceHash ?? undefined,
       type: "personal",
-      // Principal mode: no owner, so the skill stays visible only where it is installed.
-      ownerAgentId: agentId ?? undefined,
+      // Principal mode and built-in swarm skills have no owner.
+      ownerAgentId: ownerless ? undefined : (agentId ?? undefined),
       isEnabled: false,
-      createdByAgentId: agentId ?? undefined,
+      createdByAgentId: ownerless ? undefined : (agentId ?? undefined),
       createdBy: actor,
     });
     await upsertSkillFiles(skill.id, plan.files);
@@ -1453,17 +1651,16 @@ function previousAppOrders(
     if (!snapshot) return found;
     try {
       const extension = await getStorage().repos.extensions.findById(extensionId);
-      const manifest = parseStoredExtensionManifest(
-        extension?.source ?? "legacy",
-        JSON.parse(snapshot.manifestJson),
-      );
+      const source = extension?.source ?? "legacy";
+      const manifest = parseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
+      const requireNamePrefix = policyForSource(source).requireNamePrefix;
       const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
       const scripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
       for (const asset of manifest.assets.apps ?? []) {
         const text = files[asset.file];
         if (text === undefined) continue;
         try {
-          const plan = planApp(asset.file, text, `${manifest.name}-`, scripts);
+          const plan = planApp(asset.file, text, `${manifest.name}-`, scripts, requireNamePrefix);
           found.set(plan.name, plan.orderHash);
         } catch {
           // An unreadable app file yields no entry.
@@ -1483,6 +1680,7 @@ function previousAppOrders(
 export function baselineFinder(
   extensionId: string,
   preferred: number | null,
+  dialectOverride?: string,
 ): (row: ExtensionAssetRow) => Promise<VersionItem | undefined> {
   const { extensions } = getStorage().repos;
   let source: ExtensionSource | undefined;
@@ -1498,11 +1696,15 @@ export function baselineFinder(
     preferredItems ??=
       preferred === null
         ? []
-        : versionItems(await extensions.getVersion(extensionId, preferred), source);
+        : versionItems(
+            await extensions.getVersion(extensionId, preferred),
+            source,
+            dialectOverride,
+          );
     const found = preferredItems.find(wrote);
     if (found) return found;
     allItems ??= (await extensions.listVersions(extensionId)).flatMap((v) =>
-      versionItems(v, source),
+      versionItems(v, source, dialectOverride),
     );
     return allItems.find(wrote);
   };
@@ -1655,6 +1857,43 @@ export async function withTrackedAppLocks<T>(
 
 // ─── Reconcile (inside the caller's transaction) ────────────────────────────
 
+function matchesAdoptHash(
+  item: Plan,
+  live: Live,
+  builtinMeta: BuiltinAssetMetadata | undefined,
+): boolean {
+  if (item.kind !== "script" || !live.contentHash) return false;
+  const hashes = builtinMeta?.scripts?.[item.name]?.adoptHashes;
+  if (!hashes?.includes(live.contentHash)) return false;
+  return live.fsMode === item.fsMode && live.isScratch === false;
+}
+
+function initialEnabledBefore(
+  item: Plan,
+  hasEnabled: boolean,
+  policy: ExtensionInstallPolicy,
+  builtinMeta: BuiltinAssetMetadata | undefined,
+): number | null {
+  if (!hasEnabled) return null;
+  if (policy.initialAutomationEnablement === "four-gates") {
+    if (item.kind === "skill") return 1;
+    if (item.kind === "workflow" || item.kind === "schedule") {
+      const meta =
+        item.kind === "workflow"
+          ? builtinMeta?.workflows?.[item.name]
+          : builtinMeta?.schedules?.[item.name];
+      const eligible = resolveSeededEnabled({
+        requires: (item.spec.requires ?? []) as AutomationIntegrationId[],
+        requiredParams: item.spec.requiredParams ?? [],
+        autoEnableCandidate: meta?.autoEnableCandidate === true,
+        templateRecommendsEnabled: meta?.templateRecommendsEnabled !== false,
+      });
+      return eligible ? 1 : null;
+    }
+  }
+  return needsSetup(item) ? null : 1;
+}
+
 /**
  * Bring the extension's assets in line with `plan`. Must run inside a transaction:
  * a name collision throws `ExtensionAssetConflictError` and the caller's rollback
@@ -1673,11 +1912,19 @@ export async function reconcileAssets(args: {
    * management here becomes its asset (`takeOverAsset`).
    */
   actorAgentId?: string | null;
+  policy?: ExtensionInstallPolicy;
+  builtinMeta?: BuiltinAssetMetadata;
 }): Promise<ReconcileResult> {
+  const policy = args.policy ?? defaultPolicy;
+  const builtinMeta = policy.name === "builtin" ? args.builtinMeta : undefined;
   const actor = args.actor ?? null;
   const takeOver = (row: ExtensionAssetRow) =>
     takeOverAsset(row.kind, row.assetId, args.actorAgentId);
-  const baseOf = baselineFinder(args.extensionId, args.previousVersion ?? null);
+  const baseOf = baselineFinder(
+    args.extensionId,
+    args.previousVersion ?? null,
+    builtinMeta?.dialect,
+  );
   const previousOrderOf = previousAppOrders(args.extensionId, args.previousVersion ?? null);
   const result: ReconcileResult = {
     created: [],
@@ -1686,28 +1933,41 @@ export async function reconcileAssets(args: {
     deleted: [],
     detached: [],
   };
+  const enabled = (kind: ExtensionAssetKind) => kindEnabled(policy, builtinMeta, kind);
+  // Omit disabled kinds from `tracked` so prior tracking stays intact without detaching or deleting.
   const tracked = new Map(
-    (await listAssetRows(args.extensionId)).map((row) => [`${row.kind}:${row.name}`, row]),
+    (await listAssetRows(args.extensionId))
+      .filter((row) => enabled(row.kind))
+      .map((row) => [`${row.kind}:${row.name}`, row]),
   );
 
   // In KIND_ORDER: a schedule finds the workflow it targets already written.
   const desired: Plan[] = [
-    ...args.plan.scripts,
-    ...args.plan.workflows,
-    ...args.plan.schedules,
-    ...args.plan.skills,
-    ...args.plan.agentProfiles,
-    ...args.plan.apps,
+    ...(enabled("script") ? args.plan.scripts : []),
+    ...(enabled("workflow") ? args.plan.workflows : []),
+    ...(enabled("schedule") ? args.plan.schedules : []),
+    ...(enabled("skill") ? args.plan.skills : []),
+    ...(enabled("agent-profile") ? args.plan.agentProfiles : []),
+    ...(enabled("app") ? args.plan.apps : []),
   ];
   const conflicts: string[] = [];
   for (const item of desired) {
     const row = tracked.get(`${item.kind}:${item.name}`);
     // A replaced name is the user's: the package never writes it, so it cannot collide.
     if (row?.state === "replaced") continue;
-    const live = await adapterFor(item.kind).find(item.name, row?.assetId);
+    const live = await adapterFor(item.kind).find(item.name, row?.assetId, policy);
     // A tracked name whose live row has another id was deleted and recreated by
     // someone else: that row is not ours, same as an untracked name.
     if (live && (!row || live.id !== row.assetId)) {
+      if (policy.onNewNameCollision === "preserve-as-replaced" && !neverUserChanged(item.kind)) {
+        const owner = await managedOwner(item.kind, { id: live.id, name: item.name });
+        if (owner && owner.extensionId !== args.extensionId) {
+          conflicts.push(
+            `${item.kind} "${item.name}" is already managed by extension "${owner.extensionName}"`,
+          );
+        }
+        continue;
+      }
       conflicts.push(
         `${item.kind} "${item.name}" already exists and does not belong to this extension`,
       );
@@ -1727,7 +1987,7 @@ export async function reconcileAssets(args: {
   // A skipped asset is the user's and stays as it is. For a schedule, the removal at the end
   // still checks that its workflow target was not deleted.
   const skippedSchedules: string[] = [];
-  const skip = (row: ExtensionAssetRow) => {
+  const skip = (row: Pick<ExtensionAssetRow, "kind" | "name" | "assetId">) => {
     result.skipped.push({ kind: row.kind, name: row.name });
     if (row.kind === "schedule") skippedSchedules.push(row.assetId);
   };
@@ -1741,9 +2001,8 @@ export async function reconcileAssets(args: {
       skip(row);
       continue;
     }
-    // The pre-check above leaves a live asset only under its own tracked row.
-    const live = await adapter.find(item.name, row?.assetId);
-    if (row && live) {
+    const live = await adapter.find(item.name, row?.assetId, policy);
+    if (row && live && live.id === row.assetId) {
       const base = await baseOf(row);
       // An app also changes when only its package order changed (pages, columns): `appHash`
       // sorts keys, so compare the order with the package version that wrote it.
@@ -1780,7 +2039,15 @@ export async function reconcileAssets(args: {
         : {};
       if (contentChanged || Object.keys(settings).length > 0) {
         const written = await withWorkflowTarget(args.extensionId, item);
-        await adapter.update(written, live, settings, args.agentId, actor, args.extensionId);
+        await adapter.update(
+          written,
+          live,
+          settings,
+          args.agentId,
+          actor,
+          args.extensionId,
+          policy,
+        );
         result.updated.push(ref);
       }
       // A version that adds a parameter or an integration to set up turns the asset off, as a
@@ -1793,6 +2060,47 @@ export async function reconcileAssets(args: {
         baseline = { ...row, enabledBefore: null };
       }
       if (row.seededHash !== item.hash) await setAssetBaseline(baseline, item.hash, actor);
+      continue;
+    }
+
+    if (live) {
+      // Only reachable under preserve-as-replaced when an unowned row holds the name.
+      if (policy.onNewNameCollision !== "preserve-as-replaced" || neverUserChanged(item.kind)) {
+        throw new ExtensionAssetConflictError([
+          `${item.kind} "${item.name}" already exists and does not belong to this extension`,
+        ]);
+      }
+      if (row && row.state === "managed" && (await liveAssetById(item.kind, row.assetId))) {
+        await takeOver(row);
+      }
+      if (matchesAdoptHash(item, live, builtinMeta)) {
+        if (live.hash !== item.hash) {
+          await adapter.update(item, live, {}, args.agentId, actor, args.extensionId, policy);
+          result.updated.push(ref);
+        }
+        await upsertAssetRow({
+          extensionId: args.extensionId,
+          kind: item.kind,
+          name: item.name,
+          assetId: live.id,
+          seededHash: item.hash,
+          state: "managed",
+          enabledBefore: null,
+          actor,
+        });
+        continue;
+      }
+      await upsertAssetRow({
+        extensionId: args.extensionId,
+        kind: item.kind,
+        name: item.name,
+        assetId: live.id,
+        seededHash: item.hash,
+        state: "replaced",
+        enabledBefore: null,
+        actor,
+      });
+      skip({ kind: item.kind, name: item.name, assetId: live.id });
       continue;
     }
 
@@ -1813,6 +2121,7 @@ export async function reconcileAssets(args: {
       args.agentId,
       actor,
       args.extensionId,
+      policy,
     );
     await upsertAssetRow({
       extensionId: args.extensionId,
@@ -1821,10 +2130,7 @@ export async function reconcileAssets(args: {
       assetId,
       seededHash: item.hash,
       state: "managed",
-      // A (re)created asset starts disabled and turns on at the next enable. Scripts have none.
-      // One that needs setup (parameters or integrations) stays off until an operator turns it
-      // on: NULL leaves its enabled state to the operator.
-      enabledBefore: adapter.enabled && !needsSetup(item) ? 1 : null,
+      enabledBefore: initialEnabledBefore(item, Boolean(adapter.enabled), policy, builtinMeta),
       actor,
     });
     result.created.push(ref);
@@ -1839,6 +2145,8 @@ export async function reconcileAssets(args: {
     result,
     actor,
     skippedSchedules,
+    policy,
+    builtinMeta?.retired,
   );
   return result;
 }
@@ -1914,11 +2222,13 @@ async function removeTrackedAssets(
   result: RemoveResult,
   actor: Actor,
   staying: readonly string[] = [],
+  policy: ExtensionInstallPolicy = defaultPolicy,
+  retired?: BuiltinAssetMetadata["retired"],
 ): Promise<void> {
   const keptSchedules = [...staying];
   const deletedWorkflows = new Set<string>();
   for (const row of sortForRemoval(rows)) {
-    const outcome = await removeTrackedAsset(row, baseOf, actorAgentId);
+    const outcome = await removeTrackedAsset(row, baseOf, actorAgentId, policy, retired);
     if (outcome) result[outcome].push({ kind: row.kind, name: row.name });
     if (row.kind === "schedule" && outcome !== "deleted") keptSchedules.push(row.assetId);
     if (row.kind === "workflow" && outcome === "deleted") deletedWorkflows.add(row.assetId);
@@ -1947,8 +2257,10 @@ async function removeTrackedAsset(
   row: ExtensionAssetRow,
   baseOf: ReturnType<typeof baselineFinder>,
   actorAgentId: string | null | undefined,
+  policy: ExtensionInstallPolicy = defaultPolicy,
+  retired?: BuiltinAssetMetadata["retired"],
 ): Promise<"deleted" | "detached" | null> {
-  const live = await adapterFor(row.kind).find(row.name, row.assetId);
+  const live = await adapterFor(row.kind).find(row.name, row.assetId, policy);
   await deleteAssetRow(row.id);
   if (neverUserChanged(row.kind)) {
     // Changed or renamed, it goes with its extension.
@@ -1966,6 +2278,13 @@ async function removeTrackedAsset(
     return null;
   }
   if (row.state === "replaced") return "detached";
+  if (
+    policy.onMissingCatalogAsset === "detach-unless-retired" &&
+    !retired?.[row.kind]?.includes(row.name)
+  ) {
+    await keep();
+    return "detached";
+  }
   // Delete only what is unchanged in every field: package content and every setting.
   const base = await baseOf(row);
   if (
@@ -2032,7 +2351,16 @@ export async function removeAssets(
 ): Promise<RemoveResult> {
   const result: RemoveResult = { deleted: [], detached: [] };
   const extension = await getStorage().repos.extensions.findById(extensionId);
+  const policy = policyForSource(extension?.source ?? "legacy");
   const baseOf = baselineFinder(extensionId, extension?.activeVersion ?? null);
-  await removeTrackedAssets(await listAssetRows(extensionId), baseOf, actorAgentId, result, null);
+  await removeTrackedAssets(
+    await listAssetRows(extensionId),
+    baseOf,
+    actorAgentId,
+    result,
+    null,
+    [],
+    policy,
+  );
   return result;
 }

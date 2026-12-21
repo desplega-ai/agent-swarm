@@ -732,6 +732,7 @@ export interface SlackMessageRecord {
   deliveryLastError?: string;
   /** Tree rows only: set once the thread has no render work left. */
   closedAt?: string;
+  createdBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -7492,6 +7493,7 @@ export interface ApprovalRequest {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: unknown[] | null;
+  createdByAgentId?: string | null;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -7518,6 +7520,7 @@ function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
     timeoutSeconds: row.timeoutSeconds,
     expiresAt: normalizeDate(row.expiresAt),
     notificationChannels: row.notificationChannels ? JSON.parse(row.notificationChannels) : null,
+    createdByAgentId: row.createdByAgentId ?? null,
     createdBy: row.created_by ?? undefined,
     createdAt: normalizeDateRequired(row.createdAt),
     updatedAt: normalizeDateRequired(row.updatedAt),
@@ -7534,6 +7537,7 @@ export async function createApprovalRequest(data: {
   sourceTaskId?: string;
   timeoutSeconds?: number;
   notificationChannels?: unknown[];
+  createdByAgentId?: string;
   createdBy?: string;
   requireActionableWorkflow?: boolean;
 }): Promise<ApprovalRequest> {
@@ -7587,6 +7591,7 @@ export async function createApprovalRequest(data: {
       notificationChannels: data.notificationChannels
         ? JSON.stringify(data.notificationChannels)
         : null,
+      createdByAgentId: data.createdByAgentId ?? null,
       createdBy: data.createdBy ?? null,
       now,
     });

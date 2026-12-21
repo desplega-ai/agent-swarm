@@ -71,6 +71,7 @@ import {
 import { RoutesContext, useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { usePaletteIdentity } from "@/lib/command-palette/use-palette-identity";
 import { getConfig } from "@/lib/config";
+import { useFeatureFlag } from "@/lib/feature-flags";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { taskListTitle } from "@/lib/task-title";
 import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
@@ -227,12 +228,14 @@ function usePaletteGate(): (gate: Gate | undefined) => boolean {
   const versionOk = useVersionGate();
   const { data: status } = useStatusContext();
   const runtimePools = useRuntimePoolsGate().open;
+  const marketplace = useFeatureFlag("MARKETPLACE").open;
   return (gate) => {
     if (!gate) return true;
     if (!canSeeWithGrants(grants.grants, gate.section, grants)) return false;
     if (gate.minVersion && !versionOk(gate.minVersion)) return false;
     if (gate.requires === "comb") return navRequirementMet("comb", status?.agent_fs?.comb);
     if (gate.requires === "runtime-pools") return runtimePools;
+    if (gate.requires === "marketplace") return marketplace;
     return true;
   };
 }

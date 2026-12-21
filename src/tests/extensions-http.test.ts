@@ -704,8 +704,42 @@ export default extension;
     });
     const catalog = (await (await dispatch("/api/extensions/catalog")).json()).extensions;
     expect(catalog).toEqual([
-      expect.objectContaining({ name: "with-assets", assets: { scripts: 1, schedules: 1 } }),
+      expect.objectContaining({
+        name: "with-assets",
+        assets: { scripts: 1, schedules: 1 },
+        listing: expect.objectContaining({
+          name: "with-assets",
+          publisher: "Desplega",
+          verified: true,
+          source: "catalog",
+        }),
+      }),
     ]);
+
+    const detail = await dispatch("/api/extensions/catalog/with-assets");
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      name: "with-assets",
+      manifest: expect.objectContaining({ name: "with-assets" }),
+      files: expect.objectContaining({
+        "hooks.ts": expect.any(String),
+        "scripts/echo.ts": expect.any(String),
+      }),
+      installed: expect.objectContaining({ version: 1, enabled: false }),
+      listing: expect.objectContaining({
+        name: "with-assets",
+        source: "catalog",
+        assets: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "script",
+            name: "with-assets-echo",
+            path: "scripts/echo.ts",
+          }),
+          expect.objectContaining({ kind: "schedule", name: "with-assets-hourly" }),
+        ]),
+      }),
+    });
+    expect((await dispatch("/api/extensions/catalog/missing-name")).status).toBe(404);
 
     const id = (body.extension as { id: string }).id;
     const deleted = await dispatch(`/api/extensions/${id}`, { method: "DELETE" });

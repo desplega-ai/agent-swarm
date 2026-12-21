@@ -20,6 +20,15 @@
  *   `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`)
  *   read and write only apps that the extension's package currently manages (`extension_assets`
  *   state `managed`). Row writes record the extension as the actor.
+ * - The memory tools (`memory-search`, `memory-get`, `memory-store`, `memory-edit`,
+ *   `memory-delete`) act only on private memories that the extension itself created.
+ *   `memory-read-swarm` is a separate grant for reading shared swarm memories through
+ *   `memory-search` and `memory-get`.
+ * - The chat and human input tools: `slack-post` keeps its existing Slack targets (channels and
+ *   direct messages); `slack-start-thread` and `chat-post` post only to verified channels (never
+ *   direct messages or group DMs); `slack-update` edits only Slack messages the extension posted;
+ *   `request-human-input` and `cancel-approval-request` create or cancel only detached human
+ *   approval requests owned by the extension (no config questions).
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
   "db-query", // ctx.swarm.db_query
@@ -46,41 +55,83 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "app-row-patch", // ctx.swarm.app_row_patch
   "app-row-delete", // ctx.swarm.app_row_delete
   "app-rows-delete", // ctx.swarm.app_rows_delete
+  "memory-search", // ctx.swarm.memory_search (own memories)
+  "memory-get", // ctx.swarm.memory_get (own memories)
+  "memory-read-swarm", // shared swarm memories on ctx.swarm.memory_search and ctx.swarm.memory_get
+  "memory-store", // ctx.swarm.memory_store (own memories)
+  "memory-edit", // ctx.swarm.memory_edit (own memories)
+  "memory-delete", // ctx.swarm.memory_delete (own memories)
+  "task-content-read", // full task text, output, metadata and requester in task hooks
+  "slack-start-thread", // ctx.swarm.slack_startThread (channels only, no DMs)
+  "slack-update", // ctx.swarm.slack_update (own posted messages only)
+  "chat-post", // ctx.swarm.chat_post (channels/threads only, no DMs or attachments)
+  "request-human-input", // ctx.swarm.request_humanInput (detached, no config questions)
+  "cancel-approval-request", // ctx.swarm.approval_cancel (own pending requests only)
+] as const;
+
+/** Runtime grant that allows hooks to read full task content instead of the reduced task shape. */
+export const TASK_CONTENT_READ_OPERATION = "task-content-read" as const;
+
+/**
+ * Grantable operations in EXTENSION_RUNTIME_OPERATIONS that control scope or hook visibility
+ * rather than naming a standalone MCP tool.
+ */
+export const EXTENSION_SCOPE_OPERATIONS = [
+  "memory-read-swarm",
+  TASK_CONTENT_READ_OPERATION,
 ] as const;
 
 /** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
 export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   Record<(typeof EXTENSION_RUNTIME_OPERATIONS)[number], string>
 > = {
-  "db-query": "Run read queries on the swarm database",
+  "db-query":
+    "Run read queries on the swarm database. Can read every memory, private ones included.",
   "get-config": "Read swarm configuration values, with secrets masked",
   "get-tasks": "List and read every task",
-  "slack-post": "Post messages to Slack",
+  "slack-post": "Post a message or card to Slack (channels and direct messages) as this extension",
   "system-one-decide": "Ask System One for a decision",
   "send-task":
     "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
   "get-task-details":
     "Read the tasks that the extension sent, with their output and logs. This includes their retries and the follow-ups of a human reply, of the Lead and of a budget refusal.",
-  "list-workflows": "List the workflows of its own package",
-  "get-workflow": "Read a workflow of its own package",
-  "list-workflow-runs": "List the runs of the workflows of its own package",
-  "get-workflow-run": "Read a run of a workflow of its own package, with its trigger data",
+  "list-workflows": "List the workflows of this extension",
+  "get-workflow": "Read a workflow of this extension",
+  "list-workflow-runs": "List the runs of the workflows of this extension",
+  "get-workflow-run": "Read a run of a workflow of this extension, with its trigger data",
   "trigger-workflow":
-    "Start a run of a workflow of its own package from a hook. The run acts as the extension and runs only its scripts and control flow.",
+    "Start a run of a workflow of this extension from a hook. The run acts as the extension and runs only its scripts and control flow.",
   "retry-workflow-run":
-    "Retry a failed run of a workflow of its own package that its running version started, from a hook",
+    "Retry a failed run of a workflow of this extension that its running version started, from a hook",
   "script-run":
-    "Run the scripts of its own package from a hook, with all the grants of the extension",
-  "app-list": "List the apps of its own package",
-  "app-get": "Read an app of its own package, its definition and sync status",
-  "app-query": "Run a named query on an app of its own package",
-  "app-rows-list": "List rows of an app of its own package",
-  "app-row-get": "Read a row of an app of its own package",
-  "app-row-create": "Create a row in an app of its own package",
-  "app-rows-create": "Create up to 500 rows in an app of its own package",
-  "app-row-patch": "Update a row in an app of its own package",
-  "app-row-delete": "Delete a row from an app of its own package",
-  "app-rows-delete": "Delete matching rows from an app of its own package",
+    "Run the scripts of this extension from a hook, with all the grants of the extension",
+  "app-list": "List the apps of this extension",
+  "app-get": "Read an app of this extension, its definition and sync status",
+  "app-query": "Run a named query on an app of this extension",
+  "app-rows-list": "List rows of an app of this extension",
+  "app-row-get": "Read a row of an app of this extension",
+  "app-row-create": "Create a row in an app of this extension",
+  "app-rows-create": "Create up to 500 rows in an app of this extension",
+  "app-row-patch": "Update a row in an app of this extension",
+  "app-row-delete": "Delete a row from an app of this extension",
+  "app-rows-delete": "Delete matching rows from an app of this extension",
+  "memory-search": "Search the memories that this extension created",
+  "memory-get": "Read the memories that this extension created",
+  "memory-read-swarm":
+    "Read the shared memories that agents and people wrote, through memory-search and memory-get. Private memories of agents and people stay unreadable.",
+  "memory-store": "Store private memories owned by this extension",
+  "memory-edit": "Edit or move memories that this extension created",
+  "memory-delete": "Delete memories that this extension created",
+  "task-content-read":
+    "Read the full text, output, and metadata of every task in task hooks (does not cover pre.task.create or tool-call hooks)",
+  "slack-start-thread":
+    "Start a new thread in a Slack channel as this extension (channels only, no direct messages or group DMs)",
+  "slack-update": "Edit a Slack message that this extension posted",
+  "chat-post":
+    "Post text or a card to a verified Chat SDK channel or thread with a sender prefix naming this extension (channels only, no direct messages, group DMs, or file attachments)",
+  "request-human-input":
+    "Create a detached human approval request titled with this extension's name (no config questions)",
+  "cancel-approval-request": "Cancel a pending approval request that this extension created",
 };
 
 /**
@@ -96,6 +147,31 @@ export const EXTENSION_CREATE_OPERATIONS = [
 
 /** The most creating calls (EXTENSION_CREATE_OPERATIONS) one installation may make per minute. */
 export const EXTENSION_CREATE_CALLS_PER_MINUTE = 60;
+
+/** Memory write operations that share a per-minute limit per installation. */
+export const EXTENSION_MEMORY_WRITE_OPERATIONS = [
+  "memory-store",
+  "memory-edit",
+  "memory-delete",
+] as const;
+
+/** The most memory writes (EXTENSION_MEMORY_WRITE_OPERATIONS) one installation may make per minute. */
+export const EXTENSION_MEMORY_WRITES_PER_MINUTE = 60;
+
+/** Maximum UTF-8 byte length of memory content an extension may store or edit (16 KB). */
+export const EXTENSION_MEMORY_CONTENT_MAX_BYTES = 16 * 1024;
+
+/** Chat and human-input creating operations that share a per-minute limit per installation. */
+export const EXTENSION_CHAT_POST_OPERATIONS = [
+  "slack-post",
+  "slack-start-thread",
+  "slack-update",
+  "chat-post",
+  "request-human-input",
+] as const;
+
+/** The most chat and human-input posts (EXTENSION_CHAT_POST_OPERATIONS) one installation may make per minute. */
+export const EXTENSION_CHAT_POSTS_PER_MINUTE = 60;
 
 /**
  * A sliding window of creating calls per installation, in one process. `take` records a call and
@@ -333,6 +409,15 @@ export const EXTENSION_STATE_OPERATIONS = [
 /** The private KV namespace of one installation. The API refuses writes from every other caller. */
 export function extensionStateNamespace(extensionId: string): string {
   return `extension:${extensionId}`;
+}
+
+/**
+ * The owner ID stored in `agent_memory.agentId` for memories that an installation creates.
+ * Uses `extension:<id>` so memories persist across version upgrades and no agent or header can
+ * claim it (`claimsExtensionActor`). Version rows and events record `extensionActorId`.
+ */
+export function extensionMemoryOwner(extensionId: string): string {
+  return extensionStateNamespace(extensionId);
 }
 
 /**

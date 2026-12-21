@@ -1,0 +1,112 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Task digest",
+  "category": "Reporting",
+  "tags": ["reporting", "digest", "schedule", "workflow", "skill", "tasks"],
+  "highlights": [
+    "Count completed and failed tasks each day",
+    "Run the digest on demand with a workflow",
+    "Teach agents to read it with a skill"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "related": ["notify-on-complete", "deploy-awareness"],
+  "featured": true,
+  "featuredRank": 1,
+  "hooks": [
+    {
+      "event": "post.task.completed",
+      "summary": "Increments a live completed counter in extension state whenever a task completes, keeping a quick signal between scheduled daily digests.",
+      "example": {
+        "input": {
+          "task": {
+            "id": "a1b2c3d4-1111-4222-8333-444455556666",
+            "title": "Summarize customer feedback"
+          },
+          "output": "Grouped 18 responses into 3 themes."
+        },
+        "decision": {
+          "action": "observe",
+          "sideEffects": ["Increments extension state counter completed"]
+        }
+      }
+    },
+    {
+      "event": "post.task.failed",
+      "summary": "Increments a live failed counter in extension state whenever a task fails, keeping a quick signal between scheduled daily digests.",
+      "example": {
+        "input": {
+          "task": {
+            "id": "f0e1d2c3-5555-4666-8777-888899990000",
+            "title": "Export invoice batch"
+          },
+          "failureReason": "Upstream API returned HTTP 503"
+        },
+        "decision": {
+          "action": "observe",
+          "sideEffects": ["Increments extension state counter failed"]
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "schedule",
+        "type": "event",
+        "eventKind": "schedule",
+        "header": "Every day",
+        "meta": "09:00",
+        "body": "Tasks of the last 24 hours",
+        "detail": "Schedule: task-digest-daily"
+      },
+      {
+        "id": "manual",
+        "type": "event",
+        "eventKind": "task",
+        "taskState": "new",
+        "header": "On demand",
+        "meta": "workflow",
+        "body": "Manual digest trigger",
+        "detail": "Workflow: task-digest-report"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Collects",
+        "detail": "Script: task-digest-collect"
+      },
+      {
+        "id": "digest",
+        "type": "result",
+        "resultKind": "report",
+        "tone": "done",
+        "badge": "Daily digest",
+        "metrics": [
+          { "label": "42 completed", "tone": "ok" },
+          { "label": "3 failed", "tone": "error" }
+        ],
+        "body": "Counts grouped by agent",
+        "detail": "Operation: get-tasks"
+      },
+      {
+        "id": "guide",
+        "type": "result",
+        "resultKind": "routed",
+        "tone": "done",
+        "badge": "Agent guide",
+        "tag": "skill",
+        "body": "Agents read and quote the digest",
+        "detail": "Skill: task-digest-guide"
+      }
+    ],
+    "edges": [
+      { "id": "e-sched", "source": "schedule", "target": "ext", "tone": "incoming" },
+      { "id": "e-manual", "source": "manual", "target": "ext", "tone": "incoming" },
+      { "id": "e-digest", "source": "ext", "target": "digest", "tone": "done" },
+      { "id": "e-guide", "source": "ext", "target": "guide", "tone": "done" }
+    ]
+  }
+}

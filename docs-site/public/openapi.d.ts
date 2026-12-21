@@ -1197,6 +1197,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1230,6 +1232,8 @@ export interface paths {
                                 resolvedAt: string | null;
                                 timeoutSeconds: number | null;
                                 expiresAt: string | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1444,6 +1448,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1626,6 +1632,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1811,6 +1819,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -2014,6 +2024,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -2801,7 +2813,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -3263,7 +3275,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description Definition needs repair. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -3317,7 +3329,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -3453,7 +3465,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description Definition needs repair. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4077,7 +4089,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a package script of a principal-mode extension that cannot run as that extension */
+                /** @description Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a script of a principal-mode extension that cannot run as that extension */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -4113,7 +4125,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description `code: too_many_runs`: the action runs a package script as its extension, and the extension has no free run slot. Nothing ran: try again later */
+                /** @description `code: too_many_runs`: the action runs an extension script as its extension, and the extension has no free run slot. Nothing ran: try again later */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -4278,7 +4290,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed) */
+                /** @description Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -6344,7 +6356,7 @@ export interface paths {
         put?: never;
         /**
          * Detach an asset from its extension
-         * @description Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
+         * @description Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
          */
         post: operations["assets_detach_from_extension"];
         delete?: never;
@@ -9750,8 +9762,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Install an extension from the catalog or an inline bundle
-         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.
+         * Install an extension from the catalog or inline
+         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.
          */
         post: operations["extensions_install"];
         delete?: never;
@@ -9769,6 +9781,26 @@ export interface paths {
         };
         /** List predefined extensions available to install */
         get: operations["extensions_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/catalog/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one predefined extension from the catalog
+         * @description Returns one predefined catalog extension with its resolved listing, manifest, files, README, and installed state.
+         */
+        get: operations["extensions_catalog_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9818,7 +9850,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get an extension bundle */
+        /** Get an extension */
         get: operations["extensions_get"];
         put?: never;
         post?: never;
@@ -9939,12 +9971,12 @@ export interface paths {
         };
         /**
          * List the runtime grants of an extension
-         * @description Returns the operations granted to the active version and its content hash, and those prepared for a staged version. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Returns the operations granted to the active version and its content hash, and those prepared for a staged version. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         get: operations["extensions_runtime_grants_get"];
         /**
          * Replace the runtime grants of an extension
-         * @description Replaces the grants of one stored version with `operations` (at most 64). An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Replaces the grants of one stored version with `operations` (at most 64). An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         put: operations["extensions_runtime_grants_replace"];
         post?: never;
@@ -9957,7 +9989,7 @@ export interface paths {
         head?: never;
         /**
          * Add or remove runtime grants of an extension version
-         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         patch: operations["extensions_runtime_grants_change"];
         trace?: never;
@@ -12564,7 +12596,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead */
+                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead, or agentId uses the reserved extension: prefix */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -23244,7 +23276,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23661,7 +23693,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23706,7 +23738,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23877,7 +23909,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -26997,7 +27029,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -27051,7 +27083,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -27177,7 +27209,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -27288,7 +27320,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -27335,7 +27367,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -33948,7 +33980,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -33988,7 +34020,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -34059,7 +34091,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -34168,7 +34200,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -35797,7 +35829,7 @@ export interface components {
              */
             identityMode: "legacy" | "principal";
             /**
-             * @description Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.
+             * @description Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.
              * @enum {string}
              */
             source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
@@ -35812,12 +35844,12 @@ export interface components {
             /** @enum {string} */
             runtime: "api" | "worker";
             assets: {
-                /** @description Bundle path of the hooks file. Optional: a package can ship only assets. */
+                /** @description Relative file path of the hooks file. Optional: an extension can ship only assets. */
                 hooks?: string;
                 scripts?: {
                     /** @description Global script name. Must start with `<extension name>-`. */
                     name: string;
-                    /** @description Bundle path of the script source. */
+                    /** @description Relative file path of the script source. */
                     file: string;
                     description: string;
                     /** @description Defaults to `description`. */
@@ -35831,7 +35863,7 @@ export interface components {
                     script?: string;
                     /** @description Target: the `name` of a workflow file declared in `assets.workflows`. */
                     workflow?: string;
-                    /** @description Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
+                    /** @description Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
                     task?: string;
                     /** @description `task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage. */
                     taskType?: string;
@@ -35855,23 +35887,23 @@ export interface components {
                     requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
                 }[];
                 workflows?: {
-                    /** @description Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
+                    /** @description Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
                     file: string;
                 }[];
                 skills?: {
-                    /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    /** @description Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
                     dir: string;
                 }[];
                 /** @description Reusable worker profiles. Installing one creates no agent and runs no setup script. */
                 agentProfiles?: {
                     /** @description Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name. */
                     name: string;
-                    /** @description Bundle directory holding the template `config.json` and the files that its `files` map declares. */
+                    /** @description Relative directory path holding the template `config.json` and the files that its `files` map declares. */
                     dir: string;
                 }[];
                 /** @description Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows. */
                 apps?: {
-                    /** @description Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
+                    /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
             };
@@ -35885,7 +35917,7 @@ export interface components {
         ExtensionVersionRuntimeOperations: {
             version: number;
             contentHash: string;
-            /** @description Grantable runtime operations that the version's hook and script code calls on a `swarm` receiver (`ctx.swarm.<method>(` or `swarm.<method>(`), from a syntax scan of its source: comments and strings name nothing. A shared `kv-namespace:ext:<namespace>` counts only as the `namespace` argument of a KV call, as a string literal or a `const` with one. An install or activation with consent grants these operations. The grants decide each call at run time: a call that the scan misses is denied. */
+            /** @description Grantable runtime operations that the version's hook and script code uses, from a syntax scan of its source: `ctx.swarm.<method>(` or `swarm.<method>(` calls, shared `kv-namespace:ext:<namespace>` arguments, and `task-content-read` when a task hook reads full task content or cannot be proven to read only reduced fields. Comments and strings name nothing. An install or activation with consent grants these operations. The grants decide each call and hook payload at run time. */
             used: string[];
             /** @description Operations granted to this version and content hash */
             granted: string[];
@@ -35898,7 +35930,7 @@ export interface components {
             /** @description Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`. */
             template?: string;
             manifest?: components["schemas"]["ExtensionManifest"] & unknown;
-            /** @description Inline bundle files keyed by relative path. Requires `manifest`. */
+            /** @description Inline extension files keyed by relative path. Requires `manifest`. */
             files?: {
                 [key: string]: string;
             };
@@ -35923,6 +35955,196 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+            listing: components["schemas"]["ResolvedExtensionListing"];
+        };
+        ResolvedExtensionListing: {
+            /** @description Extension slug matching manifest.name. */
+            name: string;
+            /** @description Display title shown in the marketplace. */
+            title: string;
+            category?: string;
+            tags?: string[];
+            /** @description Up to three short lines describing what the extension does. */
+            highlights?: string[];
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            icon?: string;
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            cover?: string;
+            related?: string[];
+            featured?: boolean;
+            featuredRank?: number;
+            /** @description What an administrator must know before enabling the extension. The marketplace install dialog shows it and leaves enable unchecked. */
+            enableWarning?: string;
+            example?: components["schemas"]["ExtensionExample"];
+            /** @description Short description from the extension manifest. */
+            description: string;
+            /** @description Latest published semantic version. */
+            version: string;
+            /** @description Publisher name set by the registry or catalog build. */
+            publisher: string;
+            /** @description True when verified by the registry or built-in catalog. */
+            verified: boolean;
+            /**
+             * @description Origin of this extension listing.
+             * @enum {string}
+             */
+            source: "catalog" | "registry";
+            media?: components["schemas"]["ExtensionListingMedia"];
+            pricing: components["schemas"]["ExtensionListingPricing"];
+            needs: components["schemas"]["ExtensionListingNeed"][];
+            settings?: components["schemas"]["ExtensionListingSetting"][];
+            hooks?: components["schemas"]["ExtensionListingHook"][];
+            /** @description Hook event names subscribed by extension hooks. Open strings for forward compatibility. */
+            events: string[];
+            /** @description Runtime operations the extension code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility. */
+            operations: string[];
+            /** @description Assets computed from the manifest and merged with author preview overrides. */
+            assets: components["schemas"]["ExtensionListingAsset"][];
+            accent?: components["schemas"]["ExtensionListingAccent"];
+            /** @description Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting. */
+            contentHash: string;
+            /** @description Fuzzy search relevance score. Present only when query `q` is supplied. */
+            score?: number;
+        };
+        ExtensionExample: ({
+            /**
+             * @description Example graph schema version 1.
+             * @enum {number}
+             */
+            version: 1;
+            nodes: (({
+                id: string;
+                /** @enum {string} */
+                type: "event";
+                /** @enum {string} */
+                eventKind: "slack" | "github" | "task" | "schedule" | "tool";
+                header: string;
+                meta?: string;
+                body: string;
+                code?: string;
+                /** @enum {string} */
+                taskState?: "new" | "completed" | "failed";
+                /** @enum {string} */
+                origin?: "slack" | "github";
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                id: string;
+                /** @enum {string} */
+                type: "extension";
+                verb: string;
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                id: string;
+                /** @enum {string} */
+                type: "result";
+                /** @description Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility. */
+                resultKind: string;
+                /** @enum {string} */
+                tone: "blocked" | "allowed" | "done";
+                badge: string;
+                tag?: string;
+                body: string;
+                preview?: string;
+                diff?: string;
+                metrics?: ({
+                    label: string;
+                    /** @enum {string} */
+                    tone?: "ok" | "error" | "neutral";
+                } & {
+                    [key: string]: unknown;
+                })[];
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }))[];
+            edges: ({
+                id: string;
+                source: string;
+                target: string;
+                /** @enum {string} */
+                tone: "incoming" | "blocked" | "allowed" | "done";
+                label?: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+        } & {
+            [key: string]: unknown;
+        }) | ({
+            /** @description Future example format version accepted as open JSON. */
+            version: number;
+        } & {
+            [key: string]: unknown;
+        });
+        ExtensionListingMedia: {
+            screenshots?: (string)[];
+            video?: {
+                /** Format: uri */
+                url: string;
+            } | {
+                youtube: {
+                    id: string;
+                    start?: number;
+                };
+            };
+        };
+        ExtensionListingPricing: {
+            /** @enum {string} */
+            kind: "free" | "paid";
+            label?: string;
+        };
+        ExtensionListingNeed: {
+            /** @description Requirement kind (v1 values: secret, integration, subscription). Open string for forward compatibility. */
+            kind: string;
+            label: string;
+            note?: string;
+            integration?: string;
+            keys?: string[];
+        };
+        ExtensionListingSetting: {
+            key: string;
+            hint: string;
+            /** @enum {string} */
+            type: "text" | "number" | "boolean";
+            required?: boolean;
+            placeholder?: string;
+            default?: string | number | boolean;
+            advanced?: boolean;
+        };
+        ExtensionListingHook: {
+            event: string;
+            summary?: string;
+            example?: {
+                input: {
+                    [key: string]: unknown;
+                };
+                decision: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        ExtensionListingAsset: {
+            /** @description Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility. */
+            kind: string;
+            name: string;
+            description: string;
+            /** @description Relative file path inside the extension when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules. */
+            path?: string;
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            preview?: string;
+        };
+        ExtensionListingAccent: {
+            background: string;
+            object: string;
+        };
+        ExtensionCatalogDetail: components["schemas"]["ExtensionCatalogItem"] & {
+            manifest: components["schemas"]["ExtensionManifest"];
+            files: {
+                [key: string]: string;
+            };
         };
         StoredExtensionManifest: {
             $schema?: string;
@@ -35932,12 +36154,12 @@ export interface components {
             /** @enum {string} */
             runtime: "api" | "worker";
             assets: {
-                /** @description Bundle path of the hooks file. Optional: a package can ship only assets. */
+                /** @description Relative file path of the hooks file. Optional: an extension can ship only assets. */
                 hooks?: string;
                 scripts?: {
                     /** @description Global script name. Must start with `<extension name>-`. */
                     name: string;
-                    /** @description Bundle path of the script source. */
+                    /** @description Relative file path of the script source. */
                     file: string;
                     description: string;
                     /** @description Defaults to `description`. */
@@ -35951,7 +36173,7 @@ export interface components {
                     script?: string;
                     /** @description Target: the `name` of a workflow file declared in `assets.workflows`. */
                     workflow?: string;
-                    /** @description Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
+                    /** @description Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
                     task?: string;
                     /** @description Built-in schedule task type label (never a reserved swarm task type). */
                     taskType?: string;
@@ -35975,23 +36197,23 @@ export interface components {
                     requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
                 }[];
                 workflows?: {
-                    /** @description Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
+                    /** @description Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
                     file: string;
                 }[];
                 skills?: {
-                    /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    /** @description Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
                     dir: string;
                 }[];
                 /** @description Reusable worker profiles. Installing one creates no agent and runs no setup script. */
                 agentProfiles?: {
                     /** @description Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name. */
                     name: string;
-                    /** @description Bundle directory holding the template `config.json` and the files that its `files` map declares. */
+                    /** @description Relative directory path holding the template `config.json` and the files that its `files` map declares. */
                     dir: string;
                 }[];
                 /** @description Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows. */
                 apps?: {
-                    /** @description Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
+                    /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
             };
@@ -36008,7 +36230,7 @@ export interface components {
             /** @description The live name */
             name: string;
             /**
-             * @description `managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.
+             * @description `managed`: the extension owns the extension fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.
              * @enum {string}
              */
             state: "managed" | "replaced";
@@ -37716,7 +37938,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or bundle validation failed */
+            /** @description Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or extension validation failed */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -37725,7 +37947,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Permission denied, including inline bundles from workers */
+            /** @description Permission denied, including inline installs from workers */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37763,7 +37985,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Predefined extensions with their installed state */
+            /** @description Predefined extensions with their installed state and resolved listing */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -37772,6 +37994,37 @@ export interface operations {
                     "application/json": {
                         extensions: components["schemas"]["ExtensionCatalogItem"][];
                     };
+                };
+            };
+        };
+    };
+    extensions_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Predefined catalog extension details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionCatalogDetail"];
+                };
+            };
+            /** @description Catalog extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -37827,7 +38080,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Extension bundle */
+            /** @description Extension */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -38235,7 +38488,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry) */
+            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), or activating a version that carries `memory-store` or `memory-edit` is blocked while edited copies of seeded memory scripts exist, or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -38345,7 +38598,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Built-in extension grants cannot be changed, the version is not stored, or the content hash is not its content hash */
+            /** @description Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -38465,7 +38718,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Built-in extension grants cannot be changed, the version is not stored, or the content hash is not its content hash */
+            /** @description Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -41071,7 +41324,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+            /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -41310,7 +41563,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Script is referenced by an app definition. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+            /** @description Script is referenced by an app definition. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
             409: {
                 headers: {
                     [name: string]: unknown;

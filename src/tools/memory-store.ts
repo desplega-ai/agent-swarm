@@ -1,6 +1,12 @@
+import {
+  claimsExtensionActor,
+  extensionActorId,
+  extensionMemoryOwner,
+  isExtensionActor,
+} from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentById } from "@/be/db";
+import { getAgentById, getTaskById } from "@/be/db";
 import { indexMemoryContent } from "@/be/memory/index-content";
 import { assertKeyWritable, MemoryKeyError } from "@/be/memory/key-guard";
 import {
@@ -10,7 +16,18 @@ import {
   resolveStoreKey,
 } from "@/be/memory/key-paths";
 import { gateMemoryWrite, memoryWriteBlockedMessage, toolWriter } from "@/be/memory/write-gate";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  extensionForbiddenMemoryKey,
+  extensionHasOperation,
+  extensionMemoryContentTooLarge,
+} from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { AgentMemoryScopeSchema } from "@/types";
 
 export const registerMemoryStoreTool = (server: McpServer) => {
@@ -91,28 +108,59 @@ export const registerMemoryStoreTool = (server: McpServer) => {
               .map((tag) => tag.trim())
               .filter(Boolean)
           : tags;
-      if (!requestInfo.agentId) {
+      const extension = requestExtension(requestInfo);
+      if (!extension && !requestInfo.agentId) {
         return toolErr("Agent ID required. Are you registered in the swarm?");
       }
+      if (!extension && claimsExtensionActor(requestInfo.agentId)) {
+        return toolErr('Forbidden: memory owner cannot use the reserved "extension:" prefix.');
+      }
+      const yourAgentId = extension ? undefined : requestInfo.agentId;
 
       const storeKey = resolveStoreKey(key, requestedName);
+      if (extension) {
+        if (scope !== "agent") {
+          return toolErr(
+            'Forbidden: an extension can store memories only in its own scope, not "swarm".',
+            { data: { code: "forbidden" } },
+          );
+        }
+        const sizeRefusal = extensionMemoryContentTooLarge(content);
+        if (sizeRefusal) return sizeRefusal;
+        const keyRefusal = extensionForbiddenMemoryKey(storeKey, name);
+        if (keyRefusal) return keyRefusal;
+        if (taskId) {
+          const task = await getTaskById(taskId);
+          if (!isExtensionActor(task?.creatorAgentId, extension.extensionId)) {
+            return toolErr(
+              `Forbidden: an extension can attach a memory only to a task that it created, not "${taskId}".`,
+              { data: { code: "forbidden" } },
+            );
+          }
+        }
+      }
+
       // A /longterm/ name becomes the key, so it must hold up as one. Falling
       // back to an auto key would leave the agent believing it wrote a path.
       if (storeKey && !key && !MEMORY_KEY_PATTERN.test(storeKey)) {
         return toolErr(
           `Name "${storeKey}" starts with /longterm/, so it is used as the key, but it is not a valid key. ${MEMORY_KEY_PATTERN_MESSAGE}`,
-          { data: { yourAgentId: requestInfo.agentId } },
+          { data: { yourAgentId } },
         );
       }
 
       try {
         // The key checks (shape, allowed roots, lead-only roots) run inside
         // indexMemoryContent, the same gate POST /api/memory/index passes.
-        const agent = await getAgentById(requestInfo.agentId);
+        const ownerId = extension
+          ? extensionMemoryOwner(extension.extensionId)
+          : requestInfo.agentId!;
+        const actorId = extension ? extensionActorId(extension) : requestInfo.agentId!;
+        const agent = extension ? undefined : await getAgentById(ownerId);
         const writer = {
-          principal: {
+          principal: extension ?? {
             kind: "agent" as const,
-            agentId: requestInfo.agentId,
+            agentId: ownerId,
             isLead: agent?.isLead ?? false,
           },
           source: "mcp" as const,
@@ -121,11 +169,14 @@ export const registerMemoryStoreTool = (server: McpServer) => {
         if (storeKey) assertKeyWritable(storeKey, "key", writer);
         const veto = await gateMemoryWrite({
           operation: "store",
-          writer: toolWriter(requestInfo, writer.principal),
+          writer: toolWriter(requestInfo, {
+            agentId: actorId,
+            isLead: !extension && (agent?.isLead ?? false),
+          }),
           target: {
             scope,
             source: "manual",
-            ownerAgentId: requestInfo.agentId,
+            ownerAgentId: ownerId,
             ...(storeKey ? { key: storeKey } : {}),
             name,
             tags: normalizedTags ?? [],
@@ -134,13 +185,13 @@ export const registerMemoryStoreTool = (server: McpServer) => {
         });
         if (veto) {
           return toolErr(memoryWriteBlockedMessage("store", veto), {
-            data: { yourAgentId: requestInfo.agentId },
+            data: { yourAgentId },
           });
         }
         // The caller always owns the row, for both scopes: a swarm memory still
         // records who wrote it (mirrors inject-learning).
         const result = await indexMemoryContent({
-          agentId: requestInfo.agentId,
+          agentId: ownerId,
           content,
           name,
           scope,
@@ -149,7 +200,13 @@ export const registerMemoryStoreTool = (server: McpServer) => {
           tags: normalizedTags,
           intent,
           key: storeKey,
-          actorAgentId: requestInfo.agentId,
+          actorAgentId: actorId,
+          ...(extension
+            ? {
+                changedByAgentId: actorId,
+                includeSwarmLinks: extensionHasOperation(extension, "memory-read-swarm"),
+              }
+            : {}),
           writer,
         });
 
@@ -157,7 +214,7 @@ export const registerMemoryStoreTool = (server: McpServer) => {
           `Memory "${name}" stored as ${result.chunks} chunk(s) in ${scope} scope. Embedding runs in the background.`,
           {
             data: {
-              yourAgentId: requestInfo.agentId,
+              yourAgentId,
               memoryIds: result.memoryIds,
               chunks: result.chunks,
               queued: result.queued,
@@ -166,17 +223,17 @@ export const registerMemoryStoreTool = (server: McpServer) => {
         );
       } catch (err) {
         if (err instanceof MemoryKeyError) {
-          return toolErr(err.message, { data: { yourAgentId: requestInfo.agentId } });
+          return toolErr(err.message, { data: { yourAgentId } });
         }
         const message = (err as Error).message;
         if (storeKey && /UNIQUE constraint failed/i.test(message)) {
           return toolErr(
             `Memory store failed: key "${storeKey}" is already used in ${scope} scope. Edit that memory with memory-edit, or pick another key.`,
-            { data: { yourAgentId: requestInfo.agentId } },
+            { data: { yourAgentId } },
           );
         }
         return toolErr(`Memory store failed: ${message}`, {
-          data: { yourAgentId: requestInfo.agentId },
+          data: { yourAgentId },
         });
       }
     },

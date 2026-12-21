@@ -13,6 +13,7 @@
  */
 import {
   EXTENSION_STATE_OPERATIONS,
+  extensionMemoryOwner,
   extensionStateNamespace,
   isDeniedRuntimeOperation,
   isExtensionActor,
@@ -42,6 +43,12 @@ const EXTENSION_TOOL_VERBS: Readonly<Record<string, readonly PermissionVerb[]>> 
   "app-row-patch": ["app.use"],
   "app-row-delete": ["app.use"],
   "app-rows-delete": ["app.use"],
+  "memory-edit": ["memory.edit.any"],
+  "memory-delete": ["memory.delete.any"],
+  "slack-start-thread": ["integration.slack.thread.start"],
+  "slack-update": ["integration.slack.update"],
+  "chat-post": ["integration.chat.post"],
+  "cancel-approval-request": ["approval.cancel.any"],
 };
 
 /** A grant row counts only for a grantable operation: never for a denied or unknown tool. */
@@ -51,7 +58,9 @@ function granted(principal: ExtensionPrincipal, operation: string): boolean {
 
 /**
  * A task is in scope when the extension created it. An app is in scope when the extension's
- * package currently manages it (`managedByExtensionId`). Every other resource kind is out of scope.
+ * package currently manages it (`managedByExtensionId`). An owned resource (memory) is in scope
+ * only when it is in the extension's private scope (`scope: "agent"` and `ownerAgentId:
+ * extension:<id>`). Every other resource kind is out of scope.
  */
 function inExtensionScope(principal: ExtensionPrincipal, resource: RbacResource | undefined) {
   if (!resource || resource.kind === "none") return true;
@@ -60,6 +69,15 @@ function inExtensionScope(principal: ExtensionPrincipal, resource: RbacResource 
   }
   if (resource.kind === "app") {
     return resource.managedByExtensionId === principal.extensionId;
+  }
+  if (resource.kind === "owned") {
+    if (principal.tool === "cancel-approval-request") {
+      return isExtensionActor(resource.ownerAgentId, principal.extensionId);
+    }
+    return (
+      resource.scope === "agent" &&
+      resource.ownerAgentId === extensionMemoryOwner(principal.extensionId)
+    );
   }
   return false;
 }
@@ -92,6 +110,12 @@ function extensionAllows(
     );
   }
   if (resource?.kind === "extension-operation") {
+    if (
+      (resource.operation === "memory-search" || resource.operation === "memory-get") &&
+      granted(principal, "memory-read-swarm")
+    ) {
+      return true;
+    }
     return (
       (EXTENSION_STATE_OPERATIONS as readonly string[]).includes(resource.operation) ||
       granted(principal, resource.operation)
@@ -120,6 +144,9 @@ function extensionDenyReason(verb: PermissionVerb, resource: RbacResource | unde
   }
   if (resource?.kind === "app") {
     return `an extension gets '${verb}' only on an app that its package manages, inside a granted tool`;
+  }
+  if (resource?.kind === "owned") {
+    return `an extension gets '${verb}' only on a resource that it owns, inside a granted tool`;
   }
   return `an extension cannot get '${verb}' from a runtime grant`;
 }

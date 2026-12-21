@@ -218,14 +218,14 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
   test("scheduled tiers name the plan's reference configs and carry a valid run plan", () => {
     const nightly = CONFIG_PRESETS.find((p) => p.id === "nightly-canary");
     const weekly = CONFIG_PRESETS.find((p) => p.id === "weekly-matrix");
-    expect(nightly?.configIds).toEqual(["claude-opus-5.5", "codex-6-luna"]);
+    expect(nightly?.configIds).toEqual(["claude-opus-5.6", "codex-6-luna"]);
     expect(weekly?.configIds).toEqual([
-      "claude-opus-5.5",
-      "claude-sonnet-5.5",
+      "claude-opus-5.6",
+      "claude-sonnet-5.6",
       "codex-6.2-sol",
       "codex-6.3-astra",
       "codex-6-luna",
-      "pi-deepseek-v4.1-flash-1017",
+      "pi-deepseek-v4.1-flash-1214",
     ]);
     expect(nightly?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 5.5 });
     expect(weekly?.runDefaults).toEqual({ attemptsPerCell: 5, maxMeteredUsd: 32 });
@@ -359,17 +359,17 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
       ]),
     ).toEqual([
       "old: codex-6.1-sol -> codex-6.2-sol",
-      "old: claude-opus-5 -> claude-opus-5.5",
-      "old: pi-deepseek-flash -> pi-deepseek-v4.1-flash-1017",
-      "old: pi-deepseek-v4.1-flash -> pi-deepseek-v4.1-flash-1017",
+      "old: claude-opus-5 -> claude-opus-5.6",
+      "old: pi-deepseek-flash -> pi-deepseek-v4.1-flash-1214",
+      "old: pi-deepseek-v4.1-flash -> pi-deepseek-v4.1-flash-1214",
     ]);
     expect(
       stalePins(
         [{ id: "old", configIds: ["pi-deepseek-v4.1-flash"] }],
-        configs.filter((c) => c.id !== "pi-deepseek-v4.1-flash-1017"),
+        configs.filter((c) => c.id !== "pi-deepseek-v4.1-flash-1214"),
       ),
     ).toEqual([
-      "old: pi-deepseek-v4.1-flash -> openrouter/deepseek/deepseek-v4.1-flash-1017 (no eval config)",
+      "old: pi-deepseek-v4.1-flash -> openrouter/deepseek/deepseek-v4.1-flash-1214 (no eval config)",
     ]);
   });
 

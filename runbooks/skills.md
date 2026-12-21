@@ -68,7 +68,8 @@ templates/skills/<name>/
    They must be static: the API runs from a `bun build --compile` binary and `templates/` only exists in the Dockerfile's builder stage, so nothing can be read from disk at runtime.
 3. Does the directory already have a `SKILL.md`, or does an integrations-catalog entry point at it? Run `bun run build:skill-md` and commit the generated file. Never hand-edit it.
 4. Added anything under `files/`? Run `bun run build:seed-skill-files` and commit `src/be/seed-skills/bundled-files.generated.json`. Never hand-edit that file.
-5. Run `bun run check:skill-sources` and the skill tests.
+5. Assign the skill to one built-in extension group in `src/be/extensions/builtin-groups.ts`.
+6. Run `bun run check:skill-sources`, `bun run check:builtin-extension-groups`, and the skill tests.
 
 ### config.json flags
 
@@ -183,6 +184,7 @@ bun run build:skill-md             # regenerate catalog-facing SKILL.md files
 bun run check:skill-md             # generated SKILL.md freshness (CI)
 bun run build:seed-skill-files     # regenerate the bundled-file manifest
 bun run check:seed-skill-files     # manifest freshness (CI)
+bun run check:builtin-extension-groups # built-in extension group completeness (CI)
 bun run test:root -- src/tests/seed-skills-bundled-files.test.ts \
                      src/tests/system-default-skills.test.ts \
                      src/tests/skill-fs-writer.test.ts \

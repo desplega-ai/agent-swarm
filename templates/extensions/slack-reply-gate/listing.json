@@ -1,0 +1,158 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Slack reply gate",
+  "category": "Slack",
+  "tags": ["slack", "guardrail", "tokens", "decision-model", "system-one"],
+  "highlights": [
+    "Decide if a follow-up needs an answer",
+    "Drop the wake-up when it does not",
+    "Save tokens on small talk"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "secret",
+      "label": "A decision model credential",
+      "note": "TYPESAFE_API_KEY, OPENROUTER_API_KEY, or CLOUDFLARE_API_TOKEN / CLOUDFLARE_API_KEY with CLOUDFLARE_ACCOUNT_ID",
+      "keys": ["TYPESAFE_API_KEY", "OPENROUTER_API_KEY"]
+    },
+    {
+      "kind": "integration",
+      "label": "Slack",
+      "note": "A connected Slack app (uses SLACK_BOT_TOKEN to add :mute: in enforce mode)",
+      "integration": "slack"
+    }
+  ],
+  "settings": [
+    {
+      "key": "mode",
+      "hint": "off, shadow or enforce",
+      "type": "text",
+      "default": "shadow"
+    },
+    {
+      "key": "provider",
+      "hint": "Decision provider: auto, typesafe, openrouter, cloudflare, laya or openai",
+      "type": "text",
+      "default": "auto",
+      "advanced": true
+    },
+    {
+      "key": "minConfidence",
+      "hint": "Minimum summed skip probability required to drop a message (0 to 1)",
+      "type": "number",
+      "default": 0.55,
+      "advanced": true
+    },
+    {
+      "key": "contextMessages",
+      "hint": "Number of recent thread context messages passed to the model (0 to 20)",
+      "type": "number",
+      "default": 6,
+      "advanced": true
+    },
+    {
+      "key": "timeoutMs",
+      "hint": "Decision call timeout in milliseconds",
+      "type": "number",
+      "default": 3000,
+      "advanced": true
+    },
+    {
+      "key": "model",
+      "hint": "Jev model name on TypeSafe",
+      "type": "text",
+      "default": "jev-latest",
+      "advanced": true
+    },
+    {
+      "key": "openrouterModel",
+      "hint": "Jev model name on OpenRouter",
+      "type": "text",
+      "default": "typesafe/jev-1.13",
+      "advanced": true
+    },
+    {
+      "key": "cloudflareModel",
+      "hint": "Clef model name on Cloudflare Workers AI",
+      "type": "text",
+      "default": "clef",
+      "advanced": true
+    },
+    {
+      "key": "muteReaction",
+      "hint": "Slack reaction added to dropped messages in enforce mode (empty removes acceptance reactions only)",
+      "type": "text",
+      "default": "mute",
+      "advanced": true
+    },
+    {
+      "key": "slackTimeoutMs",
+      "hint": "Slack reaction API timeout in milliseconds",
+      "type": "number",
+      "default": 5000,
+      "advanced": true
+    }
+  ],
+  "related": ["comms-adherence-gate", "slack-agent-router", "notify-on-complete"],
+  "featured": true,
+  "featuredRank": 2,
+  "hooks": [
+    {
+      "event": "pre.task.create",
+      "summary": "Classifies buffered Slack thread follow-ups with a decision model. In enforce mode it blocks reactions, banter between humans, or messages not aimed at Lead. Default mode is shadow.",
+      "example": {
+        "input": {
+          "origin": "slack",
+          "description": "[Thread follow-up \u2014 1 message(s) buffered]\n\n<@U04ALICE>: lol nice catch :joy:",
+          "options": {
+            "source": "slack",
+            "slackChannelId": "C01ENG",
+            "slackThreadTs": "1734800123.004200",
+            "slackUserId": "U04ALICE"
+          }
+        },
+        "decision": {
+          "action": "block",
+          "reason": "slack-reply-gate: no reply needed (reaction_only, p(skip) 0.94)"
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "slack",
+        "header": "#thread",
+        "meta": "@alex",
+        "body": "\"thanks!\"",
+        "detail": "Hook: pre.task.create"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Decides",
+        "detail": "Uses system-one-decide before waking an agent"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "refused",
+        "tone": "blocked",
+        "badge": "Dropped",
+        "preview": "\"thanks!\"",
+        "body": "This message needs no answer",
+        "detail": "Saves tokens by skipping small talk"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "blocked" }
+    ]
+  }
+}

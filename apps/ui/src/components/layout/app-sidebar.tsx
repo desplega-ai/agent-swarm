@@ -25,6 +25,7 @@ import { ListTodoIcon } from "@/components/icons/list-todo";
 import { MessageCircleIcon } from "@/components/icons/message-circle";
 import { MessageSquareIcon } from "@/components/icons/message-square";
 import { SettingsIcon } from "@/components/icons/settings";
+import { StoreIcon } from "@/components/icons/store";
 import { UsersIcon } from "@/components/icons/users";
 import { WorkflowIcon } from "@/components/icons/workflow";
 import { WrenchIcon } from "@/components/icons/wrench";
@@ -55,6 +56,7 @@ import { unhealthyCredentialCount } from "@/lib/ai-providers";
 import { modKeyLabel } from "@/lib/approval-shortcuts";
 import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
+import { useFeatureFlag } from "@/lib/feature-flags";
 import { navActivePath } from "@/lib/integrations-catalog";
 import { needsYouBadgePoll } from "@/lib/needs-you";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
@@ -95,8 +97,9 @@ interface NavItem {
   /**
    * Runtime switch: the item renders only when the named feature is on.
    * `comb` reads `/status` `agent_fs.comb.enabled` (AGENT_FS_API_URL set, COMB_ENABLED not false).
+   * `marketplace` reads the `AS_FF_MARKETPLACE` feature flag of the global configuration.
    */
-  requires?: "comb";
+  requires?: "comb" | "marketplace";
   /**
    * The page id. Hidden when the caller's role does not list it
    * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
@@ -134,6 +137,24 @@ interface FlyoutEntry {
 interface FooterItem extends NavItem {
   flyout?: FlyoutEntry[];
 }
+
+/**
+ * Rows above the first group, with no section title: a new surface that must stand out. Not a
+ * landing page: `useFirstVisiblePath` reads only the groups and the footer.
+ */
+const topNav: NavItem[] = [
+  {
+    title: "Marketplace",
+    path: "/marketplace",
+    icon: StoreIcon,
+    requires: "marketplace",
+    section: "extensions",
+    newTag: {
+      tooltip: "Find and install extensions: hooks, scripts, workflows, skills, agents and apps",
+      minVersion: "1.82.0",
+    },
+  },
+];
 
 const navGroups: NavGroup[] = [
   {
@@ -303,6 +324,7 @@ function useNavGates() {
   };
   const grants = useGrantsState();
   const runtimePools = useRuntimePoolsGate();
+  const marketplace = useFeatureFlag("MARKETPLACE");
   const canSee = (section: PageId | undefined) => canSeeWithGrants(grants.grants, section, grants);
   const isGated = (item: Pick<NavItem, "gate" | "section">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
@@ -314,7 +336,9 @@ function useNavGates() {
     canSee,
     isGated,
     isHidden: (item: NavItem) =>
-      isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
+      isGated(item) ||
+      (item.requires === "comb" && !navRequirementMet("comb", status.data?.agent_fs?.comb)) ||
+      (item.requires === "marketplace" && !marketplace.open),
     isFlyoutHidden: (entry: FlyoutEntry) =>
       isGated(entry) ||
       (entry.requires === "runtime-pools" && !runtimePools.open) ||
@@ -850,6 +874,31 @@ const AppSidebarBody = memo(function AppSidebarBody({
       </SidebarHeader>
 
       <SidebarContent>
+        {topNav.some((item) => !isHidden(item)) ? (
+          <SidebarGroup className="pr-0 pb-0 group-data-[collapsible=icon]:pr-2">
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {topNav
+                  .filter((item) => !isHidden(item))
+                  .map((item) => {
+                    const isActive = isNavPathActive(activePath, item.path);
+                    const showNew =
+                      !!item.newTag && gates[item.newTag.minVersion]?.supported === true;
+                    return (
+                      <SidebarMenuItem key={item.path}>
+                        <div className="group-data-[collapsible=icon]:hidden">
+                          <NavIconLink item={item} isActive={isActive} showBeta showNew={showNew} />
+                        </div>
+                        <div className="hidden group-data-[collapsible=icon]:block">
+                          <NavIconLink item={item} isActive={isActive} tooltip={item.title} />
+                        </div>
+                      </SidebarMenuItem>
+                    );
+                  })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ) : null}
         {navGroups.map((group) => {
           // A Viewer has no RESOURCES items: drop the empty section header too.
           const items = group.items.filter((item) => !isHidden(item));

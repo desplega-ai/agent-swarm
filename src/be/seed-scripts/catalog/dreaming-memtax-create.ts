@@ -792,6 +792,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
     }
   };
   // For reads whose failure must not look like "no rows" (a missing row is a final answer, a failed read is not).
+  const NOT_EXT = (alias = "") => `substr(COALESCE(${alias}"agentId", ''), 1, 10) <> 'extension:'`;
   const qStrict = async (sql: Sql, params: unknown[] = []): Promise<any[]> => rows(await dbQuery(ctx, st, sql, params));
   try {
     if (a.mode === "plan") return await plan();
@@ -821,7 +822,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
     return await q(
       "longterm",
       `SELECT id, name, "agentId", scope, "totalChunks", "contentHash", "createdAt", "updatedAt", version, substr(content, 1, 4000) AS content FROM agent_memory
-       WHERE "chunkIndex" = 0 AND substr(name, 1, 10) = '/longterm/' ORDER BY name, "createdAt", id LIMIT 1000`,
+       WHERE "chunkIndex" = 0 AND substr(name, 1, 10) = '/longterm/' AND ${NOT_EXT()} ORDER BY name, "createdAt", id LIMIT 1000`,
     );
   }
 
@@ -835,7 +836,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
     const overCap = Number(budget?.prevRunUsd) > Number(budget?.cap ?? 25);
     const { entities, skipped, live, sourceCounts } = await loadSources();
     const existing = await loadLongterm();
-    const existingCount = (await q("longterm-count", `SELECT COUNT(*) AS n FROM agent_memory WHERE substr(name, 1, 10) = '/longterm/'`))[0]?.n ?? null;
+    const existingCount = (await q("longterm-count", `SELECT COUNT(*) AS n FROM agent_memory WHERE substr(name, 1, 10) = '/longterm/' AND ${NOT_EXT()}`))[0]?.n ?? null;
     // Validate existing docs.
     const byName = new Map<string, any[]>();
     for (const d of existing) byName.set(d.name, [...(byName.get(d.name) ?? []), d]);
@@ -853,15 +854,36 @@ async function runScript(args: unknown, ctx: ScriptContext) {
       alias.set(e.path, e.path);
       if (e.kind === "repo") alias.set(`${root}/${e.aliases[0]}`, e.path);
     }
-    // B1 clusters.
+    // B1 clusters. Drop any extension-owned doc so package text never reaches distill jobs or skill/script handoffs.
     const cp: any = parse(a.classifyPlan) ?? {};
     const meta = new Map<string, any>();
-    for (const b of Array.isArray(cp.batches) ? cp.batches : []) for (const d of b?.docs ?? []) meta.set(String(d.id), d);
+    for (const b of Array.isArray(cp.batches) ? cp.batches : []) {
+      for (const d of b?.docs ?? []) {
+        if (String(d?.agentId ?? "").startsWith("extension:")) continue;
+        meta.set(String(d.id), d);
+      }
+    }
     // Learnings triage (dreaming-learnings report): its rows join B1's, validated by the same rules. A promotion is
     // distilled even as a singleton: the triage already decided it belongs in that subject doc.
     const lt: any = parse(a.learnings) ?? {};
     const ltRows: any[] = Array.isArray(lt.classifications) ? [...lt.classifications] : [];
-    for (const d of Array.isArray(lt.docs) ? lt.docs : []) if (d?.id && !meta.has(String(d.id))) meta.set(String(d.id), { ...d, fromLearning: true });
+    for (const d of Array.isArray(lt.docs) ? lt.docs : []) {
+      if (String(d?.agentId ?? "").startsWith("extension:")) continue;
+      if (d?.id && !meta.has(String(d.id))) meta.set(String(d.id), { ...d, fromLearning: true });
+    }
+    const candidateIds = [...meta.keys()];
+    if (candidateIds.length) {
+      for (let i = 0; i < candidateIds.length; i += 500) {
+        const part = candidateIds.slice(i, i + 500);
+        for (const r of await q(
+          "exclude-ext-members",
+          `SELECT id FROM agent_memory WHERE id IN (${placeholders(part.length)}) AND substr(COALESCE("agentId", ''), 1, 10) = 'extension:'`,
+          part,
+        )) {
+          meta.delete(String(r.id));
+        }
+      }
+    }
     const promotedIds = new Set<string>((Array.isArray(lt.promotedIds) ? lt.promotedIds : []).map(String));
     // Promotions an earlier live night decided but did not write (cluster cap, budget, a failed or refused write) come
     // back from the Lead's queue and join tonight's rows, oldest first, with their learning re-read from the db. A
@@ -880,7 +902,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         const carried: any[] = (Array.isArray(v?.promotions) ? v.promotions : []).filter((r: any) => r && typeof r.id === "string" && !promoRows.has(r.id) && !ltRows.some((x) => String(x?.id) === r.id));
         if (carried.length) {
           const cids = carried.map((r) => r.id);
-          const found = new Map((await qStrict(`SELECT id, name, key, "createdAt", substr(content, 1, 1200) AS text FROM agent_memory WHERE id IN (${placeholders(cids.length)}) AND "chunkIndex" = 0 AND substr(COALESCE(key, ''), 1, 11) = '/learnings/' AND ("expiresAt" IS NULL OR "expiresAt" > $${cids.length + 1})`, [...cids, new Date().toISOString()])).map((r) => [String(r.id), r]));
+          const found = new Map((await qStrict(`SELECT id, name, key, "createdAt", substr(content, 1, 1200) AS text FROM agent_memory WHERE id IN (${placeholders(cids.length)}) AND "chunkIndex" = 0 AND substr(COALESCE(key, ''), 1, 11) = '/learnings/' AND ${NOT_EXT()} AND ("expiresAt" IS NULL OR "expiresAt" > $${cids.length + 1})`, [...cids, new Date().toISOString()])).map((r) => [String(r.id), r]));
           for (const r of carried) {
             const d = found.get(r.id);
             if (!d) continue;
@@ -1119,8 +1141,8 @@ async function runScript(args: unknown, ctx: ScriptContext) {
       const srcRows = srcIds.length ? await q(
             "near-dup-sources",
             {
-              sqlite: `SELECT id, hex(embedding) AS e FROM agent_memory WHERE id IN (${placeholders(srcIds.length)}) AND embedding IS NOT NULL`,
-              postgres: `SELECT id, encode(embedding, 'hex') AS e FROM agent_memory WHERE id IN (${placeholders(srcIds.length)}) AND embedding IS NOT NULL`,
+              sqlite: `SELECT id, hex(embedding) AS e FROM agent_memory WHERE id IN (${placeholders(srcIds.length)}) AND ${NOT_EXT()} AND embedding IS NOT NULL`,
+              postgres: `SELECT id, encode(embedding, 'hex') AS e FROM agent_memory WHERE id IN (${placeholders(srcIds.length)}) AND ${NOT_EXT()} AND embedding IS NOT NULL`,
             },
             srcIds,
           ) : [];
@@ -1130,8 +1152,8 @@ async function runScript(args: unknown, ctx: ScriptContext) {
       }
       const twins: TwinDoc[] = [];
       for (const r of await q("near-dup-docs", {
-        sqlite: `SELECT id, name, key, substr(content, 1, 600) AS head, hex(embedding) AS e FROM agent_memory WHERE "chunkIndex" = 0 AND (substr(name, 1, 10) = '/longterm/' OR substr(COALESCE(key, ''), 1, 10) = '/longterm/') AND embedding IS NOT NULL ORDER BY "createdAt", id LIMIT 1000`,
-        postgres: `SELECT id, name, key, substr(content, 1, 600) AS head, encode(embedding, 'hex') AS e FROM agent_memory WHERE "chunkIndex" = 0 AND (substr(name, 1, 10) = '/longterm/' OR substr(COALESCE(key, ''), 1, 10) = '/longterm/') AND embedding IS NOT NULL ORDER BY "createdAt", id LIMIT 1000`,
+        sqlite: `SELECT id, name, key, substr(content, 1, 600) AS head, hex(embedding) AS e FROM agent_memory WHERE "chunkIndex" = 0 AND (substr(name, 1, 10) = '/longterm/' OR substr(COALESCE(key, ''), 1, 10) = '/longterm/') AND ${NOT_EXT()} AND embedding IS NOT NULL ORDER BY "createdAt", id LIMIT 1000`,
+        postgres: `SELECT id, name, key, substr(content, 1, 600) AS head, encode(embedding, 'hex') AS e FROM agent_memory WHERE "chunkIndex" = 0 AND (substr(name, 1, 10) = '/longterm/' OR substr(COALESCE(key, ''), 1, 10) = '/longterm/') AND ${NOT_EXT()} AND embedding IS NOT NULL ORDER BY "createdAt", id LIMIT 1000`,
       })) {
         const v = decodeVec(r.e);
         const path = String(r.name ?? "").startsWith("/longterm/") ? String(r.name) : String(r.key ?? "");
@@ -1331,7 +1353,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         }
         try {
           if (x.op === "create") {
-            const c = await q("pre-create", `SELECT COUNT(*) AS n FROM agent_memory WHERE name = $1`, [x.name]);
+            const c = await q("pre-create", `SELECT COUNT(*) AS n FROM agent_memory WHERE name = $1 AND ${NOT_EXT()}`, [x.name]);
             if (Number(c[0]?.n ?? 1) !== 0) {
               writes.push({ actionId, op: "create", name: x.name, status: "skipped", why: "name appeared since plan" });
               continue;
@@ -1342,13 +1364,13 @@ async function runScript(args: unknown, ctx: ScriptContext) {
               writes.push({ actionId, op: "create", name: x.name, status: "failed", why: String(res.data.message ?? "refused").slice(0, 200) });
               continue;
             }
-            const back = await q("post-create", `SELECT id, "contentHash", "totalChunks" FROM agent_memory WHERE name = $1 AND "chunkIndex" = 0`, [x.name]);
+            const back = await q("post-create", `SELECT id, "contentHash", "totalChunks" FROM agent_memory WHERE name = $1 AND "chunkIndex" = 0 AND ${NOT_EXT()}`, [x.name]);
             const afterSha = await sha(x.content!);
             const okBack = back.length === 1 && back[0].contentHash === afterSha && Number(back[0].totalChunks) === 1;
             writes.push({ actionId, op: "create", id: back[0]?.id ?? null, name: x.name, beforeSha: null, afterSha, status: okBack ? "verified" : "unverified" });
             ledgerItems.push({ actionId, lane: "memtax", kind: "memory-store", target: { name: x.name }, contentHash: afterSha });
           } else if (x.op === "edit") {
-            const cur = await q("pre-edit", `SELECT "contentHash", version, content, "totalChunks" FROM agent_memory WHERE id = $1 AND "chunkIndex" = 0`, [x.id]);
+            const cur = await q("pre-edit", `SELECT "contentHash", version, content, "totalChunks" FROM agent_memory WHERE id = $1 AND "chunkIndex" = 0 AND ${NOT_EXT()}`, [x.id]);
             if (!cur.length || cur[0].contentHash !== x.beforeSha || Number(cur[0].totalChunks) !== 1) {
               writes.push({ actionId, op: "edit", id: x.id, name: x.name, status: "skipped", why: "doc changed since plan (sha) or became multi-chunk" });
               continue;
@@ -1365,7 +1387,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
             writes.push({ actionId, op: "edit", id: x.id, name: x.name, beforeSha: x.beforeSha, afterSha, preimageKey, status: back[0]?.contentHash === afterSha ? "verified" : "unverified" });
             ledgerItems.push({ actionId, lane: "memtax", kind: "memory-edit", target: { name: x.name, memoryIds: [x.id] }, contentHash: afterSha, preimageKey });
           } else {
-            const cur = await q("pre-delete", `SELECT content, "contentHash", name FROM agent_memory WHERE id = $1 AND "chunkIndex" = 0`, [x.id]);
+            const cur = await q("pre-delete", `SELECT content, "contentHash", name FROM agent_memory WHERE id = $1 AND "chunkIndex" = 0 AND ${NOT_EXT()}`, [x.id]);
             if (!cur.length || !String(cur[0].name).startsWith("/longterm/") || cur[0].contentHash !== x.beforeSha) {
               writes.push({ actionId, op: "delete", id: x.id, name: x.name, status: "skipped", why: "gone, renamed or changed since plan" });
               continue;
@@ -1418,7 +1440,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
           const actionId = `LT${i + 1}`;
           try {
             // A failed read throws (retried), so only a row that is really gone or changed is skipped for good.
-            const cur = await qStrict(`SELECT id, name, key, tags, content, "contentHash", "totalChunks" FROM agent_memory WHERE id = $1 AND "chunkIndex" = 0`, [dr.id]);
+            const cur = await qStrict(`SELECT id, name, key, tags, content, "contentHash", "totalChunks" FROM agent_memory WHERE id = $1 AND "chunkIndex" = 0 AND ${NOT_EXT()}`, [dr.id]);
             if (!cur.length || !String(cur[0].key ?? "").startsWith("/learnings/") || !dr.contentHash || cur[0].contentHash !== dr.contentHash || Number(cur[0].totalChunks) !== 1) {
               writes.push({ actionId, op: "delete", kind: "learning", id: dr.id, name: dr.name, status: "skipped", why: "gone, not a /learnings row, multi-chunk, no content hash, or changed since triage" });
               continue;
@@ -1543,7 +1565,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
           live = new Set<string>();
           for (let i = 0; i < ids.length; i += 500) {
             const part = ids.slice(i, i + 500);
-            for (const r of await qStrict(`SELECT DISTINCT id FROM agent_memory WHERE id IN (${placeholders(part.length)}) AND ("expiresAt" IS NULL OR "expiresAt" > $${part.length + 1})`, [...part, new Date().toISOString()])) live.add(String(r.id));
+            for (const r of await qStrict(`SELECT DISTINCT id FROM agent_memory WHERE id IN (${placeholders(part.length)}) AND ${NOT_EXT()} AND ("expiresAt" IS NULL OR "expiresAt" > $${part.length + 1})`, [...part, new Date().toISOString()])) live.add(String(r.id));
           }
         } catch (e: any) {
           live = null;
@@ -1557,7 +1579,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         handoff = "failed";
       }
     }
-    const longtermRowsAfter = Number((await q("longterm-count", `SELECT COUNT(*) AS n FROM agent_memory WHERE substr(name, 1, 10) = '/longterm/'`))[0]?.n ?? NaN);
+    const longtermRowsAfter = Number((await q("longterm-count", `SELECT COUNT(*) AS n FROM agent_memory WHERE substr(name, 1, 10) = '/longterm/' AND ${NOT_EXT()}`))[0]?.n ?? NaN);
     // Report.
     const perPath: Record<string, { create: number; edit: number; delete: number }> = {};
     for (const x of props) {
@@ -1746,7 +1768,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         `sample-${s}`,
         `SELECT m.id, m.name, m.source, m.key, m.tags, m."accessCount", m.alpha, m.beta, m."totalChunks", m."createdAt", substr(m.content, 1, 1500) AS text,
            (SELECT COUNT(*) FROM memory_link l WHERE l."targetId" = m.id) AS "inLinks"
-         FROM agent_memory m WHERE m."chunkIndex" = 0 AND m.source = 'manual' AND m.scope = 'swarm' AND lower(m.name) LIKE $1 AND substr(m.name, 1, 10) <> '/longterm/'
+         FROM agent_memory m WHERE m."chunkIndex" = 0 AND m.source = 'manual' AND m.scope = 'swarm' AND ${NOT_EXT("m.")} AND lower(m.name) LIKE $1 AND substr(m.name, 1, 10) <> '/longterm/'
          ORDER BY m."accessCount" DESC, m.id LIMIT $2`,
         [`%${s}%`, per + 10],
       );

@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { extensionActorId } from "@/extensions/principal";
 import { cardIssuesMessage, cardSpecInputSchema, renderCardFor } from "@/integrations/cards";
 import { CHAT_SDK_ADAPTER_NAMES } from "@/integrations/chat-sdk/config";
 import { errorMessage } from "@/integrations/chat-sdk/logger";
@@ -10,7 +11,14 @@ import {
 } from "@/integrations/chat-sdk/outbound";
 import { resolveChatAttachmentRefs } from "@/integrations/chat-sdk/outbound-files";
 import { canUseChatVerb, chatAttachmentsSchema } from "@/tools/chat-access";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionChatSenderPrefix, verifyExtensionChatTarget } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 export const registerChatPostTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -57,6 +65,7 @@ export const registerChatPostTool = (server: McpServer) => {
       }),
     },
     async ({ adapter, threadId, channelId, text, card, attachments }, requestInfo) => {
+      const extension = requestExtension(requestInfo);
       const data = { yourAgentId: requestInfo.agentId };
       const target = threadId ?? channelId;
       if (!target) return toolErr("Give a threadId or a channelId.", { data });
@@ -65,10 +74,26 @@ export const registerChatPostTool = (server: McpServer) => {
         return toolErr(`The id ${target} does not belong to the ${adapter} adapter.`, { data });
       }
       if (!(await canUseChatVerb(requestInfo, "integration.chat.post"))) {
-        return toolErr(
-          "Permission denied. Only the lead can post outside the thread of its task. Use chat-reply for the thread of your current task.",
-          { data },
-        );
+        return extension
+          ? toolErr('Forbidden: posting with chat-post requires the "chat-post" runtime grant.', {
+              data: { ...data, code: "forbidden" },
+            })
+          : toolErr(
+              "Permission denied. Only the lead can post outside the thread of its task. Use chat-reply for the thread of your current task.",
+              { data },
+            );
+      }
+      if (extension) {
+        if (attachments && attachments.length > 0) {
+          return toolErr(
+            "Forbidden: an extension cannot send file attachments through chat-post.",
+            {
+              data: { ...data, code: "forbidden" },
+            },
+          );
+        }
+        const targetRefusal = await verifyExtensionChatTarget(adapter, target);
+        if (targetRefusal) return targetRefusal;
       }
       const rendered = card ? await renderCardFor(adapter, card) : undefined;
       if (rendered && "issues" in rendered) {
@@ -76,20 +101,27 @@ export const registerChatPostTool = (server: McpServer) => {
           data: { ...data, issues: rendered.issues },
         });
       }
-      const resolved = await resolveChatAttachmentRefs(
-        attachments ?? [],
-        requestInfo.sourceTaskId,
-        requestInfo.agentId,
-      );
+      const resolved = extension
+        ? { files: [] }
+        : await resolveChatAttachmentRefs(
+            attachments ?? [],
+            requestInfo.sourceTaskId,
+            requestInfo.agentId,
+          );
       if ("error" in resolved) return toolErr(resolved.error, { data });
+      // Chat SDK adapters have no native per-message username field; prefix extension messages so
+      // readers see which extension posted them.
+      const prefix = extension ? extensionChatSenderPrefix(extension) : undefined;
+      const effectiveText = prefix ? (text ? `${prefix}\n${text}` : prefix) : (text ?? []);
       try {
         const sent = await postChatMessage({
           adapter,
           ...(threadId ? { threadId } : { channelId }),
-          text: text ?? [],
+          text: effectiveText,
           card: rendered?.card,
-          taskId: requestInfo.sourceTaskId,
+          taskId: extension ? undefined : requestInfo.sourceTaskId,
           files: resolved.files,
+          actorId: extension ? extensionActorId(extension) : undefined,
         });
         return toolOk(
           `Posted to ${adapter} ${threadId ? "thread" : "channel"} ${target}.${unsentFilesSummary(sent.unsentFiles)}`,

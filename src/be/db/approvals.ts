@@ -51,6 +51,7 @@ export interface ApprovalRequestSummary {
   resolvedAt: string | null;
   timeoutSeconds: number | null;
   expiresAt: string | null;
+  createdByAgentId?: string | null;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -62,12 +63,13 @@ export async function listApprovalRequestSummaries(
   const rows = await getStorage().repos.workflows.listApprovalSummaries(
     approvalListFilter(filters),
   );
-  return rows.map(({ created_by, questionCount, ...row }) => ({
+  return rows.map(({ created_by, createdByAgentId, questionCount, ...row }) => ({
     ...row,
     status: row.status as ApprovalRequestSummary["status"],
     questionCount: questionCount ?? 0,
     resolvedAt: normalizeDate(row.resolvedAt),
     expiresAt: normalizeDate(row.expiresAt),
+    createdByAgentId: createdByAgentId ?? null,
     createdBy: created_by ?? undefined,
     createdAt: normalizeDateRequired(row.createdAt),
     updatedAt: normalizeDateRequired(row.updatedAt),

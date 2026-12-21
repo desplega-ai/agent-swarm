@@ -368,6 +368,7 @@ function chatMessageBridge(eventName: string, direction: ChatMessageEvent["direc
         taskId: text(source.taskId),
         messageId: text(source.messageId),
       }),
+      { skipExtensionId: extensionIdForCreator(text(source.actorId)) },
     );
   });
 }
@@ -423,7 +424,7 @@ const onMemoryChanged = observed("memory.changed", async (data) => {
   if (event.action !== "purged" && !event.memory?.id) return;
   await dispatchPost("post.memory.changed", event, {
     skipExtensionId:
-      event.action === "purged" ? undefined : extensionIdForAgent(event.actorAgentId),
+      event.action === "purged" ? undefined : extensionIdForCreator(event.actorAgentId),
   });
 });
 

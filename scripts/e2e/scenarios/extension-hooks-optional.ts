@@ -350,6 +350,52 @@ export const extensionHooksOptional: Scenario = {
             files: { "scripts/helper.ts": script("v1") },
           },
         ],
+        [
+          "built-in schedule title taskType on inline install",
+          {
+            manifest: {
+              name: `${name}-title-type`,
+              description: "Title taskType probe",
+              version: "1.0.0",
+              runtime: "api",
+              assets: {
+                schedules: [
+                  {
+                    name: `${name}-title-type-daily`,
+                    task: "prompts/daily.md",
+                    taskType: "Daily Status Report",
+                    cronExpression: CRON,
+                  },
+                ],
+              },
+            },
+            files: { "prompts/daily.md": "Summarize status.\n" },
+          },
+        ],
+        [
+          "timezone placeholder on inline install",
+          {
+            manifest: {
+              name: `${name}-tz-placeholder`,
+              description: "Timezone placeholder probe",
+              version: "1.0.0",
+              runtime: "api",
+              assets: {
+                schedules: [
+                  {
+                    name: `${name}-tz-placeholder-weekly`,
+                    task: "prompts/weekly.md",
+                    taskType: "triage",
+                    placeholders: ["TIMEZONE"],
+                    cronExpression: CRON,
+                    timezone: "{{TIMEZONE}}",
+                  },
+                ],
+              },
+            },
+            files: { "prompts/weekly.md": "Triage weekly.\n" },
+          },
+        ],
       ];
       for (const [label, body] of rejectedBodies) {
         expectStatus(
@@ -521,7 +567,7 @@ export const extensionHooksOptional: Scenario = {
              VALUES (?, ?, 'script', ?, 'unprefixed-helper', ?, 'managed', ?, ?)`,
             [`${builtinId}-asset-1`, builtinId, builtinScriptId, scriptSeededHash, now, now],
           );
-          // Required built-in package: swarm-core.
+          // Required built-in extension: swarm-core.
           db.run(
             `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, identityMode, source, createdAt, updatedAt)
              VALUES (?, ?, ?, 'api', ?, ?, 1, 1, 1, 100, '{}', 'enabled', 0, 'principal', 'builtin', ?, ?)`,

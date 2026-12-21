@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import { MAX_RUNTIME_GRANTS } from "@desplega/extensions/runtime-operations";
+import {
+  MAX_RUNTIME_GRANTS,
+  TASK_CONTENT_READ_OPERATION,
+} from "@desplega/extensions/runtime-operations";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   closeDb,
@@ -19,13 +22,16 @@ import {
   getExtensionVersion,
   listExtensionRuns,
 } from "../be/extensions/db";
+import { upgradeExtensionTaskContentGrants } from "../be/extensions/task-content-grant-upgrade";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { getStorage } from "../be/storage";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { activeRunBinding, resolveExtensionPrincipal } from "../extensions/principal";
 import {
   addRuntimeGrants,
+  changeRuntimeGrants,
   replaceRuntimeGrants,
+  revokeRuntimeGrants,
   scanRuntimeOperations,
 } from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
@@ -307,6 +313,80 @@ await ctx.swarm.kv_get({ namespace: \`ext:\${NS}\`, key: "ext:in-key" });
 await foo.kv_set({ namespace: "ext:other-receiver", key: "k", value: 1 });
 // await ctx.swarm.kv_get({ namespace: "ext:commented", key: "k" });`),
     ).toEqual({ used: ["db-query"], unsupported: [] });
+  });
+
+  test("memory calls map own operations and swarm search scope separately, and memory_rate stays unsupported", () => {
+    expect(
+      scan(`await ctx.swarm.memory_search({ query: "own" });
+await ctx.swarm.memory_get({ id: "m1" });
+await ctx.swarm.memory_store({ content: "c", name: "n" });
+await ctx.swarm.memory_edit({ memoryId: "m1", content: "c2", intent: "i" });
+await ctx.swarm.memory_delete({ id: "m1" });
+await ctx.swarm.memory_rate({ id: "m1", useful: true });`),
+    ).toEqual({
+      used: ["memory-delete", "memory-edit", "memory-get", "memory-search", "memory-store"],
+      unsupported: ["memory_rate"],
+    });
+    expect(scan(`await ctx.swarm.memory_search({ query: "q", scope: "swarm" });`)).toEqual({
+      used: ["memory-read-swarm"],
+      unsupported: [],
+    });
+    expect(
+      scan(`const scope = "all";\nawait ctx.swarm.memory_search({ query: "q", scope });`),
+    ).toEqual({
+      used: ["memory-read-swarm", "memory-search"],
+      unsupported: [],
+    });
+  });
+
+  test("chat and human input calls map grantable tools to used and closed tools to unsupported", () => {
+    expect(
+      scan(`await ctx.swarm.slack_post({ channelId: "C1", message: "hi" });
+await ctx.swarm.slack_startThread({ channelId: "C1", message: "root" });
+await ctx.swarm.slack_update({ channelId: "C1", messageTs: "1.1", message: "edit" });
+await ctx.swarm.chat_post({ adapter: "telegram", channelId: "telegram:-1001", text: "hi" });
+await ctx.swarm.request_humanInput({ title: "Approve", questions: [] });
+await ctx.swarm.approval_cancel({ requestId: "r1" });
+await ctx.swarm.slack_read({ channelId: "C1" });
+await ctx.swarm.slack_reply({ taskId: "t1", message: "x" });
+await ctx.swarm.slack_uploadFile({ channelId: "C1", content: "YQ==", filename: "a.txt" });
+await ctx.swarm.slack_downloadFile({ fileId: "F1" });
+await ctx.swarm.slack_listChannels({});
+await ctx.swarm.slack_leaveThread({ channelId: "C1", threadTs: "1.1" });
+await ctx.swarm.slack_createChannel({ name: "bad" });
+await ctx.swarm.chat_openDm({ adapter: "telegram", userId: "1" });
+await ctx.swarm.chat_reply({ text: "x" });
+await ctx.swarm.chat_readThread({ threadId: "telegram:-1001" });
+await ctx.swarm.chat_registerChannel({ adapter: "telegram", channelId: "telegram:-1001" });
+await ctx.swarm.chat_unregisterChannel({ adapter: "telegram", channelId: "telegram:-1001" });
+await ctx.swarm.message_post({ content: "x" });
+await ctx.swarm.message_read({});`),
+    ).toEqual({
+      used: [
+        "cancel-approval-request",
+        "chat-post",
+        "request-human-input",
+        "slack-post",
+        "slack-start-thread",
+        "slack-update",
+      ],
+      unsupported: [
+        "chat-open-dm",
+        "chat-read-thread",
+        "chat-reply",
+        "post-message",
+        "read-messages",
+        "register-chat-channel",
+        "slack-create-channel",
+        "slack-download-file",
+        "slack-leave-thread",
+        "slack-list-channels",
+        "slack-read",
+        "slack-reply",
+        "slack-upload-file",
+        "unregister-chat-channel",
+      ],
+    });
   });
 
   test("a namespace identifier means the const that the KV call sees, not one of another scope", () => {
@@ -971,5 +1051,282 @@ describe("catalog content is trusted", () => {
     ]);
     expect((await getExtensionById(id))?.identityMode).toBe("principal");
     expect((await getExtensionByName("catalog-activate"))?.activeVersion).toBe(2);
+  });
+});
+
+describe("task-content-read scan and upgrade carry-over", () => {
+  const scan = (hooksSource: string) => scanRuntimeOperations({ "hooks.ts": hooksSource });
+
+  test("scan detects task content reads, skips reduced-only hooks, and falls back conservatively", () => {
+    // Content-free hooks: unused param, 0-arg, reduced fields only, or pre.task.create.
+    expect(
+      scan(`
+        const ext = (api: any) => {
+          api.on("post.task.completed", async (_event: any, ctx: any) => { await ctx.state.incr("n"); });
+          api.on("post.task.created", async () => {});
+          api.on("post.task.created", async (e: any) => { return [e.task.id, e.task.status, e.task.tags, e.task.source, e.task.creatorAgentId]; });
+          api.on("post.task.superseded", ({ task: { id }, supersededBy }: any) => [id, supersededBy]);
+          api.on("post.task.reopened", ({ task, previousStatus }: any) => [task.id, previousStatus]);
+          api.on("pre.task.followUp", (e: any) => { if (e.completedTask.source === "slack") return; });
+          api.on("pre.task.steer", (e: any) => [e.mode, e.source, e.sender.kind, e.sender.agentId, e.task.id]);
+          api.on("pre.heartbeat.remediate", (e: any) => [e.proposedAction, e.classification, e.task.tags, e.session?.agentId]);
+          api.on("pre.task.create", (e: any) => e.description);
+        };
+      `).used,
+    ).toEqual([]);
+
+    // Content-reading hooks: task text, output, failureReason, metadata, summary, steering message, session taskDescription.
+    for (const source of [
+      `const e = (api: any) => { api.on("post.task.created", (ev: any) => ev.task.task); };`,
+      `const e = (api: any) => { api.on("post.task.completed", (ev: any) => ev.output); };`,
+      `const e = (api: any) => { api.on("post.task.failed", ({ failureReason }: any) => failureReason); };`,
+      `const e = (api: any) => { api.on("post.task.created", ({ task }: any) => task.metadata); };`,
+      `const e = (api: any) => { api.on("post.task.blocked", (ev: any) => ev.description); };`,
+      `const e = (api: any) => { api.on("pre.task.followUp", (ev: any) => ev.summary); };`,
+      `const e = (api: any) => { api.on("pre.task.steer", (ev: any) => ev.message); };`,
+      `const e = (api: any) => { api.on("pre.task.steer", (ev: any) => ev.sender.userId); };`,
+      `const e = (api: any) => { api.on("pre.heartbeat.remediate", (ev: any) => ev.session?.taskDescription); };`,
+      // Conservative fallbacks when the scan cannot tell.
+      `const h = (ev: any) => ev; const e = (api: any) => { api.on("post.task.completed", h); };`,
+      `const e = (api: any) => { api.on("post.task.created", (ev: any) => JSON.stringify(ev)); };`,
+      `const e = (api: any) => { api.on("post.task.created", (ev: any) => JSON.stringify(ev.task)); };`,
+      `const e = (api: any) => { api.on("post.task.created", ({ task, ...rest }: any) => [task.id, rest]); };`,
+      `const e = (api: any) => { for (const name of ["post.task.completed"]) api.on(name, (ev: any) => ev); };`,
+      // Destructured .on, renamed receiver, bracket access, bound .on, and function arguments.
+      `const e = ({ on }: any) => { on("post.task.completed", (ev: any) => ev.output); };`,
+      `const EVS = ["post.task.completed"]; const e = (x: any) => { for (const ev of EVS) x.on(ev, (ev: any) => ev.output); };`,
+      `const e = (x: any) => { for (const ev of getEvents()) x.on(ev, (ev: any) => ev.output); };`,
+      `const e = (api: any) => { api["on"]("post.task.completed", (ev: any) => ev.output); };`,
+      `const e = (api: any) => { const reg = api.on.bind(api); reg("post.task.completed", (ev: any) => ev.output); };`,
+      `const e = (api: any) => { api.on("post.task.completed", function (ev: any) { void ev; return arguments[0].output; }); };`,
+      `const e = (api: any) => { api.on("post.task.completed", function () { return arguments[0].output; }); };`,
+    ]) {
+      expect(scan(source).used).toEqual([TASK_CONTENT_READ_OPERATION]);
+    }
+  });
+
+  test("staged install does not pre-carry task-content-read, removal clears all stored versions, and force upgrade preserves an existing grant", async () => {
+    const base = await loadBundleFixture("minimal");
+    const taskHookBundle = (name: string, version: string, tag: string, extraCall = "") =>
+      ({
+        manifest: { ...base.manifest, name, version },
+        files: {
+          "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    ${extraCall}
+    if (event.task.task?.includes("${tag}")) await ctx.state.incr("hit");
+  });
+};
+export default extension;
+`,
+        },
+      }) satisfies BundleFixture;
+
+    // Variant 1 (P2.H1): stage v2 while v1 holds task-content-read, then remove on v1, then activate v2.
+    const v1 = await installInline(admin, taskHookBundle("tc-staged-revoke", "1.0.0", "v1"));
+    expect(v1.status).toBe(200);
+    const id = (v1.body.extension as { id: string }).id;
+    await enableExtension(id);
+
+    const stagedV2 = await installInline(
+      { kind: "agent", agentId: leadId },
+      taskHookBundle("tc-staged-revoke", "1.1.0", "v2"),
+    );
+    expect(stagedV2.status).toBe(200);
+    expect(stagedV2.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    // Staged v2 must NOT pre-carry task-content-read before activation.
+    expect(await grantRows(id, 2)).toEqual([]);
+
+    const v1Hash = (await getExtensionVersion(id, 1))!.contentHash;
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 1,
+      contentHash: v1Hash,
+      add: [],
+      remove: [TASK_CONTENT_READ_OPERATION],
+      actor: ADMIN,
+    });
+    // Activating staged v2 without force is refused, and with force does not restore task-content-read.
+    expect((await activate(editor, id, 2)).status).toBe(409);
+    const forcedWithout = await dispatch(editor, `/api/extensions/${id}/activate-version`, {
+      version: 2,
+      force: true,
+    });
+    expect(forcedWithout.status).toBe(200);
+    expect(await grantRows(id, 2)).toEqual([]);
+
+    // Re-adding task-content-read on active v2 restores carry-over, including on a force: true upgrade.
+    const v2Hash = (await getExtensionVersion(id, 2))!.contentHash;
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: v2Hash,
+      add: [TASK_CONTENT_READ_OPERATION],
+      remove: [],
+      actor: ADMIN,
+    });
+    const stagedV3 = await installInline(
+      { kind: "agent", agentId: leadId },
+      taskHookBundle("tc-staged-revoke", "1.2.0", "v3", `${DB_QUERY};`),
+    );
+    expect(stagedV3.status).toBe(200);
+    expect(stagedV3.body.extension).toMatchObject({ version: 3, activeVersion: 2 });
+    // v3 needs db-query (ungranted), so editor activates with force: true.
+    // Carry keeps existing task-content-read, while force still grants no new db-query.
+    const forcedWithCarry = await dispatch(editor, `/api/extensions/${id}/activate-version`, {
+      version: 3,
+      force: true,
+    });
+    expect(forcedWithCarry.status).toBe(200);
+    expect(forcedWithCarry.body.autoGranted).toEqual([]);
+    expect((await grantRows(id, 3)).map((row) => row.operation)).toEqual([
+      TASK_CONTENT_READ_OPERATION,
+    ]);
+
+    // Variant 2 & 3: one-time boot step grants all stored versions (v1, v2, v3); removing via
+    // PATCH, PUT, or DELETE clears task-content-read across every stored version so rollback or
+    // activating another version never brings it back.
+    await getStorage().repos.maintenance.deleteStatesLike("extension-task-content-grant-v1");
+    expect(await upgradeExtensionTaskContentGrants()).toBe(true);
+    expect((await grantRows(id, 1)).map((r) => r.operation)).toEqual([TASK_CONTENT_READ_OPERATION]);
+    expect((await grantRows(id, 2)).map((r) => r.operation)).toEqual([TASK_CONTENT_READ_OPERATION]);
+    expect((await grantRows(id, 3)).map((r) => r.operation)).toEqual([TASK_CONTENT_READ_OPERATION]);
+
+    // Remove on active v3 via PATCH -> clears v1, v2, v3; rollback to v1 keeps it absent.
+    const v3Hash = (await getExtensionVersion(id, 3))!.contentHash;
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 3,
+      contentHash: v3Hash,
+      add: [],
+      remove: [TASK_CONTENT_READ_OPERATION],
+      actor: ADMIN,
+    });
+    expect(await grantRows(id, 1)).toEqual([]);
+    expect(await grantRows(id, 2)).toEqual([]);
+    expect(await grantRows(id, 3)).toEqual([]);
+    expect((await activate(editor, id, 1)).status).toBe(409);
+
+    // Same for DELETE revokeRuntimeGrants.
+    await getStorage().repos.maintenance.deleteStatesLike("extension-task-content-grant-v1");
+    expect(await upgradeExtensionTaskContentGrants()).toBe(true);
+    await revokeRuntimeGrants(id);
+    expect(await grantRows(id, 1)).toEqual([]);
+    expect(await grantRows(id, 2)).toEqual([]);
+    expect(await grantRows(id, 3)).toEqual([]);
+  });
+
+  test("installed notify-on-complete 1.0.0 keeps working and catalog offers 1.0.1 update", async () => {
+    resetFixtureCatalog();
+    const v100Manifest = {
+      $schema: "../manifest.schema.json",
+      name: "notify-on-complete",
+      description: "Posts a short summary to a Slack channel when a task completes or fails",
+      version: "1.0.0",
+      runtime: "api" as const,
+      assets: { hooks: "hooks.ts" },
+    };
+    const v100Hooks = `import type { SwarmExtension } from "swarm-extension";
+import { z } from "zod";
+export const config = z.object({ channelId: z.string().min(1) });
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    void event.task.task;
+    void event.output;
+    await ctx.state.incr("v100");
+  });
+};
+export default extension;
+`;
+    const installedOld = await installInline(admin, {
+      manifest: v100Manifest,
+      files: { "hooks.ts": v100Hooks },
+    });
+    expect(installedOld.status).toBe(200);
+    const id = (installedOld.body.extension as { id: string }).id;
+    expect(installedOld.body.autoGranted).toEqual([TASK_CONTENT_READ_OPERATION]);
+
+    // Catalog reports 1.0.1 while v1 (1.0.0) is installed; reinstalling template updates to v2 (1.0.1).
+    const catalogRes = await dispatch(OPERATOR, "/api/extensions/catalog");
+    expect(catalogRes.status).toBe(200);
+    const entry = (
+      catalogRes.body.extensions as Array<{
+        name: string;
+        version: string;
+        installed: { id: string; version: number; enabled: boolean } | null;
+      }>
+    ).find((item) => item.name === "notify-on-complete");
+    expect(entry).toMatchObject({
+      name: "notify-on-complete",
+      version: "1.0.1",
+      installed: { id, version: 1, enabled: false },
+    });
+
+    const updated = await installTemplate(OPERATOR, "notify-on-complete");
+    expect(updated.status).toBe(200);
+    expect(updated.body.contentDeduped).toBe(false);
+    expect(updated.body.manifest).toMatchObject({
+      $schema: "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json",
+      name: "notify-on-complete",
+      version: "1.0.1",
+    });
+    expect(updated.body.extension).toMatchObject({ version: 2 });
+    expect(updated.body.autoGranted).toEqual(["slack-post", TASK_CONTENT_READ_OPERATION]);
+  });
+
+  test("admin install grants task-content-read, upgrades carry it over, removal stops carry-over, and rollback does not restore it", async () => {
+    const base = await loadBundleFixture("minimal");
+    const taskHookBundle = (name: string, version: string, tag: string) =>
+      ({
+        manifest: { ...base.manifest, name, version },
+        files: {
+          "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    if (event.task.task?.includes("${tag}")) await ctx.state.incr("hit");
+  });
+};
+export default extension;
+`,
+        },
+      }) satisfies BundleFixture;
+
+    // 1. Admin install grants task-content-read via install is consent.
+    const v1 = await installInline(admin, taskHookBundle("task-content-carry", "1.0.0", "v1"));
+    expect(v1.status).toBe(200);
+    expect(v1.body.autoGranted).toEqual([TASK_CONTENT_READ_OPERATION]);
+    const id = (v1.body.extension as { id: string }).id;
+    await enableExtension(id);
+
+    // 2. Non-admin operator upgrade (with RBAC on) carries task-content-read to v2 and activates seamlessly.
+    const v2 = await installInline(OPERATOR, taskHookBundle("task-content-carry", "1.1.0", "v2"));
+    expect(v2.status).toBe(200);
+    expect(v2.body.extension).toMatchObject({ version: 2, activeVersion: 2 });
+    expect((await grantRows(id, 2)).map((row) => row.operation)).toEqual([
+      TASK_CONTENT_READ_OPERATION,
+    ]);
+
+    // 3. Rollback to v1 does NOT carry task-content-read back to the older version.
+    const rollbackRefused = await activate(editor, id, 1);
+    expect(rollbackRefused.status).toBe(409);
+    expect(rollbackRefused.body).toMatchObject({
+      error: "runtime_grants_missing",
+      operations: [TASK_CONTENT_READ_OPERATION],
+    });
+
+    // 4. Admin removes task-content-read from active v2; subsequent non-admin upgrade v3 does NOT carry it over.
+    const v2Hash = (await getExtensionVersion(id, 2))!.contentHash;
+    await replaceRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: v2Hash,
+      operations: [],
+      actor: ADMIN,
+    });
+    const v3 = await installInline(OPERATOR, taskHookBundle("task-content-carry", "1.2.0", "v3"));
+    expect(v3.status).toBe(200);
+    expect(v3.body.extension).toMatchObject({ version: 3, activeVersion: 2 });
+    expect(await grantRows(id, 3)).toEqual([]);
   });
 });

@@ -6,7 +6,15 @@ import {
 } from "@/be/approval-config-question";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionActorId } from "@/extensions/principal";
+import { extensionApprovalTitle } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getAppUrl } from "@/utils/constants";
 import { workflowEventBus } from "@/workflows/event-bus";
 
@@ -90,7 +98,15 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       }),
     },
     async ({ title, questions, timeoutSeconds, detached }, requestInfo) => {
-      if (!requestInfo.agentId) {
+      const extension = requestExtension(requestInfo);
+      if (extension) {
+        if (questions.some((q) => q.type === "config")) {
+          return toolErr(
+            'Forbidden: an extension cannot include "config" questions in request-human-input.',
+            { data: { code: "forbidden" } },
+          );
+        }
+      } else if (!requestInfo.agentId) {
         return toolErr(
           'Agent ID not found. The MCP client should define the "X-Agent-ID" header.',
           { data: { yourAgentId: requestInfo.agentId } },
@@ -98,12 +114,10 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       }
 
       // Resolve sourceTaskId: prefer header, fall back to agent's current in-progress task.
-      // The X-Source-Task-Id header may be missing when the per-session MCP config wasn't
-      // created (e.g. .mcp.json not found, session resumed, or lead agent on a non-task trigger).
-      // A detached request has no source task: a script call carries no task
-      // header, and the agent's current task is unrelated to the script.
-      let sourceTaskId = detached ? undefined : requestInfo.sourceTaskId;
-      if (!sourceTaskId && !detached && requestInfo.agentId) {
+      // An extension request is always detached so it cannot attach to a foreign task or spawn a
+      // hitl-follow-up task on an agent.
+      let sourceTaskId = extension || detached ? undefined : requestInfo.sourceTaskId;
+      if (!extension && !sourceTaskId && !detached && requestInfo.agentId) {
         const currentTask = await getAgentCurrentTask(requestInfo.agentId);
         if (currentTask) {
           sourceTaskId = currentTask.id;
@@ -113,21 +127,25 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       const approvers = { policy: "any" as const };
       const normalized = await normalizeApprovalQuestions(questions, {
         approvers,
-        callerAgentId: requestInfo.agentId,
+        callerAgentId: extension ? undefined : requestInfo.agentId,
       });
       if (!normalized.ok) {
         return toolErr(normalized.error, { data: { yourAgentId: requestInfo.agentId } });
       }
 
       const id = crypto.randomUUID();
+      const effectiveTitle = extension ? extensionApprovalTitle(extension, title) : title;
       const request = await createApprovalRequest({
         id,
-        title,
+        title: effectiveTitle,
         questions: normalized.questions,
         approvers,
         sourceTaskId: sourceTaskId ?? undefined,
         timeoutSeconds,
-        createdBy: (await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined,
+        createdByAgentId: extension ? extensionActorId(extension) : undefined,
+        createdBy: extension
+          ? undefined
+          : ((await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined),
       });
 
       // Channels that can ask the question where the task came from (Linear's

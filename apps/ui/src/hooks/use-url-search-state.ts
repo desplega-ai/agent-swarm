@@ -130,6 +130,10 @@ export function useUrlSearchInput(
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestOptions = useRef(paramOptions);
   latestOptions.current = paramOptions;
+  // `setParam` builds on the search params of its render. The delayed write must use the
+  // newest one, or it writes back params that changed while it waited (a tab, a view).
+  const latestSetParam = useRef(setParam);
+  latestSetParam.current = setParam;
 
   useEffect(() => {
     if (urlValue === synced.current) return;
@@ -153,10 +157,10 @@ export function useUrlSearchInput(
       timer.current = setTimeout(() => {
         timer.current = null;
         synced.current = next;
-        setParam(key, next, latestOptions.current);
+        latestSetParam.current(key, next, latestOptions.current);
       }, delayMs);
     },
-    [key, delayMs, setParam],
+    [key, delayMs],
   );
 
   return [value, change];

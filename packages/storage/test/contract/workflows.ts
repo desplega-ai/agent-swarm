@@ -953,7 +953,12 @@ export function workflowsContract(engine: ContractEngine): void {
       await run("r1", { status: "waiting" });
       await step("s1", "r1", { status: "waiting" });
       const row = await repo.insertApproval(
-        approval("a1", { workflowRunId: "r1", workflowRunStepId: "s1", timeoutSeconds: 60 }),
+        approval("a1", {
+          workflowRunId: "r1",
+          workflowRunStepId: "s1",
+          timeoutSeconds: 60,
+          createdByAgentId: "extension:ext-1@1",
+        }),
       );
       expect(row).toMatchObject({
         id: "a1",
@@ -961,6 +966,7 @@ export function workflowsContract(engine: ContractEngine): void {
         responses: null,
         approvals: null,
         timeoutSeconds: 60,
+        createdByAgentId: "extension:ext-1@1",
         createdAt: T0,
         updatedAt: T0,
         cancellationNotificationClaims: null,
