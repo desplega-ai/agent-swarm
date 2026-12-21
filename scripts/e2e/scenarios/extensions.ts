@@ -189,7 +189,27 @@ export const extensions: Scenario = {
       );
       const catalog = await ctx.api("GET", "/api/extensions/catalog");
       expectStatus(catalog, [200], "read extension catalog after MCP install");
-      const verificationEntry = catalogItems(catalog.json).find(
+      const catalogEntries = catalogItems(catalog.json);
+      expect(
+        catalogEntries.length === 10,
+        `expected 10 catalog entries, got ${catalogEntries.length}`,
+      );
+      for (const item of catalogEntries) {
+        const listing = asRecord(item.listing);
+        expect(
+          listing.name === item.name &&
+            listing.source === "catalog" &&
+            listing.publisher === "Desplega" &&
+            listing.verified === true &&
+            typeof listing.contentHash === "string" &&
+            /^[0-9a-f]{64}$/.test(listing.contentHash) &&
+            Array.isArray(listing.events) &&
+            Array.isArray(listing.operations) &&
+            Array.isArray(listing.assets),
+          `Catalog entry ${String(item.name)} has invalid resolved listing`,
+        );
+      }
+      const verificationEntry = catalogEntries.find(
         (item) => item.name === "require-verification-note",
       );
       expect(verificationEntry, "Catalog does not list require-verification-note");
@@ -197,6 +217,56 @@ export const extensions: Scenario = {
       expect(
         verificationInstalled.version === 1 && verificationInstalled.enabled === false,
         "Catalog does not show the MCP install as a disabled version 1",
+      );
+
+      // Catalog detail route returns manifest, files, readme, and resolved listing;
+      // unknown names return 404; both catalog routes require auth and allow workers.
+      const unauthList = await ctx.api("GET", "/api/extensions/catalog", { apiKey: null });
+      expectStatus(unauthList, [401], "unauthenticated catalog list");
+      const unauthDetail = await ctx.api("GET", "/api/extensions/catalog/task-digest", {
+        apiKey: null,
+      });
+      expectStatus(unauthDetail, [401], "unauthenticated catalog detail");
+      const missingDetail = await ctx.api(
+        "GET",
+        `/api/extensions/catalog/e2e-missing-${ctx.nonce}`,
+      );
+      expectStatus(missingDetail, [404], "unknown catalog extension detail");
+      const digestDetail = await ctx.api("GET", "/api/extensions/catalog/task-digest");
+      expectStatus(digestDetail, [200], "read task-digest catalog detail");
+      const digestBody = asRecord(digestDetail.json);
+      const digestManifest = asRecord(digestBody.manifest);
+      const digestFiles = asRecord(digestBody.files);
+      const digestListing = asRecord(digestBody.listing);
+      expect(
+        digestBody.name === "task-digest" &&
+          digestManifest.name === "task-digest" &&
+          typeof digestBody.readme === "string" &&
+          digestBody.readme.length > 0 &&
+          typeof digestFiles["hooks.ts"] === "string" &&
+          typeof digestFiles["scripts/collect.ts"] === "string" &&
+          typeof digestFiles["workflows/report.yaml"] === "string" &&
+          typeof digestFiles["skills/task-digest-guide/SKILL.md"] === "string" &&
+          digestListing.source === "catalog" &&
+          digestListing.publisher === "Desplega" &&
+          digestListing.verified === true &&
+          Array.isArray(digestListing.operations) &&
+          digestListing.operations.includes("get-tasks") &&
+          Array.isArray(digestListing.events) &&
+          digestListing.events.includes("post.task.completed") &&
+          digestListing.events.includes("post.task.failed"),
+        `Catalog detail for task-digest is incomplete: ${JSON.stringify(Object.keys(digestBody))}`,
+      );
+      const digestAssets = (digestListing.assets as unknown[]).map(asRecord);
+      const scheduleAsset = digestAssets.find((asset) => asset.name === "task-digest-daily");
+      const scriptAsset = digestAssets.find((asset) => asset.name === "task-digest-collect");
+      expect(
+        scheduleAsset !== undefined &&
+          scheduleAsset.kind === "schedule" &&
+          scheduleAsset.path === undefined &&
+          scriptAsset !== undefined &&
+          scriptAsset.path === "scripts/collect.ts",
+        `task-digest listing assets mismatch: ${JSON.stringify(digestAssets)}`,
       );
       const verificationId = extensionId(verificationInstalled, "require-verification-note");
       installedIds.add(verificationId);
@@ -226,6 +296,16 @@ export const extensions: Scenario = {
       // that name keeps its own role, and the install goes through without it.
       const claimTemplate = "github-sender-allowlist";
       const claimWorkerId = await registerWorker(ctx, `e2e-extension-claim-${ctx.nonce}`);
+      expectStatus(
+        await ctx.api("GET", "/api/extensions/catalog", { agentId: claimWorkerId }),
+        [200],
+        "worker reads catalog list",
+      );
+      expectStatus(
+        await ctx.api("GET", "/api/extensions/catalog/task-digest", { agentId: claimWorkerId }),
+        [200],
+        "worker reads catalog detail",
+      );
       expectStatus(
         await ctx.api("PUT", `/api/agents/${claimWorkerId}/name`, {
           agentId: claimWorkerId,

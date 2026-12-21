@@ -4,6 +4,7 @@
  * `bun run build:extension-catalog`). Install accepts only names from here.
  */
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import type { ResolvedExtensionListing } from "@desplega/extensions/listing";
 import { type ExtensionManifest, ExtensionManifestSchema } from "../types";
 import generated from "./catalog.generated.json";
 
@@ -11,9 +12,11 @@ export type ExtensionCatalogEntry = {
   /** The manifest file name in the template directory (`manifest.yaml`, `manifest.yml` or `manifest.json`). */
   manifestFile: string;
   manifest: ExtensionManifest;
-  /** Every bundle file the manifest references, keyed by bundle path. */
+  /** Every file the manifest references, keyed by relative path. */
   files: Record<string, string>;
   readme: string | null;
+  /** Resolved marketplace listing built from `listing.{json,yaml,yml}` and the extension files. */
+  listing: ResolvedExtensionListing;
 };
 
 const BUNDLED = generated as Record<string, ExtensionCatalogEntry>;

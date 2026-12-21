@@ -68,6 +68,7 @@ function catalogWithProfile(): string {
   const template = join(root, "worker-pack");
   mkdirSync(join(template, "profiles"), { recursive: true });
   writeFileSync(join(template, "manifest.yaml"), MANIFEST);
+  writeFileSync(join(template, "listing.json"), JSON.stringify({ title: "Worker Pack" }));
   writeFileSync(join(template, "hooks.ts"), "export default () => {};\n");
   cpSync(CODER_DIR, join(template, "profiles/coder"), { recursive: true });
   return root;

@@ -1,9 +1,12 @@
+import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import type { ResolvedExtensionListing } from "@desplega/extensions/listing";
 import { sql } from "@desplega/storage";
 import { getStorage } from "../../../be/storage";
 import {
   type ExtensionCatalogEntry,
   setExtensionCatalogForTests,
 } from "../../../extensions/catalog";
+import { resolveCatalogListing } from "../../../extensions/catalog-build";
 import type { ExtensionManifest } from "../../../types";
 
 export type BundleFixture = { manifest: ExtensionManifest; files: Record<string, string> };
@@ -25,12 +28,43 @@ export async function loadBundleFixture(name: string): Promise<BundleFixture> {
   return { manifest, files };
 }
 
-export function catalogEntry(bundle: BundleFixture): ExtensionCatalogEntry {
+export function catalogEntry(
+  bundle: BundleFixture,
+  rawListing: Record<string, unknown> = { title: bundle.manifest.name },
+): ExtensionCatalogEntry {
+  let listing: ResolvedExtensionListing;
+  try {
+    listing = resolveCatalogListing({
+      manifest: bundle.manifest,
+      files: bundle.files,
+      rawListing,
+      label: `fixture/${bundle.manifest.name}`,
+    });
+  } catch {
+    // Intentionally malformed test fixtures (such as `reserved-assets`) still mount in the
+    // mock catalog so HTTP install tests can assert `extension_validation_failed` diagnostics.
+    listing = {
+      title: String(rawListing.title ?? bundle.manifest.name),
+      name: bundle.manifest.name,
+      description: bundle.manifest.description ?? "",
+      version: bundle.manifest.version ?? "1.0.0",
+      publisher: "Desplega",
+      verified: true,
+      source: "catalog",
+      pricing: { kind: "free" },
+      needs: [],
+      events: [],
+      operations: [],
+      assets: [],
+      contentHash: bundleContentHash(bundle.manifest, canonicalFiles(bundle.files)),
+    };
+  }
   return {
     manifestFile: "manifest.json",
     manifest: bundle.manifest,
     files: bundle.files,
     readme: null,
+    listing,
   };
 }
 

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "GitHub sender allowlist",
+  "category": "Guardrails",
+  "tags": ["github", "webhooks", "security", "allowlist", "guardrail"],
+  "highlights": [
+    "Let only known senders start a task",
+    "Keep three lists for the full swarm: internal, external, review bots",
+    "Stop drive-by comments on public repos"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "enableWarning": "With empty lists it blocks every GitHub sender, in every repository. Add the senders in Manage first, then turn it on.",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "integration",
+      "label": "GitHub",
+      "note": "A connected GitHub app",
+      "integration": "github"
+    }
+  ],
+  "related": ["require-ticket-ref", "sql-admin-only", "require-verification-note"],
+  "hooks": [
+    {
+      "event": "pre.task.create",
+      "summary": "Blocks incoming GitHub webhook tasks unless the sender is listed on the internal, external, or reviewBots allowlists for that task type.",
+      "example": {
+        "input": {
+          "origin": "webhook",
+          "description": "Issue comment on org/repo#412",
+          "options": {
+            "source": "github",
+            "taskType": "github-comment",
+            "vcsAuthor": "unknown-user",
+            "vcsUrl": "https://github.com/org/repo/issues/412"
+          }
+        },
+        "decision": {
+          "action": "block",
+          "reason": "GitHub sender \"unknown-user\" is blocked: sender is not on the internal, external, or reviewBots allowlist."
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "github",
+        "header": "@unknown-user",
+        "meta": "commented",
+        "body": "Issue comment webhook",
+        "detail": "Hook: pre.task.create"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Checks sender",
+        "detail": "Matches author against swarm allowlists"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "refused",
+        "tone": "blocked",
+        "badge": "Blocked",
+        "preview": "@unknown-user",
+        "body": "Sender is not on the allowlist",
+        "detail": "No task is created for unknown authors"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "blocked" }
+    ]
+  }
+}

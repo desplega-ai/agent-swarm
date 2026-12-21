@@ -102,6 +102,7 @@ describe("ExtensionListingSchema (author-written)", () => {
       related: ["comms-adherence-gate", "notify-on-complete"],
       featured: true,
       featuredRank: 1,
+      enableWarning: "Configure the allowlist in Manage first, then turn it on.",
       hooks: [
         {
           event: "pre.task.create",
@@ -142,6 +143,12 @@ describe("ExtensionListingSchema (author-written)", () => {
 
     expect(
       ExtensionListingSchema.safeParse({ title: "Demo", highlights: ["1", "2", "3", "4"] }).success,
+    ).toBe(false);
+    expect(ExtensionListingSchema.safeParse({ title: "Demo", enableWarning: "" }).success).toBe(
+      false,
+    );
+    expect(
+      ExtensionListingSchema.safeParse({ title: "Demo", enableWarning: "x".repeat(301) }).success,
     ).toBe(false);
 
     for (const badMedia of [
@@ -278,6 +285,7 @@ describe("ResolvedExtensionListingSchema", () => {
       ],
       accent: { background: "#68ccfc", object: "#e39a2e", extraColor: "#000000" },
       contentHash: VALID_HASH,
+      enableWarning: "Configure defaults before turning on.",
       score: 0.87,
       example: SIMPLE_EXAMPLE,
       futureTopLevelField: true,

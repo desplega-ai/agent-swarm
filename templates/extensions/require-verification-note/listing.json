@@ -1,0 +1,81 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Require verification note",
+  "category": "Guardrails",
+  "tags": ["guardrail", "verification", "qa", "store-progress"],
+  "highlights": [
+    "Make agents state how they checked the work",
+    "Choose the marker text",
+    "Refuse a completion without it"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "settings": [
+    {
+      "key": "marker",
+      "hint": "Text that the output must contain",
+      "type": "text",
+      "default": "Verified:"
+    }
+  ],
+  "related": ["require-ticket-ref", "comms-adherence-gate", "sql-admin-only"],
+  "hooks": [
+    {
+      "event": "pre.tool.call",
+      "summary": "Blocks store-progress completion calls unless the output includes the configured verification marker (default Verified:).",
+      "example": {
+        "input": {
+          "tool": "store-progress",
+          "args": {
+            "status": "completed",
+            "output": "Updated the webhook handler and cleaned up unused imports."
+          },
+          "requestInfo": {
+            "agentId": "worker-1",
+            "sourceTaskId": "c72e11a0-5501-48f3-9f9a-001122334455"
+          }
+        },
+        "decision": {
+          "action": "block",
+          "reason": "Completion output must contain a \"Verified:\" line that says how the result was checked. Add it and call store-progress again."
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "tool",
+        "header": "store-progress",
+        "meta": "completed",
+        "code": "status: \"completed\", output: \"Done\"",
+        "body": "The output has no verification marker",
+        "detail": "Hook: pre.tool.call"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Checks note",
+        "detail": "Requires marker text (default \"Verified:\")"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "refused",
+        "tone": "blocked",
+        "badge": "Blocked",
+        "preview": "store-progress",
+        "body": "Add a verification line first",
+        "detail": "Agent states how it checked the work"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "blocked" }
+    ]
+  }
+}
