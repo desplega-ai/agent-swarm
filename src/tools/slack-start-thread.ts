@@ -9,7 +9,10 @@ import { withAutoJoin } from "@/slack/channel-join";
 import { resolveSlackConversationId } from "@/slack/dm";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
-import { extensionSlackChannelRefusal } from "@/tools/extension-scope";
+import {
+  extensionSlackChannelLookupRefusal,
+  extensionSlackChannelRefusal,
+} from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -112,6 +115,11 @@ export const registerSlackStartThreadTool = (server: McpServer) => {
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
         return toolErr(`Failed to open a DM with ${requestedChannelId}: ${errorMsg}`);
+      }
+
+      if (extension) {
+        const lookupRefusal = await extensionSlackChannelLookupRefusal(app.client, channelId);
+        if (lookupRefusal) return lookupRefusal;
       }
 
       const blockReason = await getChannelBlockReason(app.client, channelId);

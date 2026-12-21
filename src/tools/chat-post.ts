@@ -11,7 +11,7 @@ import {
 } from "@/integrations/chat-sdk/outbound";
 import { resolveChatAttachmentRefs } from "@/integrations/chat-sdk/outbound-files";
 import { canUseChatVerb, chatAttachmentsSchema } from "@/tools/chat-access";
-import { extensionChatSenderPrefix, extensionChatTargetRefusal } from "@/tools/extension-scope";
+import { extensionChatSenderPrefix, verifyExtensionChatTarget } from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -92,7 +92,7 @@ export const registerChatPostTool = (server: McpServer) => {
             },
           );
         }
-        const targetRefusal = extensionChatTargetRefusal(adapter, target);
+        const targetRefusal = await verifyExtensionChatTarget(adapter, target);
         if (targetRefusal) return targetRefusal;
       }
       const rendered = card ? await renderCardFor(adapter, card) : undefined;

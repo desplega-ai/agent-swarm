@@ -10,7 +10,7 @@ import {
   initDb,
   recordSlackMessage,
 } from "../be/db";
-import { splitSlackSectionText } from "../slack/blocks";
+import { findReservedActionId, splitSlackSectionText } from "../slack/blocks";
 import { slackContextKey } from "../tasks/context-key";
 import { registerSlackPostTool } from "../tools/slack-post";
 import { registerSlackReplyTool } from "../tools/slack-reply";
@@ -226,6 +226,34 @@ describe("Slack tool Block Kit support", () => {
       expect(chunk.length).toBeLessThanOrEqual(2900);
     }
     expect(chunks.join("")).toBe(text);
+  });
+
+  test("task_feedback is reserved and refused by slack-post and slack-start-thread", async () => {
+    const feedbackBlocks = [
+      {
+        type: "context_actions",
+        elements: [
+          {
+            type: "feedback_buttons",
+            action_id: "task_feedback",
+            positive_button: { text: { type: "plain_text", text: "Good" }, value: `up:${taskId}` },
+            negative_button: { text: { type: "plain_text", text: "Bad" }, value: `down:${taskId}` },
+          },
+        ],
+      },
+    ];
+    expect(findReservedActionId(feedbackBlocks)).toBe("task_feedback");
+    const tools = buildTools();
+    for (const toolName of ["slack-post", "slack-start-thread"] as const) {
+      mockChatPostMessage.mockClear();
+      const result = await tools[toolName]!.handler(
+        { channelId: "C_DIRECT", message: "vote", blocks: feedbackBlocks },
+        meta(leadId),
+      );
+      expect(result.structuredContent.success).toBe(false);
+      expect(result.structuredContent.message).toContain("task_feedback");
+      expect(mockChatPostMessage).not.toHaveBeenCalled();
+    }
   });
 });
 

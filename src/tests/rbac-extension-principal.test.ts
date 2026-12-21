@@ -12,6 +12,10 @@ import {
   type RbacPrincipal,
   type RbacResource,
 } from "../rbac";
+import {
+  extensionChatTargetRefusal,
+  extensionSlackConversationRefusal,
+} from "../tools/extension-scope";
 
 // An extension principal (extensions stack, step 6a) passes only what its runtime grants allow.
 // It never falls back to agent, Lead or operator rules.
@@ -276,6 +280,48 @@ describe("can() with an extension principal", () => {
     // Memory tools still require agent scope and cannot reuse approval actor ownership.
     expect(allows(running("memory-edit"), "memory.edit.any", ownApproval)).toBe(false);
     expect(allows(running("memory-delete"), "memory.delete.any", ownApproval)).toBe(false);
+  });
+
+  test("chat target helpers enforce Teams @thread.tacv2 channels and Slack non-DM conversations", () => {
+    const b64u = (v: string) => Buffer.from(v, "utf8").toString("base64url");
+    const svc = b64u("https://smba.trafficmanager.net/amer/");
+    expect(
+      extensionChatTargetRefusal("teams", `teams:${b64u("19:abc@thread.tacv2")}:${svc}`),
+    ).toBeNull();
+    expect(
+      extensionChatTargetRefusal(
+        "teams",
+        `teams:${b64u("19:abc@thread.tacv2;messageid=12345")}:${svc}`,
+      ),
+    ).toBeNull();
+    // Group chats (@thread.v2) and personal DMs are refused even with a caller-supplied :channel suffix.
+    for (const badTeams of [
+      `teams:${b64u("19:abc@thread.v2")}:${svc}`,
+      `teams:${b64u("19:abc@thread.v2")}:${svc}:channel`,
+      `teams:${b64u("19:abc@thread.tacv2")}:${svc}:personal`,
+      `teams:${b64u("19:abc@thread.tacv2")}:${svc}:groupChat`,
+      `teams:${b64u("19:user_app@unq.gbl.spaces")}:${svc}`,
+      `teams:${b64u("a:personal-id")}:${svc}`,
+      `teams:${b64u("29:personal-id")}:${svc}`,
+    ]) {
+      expect(extensionChatTargetRefusal("teams", badTeams)?.isError).toBe(true);
+    }
+
+    // Slack conversations.info verification: allow real channels, refuse is_im, is_mpim, missing, empty.
+    expect(
+      extensionSlackConversationRefusal("C01", { is_im: false, is_mpim: false, is_channel: true }),
+    ).toBeNull();
+    expect(
+      extensionSlackConversationRefusal("G01", { is_im: false, is_mpim: false, is_group: true }),
+    ).toBeNull();
+    for (const badSlack of [
+      undefined,
+      {},
+      { is_im: true, is_mpim: false },
+      { is_im: false, is_mpim: true, is_group: true },
+    ]) {
+      expect(extensionSlackConversationRefusal("G01", badSlack)?.isError).toBe(true);
+    }
   });
 
   test("every other verb is denied, with every grant: no operator or Lead fallback", () => {

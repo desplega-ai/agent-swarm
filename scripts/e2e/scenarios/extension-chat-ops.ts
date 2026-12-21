@@ -16,6 +16,7 @@ import {
   expectToolOk,
   registerAgent,
 } from "./knowledge-helpers";
+import { putConfig, reloadConfig } from "./platform-helpers";
 
 /**
  * Chat and human input runtime operations (`slack-post`, `slack-start-thread`, `slack-update`,
@@ -261,6 +262,7 @@ export const extensionChatOps: Scenario = {
     const telegramCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
     let tgMessageId = 5000;
     const tgBot = { id: 4343, is_bot: true, first_name: "Swarm", username: "swarm_ext_bot" };
+    const tgGroupNumericId = -Number(`100${Number.parseInt(outer.nonce.slice(0, 7), 16)}`);
     const telegramMock = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -270,6 +272,25 @@ export const extensionChatOps: Scenario = {
         telegramCalls.push({ method, body });
         if (method === "getMe") return Response.json({ ok: true, result: tgBot });
         if (method === "getWebhookInfo") return Response.json({ ok: true, result: { url: "" } });
+        if (method === "getChat") {
+          const chatId = String(body.chat_id ?? "");
+          if (chatId === String(tgGroupNumericId)) {
+            return Response.json({
+              ok: true,
+              result: { id: tgGroupNumericId, type: "supergroup", title: "Ops" },
+            });
+          }
+          if (chatId === "-10088888") {
+            return Response.json({
+              ok: true,
+              result: { id: -10088888, type: "private", username: "fake_private" },
+            });
+          }
+          return Response.json(
+            { ok: false, error_code: 400, description: "Bad Request: chat not found" },
+            { status: 400 },
+          );
+        }
         if (method === "sendMessage" || method === "sendRichMessage") {
           return Response.json({
             ok: true,
@@ -286,6 +307,124 @@ export const extensionChatOps: Scenario = {
           return Response.json({ ok: true, result: true });
         }
         return Response.json({ ok: false, description: `Unexpected ${method}` }, { status: 400 });
+      },
+    });
+
+    // Local Discord REST mock for Chat SDK `chat-post` guild and DM verification.
+    const discordCalls: Array<{ method: string; path: string; body: unknown }> = [];
+    let discordMsgSeq = 9000;
+    const discordChannels: Record<string, Record<string, unknown>> = {
+      "999": { id: "999", type: 1 }, // ChannelType.DM
+      "998": { id: "998", type: 3 }, // ChannelType.GroupDM
+      "555": { id: "555", type: 0, guild_id: "111", name: "ops" }, // GuildText in guild 111
+      "777": { id: "777", type: 11, guild_id: "111", parent_id: "555", name: "incident" }, // PublicThread
+      "778": { id: "778", type: 1 }, // DM smuggled as thread segment
+    };
+    const discordMock = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        const text = await request.text();
+        let body: unknown = null;
+        try {
+          body = text ? JSON.parse(text) : null;
+        } catch {
+          body = text;
+        }
+        discordCalls.push({ method: request.method, path: url.pathname, body });
+        const chanMatch = /^\/api\/v10\/channels\/(\d+)$/.exec(url.pathname);
+        if (request.method === "GET" && chanMatch?.[1]) {
+          const ch = discordChannels[chanMatch[1]];
+          if (!ch)
+            return Response.json({ message: "Unknown Channel", code: 10003 }, { status: 404 });
+          return Response.json(ch);
+        }
+        const postMatch = /^\/api\/v10\/channels\/(\d+)\/messages$/.exec(url.pathname);
+        if (request.method === "POST" && postMatch?.[1]) {
+          return Response.json({
+            id: String(++discordMsgSeq),
+            channel_id: postMatch[1],
+            content: asRecord(body).content ?? "",
+          });
+        }
+        return Response.json(
+          { message: `Unexpected ${request.method} ${url.pathname}` },
+          { status: 404 },
+        );
+      },
+    });
+
+    // Local Slack Web API mock for Chat SDK Slack adapter (external channel + MPIM checks).
+    const chatSlackCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    let chatSlackSeq = 100;
+    const chatSlackChannels: Record<string, Record<string, unknown>> = {
+      C0INTCHAT: {
+        id: "C0INTCHAT",
+        name: "internal-ops",
+        is_channel: true,
+        is_group: false,
+        is_im: false,
+        is_mpim: false,
+        is_ext_shared: false,
+        is_pending_ext_shared: false,
+      },
+      C0EXTCHAT: {
+        id: "C0EXTCHAT",
+        name: "partner-shared",
+        is_channel: true,
+        is_group: false,
+        is_im: false,
+        is_mpim: false,
+        is_ext_shared: true,
+        is_pending_ext_shared: false,
+      },
+      G0MPIMCHAT: {
+        id: "G0MPIMCHAT",
+        name: "mpdm-a--b--c-1",
+        is_channel: false,
+        is_group: true,
+        is_im: false,
+        is_mpim: true,
+        is_ext_shared: false,
+        is_pending_ext_shared: false,
+      },
+    };
+    const chatSlackMock = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const method = new URL(request.url).pathname.split("/").at(-1) ?? "";
+        const ct = request.headers.get("content-type") ?? "";
+        const rawText = await request.text();
+        let body: Record<string, unknown> = {};
+        if (ct.includes("application/json")) {
+          body = asRecord(rawText ? JSON.parse(rawText) : {});
+        } else {
+          body = Object.fromEntries(new URLSearchParams(rawText));
+        }
+        chatSlackCalls.push({ method, body });
+        if (method === "auth.test") {
+          return Response.json({
+            ok: true,
+            user_id: "U0CHATBOT",
+            bot_id: "B0CHATBOT",
+            user: "swarm",
+          });
+        }
+        if (method === "conversations.info") {
+          const ch = chatSlackChannels[String(body.channel ?? "")];
+          if (!ch) return Response.json({ ok: false, error: "channel_not_found" });
+          return Response.json({ ok: true, channel: ch });
+        }
+        if (method === "chat.postMessage") {
+          return Response.json({
+            ok: true,
+            channel: body.channel,
+            ts: `1700000100.${String(++chatSlackSeq).padStart(6, "0")}`,
+          });
+        }
+        return Response.json({ ok: false, error: `unexpected_${method}` });
       },
     });
 
@@ -360,6 +499,7 @@ export const extensionChatOps: Scenario = {
       sut = await outer.startFixtureSut(base, {
         ...slack.mock.env,
         SLACK_DISABLE: "false",
+        SLACK_BLOCK_EXTERNAL_CHANNELS: "true",
         EXTENSION_ALLOW_INLINE_INSTALL: "true",
         EXTENSION_HANDLER_TIMEOUT_MS: "30000",
         CHAT_SDK_ENABLED: "true",
@@ -369,9 +509,16 @@ export const extensionChatOps: Scenario = {
             secretToken: `telegram-webhook-${mark}`,
             mode: "webhook",
           },
+          discord: {
+            botToken: `discord-bot-${mark}`,
+            publicKey: "0".repeat(64),
+            applicationId: "1234567890",
+          },
         }),
         CHAT_SDK_API_URL_OVERRIDES: JSON.stringify({
           telegram: `http://127.0.0.1:${telegramMock.port}`,
+          discord: `http://127.0.0.1:${discordMock.port}/api/v10`,
+          slack: `http://127.0.0.1:${chatSlackMock.port}/api/`,
         }),
       });
       await slack.mock.waitForConnection(15_000);
@@ -391,9 +538,14 @@ export const extensionChatOps: Scenario = {
 
       const chatStatus = await ctx.api("GET", "/api/integrations/chat/status");
       expectStatus(chatStatus, [200], "chat status");
+      const chatAdapters = asRecords(chatStatus.json, "adapters");
       expect(
-        asRecords(chatStatus.json, "adapters").find((a) => a.name === "telegram")?.health === "ok",
+        chatAdapters.find((a) => a.name === "telegram")?.health === "ok",
         "Telegram adapter failed to start against mock",
+      );
+      expect(
+        chatAdapters.find((a) => a.name === "discord")?.health === "ok",
+        "Discord adapter failed to start against mock",
       );
 
       // Add mocked Slack channel and DM target.
@@ -402,9 +554,15 @@ export const extensionChatOps: Scenario = {
         name: `ext-chat-${tag.toLowerCase()}`,
         withBot: true,
       }).id;
-      const slackUserId = `U0EC${tag}`;
+      const slackMpimId = ctx.slack.addChannel({
+        id: `G0MP${tag}`,
+        name: `mpdm-ext-${tag.toLowerCase()}`,
+        is_private: true,
+        withBot: true,
+      }).id;
+      const slackUserId = ctx.slack.user("alice").id;
       const slackDmId = `D0EC${tag}`;
-      const tgGroupId = `telegram:-100${Number.parseInt(outer.nonce.slice(0, 7), 16)}`;
+      const tgGroupId = `telegram:${tgGroupNumericId}`;
 
       const invoke = async (
         prefix: string,
@@ -617,49 +775,112 @@ export const extensionChatOps: Scenario = {
       });
       expect(updateOwn.success === true, `slack-update own failed: ${JSON.stringify(updateOwn)}`);
 
-      // Slack scope refusals: DMs, reserved action_id, foreign/unknown slack-update.
+      // Backward compatibility (v2.21.1): slack-post still accepts a Slack user ID (U...).
+      const dmPostRes = await invoke(mark, "slack-post", {
+        channelId: slackUserId,
+        message: `ExtA DM compat ${mark}`,
+      });
+      expect(
+        dmPostRes.success === true && typeof dmPostRes.messageTs === "string",
+        `slack-post to user ID regressed: ${JSON.stringify(dmPostRes)}`,
+      );
+      const dmActor = ctx.db.get<{ created_by: string | null }>(
+        sql`SELECT created_by FROM slack_messages WHERE ts = ${String(dmPostRes.messageTs)}`,
+      );
+      expect(
+        dmActor?.created_by === `extension:${extAId}@1`,
+        `slack-post DM actor: ${JSON.stringify(dmActor)}`,
+      );
+
+      // Slack new-tool scope refusals: slack-start-thread refuses U.../D..., group DMs (is_mpim),
+      // and failed conversations.info lookups (fail closed).
       const slackPostCountBefore = ctx.slack.apiCalls("chat.postMessage").length;
       const slackOpenCountBefore = ctx.slack.apiCalls("conversations.open").length;
-      for (const [op, payload] of [
-        ["slack-post", { channelId: slackUserId, message: "dm blocked" }],
-        ["slack-post", { channelId: slackDmId, message: "dm channel blocked" }],
-        ["slack-start-thread", { channelId: slackUserId, message: "dm thread blocked" }],
-        ["slack-start-thread", { channelId: slackDmId, message: "dm channel thread blocked" }],
+      for (const payload of [
+        { channelId: slackUserId, message: "dm thread blocked" },
+        { channelId: slackDmId, message: "dm channel thread blocked" },
       ] as const) {
-        const res = await invoke(mark, op, payload);
+        const res = await invoke(mark, "slack-start-thread", payload);
         expect(
           res.success === false && res.code === "forbidden",
-          `${op} DM target was not forbidden: ${JSON.stringify(res)}`,
+          `slack-start-thread DM target was not forbidden: ${JSON.stringify(res)}`,
         );
       }
       expect(
         ctx.slack.apiCalls("chat.postMessage").length === slackPostCountBefore &&
           ctx.slack.apiCalls("conversations.open").length === slackOpenCountBefore,
-        "refused DM targets still called Slack API",
+        "refused slack-start-thread DM targets still called Slack API",
       );
 
-      // Reserved Swarm button action_id refused on slack-start-thread too.
-      const reservedRes = await invoke(mark, "slack-start-thread", {
-        channelId: slackChannelId,
-        message: "reserved",
-        blocks: [
-          {
-            type: "actions",
-            elements: [
-              {
-                type: "button",
-                text: { type: "plain_text", text: "Approve" },
-                action_id: "hitl_answer:approve",
-              },
-            ],
+      // Group DM (mpim) with a G... ID is refused via conversations.info (is_mpim: true).
+      ctx.slack.injectFault({
+        method: "conversations.info",
+        error: "e2e_mpim_info",
+        extra: {
+          ok: true,
+          channel: {
+            id: slackMpimId,
+            is_mpim: true,
+            is_im: false,
+            is_group: true,
+            is_channel: false,
           },
-        ],
+        },
+      });
+      const mpimRes = await invoke(mark, "slack-start-thread", {
+        channelId: slackMpimId,
+        message: "group dm blocked",
       });
       expect(
-        reservedRes.success === false &&
-          String(reservedRes.message).includes("hitl_answer:approve"),
-        `reserved action_id was not refused: ${JSON.stringify(reservedRes)}`,
+        mpimRes.success === false && mpimRes.code === "forbidden",
+        `slack-start-thread G... mpim was not forbidden: ${JSON.stringify(mpimRes)}`,
       );
+
+      // Failed conversations.info lookup fails closed.
+      ctx.slack.injectFault({
+        method: "conversations.info",
+        error: "channel_not_found",
+      });
+      const lookupFailRes = await invoke(mark, "slack-start-thread", {
+        channelId: slackMpimId,
+        message: "lookup failure blocked",
+      });
+      expect(
+        lookupFailRes.success === false && lookupFailRes.code === "forbidden",
+        `slack-start-thread failed lookup did not fail closed: ${JSON.stringify(lookupFailRes)}`,
+      );
+      expect(
+        ctx.slack.apiCalls("chat.postMessage").length === slackPostCountBefore,
+        "refused mpim/lookup-error slack-start-thread still called chat.postMessage",
+      );
+
+      // Reserved Swarm button action_ids (including task_feedback) refused on both slack-post and slack-start-thread.
+      for (const [op, actionId] of [
+        ["slack-start-thread", "hitl_answer:approve"],
+        ["slack-start-thread", "task_feedback"],
+        ["slack-post", "task_feedback"],
+      ] as const) {
+        const reservedRes = await invoke(mark, op, {
+          channelId: slackChannelId,
+          message: "reserved",
+          blocks: [
+            {
+              type: "actions",
+              elements: [
+                {
+                  type: "button",
+                  text: { type: "plain_text", text: "Click" },
+                  action_id: actionId,
+                },
+              ],
+            },
+          ],
+        });
+        expect(
+          reservedRes.success === false && String(reservedRes.message).includes(actionId),
+          `${op} reserved action_id ${actionId} was not refused: ${JSON.stringify(reservedRes)}`,
+        );
+      }
 
       const updateCountBefore = ctx.slack.apiCalls("chat.update").length;
       for (const [label, ts] of [
@@ -725,13 +946,70 @@ export const extensionChatOps: Scenario = {
         "extA heard its own chat-post (missing self-skip)",
       );
 
-      // chat-post scope refusals: DMs, Rocket.Chat, and file attachments.
-      const tgBeforeRefusals = telegramCalls.length;
+      // chat-post scope refusals: Telegram/Slack/Discord/Teams DMs & group chats, Rocket.Chat, attachments.
+      const tgSendCountBefore = telegramCalls.filter(
+        (c) => c.method === "sendMessage" || c.method === "sendRichMessage",
+      ).length;
+      const discordPostsBefore = discordCalls.filter((c) => c.method === "POST").length;
+      const b64u = (v: string) => Buffer.from(v, "utf8").toString("base64url");
+      const teamsService = b64u("https://smba.trafficmanager.net/amer/");
       for (const [label, payload] of [
         ["Telegram DM", { adapter: "telegram", threadId: "telegram:991001", text: "dm" }],
         ["Telegram biz DM", { adapter: "telegram", threadId: "telegram:biz:c1:123", text: "dm" }],
+        [
+          "Telegram getChat private",
+          { adapter: "telegram", threadId: "telegram:-10088888", text: "dm" },
+        ],
+        [
+          "Telegram getChat lookup error",
+          { adapter: "telegram", threadId: "telegram:-10099999", text: "fail closed" },
+        ],
         ["Slack DM", { adapter: "slack", channelId: "slack:D12345", text: "dm" }],
-        ["Discord DM", { adapter: "discord", threadId: "discord:@me:12345", text: "dm" }],
+        ["Discord @me DM", { adapter: "discord", threadId: "discord:@me:12345", text: "dm" }],
+        [
+          "Discord DM wrapped with numeric guild",
+          { adapter: "discord", threadId: "discord:1:999", text: "dm bypass" },
+        ],
+        [
+          "Discord GroupDM wrapped with numeric guild",
+          { adapter: "discord", threadId: "discord:1:998", text: "group dm bypass" },
+        ],
+        [
+          "Discord guild mismatch",
+          { adapter: "discord", threadId: "discord:999:555", text: "wrong guild" },
+        ],
+        [
+          "Discord lookup error (fail closed)",
+          { adapter: "discord", threadId: "discord:111:404", text: "unknown channel" },
+        ],
+        [
+          "Discord DM smuggled in 4th thread segment",
+          { adapter: "discord", threadId: "discord:111:555:778", text: "thread bypass" },
+        ],
+        [
+          "Teams @thread.v2 group chat",
+          {
+            adapter: "teams",
+            threadId: `teams:${b64u("19:abc@thread.v2")}:${teamsService}`,
+            text: "group chat",
+          },
+        ],
+        [
+          "Teams @thread.v2 with forged :channel suffix",
+          {
+            adapter: "teams",
+            threadId: `teams:${b64u("19:abc@thread.v2")}:${teamsService}:channel`,
+            text: "forged channel suffix",
+          },
+        ],
+        [
+          "Teams 1:1 DM",
+          {
+            adapter: "teams",
+            threadId: `teams:${b64u("19:user_app@unq.gbl.spaces")}:${teamsService}`,
+            text: "personal dm",
+          },
+        ],
         ["Rocket.Chat", { adapter: "rocketchat", channelId: "rocketchat:room123", text: "hi" }],
         [
           "file attachments",
@@ -750,8 +1028,33 @@ export const extensionChatOps: Scenario = {
         );
       }
       expect(
-        telegramCalls.length === tgBeforeRefusals,
-        "refused chat-post still called Telegram mock",
+        telegramCalls.filter((c) => c.method === "sendMessage" || c.method === "sendRichMessage")
+          .length === tgSendCountBefore,
+        "refused Telegram chat-post still sent a message",
+      );
+      expect(
+        discordCalls.filter((c) => c.method === "POST").length === discordPostsBefore,
+        "refused Discord chat-post still called POST /channels/.../messages",
+      );
+
+      // Valid Discord guild channel and guild thread succeed after live verification.
+      const discordOk = await invoke(mark, "chat-post", {
+        adapter: "discord",
+        threadId: "discord:111:555",
+        text: `ExtA Discord guild alert ${mark}`,
+      });
+      expect(
+        discordOk.success === true && typeof discordOk.messageId === "string",
+        `chat-post Discord guild channel failed: ${JSON.stringify(discordOk)}`,
+      );
+      const discordThreadOk = await invoke(mark, "chat-post", {
+        adapter: "discord",
+        threadId: "discord:111:555:777",
+        text: `ExtA Discord thread alert ${mark}`,
+      });
+      expect(
+        discordThreadOk.success === true && typeof discordThreadOk.messageId === "string",
+        `chat-post Discord guild thread failed: ${JSON.stringify(discordThreadOk)}`,
       );
 
       // ----------------------------------------------------------- 5. Human input & approval cancel
@@ -988,12 +1291,74 @@ export const extensionChatOps: Scenario = {
         legacyReport.success === true && typeof legacyReport.messageTs === "string",
         `legacy-mode extension slack_post regressed: ${JSON.stringify(legacyReport)}`,
       );
+
+      // ----------------------------------------------------------- 8. Chat SDK Slack: external channel & MPIM guards
+      // Switch built-in Slack off and enable Chat SDK Slack adapter against chatSlackMock.
+      await putConfig(ctx, { key: "SLACK_DISABLE", value: "true" });
+      await putConfig(ctx, {
+        key: "CHAT_SDK_ADAPTERS",
+        value: JSON.stringify({
+          slack: {
+            botToken: `xoxb-chat-slack-${mark}`,
+            signingSecret: `secret-chat-slack-${mark}`,
+            mode: "webhook",
+          },
+        }),
+        isSecret: true,
+      });
+      await reloadConfig(ctx);
+      const slackChatReady = await pollUntil(async () => {
+        const st = await ctx.api("GET", "/api/integrations/chat/status");
+        return asRecords(st.json, "adapters").find((a) => a.name === "slack")?.health === "ok";
+      }, 15_000);
+      expect(slackChatReady, "Chat SDK Slack adapter did not become ready against mock");
+
+      const chatSlackPostsBefore = chatSlackCalls.filter(
+        (c) => c.method === "chat.postMessage",
+      ).length;
+      const extSlackRefused = await invoke(mark, "chat-post", {
+        adapter: "slack",
+        channelId: "slack:C0EXTCHAT",
+        text: "external slack connect blocked",
+      });
+      expect(
+        extSlackRefused.success === false &&
+          extSlackRefused.code === "forbidden" &&
+          String(extSlackRefused.message).includes("SLACK_BLOCK_EXTERNAL_CHANNELS"),
+        `chat-post Slack Connect channel was not blocked: ${JSON.stringify(extSlackRefused)}`,
+      );
+      const mpimSlackRefused = await invoke(mark, "chat-post", {
+        adapter: "slack",
+        channelId: "slack:G0MPIMCHAT",
+        text: "group dm blocked",
+      });
+      expect(
+        mpimSlackRefused.success === false && mpimSlackRefused.code === "forbidden",
+        `chat-post Slack MPIM was not forbidden: ${JSON.stringify(mpimSlackRefused)}`,
+      );
+      expect(
+        chatSlackCalls.filter((c) => c.method === "chat.postMessage").length ===
+          chatSlackPostsBefore,
+        "refused Chat SDK Slack targets still called chat.postMessage",
+      );
+
+      const intSlackOk = await invoke(mark, "chat-post", {
+        adapter: "slack",
+        channelId: "slack:C0INTCHAT",
+        text: `ExtA Chat SDK Slack internal ${mark}`,
+      });
+      expect(
+        intSlackOk.success === true && typeof intSlackOk.messageId === "string",
+        `chat-post Slack internal channel failed: ${JSON.stringify(intSlackOk)}`,
+      );
     } finally {
       await leadSession?.close().catch(() => {});
       await workerSession?.close().catch(() => {});
       await sut?.stop();
       await stopSlackMock(slack, false);
       telegramMock.stop(true);
+      discordMock.stop(true);
+      chatSlackMock.stop(true);
     }
   },
 };

@@ -24,10 +24,11 @@
  *   `memory-delete`) act only on private memories that the extension itself created.
  *   `memory-read-swarm` is a separate grant for reading shared swarm memories through
  *   `memory-search` and `memory-get`.
- * - The chat and human input tools (`slack-post`, `slack-start-thread`, `slack-update`,
- *   `chat-post`, `request-human-input`, `cancel-approval-request`) post only to channels (never
- *   direct messages), edit only Slack messages the extension posted, and create or cancel only
- *   detached human approval requests owned by the extension (no config questions).
+ * - The chat and human input tools: `slack-post` keeps its existing Slack targets (channels and
+ *   direct messages); `slack-start-thread` and `chat-post` post only to verified channels (never
+ *   direct messages or group DMs); `slack-update` edits only Slack messages the extension posted;
+ *   `request-human-input` and `cancel-approval-request` create or cancel only detached human
+ *   approval requests owned by the extension (no config questions).
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
   "db-query", // ctx.swarm.db_query
@@ -81,7 +82,7 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
     "Run read queries on the swarm database. Can read every memory, private ones included.",
   "get-config": "Read swarm configuration values, with secrets masked",
   "get-tasks": "List and read every task",
-  "slack-post": "Post a message or card to a Slack channel as this extension (no direct messages)",
+  "slack-post": "Post a message or card to Slack (channels and direct messages) as this extension",
   "system-one-decide": "Ask System One for a decision",
   "send-task":
     "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
@@ -115,10 +116,10 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "memory-edit": "Edit or move memories that this extension created",
   "memory-delete": "Delete memories that this extension created",
   "slack-start-thread":
-    "Start a new thread in a Slack channel as this extension (no direct messages)",
+    "Start a new thread in a Slack channel as this extension (channels only, no direct messages or group DMs)",
   "slack-update": "Edit a Slack message that this extension posted",
   "chat-post":
-    "Post text or a card to a Chat SDK channel or thread with a sender prefix naming this extension (no direct messages or file attachments)",
+    "Post text or a card to a verified Chat SDK channel or thread with a sender prefix naming this extension (channels only, no direct messages, group DMs, or file attachments)",
   "request-human-input":
     "Create a detached human approval request titled with this extension's name (no config questions)",
   "cancel-approval-request": "Cancel a pending approval request that this extension created",
