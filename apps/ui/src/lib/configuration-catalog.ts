@@ -2009,6 +2009,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}guides/extensions`,
       },
       {
+        key: "EXTENSION_REGISTRY_URL",
+        label: "Extension registry URL",
+        description:
+          "The remote registry that the marketplace lists extensions from. Only an admin can install one, and only an admin can change this URL: an installed extension runs as trusted code in the API process. Leave blank to turn the registry off.",
+        kind: "string",
+        defaultValue: "https://registry.agent-swarm.dev",
+        placeholder: "https://registry.agent-swarm.dev",
+        docsUrl: `${DOCS}guides/extensions#remote-registry`,
+      },
+      {
         key: "CORS_ALLOWED_ORIGINS",
         label: "Credentialed CORS allowlist",
         description:

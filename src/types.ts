@@ -2,6 +2,7 @@
 // OpenAPI components (`.openapi("AgentTask")`) so route response schemas that
 // reference them emit `$ref`s and SDK generators produce named types.
 
+import { RegistryContentHashSchema } from "@desplega/extensions/listing";
 import {
   AgentProfilePayloadSchema,
   type ExtensionIntegrationIdSchema,
@@ -9,6 +10,7 @@ import {
   type ExtensionModelTierSchema,
   ExtensionNameSchema,
   ExtensionPlaceholderNameSchema,
+  SemverSchema,
 } from "@desplega/extensions/schemas";
 import { normalizeAssetKey } from "./assets/key";
 import { THEME_IMPORT_FORMATS } from "./themes/import";
@@ -4589,7 +4591,7 @@ export const ExtensionSchema = z
         "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
       ),
     source: ExtensionSourceSchema.describe(
-      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.",
+      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: installed by an admin from the remote extension registry. `legacy`: installed before provenance was recorded.",
     ),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -4655,21 +4657,29 @@ export const ExtensionAssetKindSchema = z.enum([
 ]);
 
 /**
- * An extension install names exactly one source: a catalog `template`, or an inline
- * `manifest` with its `files`. Shared by the HTTP body and the `extension-install` tool input.
+ * An extension install names exactly one source: a catalog `template`, a `registry` version, or
+ * an inline `manifest` with its `files`. Shared by the HTTP body and the `extension-install` tool
+ * input.
  */
 export function checkExtensionInstallSource(
-  body: { template?: unknown; manifest?: unknown; files?: unknown },
+  body: { template?: unknown; registry?: unknown; manifest?: unknown; files?: unknown },
   ctx: z.RefinementCtx,
 ): void {
   const inline = body.manifest !== undefined || body.files !== undefined;
-  if (body.template !== undefined && inline) {
+  if (body.registry !== undefined) {
+    if (body.template !== undefined || inline) {
+      ctx.addIssue({
+        code: "custom",
+        message: "registry is mutually exclusive with template, manifest and files",
+      });
+    }
+  } else if (body.template !== undefined && inline) {
     ctx.addIssue({
       code: "custom",
       message: "template is mutually exclusive with manifest and files",
     });
   } else if (body.template === undefined && !inline) {
-    ctx.addIssue({ code: "custom", message: "provide either template, or manifest with files" });
+    ctx.addIssue({ code: "custom", message: "provide template, registry, or manifest with files" });
   } else if (inline && body.manifest === undefined) {
     ctx.addIssue({
       code: "custom",
@@ -4681,10 +4691,23 @@ export function checkExtensionInstallSource(
   }
 }
 
+export const ExtensionRegistryInstallSchema = z
+  .object({
+    name: ExtensionNameSchema,
+    version: SemverSchema,
+    contentHash: RegistryContentHashSchema.describe(
+      "The `listing.contentHash` that the admin reviewed. The install is refused when the content of the registry has another hash.",
+    ),
+  })
+  .strict();
+
 export const ExtensionInstallBodySchema = z
   .object({
     template: ExtensionNameSchema.optional().describe(
       "Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`.",
+    ),
+    registry: ExtensionRegistryInstallSchema.optional().describe(
+      "One version of an extension in the remote registry (`GET /api/extensions/registry`). Only an admin may send it. Mutually exclusive with the other sources.",
     ),
     manifest: ExtensionManifestSchema.optional().describe(
       "Inline extension manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user.",

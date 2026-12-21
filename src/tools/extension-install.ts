@@ -1,7 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { createToolRegistrar, toolOk } from "@/tools/utils";
-import { checkExtensionInstallSource, ExtensionManifestSchema } from "@/types";
+import {
+  checkExtensionInstallSource,
+  ExtensionManifestSchema,
+  ExtensionRegistryInstallSchema,
+} from "@/types";
 import {
   coerceExtensionSummary,
   extensionToolOutputSchema,
@@ -10,7 +14,7 @@ import {
 } from "./extension-common";
 
 export const EXTENSION_INSTALL_DESCRIPTION =
-  "Install an extension from the catalog by `template` name (extension-catalog, GET /api/extensions/catalog), or inline with `manifest` plus a `files` map keyed by relative path. `assets.hooks` is optional: an extension without hooks has no handlers and must declare at least one asset. `template` and `manifest`/`files` are mutually exclusive. Inline installs are accepted only when the deployment sets EXTENSION_ALLOW_INLINE_INSTALL=true, and only from lead, operator and dashboard-user callers. Workers are denied (403) and stay catalog-only; with the flag off the call fails with inline_install_disabled. Before writing an inline extension, fetch the hook contract: GET /api/extensions/type-defs returns swarm-extension.d.ts. Install creates the extension, its ext:<name> agent and every asset it declares (scripts, and disabled schedules, workflows and skills). Any authenticated agent may install from the catalog; the installing agent is recorded as createdByAgentId. Workers may install subsequent versions only for their own extensions; those versions remain inactive. Install is consent: catalog content of this image, or a caller who may grant runtime operations (an admin), grants the installed version the supported operations its code uses. A lead that may activate also activates a new catalog version of an enabled extension; other content from a lead stays staged. A new extension remains disabled until a lead, operator, or dashboard user enables it with extension-enable.";
+  "Install an extension from the catalog by `template` name (extension-catalog, GET /api/extensions/catalog), or inline with `manifest` plus a `files` map keyed by relative path. `assets.hooks` is optional: an extension without hooks has no handlers and must declare at least one asset. `template` and `manifest`/`files` are mutually exclusive. Inline installs are accepted only when the deployment sets EXTENSION_ALLOW_INLINE_INSTALL=true, and only from lead, operator and dashboard-user callers. Workers are denied (403) and stay catalog-only; with the flag off the call fails with inline_install_disabled. `registry` names one version of an extension in the remote registry: only an admin may install it, so an agent always gets registry_install_requires_admin with the marketplace link to give to an admin. Before writing an inline extension, fetch the hook contract: GET /api/extensions/type-defs returns swarm-extension.d.ts. Install creates the extension, its ext:<name> agent and every asset it declares (scripts, and disabled schedules, workflows and skills). Any authenticated agent may install from the catalog; the installing agent is recorded as createdByAgentId. Workers may install subsequent versions only for their own extensions; those versions remain inactive. Install is consent: catalog content of this image, or a caller who may grant runtime operations (an admin), grants the installed version the supported operations its code uses. A lead that may activate also activates a new catalog version of an enabled extension; other content from a lead stays staged. A new extension remains disabled until a lead, operator, or dashboard user enables it with extension-enable.";
 
 const extensionInstallInputSchema = z
   .object({
@@ -21,6 +25,9 @@ const extensionInstallInputSchema = z
       .describe(
         "Name of a predefined extension from extension-catalog. Mutually exclusive with manifest and files.",
       ),
+    registry: ExtensionRegistryInstallSchema.optional().describe(
+      "One version of a remote registry extension. Refused for every agent, the Lead included: the error holds the marketplace link for an admin.",
+    ),
     manifest: ExtensionManifestSchema.optional().describe(
       "Inline extension manifest. Requires files. Needs EXTENSION_ALLOW_INLINE_INSTALL and a lead, operator, or dashboard-user caller.",
     ),
@@ -80,7 +87,10 @@ export const registerExtensionInstallTool = (server: McpServer) => {
         body: args,
         requestInfo,
         success: (data) =>
-          extensionInstallResult(data, args.template ?? args.manifest?.name ?? "extension"),
+          extensionInstallResult(
+            data,
+            args.template ?? args.registry?.name ?? args.manifest?.name ?? "extension",
+          ),
       }),
   );
 };
