@@ -2328,3 +2328,256 @@ export async function removeAssets(
   );
   return result;
 }
+
+/**
+ * Read-only verification for the unchanged install fast path. Returns the skipped (replaced)
+ * asset list when every asset in every enabled kind matches its live row and stored seed hash
+ * with no missing, drifted, renamed, retired, or extra tracked rows. Returns null whenever any
+ * repair, adoption, update, removal, or full preflight is needed. Never runs script typechecks.
+ */
+export async function verifyTrackedAssetsUnchanged(args: {
+  extensionId: string;
+  manifest: ExtensionManifest;
+  files: Record<string, string>;
+  policy: ExtensionInstallPolicy;
+  builtinMeta?: BuiltinAssetMetadata;
+  /** True when the extension is enabled: any managed row with pending `enabledBefore` must reconcile. */
+  requireSettledEnablement: boolean;
+}): Promise<{ skipped: AssetRef[] } | null> {
+  const { extensionId, manifest, files, policy, requireSettledEnablement } = args;
+  const builtinMeta = policy.name === "builtin" ? args.builtinMeta : undefined;
+  const dialect = effectiveDialect(policy, builtinMeta);
+  const enabled = (kind: ExtensionAssetKind) => kindEnabled(policy, builtinMeta, kind);
+  const prefix = `${manifest.name}-`;
+
+  const allRows = await listAssetRows(extensionId);
+  if (
+    requireSettledEnablement &&
+    allRows.some((row) => row.state === "managed" && row.enabledBefore !== null)
+  ) {
+    return null;
+  }
+
+  const allByKey = new Map(allRows.map((row) => [`${row.kind}:${row.name}`, row]));
+  const remaining = new Map(
+    allRows.filter((row) => enabled(row.kind)).map((row) => [`${row.kind}:${row.name}`, row]),
+  );
+
+  // Any tracked row listed for retirement in an enabled kind must run full reconcile.
+  if (policy.name === "builtin" && builtinMeta?.retired) {
+    for (const [kind, names] of Object.entries(builtinMeta.retired)) {
+      if (!enabled(kind as ExtensionAssetKind) || !names) continue;
+      for (const name of names) {
+        if (remaining.has(`${kind}:${name}`)) return null;
+      }
+    }
+  }
+
+  const skipped: AssetRef[] = [];
+  const takeRow = (kind: ExtensionAssetKind, name: string): ExtensionAssetRow | null => {
+    const key = `${kind}:${name}`;
+    const row = remaining.get(key) ?? null;
+    if (!row) return null;
+    remaining.delete(key);
+    return row;
+  };
+
+  if (enabled("script")) {
+    for (const script of manifest.assets.scripts ?? []) {
+      const row = takeRow("script", script.name);
+      if (!row) return null;
+      if (row.state === "replaced") {
+        skipped.push({ kind: "script", name: script.name });
+        continue;
+      }
+      const expectedSource = files[script.file];
+      if (expectedSource === undefined) return null;
+      const live = await getScript({ name: script.name, scope: "global" });
+      if (
+        !live ||
+        live.id !== row.assetId ||
+        live.name !== script.name ||
+        live.scope !== "global" ||
+        live.isScratch ||
+        !live.typeChecked ||
+        live.source !== expectedSource ||
+        live.description !== script.description ||
+        live.intent !== (script.intent ?? script.description) ||
+        live.fsMode !== "none" ||
+        scriptHash(liveScriptSpec(live)) !== row.seededHash
+      ) {
+        return null;
+      }
+    }
+  }
+
+  const workflowsEnabled = enabled("workflow");
+  const schedulesEnabled = enabled("schedule");
+  const workflowNames = new Set<string>();
+  if (workflowsEnabled || schedulesEnabled) {
+    for (const asset of manifest.assets.workflows ?? []) {
+      const text = files[asset.file];
+      if (text === undefined) return null;
+      let parsed: ExtensionWorkflowFile;
+      try {
+        parsed = parseWorkflowText(asset.file, text, manifest.name, {
+          requireNamePrefix: policy.requireNamePrefix,
+        });
+      } catch {
+        return null;
+      }
+      workflowNames.add(parsed.name);
+      if (!workflowsEnabled) continue;
+      if (!policy.allowInlineScriptNodes && inlineScriptNodeIds(parsed.definition).length > 0) {
+        return null;
+      }
+      const row = takeRow("workflow", parsed.name);
+      if (!row) return null;
+      if (row.state === "replaced") {
+        skipped.push({ kind: "workflow", name: parsed.name });
+        continue;
+      }
+      const expectedHash = workflowHash(workflowSpecOf(parsed));
+      if (row.seededHash !== expectedHash) return null;
+      const live = await findWorkflowByName(parsed.name);
+      if (!live || live.id !== row.assetId || workflowHash(liveWorkflowSpec(live)) !== expectedHash) {
+        return null;
+      }
+    }
+  }
+
+  if (schedulesEnabled) {
+    for (const schedule of manifest.assets.schedules ?? []) {
+      const target = scheduleTargetOf(schedule);
+      if (target.type === "workflow" && !workflowNames.has(target.workflow)) return null;
+      if (
+        schedule.taskType !== undefined &&
+        RESERVED_TASK_TYPES.includes(schedule.taskType.toLowerCase())
+      ) {
+        return null;
+      }
+      if (target.type === "task") {
+        if (
+          schedule.taskType !== undefined &&
+          !policy.allowBuiltinScheduleMetadata &&
+          !EXTENSION_TASK_TYPES.includes(schedule.taskType)
+        ) {
+          return null;
+        }
+        const rawPrompt = files[target.task];
+        if (rawPrompt === undefined) return null;
+        const prompt = dialect ? renderDialectSections(rawPrompt, dialect) : rawPrompt;
+        if (prompt.trim().length === 0 || scrubSecrets(prompt) !== prompt) return null;
+      }
+      const row = takeRow("schedule", schedule.name);
+      if (!row) return null;
+      if (row.state === "replaced") {
+        skipped.push({ kind: "schedule", name: schedule.name });
+        continue;
+      }
+      const expectedSpec = scheduleSpecOf(schedule, files, dialect);
+      const expectedHash = scheduleHash(expectedSpec);
+      if (row.seededHash !== expectedHash) return null;
+      const live = await getScheduledTaskByName(schedule.name);
+      if (!live || live.id !== row.assetId) return null;
+      if (expectedSpec.targetType === "workflow") {
+        if (await danglingWorkflowTarget(live.id)) return null;
+        const workflowRow = allByKey.get(`workflow:${expectedSpec.workflowName ?? ""}`);
+        if (workflowRow && live.workflowId !== workflowRow.assetId) return null;
+      }
+      if (scheduleHash(await liveScheduleSpec(live)) !== expectedHash) return null;
+    }
+  }
+
+  if (enabled("skill")) {
+    for (const dir of skillDirs(manifest)) {
+      const rawContent = files[`${dir}/SKILL.md`];
+      if (rawContent === undefined) return null;
+      const content = dialect ? renderDialectSections(rawContent, dialect) : rawContent;
+      let parsed: ParsedSkill;
+      try {
+        parsed = parseSkillContent(content);
+      } catch {
+        return null;
+      }
+      if (policy.requireNamePrefix && !parsed.name.startsWith(prefix)) return null;
+      const row = takeRow("skill", parsed.name);
+      if (!row) return null;
+      if (row.state === "replaced") {
+        skipped.push({ kind: "skill", name: parsed.name });
+        continue;
+      }
+      const filesPrefix = `${dir}/files/`;
+      const skillFiles = Object.entries(files)
+        .filter(([path]) => path.startsWith(filesPrefix))
+        .map(([path, fileContent]) => ({
+          path: path.slice(filesPrefix.length),
+          content: fileContent,
+        }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      const skillMeta =
+        policy.skillScope === "swarm" ? builtinMeta?.skills?.[parsed.name] : undefined;
+      const expectedSpec = skillSpecOf(
+        content,
+        parsed,
+        skillFiles.length > 0,
+        policy.skillScope === "swarm"
+          ? {
+              scope: "swarm",
+              systemDefault: skillMeta?.systemDefault ?? false,
+              userInvocable: skillMeta?.userInvocable ?? parsed.userInvocable !== false,
+            }
+          : undefined,
+      );
+      const expectedHash = skillHash(expectedSpec, skillFiles);
+      if (row.seededHash !== expectedHash) return null;
+      const live = await skillAdapter.find(parsed.name, row.assetId, policy);
+      if (!live || live.id !== row.assetId || live.hash !== expectedHash) return null;
+    }
+  }
+
+  if (enabled("agent-profile")) {
+    for (const { name, dir } of manifest.assets.agentProfiles ?? []) {
+      const row = takeRow("agent-profile", name);
+      if (!row || row.state !== "managed") return null;
+      let payload: AgentProfileSpec["payload"];
+      try {
+        payload = parseAgentProfile(dir, files).payload;
+      } catch {
+        return null;
+      }
+      const expectedHash = agentProfileHash({ name, description: payload.description, payload });
+      if (row.seededHash !== expectedHash) return null;
+      const live = await agentProfileAdapter.find(name, row.assetId, policy);
+      if (!live || live.id !== row.assetId || live.hash !== expectedHash) return null;
+    }
+  }
+
+  if (enabled("app")) {
+    const packageScripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
+    for (const asset of manifest.assets.apps ?? []) {
+      const text = files[asset.file];
+      if (text === undefined) return null;
+      let appPlan: AppPlan;
+      try {
+        appPlan = planApp(asset.file, text, prefix, packageScripts, policy.requireNamePrefix);
+      } catch {
+        return null;
+      }
+      const row = takeRow("app", appPlan.name);
+      if (!row) return null;
+      if (row.state === "replaced") {
+        skipped.push({ kind: "app", name: appPlan.name });
+        continue;
+      }
+      if (row.seededHash !== appPlan.hash) return null;
+      const live = await appAdapter.find(appPlan.name, row.assetId, policy);
+      if (!live || live.id !== row.assetId || live.hash !== appPlan.hash) return null;
+    }
+  }
+
+  // Extra tracked rows in enabled kinds were dropped from the manifest and must be removed/detached.
+  if (remaining.size > 0) return null;
+
+  return { skipped };
+}

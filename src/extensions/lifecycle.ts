@@ -63,6 +63,7 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "./runtime-grants";
+import { tryUnchangedExtensionInstall } from "./unchanged-fast-path";
 
 const EXTENSION_RELOAD_INTERVAL_MS = 30_000;
 
@@ -476,6 +477,8 @@ export type InstallWithAssetsResult = InstallExtensionResult & {
   assets: ReconcileResult | null;
   /** The operations that `grant` added to the installed version, sorted. */
   autoGranted: string[];
+  /** True when the unchanged fast path skipped asset preflight and wrote nothing. */
+  unchanged: boolean;
 };
 
 /** Operations to grant to the installed version, with the consent for them. */
@@ -493,6 +496,9 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
 export async function installExtensionWithAssets(
   args: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
 ): Promise<InstallWithAssetsResult> {
+  const unchanged = await tryUnchangedExtensionInstall(args);
+  if (unchanged) return unchanged;
+
   const existing = await getExtensionByName(args.manifest.name);
   const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
   const policy = policyForSource(args.source ?? "inline");
@@ -560,7 +566,7 @@ export async function installExtensionWithAssets(
               builtinMeta: txBuiltinMeta,
             })
           : null;
-      return { ...installed, assets, autoGranted };
+      return { ...installed, assets, autoGranted, unchanged: false };
     }),
   );
 }
@@ -653,6 +659,24 @@ export async function reloadExtension(
   if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
   if (!record.enabled) return record;
   return await enableExtension(id, opts);
+}
+
+/**
+ * True when an enabled extension's in-process hook registration already matches `extension`
+ * and `manifest`, so an unchanged repeated install needs no reload write.
+ */
+export function isExtensionRuntimeCurrent(
+  extension: Extension,
+  manifest: Pick<Extension["manifestJson"] extends string ? { assets: { hooks?: string } } : never, "assets">,
+): boolean {
+  if (!extension.enabled || extension.status !== "enabled") return false;
+  if (extension.consecutiveFailures !== 0 || extension.lastError !== null) return false;
+  const registered = listRegistered().find((loaded) => loaded.record.id === extension.id);
+  if (manifest.assets.hooks === undefined) return registered === undefined;
+  return (
+    registered !== undefined &&
+    extensionFingerprint(registered.record) === extensionFingerprint(extension)
+  );
 }
 
 async function syncEnabledExtensions(extensions: Extension[]): Promise<void> {

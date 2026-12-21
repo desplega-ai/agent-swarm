@@ -38,6 +38,7 @@ import {
   enableExtension,
   type InstallWithAssetsResult,
   installExtensionWithAssets,
+  isExtensionRuntimeCurrent,
   reloadExtension,
   uninstallExtension,
 } from "../extensions/lifecycle";
@@ -1008,7 +1009,10 @@ export async function handleExtensions(
       return true;
     }
     let extension = result.extension;
-    if (shouldActivate) {
+    if (
+      shouldActivate &&
+      !(result.unchanged && isExtensionRuntimeCurrent(extension, validation.manifest))
+    ) {
       try {
         extension = await reloadExtension(extension.id, { by: updatedBy });
       } catch (error) {
