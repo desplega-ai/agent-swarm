@@ -3655,7 +3655,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
   async claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
     const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
-      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${now}
+      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "acceptedAt" = COALESCE("acceptedAt", ${now}), "lastUpdatedAt" = ${now}
       WHERE id = (
         SELECT t.id FROM agent_tasks t
         WHERE t.id = ${taskId} AND t.status = 'unassigned'
