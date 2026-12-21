@@ -9,7 +9,7 @@ import {
 } from "@/api/hooks/use-api-keys";
 import { useRemoveCodexAccount } from "@/api/hooks/use-codex-accounts";
 import { useRemovePoolKey } from "@/api/hooks/use-pool-keys";
-import { isSubscriptionKeyType, PlanPicker } from "@/components/shared/plan-picker";
+import { isSubscriptionCredential, PlanPicker, takesPlan } from "@/components/shared/plan-picker";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -248,8 +248,8 @@ export function PoolKeyRow({
   const isCodex = k.keyType === "CODEX_OAUTH";
   const isAntigravity = k.keyType === "ANTIGRAVITY_OAUTH";
   const isOAuthAccount = isCodex || isAntigravity;
-  const subscription = isSubscriptionKeyType(k.keyType);
   const status = k.status;
+  const subscription = isSubscriptionCredential(k.keyType, status?.plan ?? null);
   const plan = planDisplay(k, plans?.plans);
   const windows = currentQuotaWindows(k.statuses, nowMs);
   const modelRestricted = k.statuses.some((row) =>
@@ -438,7 +438,7 @@ export function PoolKeyRow({
                     Rename
                   </DropdownMenuItem>
                 ) : null}
-                {status && subscription ? (
+                {status && takesPlan(k.keyType) ? (
                   <DropdownMenuItem onSelect={() => setDialog("plan")}>Set plan</DropdownMenuItem>
                 ) : null}
                 {status?.status === "rate_limited" ? (

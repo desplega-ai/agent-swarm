@@ -25,6 +25,27 @@ export function isSubscriptionKeyType(keyType: string | null): boolean {
   return keyType !== null && SUBSCRIPTION_KEY_TYPES.has(keyType);
 }
 
+/**
+ * Credential types that are a subscription only once a plan is set: a Mistral
+ * key is a Vibe CLI key (plan allowance) or a Studio key (per token). Mirrors
+ * `PLAN_SUBSCRIPTION_KEY_TYPES` on the server.
+ */
+const PLAN_SUBSCRIPTION_KEY_TYPES = new Set(["MISTRAL_API_KEY"]);
+
+/** Whether a plan can be set on the credential type. */
+export function takesPlan(keyType: string | null): boolean {
+  return (
+    keyType !== null &&
+    (SUBSCRIPTION_KEY_TYPES.has(keyType) || PLAN_SUBSCRIPTION_KEY_TYPES.has(keyType))
+  );
+}
+
+/** Whether a credential is billed as a subscription: by its type, or by the plan set on it. */
+export function isSubscriptionCredential(keyType: string | null, plan: string | null): boolean {
+  if (isSubscriptionKeyType(keyType)) return true;
+  return keyType !== null && PLAN_SUBSCRIPTION_KEY_TYPES.has(keyType) && !!plan;
+}
+
 export type { PlanSource } from "@/lib/provider-quota";
 
 /** The fields the picker reads. Usage rows and API key rows both have them. */

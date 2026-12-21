@@ -16,7 +16,7 @@ export interface SubscriptionPlan {
   id: string;
   label: string;
   /** Credential pool var the plan applies to. */
-  keyType: "CLAUDE_CODE_OAUTH_TOKEN" | "CODEX_OAUTH" | "ANTIGRAVITY_OAUTH";
+  keyType: "CLAUDE_CODE_OAUTH_TOKEN" | "CODEX_OAUTH" | "ANTIGRAVITY_OAUTH" | "MISTRAL_API_KEY";
   /** Monthly list price in USD, billed monthly. */
   monthlyUsd: number;
   /** Model families the plan cannot run. Absent means the plan runs every family. */
@@ -102,6 +102,16 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
     keyType: "ANTIGRAVITY_OAUTH",
     monthlyUsd: 60,
   },
+  // Mistral's plans carry the Vibe allowance a Vibe CLI key draws on
+  // (mistral.ai/pricing, checked 2026-12-21). Team is per seat, two at least.
+  { id: "mistral_free", label: "Mistral Free", keyType: "MISTRAL_API_KEY", monthlyUsd: 0 },
+  { id: "mistral_pro", label: "Mistral Pro", keyType: "MISTRAL_API_KEY", monthlyUsd: 14.99 },
+  {
+    id: "mistral_team",
+    label: "Mistral Team, per seat",
+    keyType: "MISTRAL_API_KEY",
+    monthlyUsd: 24.99,
+  },
 ];
 
 /** Credential types billed as a flat subscription rather than per token. */
@@ -110,6 +120,24 @@ export const SUBSCRIPTION_KEY_TYPES: readonly string[] = [
   "CODEX_OAUTH",
   "ANTIGRAVITY_OAUTH",
 ];
+
+/**
+ * Credential types that hold either kind of key: a subscription key once a plan
+ * is set on it, else pay-as-you-go. `MISTRAL_API_KEY` takes a Vibe CLI key,
+ * which bills the plan's Vibe allowance, or a Mistral Studio key, billed per
+ * token; the variable cannot tell them apart.
+ */
+export const PLAN_SUBSCRIPTION_KEY_TYPES: readonly string[] = ["MISTRAL_API_KEY"];
+
+/** Whether a credential is billed as a flat subscription: by its type, or by the plan set on it. */
+export function isSubscriptionCredential(
+  keyType: string | null | undefined,
+  plan: string | null | undefined,
+): boolean {
+  if (!keyType) return false;
+  if (SUBSCRIPTION_KEY_TYPES.includes(keyType)) return true;
+  return PLAN_SUBSCRIPTION_KEY_TYPES.includes(keyType) && !!plan;
+}
 
 export function isSubscriptionPlanId(id: string): boolean {
   return SUBSCRIPTION_PLANS.some((plan) => plan.id === id);

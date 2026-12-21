@@ -439,9 +439,9 @@ export function sessionsContract(engine: ContractEngine): void {
         row(`batch${i}`, "input", 100, i),
       );
       await repo.insertPricingRows(many);
-      expect(
-        (await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length,
-      ).toBe(many.length);
+      expect((await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length).toBe(
+        many.length,
+      );
       await expect(repo.insertPricingRows([row("batch0", "input", 100, 1)])).rejects.toThrow();
     });
 
@@ -593,6 +593,28 @@ export function sessionsContract(engine: ContractEngine): void {
         ["2026-10-30", 2, 1],
         ["2026-11-20", 3, 2],
       ]);
+      // A single credential with a subscription plan (a plan-set Mistral key)
+      // counts as subscription on top of the subscription types.
+      const withPlanKey = {
+        ...filter,
+        subscriptionCredentials: [{ keyType: "ANTHROPIC_API_KEY", keySuffix: "k2" }],
+      };
+      expect((await repo.costSummaryTotals(withPlanKey))?.subscriptionCostUsd).toBe(4);
+      expect(
+        (await repo.costSummaryDaily(withPlanKey)).map((r) => [r.date, r.subscriptionCostUsd]),
+      ).toEqual([
+        ["2026-10-30", 2],
+        ["2026-11-20", 2],
+      ]);
+      // Another suffix of the same type stays pay-as-you-go.
+      expect(
+        (
+          await repo.costSummaryTotals({
+            ...filter,
+            subscriptionCredentials: [{ keyType: "ANTHROPIC_API_KEY", keySuffix: "other" }],
+          })
+        )?.subscriptionCostUsd,
+      ).toBe(2);
       // a1 and a2 tie at 3 vs 2: a1 first; the tie order is the agent id.
       await repo.insertSessionCost(newCost({ id: "c4", agentId: "a2", totalCostUsd: 1 }));
       await setCostCreatedAt("c4", "2026-11-20T12:00:00.000Z");
@@ -738,7 +760,11 @@ export function sessionsContract(engine: ContractEngine): void {
         sql`UPDATE agent_tasks SET output = 'out', progress = 'prog' WHERE id = 'p1'`,
       );
       const page = { snoozeFirst: false, limit: 10, offset: 0 };
-      const [full] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), page);
+      const [full] = await repo.listSessionPage<Record<string, unknown>>(
+        RULES,
+        summary(null),
+        page,
+      );
       const [slim] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), {
         ...page,
         slim: true,
