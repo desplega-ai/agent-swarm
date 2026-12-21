@@ -93,9 +93,11 @@ export async function cancelApprovalRequest(input: {
  */
 async function approvalOwnerAgentId(request: ApprovalRequest): Promise<string | null> {
   if (request.sourceTaskId) return (await getTaskById(request.sourceTaskId))?.agentId ?? null;
-  if (!request.workflowRunId) return null;
-  const principal = await resolveWorkflowRunPrincipal(null, request.workflowRunId);
-  return principal.ok === true ? (principal.agentId ?? null) : null;
+  if (request.workflowRunId) {
+    const principal = await resolveWorkflowRunPrincipal(null, request.workflowRunId);
+    return principal.ok === true ? (principal.agentId ?? null) : null;
+  }
+  return request.createdByAgentId ?? null;
 }
 
 /**

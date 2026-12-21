@@ -299,6 +299,7 @@ export type ApprovalRequestRow = {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: string | null;
+  createdByAgentId: string | null;
   created_by: string | null;
   updated_by?: string | null;
   createdAt: string;
@@ -317,6 +318,7 @@ export type ApprovalRequestSummaryRow = {
   resolvedAt: string | null;
   timeoutSeconds: number | null;
   expiresAt: string | null;
+  createdByAgentId: string | null;
   created_by: string | null;
   createdAt: string;
   updatedAt: string;
@@ -337,6 +339,7 @@ export type NewApprovalRequest = {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: string | null;
+  createdByAgentId?: string | null;
   createdBy: string | null;
   now: string;
 };
@@ -1503,11 +1506,11 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       INSERT INTO approval_requests
         (id, title, questions, "workflowRunId", "workflowRunStepId", "sourceTaskId",
          approvers, status, "resolutionReason", "resolvedAt", "timeoutSeconds", "expiresAt",
-         "notificationChannels", created_by, "createdAt", "updatedAt")
+         "notificationChannels", "createdByAgentId", created_by, "createdAt", "updatedAt")
       VALUES (${a.id}, ${a.title}, ${jsonText(a.questions)}, ${a.workflowRunId}, ${a.workflowRunStepId},
         ${a.sourceTaskId}, ${jsonText(a.approvers)}, ${a.status}, ${a.resolutionReason}, ${a.resolvedAt},
-        ${a.timeoutSeconds}, ${a.expiresAt}, ${jsonText(a.notificationChannels)}, ${a.createdBy}, ${a.now},
-        ${a.now})
+        ${a.timeoutSeconds}, ${a.expiresAt}, ${jsonText(a.notificationChannels)}, ${a.createdByAgentId ?? null},
+        ${a.createdBy}, ${a.now}, ${a.now})
       RETURNING *`);
   }
 

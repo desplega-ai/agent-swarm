@@ -22,6 +22,7 @@ import { isSlackReplyFooterEnabled } from "@/slack/config";
 import { resolveSlackConversationId } from "@/slack/dm";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
+import { extensionSlackChannelRefusal } from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -123,6 +124,10 @@ export const registerSlackPostTool = (server: McpServer) => {
         return extension
           ? toolErr(`Forbidden: ${decision.reason}`, { data: { code: "forbidden" } })
           : toolErr("Posting to Slack channels requires lead privileges.");
+      }
+      if (extension) {
+        const channelRefusal = extensionSlackChannelRefusal(requestedChannelId);
+        if (channelRefusal) return channelRefusal;
       }
       if (blocks && card) return toolErr("Provide either blocks or card, not both.");
       const reservedActionId = findReservedActionId(blocks);

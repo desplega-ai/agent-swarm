@@ -352,3 +352,79 @@ export function extensionMemoryContentTooLarge(content: string): SwarmToolResult
     { data: { code: "forbidden" } },
   );
 }
+
+const SLACK_CHANNEL_ID = /^[CG][A-Z0-9]+$/;
+
+/**
+ * Refuse Slack direct messages (user IDs U.../W... and DM channels D...) and malformed targets
+ * for an extension caller: extensions post only to Slack channels (C.../G...).
+ */
+export function extensionSlackChannelRefusal(channelId: string): SwarmToolResult | null {
+  if (SLACK_CHANNEL_ID.test(channelId)) return null;
+  return toolErr(
+    "Forbidden: an extension can post only to a Slack channel (C... or G...), never a direct message.",
+    { data: { code: "forbidden" } },
+  );
+}
+
+/** Fixed sender prefix for chat tools that lack a native per-message username field. */
+export function extensionChatSenderPrefix(extension: Pick<ExtensionPrincipal, "name">): string {
+  return `[Extension: ${extension.name}]`;
+}
+
+/**
+ * Refuse Chat SDK targets that name a direct message or whose adapter cannot prove a channel
+ * target from the ID alone (fail closed).
+ */
+export function extensionChatTargetRefusal(
+  adapter: string,
+  target: string,
+): SwarmToolResult | null {
+  const refuse = (reason: string) =>
+    toolErr(`Forbidden: ${reason}`, { data: { code: "forbidden" } });
+  if (adapter === "slack") {
+    return /^slack:[CG][A-Z0-9]+(?::[^:]+)?$/.test(target)
+      ? null
+      : refuse("an extension can post only to a Slack channel (slack:C... or slack:G...), not a direct message.");
+  }
+  if (adapter === "telegram") {
+    return /^telegram:-\d+(?::[1-9]\d*)?$/.test(target)
+      ? null
+      : refuse("an extension can post only to a Telegram group or topic (negative chat ID), not a direct message.");
+  }
+  if (adapter === "discord") {
+    return /^discord:\d+:\d+(?::\d+)?$/.test(target)
+      ? null
+      : refuse("an extension can post only to a Discord server channel or thread, not a direct message.");
+  }
+  if (adapter === "teams") {
+    const parts = target.split(":");
+    if (parts.length !== 3 && parts.length !== 4) {
+      return refuse("the Teams target ID is malformed.");
+    }
+    if (parts[3] === "personal") {
+      return refuse("an extension cannot post to a Teams direct message.");
+    }
+    const conversation = Buffer.from(parts[1] ?? "", "base64url").toString("utf-8");
+    const isChannel =
+      (conversation.includes("@thread.tacv2") || conversation.includes("@thread.v2")) &&
+      !conversation.includes("@unq.gbl.spaces") &&
+      !conversation.startsWith("a:") &&
+      !conversation.startsWith("29:");
+    return isChannel
+      ? null
+      : refuse("an extension can post only to a Teams channel, not a direct message.");
+  }
+  return refuse(
+    `an extension cannot post to the "${adapter}" adapter through chat-post because direct messages cannot be distinguished from channels by target ID alone.`,
+  );
+}
+
+/** Approval request title prefixed with the extension name so humans see who asked. */
+export function extensionApprovalTitle(
+  extension: Pick<ExtensionPrincipal, "name">,
+  title: string,
+): string {
+  const prefix = `${extensionChatSenderPrefix(extension)} `;
+  return title.startsWith(prefix) ? title : `${prefix}${title}`;
+}

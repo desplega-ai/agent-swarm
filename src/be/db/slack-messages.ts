@@ -22,6 +22,7 @@ export function rowToSlackMessage(row: SlackMessageRow): SlackMessageRecord {
     deliveryAbandonedAt: row.delivery_abandoned_at ?? undefined,
     deliveryLastError: row.delivery_last_error ?? undefined,
     closedAt: row.closed_at ?? undefined,
+    createdBy: row.created_by ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   createCallLimiter,
+  EXTENSION_CHAT_POST_OPERATIONS,
+  EXTENSION_CHAT_POSTS_PER_MINUTE,
   EXTENSION_CREATE_OPERATIONS,
   EXTENSION_MEMORY_WRITE_OPERATIONS,
   EXTENSION_MEMORY_WRITES_PER_MINUTE,
@@ -106,6 +108,9 @@ const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
 const extensionMemoryWrites = createCallLimiter(EXTENSION_MEMORY_WRITES_PER_MINUTE);
 const TOO_MANY_EXTENSION_MEMORY_WRITES = `Too many requests: an extension may make at most ${EXTENSION_MEMORY_WRITES_PER_MINUTE} ${EXTENSION_MEMORY_WRITE_OPERATIONS.join(", ")} calls per minute.`;
 
+const extensionChatPosts = createCallLimiter(EXTENSION_CHAT_POSTS_PER_MINUTE);
+const TOO_MANY_EXTENSION_CHAT_POSTS = `Too many requests: an extension may make at most ${EXTENSION_CHAT_POSTS_PER_MINUTE} ${EXTENSION_CHAT_POST_OPERATIONS.join(", ")} calls per minute.`;
+
 export class InProcessToolInvocationError extends Error {
   constructor(
     message: string,
@@ -170,6 +175,13 @@ export async function invokeToolInProcess(args: {
       !extensionMemoryWrites.take(extension.extensionId)
     ) {
       throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_MEMORY_WRITES, 429);
+    }
+    // Bound chat posts and human approval requests per installation in their own budget.
+    if (
+      (EXTENSION_CHAT_POST_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionChatPosts.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_CHAT_POSTS, 429);
     }
   }
   if (!isMcpToolAllowedForScripts(args.toolName)) {

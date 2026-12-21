@@ -24,6 +24,10 @@
  *   `memory-delete`) act only on private memories that the extension itself created.
  *   `memory-read-swarm` is a separate grant for reading shared swarm memories through
  *   `memory-search` and `memory-get`.
+ * - The chat and human input tools (`slack-post`, `slack-start-thread`, `slack-update`,
+ *   `chat-post`, `request-human-input`, `cancel-approval-request`) post only to channels (never
+ *   direct messages), edit only Slack messages the extension posted, and create or cancel only
+ *   detached human approval requests owned by the extension (no config questions).
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
   "db-query", // ctx.swarm.db_query
@@ -56,6 +60,11 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "memory-store", // ctx.swarm.memory_store (own memories)
   "memory-edit", // ctx.swarm.memory_edit (own memories)
   "memory-delete", // ctx.swarm.memory_delete (own memories)
+  "slack-start-thread", // ctx.swarm.slack_startThread (channels only, no DMs)
+  "slack-update", // ctx.swarm.slack_update (own posted messages only)
+  "chat-post", // ctx.swarm.chat_post (channels/threads only, no DMs or attachments)
+  "request-human-input", // ctx.swarm.request_humanInput (detached, no config questions)
+  "cancel-approval-request", // ctx.swarm.approval_cancel (own pending requests only)
 ] as const;
 
 /**
@@ -72,7 +81,7 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
     "Run read queries on the swarm database. Can read every memory, private ones included.",
   "get-config": "Read swarm configuration values, with secrets masked",
   "get-tasks": "List and read every task",
-  "slack-post": "Post messages to Slack",
+  "slack-post": "Post a message or card to a Slack channel as this extension (no direct messages)",
   "system-one-decide": "Ask System One for a decision",
   "send-task":
     "Ask any agent, the Lead included, to do work in its own words, and choose the model, the effort and the working directory. The task names the extension as its sender.",
@@ -105,6 +114,14 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "memory-store": "Store private memories owned by this extension",
   "memory-edit": "Edit or move memories that this extension created",
   "memory-delete": "Delete memories that this extension created",
+  "slack-start-thread":
+    "Start a new thread in a Slack channel as this extension (no direct messages)",
+  "slack-update": "Edit a Slack message that this extension posted",
+  "chat-post":
+    "Post text or a card to a Chat SDK channel or thread with a sender prefix naming this extension (no direct messages or file attachments)",
+  "request-human-input":
+    "Create a detached human approval request titled with this extension's name (no config questions)",
+  "cancel-approval-request": "Cancel a pending approval request that this extension created",
 };
 
 /**
@@ -133,6 +150,18 @@ export const EXTENSION_MEMORY_WRITES_PER_MINUTE = 60;
 
 /** Maximum UTF-8 byte length of memory content an extension may store or edit (16 KB). */
 export const EXTENSION_MEMORY_CONTENT_MAX_BYTES = 16 * 1024;
+
+/** Chat and human-input creating operations that share a per-minute limit per installation. */
+export const EXTENSION_CHAT_POST_OPERATIONS = [
+  "slack-post",
+  "slack-start-thread",
+  "slack-update",
+  "chat-post",
+  "request-human-input",
+] as const;
+
+/** The most chat and human-input posts (EXTENSION_CHAT_POST_OPERATIONS) one installation may make per minute. */
+export const EXTENSION_CHAT_POSTS_PER_MINUTE = 60;
 
 /**
  * A sliding window of creating calls per installation, in one process. `take` records a call and

@@ -1,14 +1,21 @@
+import { isExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ChatUpdateArguments } from "@slack/web-api";
 import * as z from "zod";
-import { getAgentById } from "@/be/db";
-import { can } from "@/rbac";
+import { getAgentById, getSlackMessageByChannelTs } from "@/be/db";
+import { can, type RbacPrincipal } from "@/rbac";
 import { getSlackApp } from "@/slack/app";
 import { buildMrkdwnSectionBlocks } from "@/slack/blocks";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { parseSlackTs } from "@/slack/message-text";
 import { markdownToSlack } from "@/slack/responses";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 type ChatUpdatePayload = ChatUpdateArguments & {
   unfurl_links: false;
@@ -39,23 +46,43 @@ export const registerSlackUpdateTool = (server: McpServer) => {
       }),
     },
     async ({ channelId, messageTs, message }, requestInfo, _meta) => {
-      if (!requestInfo.agentId) {
-        return toolErr("Agent ID not found.");
-      }
-
-      const agent = await getAgentById(requestInfo.agentId);
-      if (!agent) {
-        return toolErr("Agent not found.");
+      const extension = requestExtension(requestInfo);
+      let principal: RbacPrincipal;
+      if (extension) {
+        principal = extension;
+      } else {
+        if (!requestInfo.agentId) {
+          return toolErr("Agent ID not found.");
+        }
+        const agent = await getAgentById(requestInfo.agentId);
+        if (!agent) {
+          return toolErr("Agent not found.");
+        }
+        principal = { kind: "agent", agentId: agent.id, isLead: agent.isLead };
       }
 
       const decision = can({
-        principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead },
+        principal,
         verb: "integration.slack.update",
         resource: { kind: "none" },
         source: "mcp",
       });
       if (!decision.allow) {
-        return toolErr("Editing Slack messages requires lead privileges.");
+        return extension
+          ? toolErr(`Forbidden: ${decision.reason}`, { data: { code: "forbidden" } })
+          : toolErr("Editing Slack messages requires lead privileges.");
+      }
+
+      const ts = parseSlackTs(messageTs);
+      if (extension) {
+        // Fail closed: an extension may edit only a Slack message that it posted itself.
+        const recorded = await getSlackMessageByChannelTs(channelId, ts);
+        if (!recorded || !isExtensionActor(recorded.createdBy, extension.extensionId)) {
+          return toolErr(
+            "Forbidden: an extension can edit only a Slack message that it posted itself.",
+            { data: { code: "forbidden" } },
+          );
+        }
       }
 
       const app = getSlackApp();
@@ -69,7 +96,6 @@ export const registerSlackUpdateTool = (server: McpServer) => {
       }
 
       try {
-        const ts = parseSlackTs(messageTs);
         const slackMessage = markdownToSlack(message);
 
         const updatePayload = {
