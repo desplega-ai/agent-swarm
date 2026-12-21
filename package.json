@@ -243,7 +243,7 @@
     "@chat-adapter/teams": "4.47.0",
     "@chat-adapter/telegram": "4.47.0",
     "@cursor/sdk": "1.6.1",
-    "@desplega.ai/agent-fs-just-bash": "0.18.55",
+    "@desplega.ai/agent-fs-just-bash": "0.18.56",
     "@desplega.ai/business-use": "^0.4.3",
     "@earendil-works/pi-agent-core": "^1.9.1",
     "@earendil-works/pi-ai": "^1.9.1",
