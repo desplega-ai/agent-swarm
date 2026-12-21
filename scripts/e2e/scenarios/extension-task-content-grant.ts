@@ -147,7 +147,7 @@ function seedExtensionRow(
 
 export const extensionTaskContentGrant: Scenario = {
   name: "extension-task-content-grant",
-  order: 170.74,
+  order: 170.76,
   async run(ctx) {
     const mark = `taskgrant${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9]/g, "");
     const now = "2026-12-21T00:00:00.000Z";
