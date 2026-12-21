@@ -22,7 +22,7 @@ export const registerCancelApprovalRequestTool = (server: McpServer) => {
     {
       title: "Cancel approval request",
       description:
-        "Cancel a pending approval request by id. Allowed for a lead agent, or for the agent that owns the request's source task. If the request gates a running or waiting workflow run, that run is cancelled too. A request whose explicit timeout passed is already 'timeout' and cannot be cancelled.",
+        "Cancel a pending approval request by id. Allowed for a lead agent, or for the agent that owns the request's source task or, for a workflow approval, the agent its run acts as. If the request gates a running or waiting workflow run, that run is cancelled too. A request whose explicit timeout passed is already 'timeout' and cannot be cancelled.",
       annotations: { destructiveHint: true },
       inputSchema: cancelApprovalRequestInputSchema,
       outputSchema: cancelApprovalRequestOutputSchema,
