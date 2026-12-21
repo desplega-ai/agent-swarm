@@ -15,6 +15,11 @@ import {
   principalAssetOwner,
   revokeExtensionCredentials,
 } from "./principal";
+import {
+  extensionHasTaskContentGrant,
+  isTaskContentEvent,
+  reduceTaskEventPayload,
+} from "./task-content";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
 type PostEventName = Extract<keyof SwarmEventMap, `post.${string}`>;
@@ -690,13 +695,19 @@ async function runPreChain<E extends PreEventName>(
   let currentPayload: Record<string, unknown> = { ...payload };
   const mergedData: Record<string, unknown> = {};
   let modified = false;
+  const needsContentCheck = isTaskContentEvent(event);
   for (const { loaded, handler } of handlers) {
     if (!isRegistered(loaded.record.id)) continue;
+    const effectivePayload =
+      needsContentCheck &&
+      !(await extensionHasTaskContentGrant(loaded, runCredentials.get(loaded.record.id)))
+        ? reduceTaskEventPayload(event, currentPayload)
+        : currentPayload;
     const run = await runHandler(
       loaded,
       handler,
       event,
-      opts?.isolatePayload ? structuredClone(currentPayload) : currentPayload,
+      opts?.isolatePayload ? structuredClone(effectivePayload) : effectivePayload,
       opts?.timeoutMs,
     );
     if (!run.ok) continue;
@@ -714,7 +725,7 @@ async function runPreChain<E extends PreEventName>(
         "continue",
         run.durationMs,
         undefined,
-        runContext(event, currentPayload),
+        runContext(event, effectivePayload),
       );
       continue;
     }
@@ -737,7 +748,7 @@ async function runPreChain<E extends PreEventName>(
         "block",
         run.durationMs,
         reason,
-        runContext(event, currentPayload),
+        runContext(event, effectivePayload),
       );
       return {
         action: "block",
@@ -774,10 +785,10 @@ async function runPreChain<E extends PreEventName>(
           "modify",
           run.durationMs,
           undefined,
-          runContext(event, currentPayload),
+          runContext(event, effectivePayload),
         );
       } catch (error) {
-        await markFailure(loaded, event, error, run.durationMs, currentPayload);
+        await markFailure(loaded, event, error, run.durationMs, effectivePayload);
       }
       continue;
     }
@@ -786,7 +797,7 @@ async function runPreChain<E extends PreEventName>(
       event,
       new Error("Extension pre handler returned an invalid result"),
       run.durationMs,
-      currentPayload,
+      effectivePayload,
     );
   }
 
@@ -804,13 +815,19 @@ export async function dispatchPost<E extends PostEventName>(
 ): Promise<void> {
   const handlers = handlersFor(event, payload, opts);
   if (handlers.length === 0) return;
+  const needsContentCheck = isTaskContentEvent(event);
   await withSpan(
     `extension.dispatch ${event}`,
     async (span) => {
       let failed = 0;
       for (const { loaded, handler } of handlers) {
         if (!isRegistered(loaded.record.id)) continue;
-        const run = await runHandler(loaded, handler, event, payload);
+        const effectivePayload =
+          needsContentCheck &&
+          !(await extensionHasTaskContentGrant(loaded, runCredentials.get(loaded.record.id)))
+            ? reduceTaskEventPayload(event, payload)
+            : payload;
+        const run = await runHandler(loaded, handler, event, effectivePayload);
         if (run.ok) {
           await markSuccess(loaded);
           await writeRun(
@@ -819,7 +836,7 @@ export async function dispatchPost<E extends PostEventName>(
             "continue",
             run.durationMs,
             undefined,
-            runContext(event, payload),
+            runContext(event, effectivePayload),
           );
         } else {
           failed += 1;

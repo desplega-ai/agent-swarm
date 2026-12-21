@@ -2,6 +2,7 @@ import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import {
   extensionMemoryOwner,
   extensionStateNamespace,
+  TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
 import { invalidateMemorySearchHealth } from "@/be/memory";
 import { modifiedSeededMemoryReaderScripts } from "@/be/seed-scripts";
@@ -48,9 +49,11 @@ import {
 import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bridge";
 import { revokeExtensionCredentials } from "./principal";
 import {
+  activeTaskContentGrant,
   addRuntimeGrants,
   assertMemoryWriteGrantsAllowed,
   type ConsentedGrant,
+  carryTaskContentGrant,
   gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
@@ -330,10 +333,19 @@ export async function activateVersionWithGrants(
     ? plannedRuntimeGrants(version, existingGranted, ungranted, modifiedMemoryScripts)
     : { operations: [], skipped: null };
   const toGrant = grantPlan.operations;
+  // An upgrade keeps `task-content-read` when the previously active version holds it.
+  const carriedTaskContent =
+    runsAsExtension && !opts.force && version > current.activeVersion
+      ? await activeTaskContentGrant(current)
+      : null;
   // Another version would run as the extension: refuse while its code uses operations that it
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
-    const left = missing.filter((operation) => !toGrant.includes(operation));
+    const left = missing.filter(
+      (operation) =>
+        !toGrant.includes(operation) &&
+        !(carriedTaskContent !== null && operation === TASK_CONTENT_READ_OPERATION),
+    );
     if (left.length > 0) {
       const now = await versionRuntimeOperations(id, version);
       const detail =
@@ -365,6 +377,13 @@ export async function activateVersionWithGrants(
       getStorage().transaction(async () => {
         await assertLocked(id);
         const before = await getExtensionById(id);
+        const carriedInTx =
+          before &&
+          !opts.force &&
+          version > before.activeVersion &&
+          (before.identityMode === "principal" || snapshot.identityMode === "principal")
+            ? await activeTaskContentGrant(before)
+            : null;
         // Re-check carried grants inside the transaction in case a seeded script was edited
         // between pre-check and commit.
         if (
@@ -387,6 +406,15 @@ export async function activateVersionWithGrants(
                 grant: { consent, actor: opts.grant.actor, agentId: opts.grant.agentId },
               })
             : [];
+        if (carriedInTx) {
+          await carryTaskContentGrant({
+            extension: current,
+            version,
+            contentHash: snapshot.contentHash,
+            actor: carriedInTx.actor,
+            agentId: opts.agentId,
+          });
+        }
         const row = await activateExtensionVersionSnapshot(id, version, opts.by);
         if (!row) return null;
         refuseInlineScripts(plan, row.identityMode === "principal");
@@ -479,6 +507,7 @@ export async function installExtensionWithAssets(
     getStorage().transaction(async () => {
       const before = await getExtensionByName(args.manifest.name);
       await assertLocked(before?.id);
+      const carriedTaskContent = await activeTaskContentGrant(before);
       // A new install is in principal mode. An existing legacy installation moves to it only when
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
@@ -497,7 +526,10 @@ export async function installExtensionWithAssets(
           ),
         );
       }
-      const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
+      const target =
+        args.grant || carriedTaskContent
+          ? await storedVersionWithContent(extension, contentHash)
+          : null;
       const autoGranted =
         args.grant && target !== null
           ? await addRuntimeGrants({
@@ -508,6 +540,21 @@ export async function installExtensionWithAssets(
               grant: args.grant,
             })
           : [];
+      if (
+        carriedTaskContent &&
+        !installed.contentDeduped &&
+        target !== null &&
+        before &&
+        target !== before.activeVersion
+      ) {
+        await carryTaskContentGrant({
+          extension,
+          version: target,
+          contentHash,
+          actor: carriedTaskContent.actor,
+          agentId: args.agentId ?? undefined,
+        });
+      }
       await carryLegacyState(before, extension);
       const previousVersion = before?.activeVersion ?? null;
       const agentId = await legacyAgentId(extension);

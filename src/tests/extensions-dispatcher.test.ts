@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { TASK_CONTENT_READ_OPERATION } from "@desplega/extensions/runtime-operations";
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import {
@@ -33,6 +34,7 @@ import {
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
 import { cleanExtensionTmpRoot, type LoadedExtension, loadExtension } from "../extensions/loader";
+import { replaceRuntimeGrants } from "../extensions/runtime-grants";
 import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
 import { withSpan as realWithSpan } from "../otel-impl";
@@ -821,5 +823,152 @@ describe("extension dispatcher", () => {
         skipExtensionId: loaded.record.id,
       }),
     ).toEqual({ action: "continue" });
+  });
+
+  test("reduces task hook payloads for principal extensions without task-content-read and honors live grant changes", async () => {
+    const base = await loadBundleFixture("minimal");
+    const principal = await loadAndRegister(
+      { ...base, manifest: { ...base.manifest, name: "minimal-principal" } },
+      10,
+      "principal",
+    );
+    const legacy = await loadAndRegister(
+      { ...base, manifest: { ...base.manifest, name: "minimal-legacy" } },
+      20,
+      "legacy",
+    );
+    const seenPrincipal: Record<string, unknown> = {};
+    const seenLegacy: Record<string, unknown> = {};
+
+    for (const [target, store] of [
+      [principal, seenPrincipal],
+      [legacy, seenLegacy],
+    ] as const) {
+      target.handlers = [
+        {
+          event: "post.task.completed",
+          priority: 100,
+          handler: (ev) => {
+            store.completed = ev;
+          },
+        },
+        {
+          event: "pre.task.followUp",
+          priority: 100,
+          handler: (ev) => {
+            store.followUp = ev;
+          },
+        },
+        {
+          event: "pre.task.create",
+          priority: 100,
+          handler: (ev) => {
+            store.create = ev;
+          },
+        },
+      ];
+    }
+
+    const richTask = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      key: "users/u1/k",
+      agentId: "worker-1",
+      creatorAgentId: "lead-1",
+      task: "Secret task instructions",
+      title: "Secret title",
+      status: "completed" as const,
+      source: "api" as const,
+      tags: ["ops"],
+      priority: 50,
+      dependsOn: [],
+      onDependencyFailed: "cascade" as const,
+      createdAt: "2026-12-21T10:00:00.000Z",
+      lastUpdatedAt: "2026-12-21T10:05:00.000Z",
+      finishedAt: "2026-12-21T10:05:00.000Z",
+      output: "Secret task output",
+      requestedByUserId: "user-1",
+      metadata: { private: true },
+      slackReplySent: false,
+      wasPaused: false,
+    };
+
+    // Without task-content-read: principal gets reduced task; legacy gets full task; pre.task.create stays full.
+    await dispatchPost("post.task.completed", { task: richTask, output: "Secret task output" });
+    await dispatchPre("pre.task.followUp", {
+      completedTask: richTask,
+      status: "completed",
+      output: "Secret task output",
+      workerAgentId: "worker-1",
+      leadAgentId: "lead-1",
+      summary: "Secret summary",
+    });
+    await dispatchPre("pre.task.create", taskPayload("Visible create prompt"));
+
+    const pCompleted = seenPrincipal.completed as {
+      task: Record<string, unknown>;
+      output?: string;
+    };
+    expect(pCompleted.task.id).toBe(richTask.id);
+    expect(pCompleted.task.tags).toEqual(["ops"]);
+    expect("task" in pCompleted.task).toBe(false);
+    expect("title" in pCompleted.task).toBe(false);
+    expect("requestedByUserId" in pCompleted.task).toBe(false);
+    expect("metadata" in pCompleted.task).toBe(false);
+    expect("output" in pCompleted).toBe(false);
+
+    const pFollowUp = seenPrincipal.followUp as {
+      completedTask: Record<string, unknown>;
+      summary?: string;
+      output?: string;
+    };
+    expect(pFollowUp.completedTask.id).toBe(richTask.id);
+    expect("task" in pFollowUp.completedTask).toBe(false);
+    expect("summary" in pFollowUp).toBe(false);
+    expect("output" in pFollowUp).toBe(false);
+
+    // pre.task.create stays exempt and delivers the description even without task-content-read.
+    expect((seenPrincipal.create as { description: string }).description).toBe(
+      "Visible create prompt",
+    );
+
+    // Legacy receives full content unchanged.
+    const lCompleted = seenLegacy.completed as { task: Record<string, unknown>; output?: string };
+    expect(lCompleted.task.task).toBe("Secret task instructions");
+    expect(lCompleted.output).toBe("Secret task output");
+    expect((seenLegacy.followUp as { summary?: string }).summary).toBe("Secret summary");
+
+    // Principal run log subject does not leak the task text when ungranted.
+    const runsWithoutGrant = await listExtensionRuns(principal.record.id);
+    const completedRun = runsWithoutGrant.find((r) => r.event === "post.task.completed");
+    expect(completedRun?.subject).toBe(`task ${richTask.id}: `);
+    expect(completedRun?.subject).not.toContain("Secret task instructions");
+
+    // Grant task-content-read: next event immediately receives full content.
+    await replaceRuntimeGrants({
+      extensionId: principal.record.id,
+      version: 1,
+      contentHash: principal.record.contentHash,
+      operations: [TASK_CONTENT_READ_OPERATION],
+      actor: "admin-1",
+    });
+    await dispatchPost("post.task.completed", { task: richTask, output: "Secret task output" });
+    expect(
+      (seenPrincipal.completed as { task: { task?: string }; output?: string }).task.task,
+    ).toBe("Secret task instructions");
+    expect((seenPrincipal.completed as { output?: string }).output).toBe("Secret task output");
+
+    // Revoke task-content-read: next event immediately returns to reduced shape.
+    await replaceRuntimeGrants({
+      extensionId: principal.record.id,
+      version: 1,
+      contentHash: principal.record.contentHash,
+      operations: [],
+      actor: "admin-1",
+    });
+    await dispatchPost("post.task.completed", { task: richTask, output: "Secret task output" });
+    expect("task" in (seenPrincipal.completed as { task: Record<string, unknown> }).task).toBe(
+      false,
+    );
+    expect("output" in (seenPrincipal.completed as Record<string, unknown>)).toBe(false);
   });
 });

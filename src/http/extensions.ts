@@ -3,6 +3,7 @@ import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import {
   EXTENSION_RUNTIME_OPERATIONS,
   MAX_RUNTIME_GRANTS,
+  TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
@@ -44,6 +45,7 @@ import {
 import { ExtensionConfigError } from "../extensions/loader";
 import {
   activeRuntimeGrants,
+  activeTaskContentGrant,
   changeRuntimeGrants,
   extensionRuntimeOperations,
   type GrantConsent,
@@ -131,7 +133,7 @@ const VersionRuntimeOperationsSchema = z
     used: z
       .array(z.string())
       .describe(
-        "Grantable runtime operations that the version's hook and script code calls on a `swarm` receiver (`ctx.swarm.<method>(` or `swarm.<method>(`), from a syntax scan of its source: comments and strings name nothing. A shared `kv-namespace:ext:<namespace>` counts only as the `namespace` argument of a KV call, as a string literal or a `const` with one. An install or activation with consent grants these operations. The grants decide each call at run time: a call that the scan misses is denied.",
+        "Grantable runtime operations that the version's hook and script code uses, from a syntax scan of its source: `ctx.swarm.<method>(` or `swarm.<method>(` calls, shared `kv-namespace:ext:<namespace>` arguments, and `task-content-read` when a task hook reads full task content or cannot be proven to read only reduced fields. Comments and strings name nothing. An install or activation with consent grants these operations. The grants decide each call and hook payload at run time.",
       ),
     granted: z.array(z.string()).describe("Operations granted to this version and content hash"),
     ungranted: z
@@ -958,10 +960,18 @@ export async function handleExtensions(
       principal.kind !== "agent" ||
       (isCatalogContent(validation.manifest.name, contentHash) &&
         can({ principal, verb: "extension.activate", source: "http" }).allow);
+    const carriedTaskContent =
+      existing && contentHash !== existing.contentHash
+        ? (await activeTaskContentGrant(existing)) !== null
+        : false;
+    const effectiveGranting = carriedTaskContent
+      ? [...granting, TASK_CONTENT_READ_OPERATION]
+      : granting;
     const shouldActivate =
       existing?.enabled === true &&
       carriedGateSkipped === null &&
-      (await installGrantsMissing(existing, contentHash, scanned, granting)).length === 0 &&
+      (await installGrantsMissing(existing, contentHash, scanned, effectiveGranting)).length ===
+        0 &&
       mayActivate();
     // Enforce ownership again inside the upsert transaction: validation can yield
     // while another agent installs the same name.

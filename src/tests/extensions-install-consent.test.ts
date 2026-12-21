@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import { MAX_RUNTIME_GRANTS } from "@desplega/extensions/runtime-operations";
+import {
+  MAX_RUNTIME_GRANTS,
+  TASK_CONTENT_READ_OPERATION,
+} from "@desplega/extensions/runtime-operations";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   closeDb,
@@ -995,5 +998,104 @@ describe("catalog content is trusted", () => {
     ]);
     expect((await getExtensionById(id))?.identityMode).toBe("principal");
     expect((await getExtensionByName("catalog-activate"))?.activeVersion).toBe(2);
+  });
+});
+
+describe("task-content-read scan and upgrade carry-over", () => {
+  const scan = (hooksSource: string) => scanRuntimeOperations({ "hooks.ts": hooksSource });
+
+  test("scan detects task content reads, skips reduced-only hooks, and falls back conservatively", () => {
+    // Content-free hooks: unused param, 0-arg, reduced fields only, or pre.task.create.
+    expect(
+      scan(`
+        const ext = (api: any) => {
+          api.on("post.task.completed", async (_event: any, ctx: any) => { await ctx.state.incr("n"); });
+          api.on("post.task.created", async () => {});
+          api.on("post.task.created", async (e: any) => { return [e.task.id, e.task.status, e.task.tags, e.task.source, e.task.creatorAgentId]; });
+          api.on("post.task.superseded", ({ task: { id }, supersededBy }: any) => [id, supersededBy]);
+          api.on("post.task.reopened", ({ task, previousStatus }: any) => [task.id, previousStatus]);
+          api.on("pre.task.followUp", (e: any) => { if (e.completedTask.source === "slack") return; });
+          api.on("pre.task.steer", (e: any) => [e.mode, e.source, e.sender.kind, e.sender.agentId, e.task.id]);
+          api.on("pre.heartbeat.remediate", (e: any) => [e.proposedAction, e.classification, e.task.tags, e.session?.agentId]);
+          api.on("pre.task.create", (e: any) => e.description);
+        };
+      `).used,
+    ).toEqual([]);
+
+    // Content-reading hooks: task text, output, failureReason, metadata, summary, steering message, session taskDescription.
+    for (const source of [
+      `const e = (api: any) => { api.on("post.task.created", (ev: any) => ev.task.task); };`,
+      `const e = (api: any) => { api.on("post.task.completed", (ev: any) => ev.output); };`,
+      `const e = (api: any) => { api.on("post.task.failed", ({ failureReason }: any) => failureReason); };`,
+      `const e = (api: any) => { api.on("post.task.created", ({ task }: any) => task.metadata); };`,
+      `const e = (api: any) => { api.on("post.task.blocked", (ev: any) => ev.description); };`,
+      `const e = (api: any) => { api.on("pre.task.followUp", (ev: any) => ev.summary); };`,
+      `const e = (api: any) => { api.on("pre.task.steer", (ev: any) => ev.message); };`,
+      `const e = (api: any) => { api.on("pre.task.steer", (ev: any) => ev.sender.userId); };`,
+      `const e = (api: any) => { api.on("pre.heartbeat.remediate", (ev: any) => ev.session?.taskDescription); };`,
+      // Conservative fallbacks when the scan cannot tell.
+      `const h = (ev: any) => ev; const e = (api: any) => { api.on("post.task.completed", h); };`,
+      `const e = (api: any) => { api.on("post.task.created", (ev: any) => JSON.stringify(ev)); };`,
+      `const e = (api: any) => { api.on("post.task.created", (ev: any) => JSON.stringify(ev.task)); };`,
+      `const e = (api: any) => { api.on("post.task.created", ({ task, ...rest }: any) => [task.id, rest]); };`,
+      `const e = (api: any) => { for (const name of ["post.task.completed"]) api.on(name, (ev: any) => ev); };`,
+    ]) {
+      expect(scan(source).used).toEqual([TASK_CONTENT_READ_OPERATION]);
+    }
+  });
+
+  test("admin install grants task-content-read, upgrades carry it over, removal stops carry-over, and rollback does not restore it", async () => {
+    const base = await loadBundleFixture("minimal");
+    const taskHookBundle = (name: string, version: string, tag: string) =>
+      ({
+        manifest: { ...base.manifest, name, version },
+        files: {
+          "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    if (event.task.task?.includes("${tag}")) await ctx.state.incr("hit");
+  });
+};
+export default extension;
+`,
+        },
+      }) satisfies BundleFixture;
+
+    // 1. Admin install grants task-content-read via install is consent.
+    const v1 = await installInline(admin, taskHookBundle("task-content-carry", "1.0.0", "v1"));
+    expect(v1.status).toBe(200);
+    expect(v1.body.autoGranted).toEqual([TASK_CONTENT_READ_OPERATION]);
+    const id = (v1.body.extension as { id: string }).id;
+    await enableExtension(id);
+
+    // 2. Non-admin operator upgrade (with RBAC on) carries task-content-read to v2 and activates seamlessly.
+    const v2 = await installInline(OPERATOR, taskHookBundle("task-content-carry", "1.1.0", "v2"));
+    expect(v2.status).toBe(200);
+    expect(v2.body.extension).toMatchObject({ version: 2, activeVersion: 2 });
+    expect((await grantRows(id, 2)).map((row) => row.operation)).toEqual([
+      TASK_CONTENT_READ_OPERATION,
+    ]);
+
+    // 3. Rollback to v1 does NOT carry task-content-read back to the older version.
+    const rollbackRefused = await activate(editor, id, 1);
+    expect(rollbackRefused.status).toBe(409);
+    expect(rollbackRefused.body).toMatchObject({
+      error: "runtime_grants_missing",
+      operations: [TASK_CONTENT_READ_OPERATION],
+    });
+
+    // 4. Admin removes task-content-read from active v2; subsequent non-admin upgrade v3 does NOT carry it over.
+    const v2Hash = (await getExtensionVersion(id, 2))!.contentHash;
+    await replaceRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: v2Hash,
+      operations: [],
+      actor: ADMIN,
+    });
+    const v3 = await installInline(OPERATOR, taskHookBundle("task-content-carry", "1.2.0", "v3"));
+    expect(v3.status).toBe(200);
+    expect(v3.body.extension).toMatchObject({ version: 3, activeVersion: 2 });
+    expect(await grantRows(id, 3)).toEqual([]);
   });
 });

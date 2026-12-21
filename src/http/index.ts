@@ -837,6 +837,15 @@ try {
   await upgradeExtensionAssetHashes();
 }
 
+// Grant `task-content-read` once to every principal-mode extension version that existed
+// before deploy, before seeders, imports and extension loading.
+{
+  const { upgradeExtensionTaskContentGrants } = await import(
+    "../be/extensions/task-content-grant-upgrade"
+  );
+  await upgradeExtensionTaskContentGrants();
+}
+
 // Seed the built-in entity catalog (scripts today; more kinds later) so
 // `script-search` & co. return useful hits from a fresh DB. Idempotent and
 // version-aware: a pristine entity updates when its source changes, a

@@ -348,10 +348,11 @@ export const extensions: Scenario = {
       const notifyId = extensionId(asRecord(notifyInstall.extension), "notify-on-complete");
       installedIds.add(notifyId);
       // It runs as the extension itself. Its content is the catalog entry of this image, so the
-      // install grants its Slack post (install is consent), with no admin step.
+      // install grants its Slack post and task content read (install is consent), with no admin step.
       expect(
-        JSON.stringify(notifyInstall.autoGranted) === JSON.stringify(["slack-post"]),
-        `the catalog install was not granted its Slack post: ${JSON.stringify(notifyInstall)}`,
+        JSON.stringify(notifyInstall.autoGranted) ===
+          JSON.stringify(["slack-post", "task-content-read"]),
+        `the catalog install was not granted its expected operations: ${JSON.stringify(notifyInstall)}`,
       );
       await enable(ctx, notifyId);
       await enable(ctx, verificationId);

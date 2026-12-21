@@ -56,13 +56,20 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "memory-store", // ctx.swarm.memory_store (own memories)
   "memory-edit", // ctx.swarm.memory_edit (own memories)
   "memory-delete", // ctx.swarm.memory_delete (own memories)
+  "task-content-read", // full task text, output, metadata and requester in task hooks
 ] as const;
 
+/** Runtime grant that allows hooks to read full task content instead of the reduced task shape. */
+export const TASK_CONTENT_READ_OPERATION = "task-content-read" as const;
+
 /**
- * Grantable operations in EXTENSION_RUNTIME_OPERATIONS that widen the scope of existing tools
+ * Grantable operations in EXTENSION_RUNTIME_OPERATIONS that control scope or hook visibility
  * rather than naming a standalone MCP tool.
  */
-export const EXTENSION_SCOPE_OPERATIONS = ["memory-read-swarm"] as const;
+export const EXTENSION_SCOPE_OPERATIONS = [
+  "memory-read-swarm",
+  TASK_CONTENT_READ_OPERATION,
+] as const;
 
 /** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
 export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
@@ -105,6 +112,8 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "memory-store": "Store private memories owned by this extension",
   "memory-edit": "Edit or move memories that this extension created",
   "memory-delete": "Delete memories that this extension created",
+  "task-content-read":
+    "Read the full text and output of every task in this swarm through its hooks",
 };
 
 /**
