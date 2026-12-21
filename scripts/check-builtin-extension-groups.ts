@@ -18,7 +18,8 @@
  *   bun run check:builtin-extension-groups
  *   bun scripts/check-builtin-extension-groups.ts --print
  */
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { RESERVED_TASK_TYPES, scheduleTargetOf } from "@desplega/extensions/schemas";
 import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import { CronExpressionParser } from "cron-parser";
@@ -31,9 +32,11 @@ import {
   BUILTIN_CORE_REQUIRED_ASSETS,
   BUILTIN_EXTENSION_GROUPS,
   BUILTIN_EXTERNAL_PREREQUISITES,
+  BUILTIN_REFERENCE_ALLOWLIST,
   BUILTIN_RETIRED_ASSETS,
   type BuiltinExternalPrerequisite,
   type BuiltinGroupDefinition,
+  type BuiltinReferenceAllowlistEntry,
   type BuiltinRetiredAsset,
   type BuiltinSeedKind,
   builtinAutomationMeta,
@@ -65,11 +68,15 @@ const _scriptMain: ScriptMain | (abstract new (id: string) => DurableObject<any>
 void _scriptMain;
 `;
 
+export type PromptSourceFile = { path: string; content: string };
+
 export type GroupCheckInput = {
   groups?: readonly BuiltinGroupDefinition[];
   externalPrerequisites?: readonly BuiltinExternalPrerequisite[];
   retiredAssets?: readonly BuiltinRetiredAsset[];
   coreRequired?: Readonly<{ scripts: readonly string[]; skills: readonly string[] }>;
+  referenceAllowlist?: readonly BuiltinReferenceAllowlistEntry[];
+  promptFiles?: readonly PromptSourceFile[];
   scripts?: readonly SeedScript[];
   skills?: readonly SeedSkill[];
   workflows?: readonly SeedWorkflow[];
@@ -82,17 +89,85 @@ export type GroupCheckInput = {
 
 export type WorkflowScriptRef = { script: string; scope: "global" | "agent" };
 
-/** Extract every static `swarm-script` reference (top-level, foreach body, validation) from a workflow. */
-export function extractWorkflowScriptRefs(workflow: SeedWorkflow): WorkflowScriptRef[] {
+const ITEM_FIELD_RE = /^\{\{item\.([A-Za-z0-9_]+)\}\}$/;
+const TEMPLATE_EXPR_RE = /\{\{[^}]+\}\}/;
+
+/**
+ * Extract every `swarm-script` reference (top-level, foreach body, validation) from a workflow,
+ * resolving both script name and scope per foreach item and reporting empty or unresolved values.
+ */
+export function inspectWorkflowScriptRefs(workflow: SeedWorkflow): {
+  refs: WorkflowScriptRef[];
+  problems: string[];
+} {
   const refs: WorkflowScriptRef[] = [];
-  const add = (script: unknown, scope: unknown) => {
-    if (typeof script !== "string" || script.length === 0) return;
-    refs.push({ script, scope: scope === "agent" ? "agent" : "global" });
+  const problems: string[] = [];
+
+  const resolveRef = (
+    nodeLabel: string,
+    rawName: unknown,
+    rawScope: unknown,
+    entry?: Record<string, unknown>,
+  ) => {
+    let resolvedName: unknown = rawName;
+    if (typeof rawName === "string") {
+      const field = ITEM_FIELD_RE.exec(rawName)?.[1];
+      if (field) {
+        if (!entry) {
+          problems.push(
+            `workflow "${workflow.name}" node "${nodeLabel}": unresolved scriptName "${rawName}"`,
+          );
+          return;
+        }
+        resolvedName = entry[field];
+      }
+    }
+    if (
+      typeof resolvedName !== "string" ||
+      resolvedName.trim().length === 0 ||
+      TEMPLATE_EXPR_RE.test(resolvedName)
+    ) {
+      problems.push(
+        `workflow "${workflow.name}" node "${nodeLabel}": empty or unresolved scriptName "${String(rawName ?? "")}"`,
+      );
+      return;
+    }
+
+    let resolvedScope: unknown = rawScope;
+    if (typeof rawScope === "string") {
+      const field = ITEM_FIELD_RE.exec(rawScope)?.[1];
+      if (field) {
+        if (!entry) {
+          problems.push(
+            `workflow "${workflow.name}" node "${nodeLabel}": unresolved scope "${rawScope}"`,
+          );
+          return;
+        }
+        resolvedScope = entry[field];
+        if (resolvedScope === undefined) {
+          problems.push(
+            `workflow "${workflow.name}" node "${nodeLabel}": empty or unresolved scope "${rawScope}" for script "${resolvedName}"`,
+          );
+          return;
+        }
+      }
+    }
+    if (resolvedScope === undefined) {
+      refs.push({ script: resolvedName, scope: "global" });
+      return;
+    }
+    if (resolvedScope !== "global" && resolvedScope !== "agent") {
+      problems.push(
+        `workflow "${workflow.name}" node "${nodeLabel}": invalid or unresolved scope "${String(resolvedScope)}" for script "${resolvedName}"`,
+      );
+      return;
+    }
+    refs.push({ script: resolvedName, scope: resolvedScope });
   };
 
   for (const node of workflow.definition.nodes) {
     if (node.type === "swarm-script") {
-      add(node.config?.scriptName, node.config?.scope);
+      resolveRef(node.id, node.config?.scriptName, node.config?.scope);
     }
     if (node.type === "foreach") {
       const body = node.config?.body as
@@ -100,34 +175,278 @@ export function extractWorkflowScriptRefs(workflow: SeedWorkflow): WorkflowScrip
         | undefined;
       if (body?.type === "swarm-script") {
         const rawName = body.config?.scriptName;
-        const itemField =
-          typeof rawName === "string"
-            ? /^\{\{item\.([A-Za-z0-9_]+)\}\}$/.exec(rawName)?.[1]
-            : undefined;
-        if (itemField && Array.isArray(node.config?.over)) {
-          for (const entry of node.config.over) {
-            if (entry && typeof entry === "object") {
-              add((entry as Record<string, unknown>)[itemField], body.config?.scope);
+        const rawScope = body.config?.scope;
+        const usesItem =
+          (typeof rawName === "string" && ITEM_FIELD_RE.test(rawName)) ||
+          (typeof rawScope === "string" && ITEM_FIELD_RE.test(rawScope));
+        if (usesItem) {
+          if (!Array.isArray(node.config?.over) || node.config.over.length === 0) {
+            problems.push(
+              `workflow "${workflow.name}" node "${node.id}": foreach swarm-script item reference requires a non-empty static over array`,
+            );
+          } else {
+            for (const [index, entry] of node.config.over.entries()) {
+              if (!entry || typeof entry !== "object") {
+                problems.push(
+                  `workflow "${workflow.name}" node "${node.id}" item[${index}]: foreach item must be an object`,
+                );
+                continue;
+              }
+              resolveRef(
+                `${node.id}[${index}]`,
+                rawName,
+                rawScope,
+                entry as Record<string, unknown>,
+              );
             }
           }
         } else {
-          add(rawName, body.config?.scope);
+          resolveRef(node.id, rawName, rawScope);
         }
       }
     }
     if (node.validation?.executor === "swarm-script") {
-      add(node.validation.config?.scriptName, node.validation.config?.scope);
+      resolveRef(
+        `${node.id}.validation`,
+        node.validation.config?.scriptName,
+        node.validation.config?.scope,
+      );
     }
   }
-  return refs;
+  return { refs, problems };
 }
 
-/** Check group completeness, disjointness, rules, and external/retired lists. */
+/** Extract every resolved `swarm-script` reference (top-level, foreach body, validation) from a workflow. */
+export function extractWorkflowScriptRefs(workflow: SeedWorkflow): WorkflowScriptRef[] {
+  return inspectWorkflowScriptRefs(workflow).refs;
+}
+
+function loadPromptSourceFiles(rootDir = REPO_ROOT): PromptSourceFile[] {
+  const promptsDir = join(rootDir, "src/prompts");
+  const out: PromptSourceFile[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
+        out.push({
+          path: relative(rootDir, full).replaceAll("\\", "/"),
+          content: readFileSync(full, "utf8"),
+        });
+      }
+    }
+  };
+  walk(promptsDir);
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function findTokenMatches(
+  text: string,
+  targetNames: readonly string[],
+): Array<{ name: string; line: number }> {
+  if (targetNames.length === 0) return [];
+  const lines = text.split("\n");
+  const hits: Array<{ name: string; line: number }> = [];
+  for (const name of targetNames) {
+    const esc = escapeRegExp(name);
+    const lineRe = new RegExp(
+      `(?:\\\\?\`/?${esc}(?:\\s[^\`]*)?\\\\?\`|["']${esc}["']|\\bscript-run\\s+(?:--?[a-z]+\\s+)*${esc}\\b)`,
+    );
+    const matchedLines = new Set<number>();
+    for (let i = 0; i < lines.length; i++) {
+      if (lineRe.test(lines[i]!)) {
+        matchedLines.add(i + 1);
+        hits.push({ name, line: i + 1 });
+      }
+    }
+    const runRe = new RegExp(`\\brunScript\\s*\\([\\s\\S]{0,120}?["']${esc}["']`, "g");
+    for (const match of text.matchAll(runRe)) {
+      const line = text.slice(0, match.index).split("\n").length;
+      if (!matchedLines.has(line)) {
+        matchedLines.add(line);
+        hits.push({ name, line });
+      }
+    }
+  }
+  return hits;
+}
+
+/**
+ * Scan prompts, `swarm-core` assets, and optional-group assets for references to optional-group
+ * skills or scripts outside the allowed dependency direction.
+ */
+function checkAssetReferences(input: {
+  ownerByKind: Record<BuiltinSeedKind, Map<string, string>>;
+  scripts: readonly SeedScript[];
+  skills: readonly SeedSkill[];
+  promptFiles: readonly PromptSourceFile[];
+  referenceAllowlist: readonly BuiltinReferenceAllowlistEntry[];
+}): string[] {
+  const problems: string[] = [];
+  const allowKey = (asset: string, referencedFrom: string) => `${asset}::${referencedFrom}`;
+  const allowMap = new Map<string, BuiltinReferenceAllowlistEntry>();
+  for (const entry of input.referenceAllowlist) {
+    const key = allowKey(entry.asset, entry.referencedFrom);
+    if (allowMap.has(key)) {
+      problems.push(
+        `duplicate reference allowlist entry for "${entry.asset}" in "${entry.referencedFrom}"`,
+      );
+    }
+    if (entry.reason.trim().length < 10) {
+      problems.push(
+        `reference allowlist entry for "${entry.asset}" in "${entry.referencedFrom}" needs a reason (10+ chars)`,
+      );
+    }
+    allowMap.set(key, entry);
+  }
+  const usedAllow = new Set<string>();
+
+  const optionalByName = new Map<
+    string,
+    Array<{ kind: "script" | "skill"; name: string; group: string }>
+  >();
+  const optionalScriptOwner = new Map<string, string>();
+  for (const kind of ["script", "skill"] as const) {
+    for (const [name, group] of input.ownerByKind[kind]) {
+      if (group === "swarm-core") continue;
+      if (kind === "script") optionalScriptOwner.set(name, group);
+      const list = optionalByName.get(name) ?? [];
+      list.push({ kind, name, group });
+      optionalByName.set(name, list);
+    }
+  }
+  const optionalAssetNames = [...optionalByName.keys()].sort();
+  const optionalScriptNames = [...optionalScriptOwner.keys()].sort();
+
+  const recordHit = (
+    assetName: string,
+    referencedFrom: string,
+    location: string,
+    message: string,
+  ) => {
+    const key = allowKey(assetName, referencedFrom);
+    if (allowMap.has(key)) {
+      usedAllow.add(key);
+      return;
+    }
+    problems.push(`${location}: ${message}`);
+  };
+
+  for (const promptFile of input.promptFiles) {
+    for (const hit of findTokenMatches(promptFile.content, optionalAssetNames)) {
+      for (const target of optionalByName.get(hit.name) ?? []) {
+        recordHit(
+          target.name,
+          promptFile.path,
+          `${promptFile.path}:${hit.line}`,
+          `prompt references optional ${target.kind} "${target.name}" (${target.group}); move it to "swarm-core" or add an explicit allowlist entry`,
+        );
+      }
+    }
+  }
+
+  const skillByName = new Map(input.skills.map((s) => [s.name, s]));
+  const scriptByName = new Map(input.scripts.map((s) => [s.name, s]));
+
+  for (const [skillName, group] of input.ownerByKind.skill) {
+    const skill = skillByName.get(skillName);
+    if (!skill) continue;
+    const sources = [
+      { file: `templates/skills/${skillName}/SKILL.md`, text: skill.content },
+      ...skill.files.map((f) => ({
+        file: `templates/skills/${skillName}/files/${f.path}`,
+        text: f.content,
+      })),
+    ];
+    const refId = `skill:${skillName}`;
+    for (const src of sources) {
+      if (group === "swarm-core") {
+        for (const hit of findTokenMatches(src.text, optionalAssetNames)) {
+          for (const target of optionalByName.get(hit.name) ?? []) {
+            recordHit(
+              target.name,
+              refId,
+              `${src.file}:${hit.line}`,
+              `swarm-core skill "${skillName}" references optional ${target.kind} "${target.name}" (${target.group}); move it to "swarm-core" or add an explicit allowlist entry`,
+            );
+          }
+        }
+      } else {
+        for (const hit of findTokenMatches(src.text, optionalScriptNames)) {
+          const targetGroup = optionalScriptOwner.get(hit.name);
+          if (targetGroup && targetGroup !== group) {
+            recordHit(
+              hit.name,
+              refId,
+              `${src.file}:${hit.line}`,
+              `skill "${skillName}" (${group}) references script "${hit.name}" in optional group "${targetGroup}" (must stay in "${group}" or "swarm-core")`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  for (const [scriptName, group] of input.ownerByKind.script) {
+    const script = scriptByName.get(scriptName);
+    if (!script) continue;
+    const file = `src/be/seed-scripts/catalog/${scriptName}.ts`;
+    const refId = `script:${scriptName}`;
+    if (group === "swarm-core") {
+      for (const hit of findTokenMatches(script.source, optionalAssetNames)) {
+        for (const target of optionalByName.get(hit.name) ?? []) {
+          recordHit(
+            target.name,
+            refId,
+            `${file}:${hit.line}`,
+            `swarm-core script "${scriptName}" references optional ${target.kind} "${target.name}" (${target.group}); move it to "swarm-core" or add an explicit allowlist entry`,
+          );
+        }
+      }
+    } else {
+      for (const hit of findTokenMatches(script.source, optionalScriptNames)) {
+        if (hit.name === scriptName) continue;
+        const targetGroup = optionalScriptOwner.get(hit.name);
+        if (targetGroup && targetGroup !== group) {
+          recordHit(
+            hit.name,
+            refId,
+            `${file}:${hit.line}`,
+            `script "${scriptName}" (${group}) references script "${hit.name}" in optional group "${targetGroup}" (must stay in "${group}" or "swarm-core")`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const [key, entry] of allowMap) {
+    if (!optionalByName.has(entry.asset)) {
+      problems.push(
+        `stale reference allowlist entry "${entry.asset}" in "${entry.referencedFrom}" (asset is not in an optional group)`,
+      );
+    } else if (!usedAllow.has(key)) {
+      problems.push(
+        `stale reference allowlist entry "${entry.asset}" in "${entry.referencedFrom}" (no matching reference found)`,
+      );
+    }
+  }
+
+  return problems;
+}
+
+/** Check group completeness, disjointness, rules, references, and external/retired lists. */
 export function checkGroupDefinitions(input: {
   groups: readonly BuiltinGroupDefinition[];
   externalPrerequisites: readonly BuiltinExternalPrerequisite[];
   retiredAssets: readonly BuiltinRetiredAsset[];
   coreRequired: Readonly<{ scripts: readonly string[]; skills: readonly string[] }>;
+  referenceAllowlist?: readonly BuiltinReferenceAllowlistEntry[];
+  promptFiles?: readonly PromptSourceFile[];
   scripts: readonly SeedScript[];
   skills: readonly SeedSkill[];
   workflows: readonly SeedWorkflow[];
@@ -141,11 +460,25 @@ export function checkGroupDefinitions(input: {
     workflow: new Map(),
     schedule: new Map(),
   };
+  const collectSeedNames = (
+    kind: BuiltinSeedKind,
+    items: readonly { name: string }[],
+  ): Set<string> => {
+    const names = new Set<string>();
+    for (const item of items) {
+      if (names.has(item.name)) {
+        problems.push(`duplicate seeded ${kind} "${item.name}" in seed sources`);
+      } else {
+        names.add(item.name);
+      }
+    }
+    return names;
+  };
   const seededByKind: Record<BuiltinSeedKind, Set<string>> = {
-    script: new Set(input.scripts.map((s) => s.name)),
-    skill: new Set(input.skills.map((s) => s.name)),
-    workflow: new Set(input.workflows.map((w) => w.name)),
-    schedule: new Set(input.schedules.map((s) => s.name)),
+    script: collectSeedNames("script", input.scripts),
+    skill: collectSeedNames("skill", input.skills),
+    workflow: collectSeedNames("workflow", input.workflows),
+    schedule: collectSeedNames("schedule", input.schedules),
   };
 
   for (const group of input.groups) {
@@ -235,7 +568,9 @@ export function checkGroupDefinitions(input: {
       env: { SEED_AUTOMATIONS_ENABLED: "true" },
     });
 
-    for (const ref of extractWorkflowScriptRefs(workflow)) {
+    const inspected = inspectWorkflowScriptRefs(workflow);
+    problems.push(...inspected.problems);
+    for (const ref of inspected.refs) {
       if (ref.scope === "global" && seededByKind.script.has(ref.script)) {
         const scriptGroup = ownerByKind.script.get(ref.script);
         if (scriptGroup !== wfGroup && scriptGroup !== "swarm-core") {
@@ -293,6 +628,16 @@ export function checkGroupDefinitions(input: {
       problems.push(`retired ${retired.kind} "${retired.name}" overlaps a live seeded asset`);
     }
   }
+
+  problems.push(
+    ...checkAssetReferences({
+      ownerByKind,
+      scripts: input.scripts,
+      skills: input.skills,
+      promptFiles: input.promptFiles ?? loadPromptSourceFiles(),
+      referenceAllowlist: input.referenceAllowlist ?? BUILTIN_REFERENCE_ALLOWLIST,
+    }),
+  );
 
   return problems;
 }
@@ -503,6 +848,7 @@ export async function checkBuiltinExtensionGroups(input: GroupCheckInput = {}): 
   const externalPrerequisites = input.externalPrerequisites ?? BUILTIN_EXTERNAL_PREREQUISITES;
   const retiredAssets = input.retiredAssets ?? BUILTIN_RETIRED_ASSETS;
   const coreRequired = input.coreRequired ?? BUILTIN_CORE_REQUIRED_ASSETS;
+  const referenceAllowlist = input.referenceAllowlist ?? BUILTIN_REFERENCE_ALLOWLIST;
   const scripts = input.scripts ?? SEED_SCRIPTS;
   const skills = input.skills ?? (await loadSeedSkills());
   const workflows = input.workflows ?? loadSeedWorkflows();
@@ -513,6 +859,8 @@ export async function checkBuiltinExtensionGroups(input: GroupCheckInput = {}): 
     externalPrerequisites,
     retiredAssets,
     coreRequired,
+    referenceAllowlist,
+    promptFiles: input.promptFiles,
     scripts,
     skills,
     workflows,
@@ -524,6 +872,8 @@ export async function checkBuiltinExtensionGroups(input: GroupCheckInput = {}): 
     !input.externalPrerequisites &&
     !input.retiredAssets &&
     !input.coreRequired &&
+    !input.referenceAllowlist &&
+    !input.promptFiles &&
     !input.scripts &&
     !input.skills &&
     !input.workflows &&
@@ -576,6 +926,20 @@ export function formatGroupTable(): string {
   lines.push(
     `| **Total** | | **${totals[0]}** | **${totals[1]}** | **${totals[2]}** | **${totals[3]}** | **${totals.reduce((a, b) => a + b, 0)}** |`,
   );
+  lines.push("", "Group assignments:");
+  for (const g of BUILTIN_EXTENSION_GROUPS) {
+    lines.push("", `### \`${g.name}\` (${g.required ? "required" : "optional"})`);
+    const kinds: readonly [string, readonly string[]][] = [
+      ["scripts", g.scripts],
+      ["skills", g.skills],
+      ["workflows", g.workflows],
+      ["schedules", g.schedules],
+    ];
+    for (const [label, names] of kinds) {
+      if (names.length === 0) continue;
+      lines.push(`- ${label} (${names.length}): ${names.map((name) => `\`${name}\``).join(", ")}`);
+    }
+  }
   lines.push("", "External prerequisites:");
   for (const p of BUILTIN_EXTERNAL_PREREQUISITES) {
     lines.push(`- ${p.group} / ${p.workflow} -> ${p.scope} script \`${p.script}\`: ${p.reason}`);

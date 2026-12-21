@@ -26,6 +26,7 @@ import {
   checkGroupDefinitions,
   extractWorkflowScriptRefs,
   formatGroupTable,
+  inspectWorkflowScriptRefs,
 } from "./check-builtin-extension-groups";
 
 describe("check-builtin-extension-groups", () => {
@@ -52,7 +53,73 @@ describe("check-builtin-extension-groups", () => {
     expect(scriptNames.has("procmem-mine")).toBe(true);
   });
 
-  test("rejects unassigned, duplicated, and unknown assets", async () => {
+  test("resolves per-item foreach scope and rejects unresolved or empty workflow script references", async () => {
+    const skills = await loadSeedSkills();
+    const workflows = loadSeedWorkflows();
+    const schedules = loadSeedSchedules();
+    const dreaming = workflows.find((wf) => wf.name === "dreaming")!;
+    const base = {
+      groups: BUILTIN_EXTENSION_GROUPS,
+      externalPrerequisites: BUILTIN_EXTERNAL_PREREQUISITES,
+      retiredAssets: BUILTIN_RETIRED_ASSETS,
+      coreRequired: BUILTIN_CORE_REQUIRED_ASSETS,
+      scripts: SEED_SCRIPTS,
+      skills,
+      schedules,
+    };
+
+    const cloneDreaming = () => structuredClone(dreaming);
+
+    // P1.H1: foreach body scope `{{item.scope}}` with `agent` on failure-taxonomy must fail.
+    const agentAuditDreaming = cloneDreaming();
+    const auditsNode = agentAuditDreaming.definition.nodes.find((n) => n.id === "audits")!;
+    const over = auditsNode.config.over as Array<Record<string, unknown>>;
+    for (const item of over) {
+      item.scope = item.name === "failure-taxonomy" ? "agent" : "global";
+    }
+    (auditsNode.config.body as { config: Record<string, unknown> }).config.scope = "{{item.scope}}";
+
+    const inspected = inspectWorkflowScriptRefs(agentAuditDreaming);
+    expect(inspected.problems).toEqual([]);
+    expect(inspected.refs).toContainEqual({ script: "failure-taxonomy", scope: "agent" });
+    expect(inspected.refs).toContainEqual({ script: "script-storm-scan", scope: "global" });
+
+    const withAgentAudit = workflows.map((wf) =>
+      wf.name === "dreaming" ? agentAuditDreaming : wf,
+    );
+    expect(checkGroupDefinitions({ ...base, workflows: withAgentAudit })).toContainEqual(
+      expect.stringContaining('calls unseeded agent script "failure-taxonomy"'),
+    );
+
+    // P1.H1: typo `{{item.nam}}` must be rejected instead of silently dropped.
+    const typoNameDreaming = cloneDreaming();
+    const typoNode = typoNameDreaming.definition.nodes.find((n) => n.id === "audits")!;
+    (typoNode.config.body as { config: Record<string, unknown> }).config.scriptName =
+      "{{item.nam}}";
+    expect(
+      checkGroupDefinitions({
+        ...base,
+        workflows: workflows.map((wf) => (wf.name === "dreaming" ? typoNameDreaming : wf)),
+      }),
+    ).toContainEqual(expect.stringContaining('empty or unresolved scriptName "{{item.nam}}"'));
+
+    // Typo in item scope `{{item.scop}}` and empty direct scriptName must both fail.
+    const typoScopeDreaming = cloneDreaming();
+    const scopeNode = typoScopeDreaming.definition.nodes.find((n) => n.id === "audits")!;
+    (scopeNode.config.body as { config: Record<string, unknown> }).config.scope = "{{item.scop}}";
+    expect(inspectWorkflowScriptRefs(typoScopeDreaming).problems).toContainEqual(
+      expect.stringContaining('empty or unresolved scope "{{item.scop}}"'),
+    );
+
+    const emptyDirectDreaming = cloneDreaming();
+    const gatherNode = emptyDirectDreaming.definition.nodes.find((n) => n.id === "gather")!;
+    gatherNode.config.scriptName = "";
+    expect(inspectWorkflowScriptRefs(emptyDirectDreaming).problems).toContainEqual(
+      expect.stringContaining('empty or unresolved scriptName ""'),
+    );
+  });
+
+  test("rejects unassigned, duplicated group/source, and unknown assets", async () => {
     const skills = await loadSeedSkills();
     const workflows = loadSeedWorkflows();
     const schedules = loadSeedSchedules();
@@ -80,6 +147,27 @@ describe("check-builtin-extension-groups", () => {
       expect.stringContaining('duplicate script "text-diff"'),
     );
 
+    // P1.H2: duplicated seed source within a kind must be rejected instead of collapsed by Set.
+    const dreaming = workflows.find((w) => w.name === "dreaming")!;
+    expect(
+      checkGroupDefinitions({
+        ...base,
+        groups: BUILTIN_EXTENSION_GROUPS,
+        workflows: [...workflows, dreaming],
+      }),
+    ).toContainEqual(
+      expect.stringContaining('duplicate seeded workflow "dreaming" in seed sources'),
+    );
+    expect(
+      checkGroupDefinitions({
+        ...base,
+        groups: BUILTIN_EXTENSION_GROUPS,
+        scripts: [...SEED_SCRIPTS, SEED_SCRIPTS[0]!],
+      }),
+    ).toContainEqual(
+      expect.stringContaining(`duplicate seeded script "${SEED_SCRIPTS[0]!.name}" in seed sources`),
+    );
+
     const unknownOne: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) =>
       g.name === "swarm-reports" ? { ...g, skills: ["does-not-exist"] } : g,
     );
@@ -88,7 +176,7 @@ describe("check-builtin-extension-groups", () => {
     );
   });
 
-  test("rejects core-required drift, split schedule/target, misplaced workflow script, and undeclared prerequisites", async () => {
+  test("rejects core-required drift, prompt/core references to optional assets, split schedule/target, misplaced workflow script, and undeclared prerequisites", async () => {
     const skills = await loadSeedSkills();
     const workflows = loadSeedWorkflows();
     const schedules = loadSeedSchedules();
@@ -102,14 +190,72 @@ describe("check-builtin-extension-groups", () => {
       schedules,
     };
 
-    const movedCoreSkill: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) => {
+    for (const skillName of ["code-quality", "pages"] as const) {
+      const movedCoreSkill: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) => {
+        if (g.name === "swarm-core")
+          return { ...g, skills: g.skills.filter((s) => s !== skillName) };
+        if (g.name === "swarm-github") return { ...g, skills: [...g.skills, skillName] };
+        return g;
+      });
+      expect(checkGroupDefinitions({ ...base, groups: movedCoreSkill })).toContainEqual(
+        expect.stringContaining(`core-required skill "${skillName}" must belong to "swarm-core"`),
+      );
+    }
+
+    // Prompt reference scanner catches moving a prompt-named skill even without coreRequired list.
+    const movedPromptSkill: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) => {
       if (g.name === "swarm-core")
-        return { ...g, skills: g.skills.filter((s) => s !== "code-quality") };
-      if (g.name === "swarm-github") return { ...g, skills: [...g.skills, "code-quality"] };
+        return { ...g, skills: g.skills.filter((s) => s !== "researching") };
+      if (g.name === "swarm-dev-workflow") return { ...g, skills: [...g.skills, "researching"] };
       return g;
     });
-    expect(checkGroupDefinitions({ ...base, groups: movedCoreSkill })).toContainEqual(
-      expect.stringContaining('core-required skill "code-quality" must belong to "swarm-core"'),
+    expect(
+      checkGroupDefinitions({
+        ...base,
+        coreRequired: { scripts: [], skills: [] },
+        groups: movedPromptSkill,
+      }),
+    ).toContainEqual(
+      expect.stringMatching(
+        /src\/prompts\/session-templates\.ts:\d+:.*optional skill "researching"/,
+      ),
+    );
+
+    // Core skill reference scanner catches a core skill naming a script in an optional group.
+    const movedCoreSkillScript: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) => {
+      if (g.name === "swarm-core")
+        return { ...g, scripts: g.scripts.filter((s) => s !== "pr-review-prep") };
+      if (g.name === "swarm-github") return { ...g, scripts: [...g.scripts, "pr-review-prep"] };
+      return g;
+    });
+    expect(
+      checkGroupDefinitions({
+        ...base,
+        coreRequired: { scripts: [], skills: [] },
+        groups: movedCoreSkillScript,
+      }),
+    ).toContainEqual(
+      expect.stringMatching(
+        /templates\/skills\/code-quality\/SKILL\.md:\d+:.*swarm-core skill "code-quality" references optional script "pr-review-prep"/,
+      ),
+    );
+
+    // Cross-optional script-to-script reference is rejected (must stay in same group or swarm-core).
+    const crossOptionalScripts = SEED_SCRIPTS.map((s) =>
+      s.name === "linear-issue"
+        ? { ...s, source: `${s.source}\n// runScript(ctx, "star-history-refresh")\n` }
+        : s,
+    );
+    expect(
+      checkGroupDefinitions({
+        ...base,
+        groups: BUILTIN_EXTENSION_GROUPS,
+        scripts: crossOptionalScripts,
+      }),
+    ).toContainEqual(
+      expect.stringMatching(
+        /src\/be\/seed-scripts\/catalog\/linear-issue\.ts:\d+:.*script "linear-issue" \(swarm-integrations\) references script "star-history-refresh" in optional group "swarm-github"/,
+      ),
     );
 
     const splitSchedule: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) => {
@@ -160,12 +306,22 @@ describe("check-builtin-extension-groups", () => {
     );
   });
 
-  test("formats the markdown summary table for --print", () => {
+  test("formats the markdown summary table and per-group assignments for --print", () => {
     const table = formatGroupTable();
     expect(table).toContain("`swarm-core`");
     expect(table).toContain("`swarm-integrations`");
     expect(table).toContain("claude-code-changelog-check");
     expect(table).toContain("`artifacts`");
+
+    // P1.H3: verify live group ownership assignments appear below the totals.
+    const coreSection = table.split("### `swarm-core` (required)")[1]?.split("### `")[0] ?? "";
+    expect(coreSection).toContain("`app-sync-run`");
+    expect(coreSection).toContain("`pages`");
+    expect(coreSection).toContain("`pr-review-prep`");
+    const dreamingSection =
+      table.split("### `swarm-dreaming` (optional)")[1]?.split("### `")[0] ?? "";
+    expect(dreamingSection).toContain("`dreaming`");
+    expect(dreamingSection).toContain("`dreaming-daily`");
   });
 });
 
@@ -244,7 +400,7 @@ describe("composeBuiltinCatalog", () => {
       systemDefault: false,
       userInvocable: true,
     });
-    expect(catalog["swarm-integrations"].metadata.skills?.["chat-sdk"]).toEqual({
+    expect(catalog["swarm-core"].metadata.skills?.["chat-sdk"]).toEqual({
       systemDefault: false,
       userInvocable: true,
     });

@@ -42,11 +42,17 @@ export type BuiltinRetiredAsset = {
   readonly reason: string;
 };
 
+export type BuiltinReferenceAllowlistEntry = {
+  readonly asset: string;
+  readonly referencedFrom: string;
+  readonly reason: string;
+};
+
 export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
   {
     name: "swarm-core",
     description:
-      "Required core skills and scripts named by swarm code and prompts: task orchestration, memory, surfaces (pages, apps, data), utilities, and heartbeat checks.",
+      "Required core skills and scripts named by swarm code, prompts, and core skills: task orchestration, memory, surfaces (pages, apps, data), code review, channel replies, utilities, and heartbeat checks.",
     required: true,
     scripts: [
       "app-sync-run",
@@ -57,10 +63,13 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
       "design-system-seed",
       "fetch-readable",
       "get-child-outputs",
+      "gh-pr-snapshot",
+      "github-issues-pull",
       "group-count",
       "heartbeat-jev-gate",
       "json-query",
       "memory-dedup-check",
+      "pr-review-prep",
       "report-progress",
       "schedule-health",
       "smart-recall",
@@ -75,21 +84,29 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
       "agent-browser",
       "apps",
       "asset-namespaces",
+      "babysit-pr",
       "boards-and-sheets",
+      "chat-sdk",
       "code-quality",
+      "code-reviewing",
       "data",
       "db-query-guidance",
       "download-task-attachment",
+      "engineering-standards",
       "heartbeat-runbook",
+      "implementing",
       "kv-storage",
       "learning",
       "memory",
       "pages",
+      "planning",
       "qa-loom",
+      "researching",
       "review-offered-task",
       "scheduled-task-resilience",
       "scheduling",
       "script-workflows",
+      "slack-interaction",
       "swarm-docs",
       "swarm-extensions",
       "swarm-scripts",
@@ -107,22 +124,17 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
   {
     name: "swarm-dev-workflow",
     description:
-      "Development workflow skills synced from ai-toolbox: research, planning, implementation, code review, delegation, and communication.",
+      "Optional development workflow skills synced from ai-toolbox: brainstorming, delegation, handoff, phase running, reviewing, spike, and communication.",
     required: false,
     scripts: [],
     skills: [
       "ask-user",
       "brainstorming",
-      "code-reviewing",
       "comms",
       "delegate-work",
-      "engineering-standards",
       "handoff",
-      "implementing",
       "one-shot",
       "phase-running",
-      "planning",
-      "researching",
       "reviewing",
       "spike",
     ],
@@ -186,8 +198,8 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
     name: "swarm-github",
     description: "GitHub pull request and repository workflows, schedules, scripts, and skills.",
     required: false,
-    scripts: ["gh-pr-snapshot", "github-issues-pull", "pr-review-prep", "star-history-refresh"],
-    skills: ["babysit-pr", "modernize-pr"],
+    scripts: ["star-history-refresh"],
+    skills: ["modernize-pr"],
     workflows: [
       "autopilot",
       "docs-site-releases",
@@ -205,20 +217,18 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
     scripts: ["linear-issue", "slack-thread-flatten"],
     skills: [
       "attio-interaction",
-      "chat-sdk",
       "composio",
       "composio-gmail",
       "composio-google-calendar",
       "composio-google-docs",
       "email-domain-health",
-      "slack-interaction",
     ],
     workflows: ["alerts-triage", "competitor-radar", "gsc-topic-miner", "linear-drain-loop"],
     schedules: ["gtm-weekly-review"],
   },
 ];
 
-/** Assets hard-coded in server/runner code or always-on prompts that must stay in `swarm-core`. */
+/** Assets hard-coded in server/runner code, prompts, or core skills that must stay in `swarm-core`. */
 export const BUILTIN_CORE_REQUIRED_ASSETS: Readonly<{
   scripts: readonly string[];
   skills: readonly string[];
@@ -230,7 +240,10 @@ export const BUILTIN_CORE_REQUIRED_ASSETS: Readonly<{
     "delegate",
     "design-system-seed",
     "get-child-outputs",
+    "gh-pr-snapshot",
+    "github-issues-pull",
     "heartbeat-jev-gate",
+    "pr-review-prep",
     "report-progress",
     "schedule-health",
     "swarm-overview",
@@ -239,17 +252,57 @@ export const BUILTIN_CORE_REQUIRED_ASSETS: Readonly<{
     "wait-for-task",
   ],
   skills: [
+    "apps",
+    "babysit-pr",
+    "boards-and-sheets",
+    "chat-sdk",
     "code-quality",
+    "code-reviewing",
+    "data",
+    "db-query-guidance",
+    "engineering-standards",
     "heartbeat-runbook",
+    "implementing",
     "memory",
+    "pages",
+    "planning",
+    "researching",
     "review-offered-task",
     "scheduling",
+    "slack-interaction",
     "swarm-docs",
     "swarm-scripts",
+    "ui-spec",
     "work-on-task",
+    "workflow-iterate",
     "workflow-suggestion",
   ],
 };
+
+/**
+ * Explicit allowlist for optional-group asset names that appear in prompts or `swarm-core`
+ * assets only conditionally or as non-skill tokens (field names, enum literals).
+ */
+export const BUILTIN_REFERENCE_ALLOWLIST: readonly BuiltinReferenceAllowlistEntry[] = [
+  {
+    asset: "comms",
+    referencedFrom: "src/prompts/session-templates.ts",
+    reason:
+      "Line 339 explicitly says 'when available' for the optional comms skill, and line 757 names the users.metadata.comms field.",
+  },
+  {
+    asset: "comms",
+    referencedFrom: "skill:slack-interaction",
+    reason:
+      "Names the user's metadata.comms preference field on manage-user rather than the comms skill.",
+  },
+  {
+    asset: "reviewing",
+    referencedFrom: "skill:apps",
+    reason:
+      "Lists the task/PR status enum literal 'reviewing' in Table status docs rather than the reviewing skill.",
+  },
+];
 
 /** Unseeded scripts called by seeded workflows; both workflows stay disabled until supplied. */
 export const BUILTIN_EXTERNAL_PREREQUISITES: readonly BuiltinExternalPrerequisite[] = [
