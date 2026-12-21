@@ -98,7 +98,7 @@ function gateInlineInstall(body: unknown): unknown {
 }
 
 const ExtensionAssetRefSchema = z.object({
-  kind: z.enum(["script", "schedule", "workflow", "skill", "agent-profile"]),
+  kind: ExtensionAssetKindSchema,
   name: z.string(),
 });
 

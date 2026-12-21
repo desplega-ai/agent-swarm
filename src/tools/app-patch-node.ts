@@ -2,7 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { AppNodePatchSchema, applyAppNodePatch } from "@/apps/definition-edit";
 import { patchAppFor } from "@/be/resources/apps";
-import { appManager, appWriteOutputShape, appWriteToolResult } from "@/tools/app-write-response";
+import {
+  appManager,
+  appWriteOutputShape,
+  appWriteToolResult,
+  unlessManaged,
+} from "@/tools/app-write-response";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr } from "@/tools/utils";
 
 export const registerAppPatchNodeTool = (server: McpServer) => {
@@ -36,12 +41,15 @@ export const registerAppPatchNodeTool = (server: McpServer) => {
       if ("refused" in manager) return manager.refused;
 
       const startedAt = performance.now();
-      const result = await patchAppFor(
-        manager.principal,
-        { appId, nextDefinition: (stored) => applyAppNodePatch(stored, patch), dryRun },
-        { source: "mcp", writer: { agentId: requestInfo.agentId } },
+      const written = await unlessManaged(() =>
+        patchAppFor(
+          manager.principal,
+          { appId, nextDefinition: (stored) => applyAppNodePatch(stored, patch), dryRun },
+          { source: "mcp", writer: { agentId: requestInfo.agentId } },
+        ),
       );
-      return appWriteToolResult(result, {
+      if ("refused" in written) return written.refused;
+      return appWriteToolResult(written.value, {
         startedAt,
         includeApp,
         verb: `node "${patch.nodeId}" patched`,

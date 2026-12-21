@@ -165,6 +165,8 @@ export interface PagesRepository {
   deleteAppFavorites(appId: string): Promise<void>;
   deleteApp(id: string): Promise<number>;
   appExists(id: string): Promise<boolean>;
+  /** The oldest app with exactly this name (names are not unique), or null. */
+  findOldestAppIdByName(name: string): Promise<string | null>;
   getAppDefinition(id: string): Promise<string | null>;
   /** The columns a recovery snapshot copies, read raw. */
   getStoredApp(
@@ -359,6 +361,13 @@ export abstract class BasePagesRepository implements PagesRepository {
 
   async appExists(id: string): Promise<boolean> {
     return (await this.db.get(sql`SELECT 1 AS present FROM apps WHERE id = ${id}`)) !== null;
+  }
+
+  async findOldestAppIdByName(name: string): Promise<string | null> {
+    const row = await this.db.get<{ id: string }>(
+      sql`SELECT id FROM apps WHERE name = ${name} ORDER BY created_at ASC, id ASC LIMIT 1`,
+    );
+    return row?.id ?? null;
   }
 
   async getAppDefinition(id: string): Promise<string | null> {

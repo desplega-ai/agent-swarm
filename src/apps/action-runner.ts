@@ -7,6 +7,7 @@ import {
 } from "../be/db";
 import { getScriptById } from "../be/scripts/db";
 import { getSavedScriptOwnerAgentId, runSavedScriptAsAgent } from "../be/scripts/run-saved";
+import { principalAssetOwner } from "../extensions/principal";
 import { resolveTemplate } from "../prompts/resolver";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { ontologyChain } from "../utils/origin-chain";
@@ -191,9 +192,17 @@ export async function runAppAction({
     // which scripts an agent can wire into an app.
     const runAsAgentId = getSavedScriptOwnerAgentId(script);
     if (!runAsAgentId) {
+      // A principal-mode extension's package script has no owner: it runs only as its extension,
+      // and no app action runs as an extension yet (src/extensions/principal.ts).
+      const extension = await principalAssetOwner("script", script.id);
       return {
         status: 400 as const,
-        body: { error: "agentId is required: this script has no owning agent to run as" },
+        body: extension
+          ? {
+              error: `an app action cannot run a package script of a principal-mode extension yet: script "${script.name}" belongs to extension "${extension.name}"`,
+              code: "extension_script_not_runnable",
+            }
+          : { error: "agentId is required: this script has no owning agent to run as" },
       };
     }
 

@@ -75,6 +75,8 @@ export const LOCK_ONLY_FIELDS = {
   skill: ["type", "ownerAgentId"],
   // Every profile field is package content already (PACKAGE_FIELDS): a profile has no setting.
   "agent-profile": [],
+  // The app lock refuses every definition write (src/be/resources/apps.ts), not field by field.
+  app: [],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /** The full live row of each kind: the lock compares every locked field against it. */
@@ -84,6 +86,7 @@ type AssetRow = {
   workflow: Workflow;
   skill: Skill;
   "agent-profile": AgentProfileRow;
+  app: { id: string; name: string };
 };
 
 /** Absent, null, "" and {} are one empty value: a write from one to another changes nothing. */

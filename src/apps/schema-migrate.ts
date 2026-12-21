@@ -1112,6 +1112,21 @@ function withModelLocks<T>(
 }
 
 /**
+ * The definition lock, then the locks of `models` in sorted order: the lock order of a
+ * definition write, held for all of `operation`. An extension install takes them before it
+ * opens its transaction, so it can migrate an app inside it (`modelLocksHeld`). `models` must
+ * cover every model of the stored and the next definition.
+ */
+export function withAppLocks<T>(
+  appId: string,
+  models: Iterable<string>,
+  operation: () => T | Promise<T>,
+): Promise<T> {
+  const sorted = [...new Set(models)].sort();
+  return withAppDefinitionLock(appId, () => withModelLocks(appId, sorted, operation));
+}
+
+/**
  * Caller must hold withAppDefinitionLock for the entire read/merge/parse call
  * that produced these definitions. Model locks are nested beneath that lock.
  * The snapshot and writeDefinition callbacks run while both lock levels are
@@ -1163,9 +1178,16 @@ export async function migrateAppSchema<T>(input: {
   forceElementBreak?: string[];
   snapshot: () => void | Promise<void>;
   writeDefinition: () => T | Promise<T>;
+  /**
+   * The caller holds the definition lock and every model lock (`withAppLocks`) and may run
+   * this inside its own transaction. Taking them again here would deadlock.
+   */
+  modelLocksHeld?: boolean;
 }): Promise<{ result: T; migration: AppMigrationReport }> {
   const migration = input.migration ?? {};
-  const modelNames = migrationLockModels(input.previousDefinition, input.nextDefinition, migration);
+  const modelNames = input.modelLocksHeld
+    ? []
+    : migrationLockModels(input.previousDefinition, input.nextDefinition, migration);
   return withModelLocks(input.appId, modelNames, async () => {
     const plan = await buildPlan(
       input.appId,

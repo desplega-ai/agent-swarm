@@ -61,6 +61,16 @@ export function pagesContract(engine: ContractEngine): void {
       ).toEqual(["c:Gamma", "a:alpha"]);
     });
 
+    test("findOldestAppIdByName matches the exact name, oldest first", async () => {
+      await app("y", "dup", T1);
+      await app("x", "dup", T1);
+      await app("w", "Dup", T0);
+      await app("v", "dupe", T0);
+      // Same created_at: the lower id wins. Case and prefixes do not match.
+      expect(await repo.findOldestAppIdByName("dup")).toBe("x");
+      expect(await repo.findOldestAppIdByName("du")).toBeNull();
+    });
+
     test("apps: update, raw reads, favorites and delete", async () => {
       await app("a", "alpha", T0);
       expect(

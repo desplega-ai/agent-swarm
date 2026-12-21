@@ -19,8 +19,13 @@
  * `parseAppDefinition` with the writer: the agent id and the user flag of the request, which
  * can differ from the principal (an operator key with X-Agent-ID).
  *
+ * The managed lock: an extension owns the whole definition of an app it manages (its
+ * `extension_assets` row is `managed`). Replace, patch, rollback and delete refuse it with
+ * ResourceManagedError (409 `managed_by_extension`) until someone detaches it. A dry run writes
+ * nothing and passes. Create and import make a new app, which no extension manages yet.
+ *
  * App rows, per-user config, queries, sync and action runs are not the definition: their
- * routes and tools keep their `app.use` checks. scripts/check-resource-writes.ts keeps
+ * routes and tools keep their `app.use` checks, and the managed lock never applies to them. scripts/check-resource-writes.ts keeps
  * src/http/ and src/tools/ off the raw definition writes. The operations end in `For`
  * because the raw functions own the plain names (`createApp`), and the guard matches by name.
  */
@@ -31,7 +36,7 @@ import {
   type AppValidationIssue,
   parseAppDefinition,
 } from "../../apps/definition";
-import { purgeAppPresenceRooms, purgeAppRows } from "../../apps/row-store";
+import { appsNamespace, purgeAppPresenceRooms, purgeAppRows } from "../../apps/row-store";
 import {
   type AppMigration,
   type AppMigrationReport,
@@ -56,8 +61,10 @@ import {
   commitAppDefinitionWrite,
 } from "../../apps/write";
 import { can, type RbacCheck, type RbacPrincipal } from "../../rbac";
-import { ResourceForbiddenError, ResourceNotFoundError } from "./errors";
-import { type Gate, precheck } from "./gates";
+import { managedOwner } from "../extensions/ownership";
+import { getStorage } from "../storage";
+import { ResourceForbiddenError, ResourceManagedError, ResourceNotFoundError } from "./errors";
+import { type Gate, lockManagedAsset, precheck } from "./gates";
 
 type Source = "http" | "mcp";
 
@@ -101,6 +108,28 @@ function parseContext(writer: AppWriter) {
     writerAgentId: writer.agentId ?? null,
     ...(writer.isUser === undefined ? {} : { writerIsUser: writer.isUser }),
   };
+}
+
+/** The managed lock of a definition write: `fields` are the package fields it would write. */
+async function lockManagedApp(appId: string, fields: string[]): Promise<void> {
+  const app = await getStorage().repos.pages.findApp(appId);
+  const owner = app ? await managedOwner("app", app) : null;
+  if (!app || !owner) return;
+  throw new ResourceManagedError(
+    "app",
+    app,
+    { id: owner.extensionId, name: owner.extensionName },
+    fields.length > 0 ? fields : ["definition"],
+  );
+}
+
+/** The package fields a write names. */
+function namedFields(input: { name?: unknown; description?: unknown }, definition: boolean) {
+  return [
+    ...(input.name === undefined ? [] : ["name"]),
+    ...(input.description === undefined ? [] : ["description"]),
+    ...(definition ? ["definition"] : []),
+  ];
 }
 
 /**
@@ -154,6 +183,7 @@ export async function replaceAppFor(
 ): Promise<ReplaceAppResult> {
   recheck(principal, appId, source);
   if (!(await getApp(appId))) return { ok: false, reason: "not-found" };
+  await lockManagedApp(appId, namedFields(input, input.definition !== undefined));
   return withAppDefinitionLock(appId, async (): Promise<ReplaceAppResult> => {
     const existing = await getApp(appId);
     if (!existing) return { ok: false, reason: "not-found" };
@@ -209,6 +239,7 @@ export async function patchAppFor(
   { source, writer }: WriteContext,
 ): Promise<AppDefinitionWriteResult> {
   recheck(principal, input.appId, source);
+  if (!input.dryRun) await lockManagedApp(input.appId, namedFields(input, true));
   return commitAppDefinitionWrite({
     ...input,
     writerAgentId: writer.agentId,
@@ -223,6 +254,7 @@ export async function rollbackAppFor(
   { source, writer }: WriteContext,
 ): ReturnType<typeof rollbackApp> {
   recheck(principal, input.appId, source);
+  await lockManagedApp(input.appId, ["definition"]);
   return rollbackApp({
     ...input,
     changedByAgentId: writer.agentId,
@@ -240,6 +272,7 @@ export async function deleteAppFor(
   recheck(principal, appId, source);
   const app = await getApp(appId);
   if (!app) throw new ResourceNotFoundError("app not found");
+  await lockManagedAsset("app", app, "delete");
   let deleted = false;
   // Intentional float-model asymmetry: DELETE bypasses the ElementRef compatibility
   // gate; consumers of the removed app degrade to the Phase 6 error card.
@@ -262,4 +295,99 @@ export async function importAppFor(
 ): Promise<AppImportResult> {
   recheck(principal, undefined, options.source);
   return importAppBundle(bundle, { keepId: options.keepId, writer: options.writer });
+}
+
+// ─── The extension installer ────────────────────────────────────────────────
+
+/**
+ * The definition an extension package writes. The installer (src/be/extensions/assets.ts) has
+ * already replaced each script reference with the ID of the package script it names.
+ */
+export type ManagedAppInput = { name: string; description: string | null; definition: unknown };
+
+export type ManagedAppWrite =
+  | { ok: true; appId: string }
+  | { ok: false; issues: AppValidationIssue[] };
+
+/**
+ * The writes of the extension installer, inside its install, activation or uninstall
+ * transaction. The install or activation of the extension authorizes them, so they check no
+ * `app.manage`, as the installer writes every other kind. `agentId` is the `ext:` agent of a
+ * legacy installation, null in principal mode: an app records no creator, and its snapshots
+ * record this agent. The definition gets the same parse as `app-upsert`. A failure returns its
+ * issues and writes nothing: the installer then rolls the whole transaction back.
+ */
+export async function createManagedApp(
+  input: ManagedAppInput,
+  agentId: string | null,
+): Promise<ManagedAppWrite> {
+  const parsed = await parseAppDefinition(
+    input.definition,
+    parseContext({ agentId: agentId ?? undefined }),
+  );
+  if (!parsed.success) return { ok: false, issues: parsed.issues };
+  const app = await createApp({
+    name: input.name,
+    description: input.description ?? undefined,
+    definition: parsed.definition,
+  });
+  return { ok: true, appId: app.id };
+}
+
+/**
+ * Write a new package version of a managed app: parse, then `migrateAppSchema` with no
+ * directive, so rows survive and a change that would drop row data is refused, as `app-upsert`
+ * refuses it. The caller holds the app's locks (`withAppLocks`, taken before its transaction).
+ */
+export async function updateManagedApp(
+  appId: string,
+  input: ManagedAppInput,
+  agentId: string | null,
+): Promise<ManagedAppWrite> {
+  const existing = await getApp(appId);
+  if (!existing) return { ok: false, issues: [{ path: "app", message: "app not found" }] };
+  const parsed = await parseAppDefinition(input.definition, {
+    ...parseContext({ agentId: agentId ?? undefined }),
+    currentAppId: appId,
+    existingDefinition: existing.definition,
+  });
+  if (!parsed.success) return { ok: false, issues: parsed.issues };
+  try {
+    await migrateAppSchema({
+      appId,
+      previousDefinition: appDefinitionNeedsRepair(existing) ? undefined : existing.definition,
+      previousRawDefinition: existing.definition,
+      nextDefinition: parsed.definition,
+      modelLocksHeld: true,
+      snapshot: async () => {
+        await snapshotApp(appId, agentId ?? undefined);
+      },
+      writeDefinition: () =>
+        updateApp(appId, {
+          name: input.name,
+          description: input.description,
+          definition: parsed.definition,
+        }),
+    });
+  } catch (error) {
+    if (error instanceof AppSchemaMigrationError) return { ok: false, issues: error.issues };
+    throw error;
+  }
+  return { ok: true, appId };
+}
+
+/**
+ * The managed app holds data: an entry in its row namespace (rows, their index or sync state).
+ * The installer then releases it to the user instead of deleting it. The caller holds the
+ * app's locks, so no row write lands between this check and `deleteManagedApp`.
+ */
+export async function managedAppHoldsRows(appId: string): Promise<boolean> {
+  const kv = getStorage().repos.kv;
+  return (await kv.countLiveEntries(appsNamespace(appId), Date.now(), {})) > 0;
+}
+
+/** Delete a managed app that holds no data (`managedAppHoldsRows`), and then its presence rooms. */
+export async function deleteManagedApp(appId: string): Promise<void> {
+  await deleteApp(appId);
+  getStorage().afterCommit(() => purgeAppPresenceRooms(appId));
 }

@@ -3165,6 +3165,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -3469,6 +3478,7 @@ export interface paths {
                                 }[];
                                 createdAt: string;
                                 updatedAt: string;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             };
                             syncStatus?: {
                                 [key: string]: {
@@ -3617,6 +3627,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -3655,6 +3674,15 @@ export interface paths {
                 };
                 /** @description App not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3782,6 +3810,15 @@ export interface paths {
                 };
                 /** @description App not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -35814,6 +35851,11 @@ export interface components {
                     /** @description Bundle directory holding the template `config.json` and the files that its `files` map declares. */
                     dir: string;
                 }[];
+                /** @description Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows. */
+                apps?: {
+                    /** @description Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
+                    file: string;
+                }[];
             };
             /** Format: uri */
             homepage?: string;
@@ -35866,7 +35908,7 @@ export interface components {
         };
         ExtensionLiveAsset: {
             /** @enum {string} */
-            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
             id: string;
             /** @description The live name */
             name: string;
@@ -37459,7 +37501,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                 id: string;
             };
             cookie?: never;
@@ -37474,7 +37516,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                        kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                         id: string;
                         name: string;
                         detached: boolean;
@@ -37538,27 +37580,27 @@ export interface operations {
                         assets: {
                             created: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                             updated: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                             skipped: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                         } | null;
@@ -37737,12 +37779,12 @@ export interface operations {
                         assets: {
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
                                 name: string;
                             }[];
                         };

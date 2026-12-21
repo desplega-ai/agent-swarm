@@ -76,6 +76,8 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 
 An extension can also ship reusable agent profiles: `assets.agentProfiles: [{ name: "<extension name>-coder", dir: "profiles/coder" }]`, where `profiles/coder/` holds a template `config.json` (the format of `templates/official/coder/config.json`) and the files its `files` map names. A profile is inert text. Installing it creates no agent and runs no setup script. A person or the Lead creates a worker from it with `runtime-pool-create-agent` and `agentProfile: { id, revision }` (read both from `GET /api/agent-profiles`). The worker gets a copy once: later package updates never change it. The install refuses a file that a new worker would refuse: a `soulMd` or `identityMd` file above 10,000 characters, a `claudeMd` or `toolsMd` file above 20,000, or a `heartbeatMd` item under `## Tracked Items` without `DELETE <MM-DD>` or a 📌 pin.
 
+An extension can also ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. The file is the app export format (`swarm-app-bundle/v1`, from `GET /api/apps/{id}/export`) with `rows: {}`, and its `app.name` starts with `<extension name>-`. A script action names a script by an ID from the bundle's `scripts` list, and each entry there names a script of `assets.scripts`: install binds the action to that package script. An upgrade migrates the app and keeps its rows; one that would drop row data fails and changes nothing. While the extension manages the app, every definition write (`app-upsert`, `app-patch`, `app-patch-node`, `app-rollback`, HTTP PUT, PATCH, rollback, DELETE) is refused with `managed_by_extension`: detach it first. Rows stay writable. Uninstall deletes an app only when it holds no rows. Known gap: in the current (principal) install mode, an app action cannot run a package script yet (400 `extension_script_not_runnable`).
+
 Only `runtime: "api"` is supported. Inline and catalog bundles use the same manifest and referenced files.
 
 ### Inline bundle
@@ -95,7 +97,7 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 }
 ```
 
-`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, and for each agent profile `dir` its `config.json` plus the files that config declares. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full bundle again under the same name; it adds a new version.
+`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, for each agent profile `dir` its `config.json` plus the files that config declares, and each app `file`. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full bundle again under the same name; it adds a new version.
 
 `assets.hooks` is optional. A bundle without hooks has no handlers: it ships only assets (for example a script and the schedule that runs it) and must declare at least one. Leave `hooks.ts` out of `files` then, or install rejects it as unreferenced.
 

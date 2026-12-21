@@ -46,6 +46,7 @@ export const EDITABLE_FIELDS: Record<ExtensionAssetKind, readonly string[]> = {
     "key",
   ],
   skill: ["isEnabled"],
+  app: [],
 };
 
 /** True when the user can change `field` of the asset. Any field of an unmanaged asset is free. */
@@ -64,6 +65,7 @@ const EDITABLE_SUMMARY: Record<ExtensionAssetKind, string> = {
     "the enabled state, timing, timezone, setup values, priority, target agent, model and tags",
   workflow: "the enabled state, setup values, inputs, triggers, cooldown and description",
   skill: "the enabled state",
+  app: "its rows and your own settings",
 };
 
 export function editableSummary(kind: ExtensionAssetKind): string {
@@ -75,6 +77,7 @@ const KIND_NOUNS: Record<ExtensionAssetKind, string> = {
   schedule: "schedule",
   workflow: "workflow",
   skill: "skill",
+  app: "app",
 };
 
 export function assetKindNoun(kind: ExtensionAssetKind): string {
@@ -98,6 +101,8 @@ export function assetHref(kind: ExtensionAssetKind, id: string): string {
       return `/workflows/${encoded}`;
     case "skill":
       return `/skills/${encoded}`;
+    case "app":
+      return `/apps/${encoded}`;
   }
 }
 
