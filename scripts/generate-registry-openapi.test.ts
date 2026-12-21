@@ -61,10 +61,12 @@ type GeneratedOpenApi = {
   components: {
     schemas: {
       ResolvedExtensionListing: {
+        required?: string[];
         properties: {
           visibility?: unknown;
           icon: UnionStringSchema;
           cover: UnionStringSchema;
+          enableWarning?: StringSchema;
           score?: { type?: string };
         };
       };
@@ -118,6 +120,7 @@ type GeneratedListingJsonSchema = {
     example: ExampleSchemaShape;
     icon: UnionStringSchema;
     cover: UnionStringSchema;
+    enableWarning?: StringSchema;
     media: {
       properties: {
         screenshots: { items: UnionStringSchema };
@@ -192,6 +195,15 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
     // No customer visibility or 401 responses in v1; search params present on /v1/extensions.
     expect(spec.components.schemas.ResolvedExtensionListing.properties.visibility).toBeUndefined();
     expect(spec.components.schemas.ResolvedExtensionListing.properties.score?.type).toBe("number");
+    for (const warningSchema of [
+      listingJson.properties.enableWarning,
+      spec.components.schemas.ResolvedExtensionListing.properties.enableWarning,
+    ]) {
+      expect(warningSchema).toMatchObject({ type: "string", minLength: 1, maxLength: 300 });
+    }
+    expect(spec.components.schemas.ResolvedExtensionListing.required).not.toContain(
+      "enableWarning",
+    );
     const queryNames = (spec.paths["/v1/extensions"].get.parameters ?? [])
       .filter((p) => p.in === "query")
       .map((p) => p.name);

@@ -339,6 +339,14 @@ const sharedListingFields = {
   related: z.array(ExtensionNameSchema).max(16).optional(),
   featured: z.boolean().optional(),
   featuredRank: z.number().int().nonnegative().optional(),
+  enableWarning: z
+    .string()
+    .min(1)
+    .max(300)
+    .optional()
+    .describe(
+      "What an administrator must know before enabling the extension. The marketplace install dialog shows it and leaves enable unchecked.",
+    ),
   example: ExtensionExampleSchema.optional(),
 };
 

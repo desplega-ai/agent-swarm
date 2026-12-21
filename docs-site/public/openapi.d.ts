@@ -35961,6 +35961,8 @@ export interface components {
             related?: string[];
             featured?: boolean;
             featuredRank?: number;
+            /** @description What an administrator must know before enabling the extension. The marketplace install dialog shows it and leaves enable unchecked. */
+            enableWarning?: string;
             example?: components["schemas"]["ExtensionExample"];
             /** @description Short description from the extension manifest. */
             description: string;

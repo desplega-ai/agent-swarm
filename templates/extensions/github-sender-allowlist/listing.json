@@ -10,6 +10,7 @@
   ],
   "icon": "media/icon.webp",
   "cover": "media/cover.webp",
+  "enableWarning": "With empty lists it blocks every GitHub sender, in every repository. Add the senders in Manage first, then turn it on.",
   "pricing": { "kind": "free" },
   "needs": [
     {

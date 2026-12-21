@@ -3089,6 +3089,12 @@
             "type": "integer",
             "minimum": 0
           },
+          "enableWarning": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "What an administrator must know before enabling the extension. The marketplace install dialog shows it and leaves enable unchecked."
+          },
           "example": {
             "$ref": "#/components/schemas/ExtensionExample"
           },
