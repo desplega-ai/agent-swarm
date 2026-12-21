@@ -23,7 +23,7 @@ export function validateBundleStructure(
   const parsedManifest = parseExtensionManifest(input.manifest, options);
   const pathDiagnostics = Object.keys(input.files)
     .filter((path) => !isSafeBundlePath(path))
-    .map((path) => `Unsafe bundle file path: ${JSON.stringify(path)}`);
+    .map((path) => `Unsafe extension file path: ${JSON.stringify(path)}`);
   if (!parsedManifest.success) {
     return {
       ok: false,

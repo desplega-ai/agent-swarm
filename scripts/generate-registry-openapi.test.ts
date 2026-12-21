@@ -6,8 +6,8 @@ import {
   ResolvedExtensionListingAssetSchema,
 } from "@desplega/extensions/listing";
 import {
-  RegistryBundleResponseSchema,
-  RegistryPackageMediaSchema,
+  RegistryExtensionMediaSchema,
+  RegistryExtensionVersionResponseSchema,
 } from "@desplega/extensions/registry";
 import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
 import { buildExtensionListingSchema, LISTING_SCHEMA_ID } from "./build-extension-listing-schema";
@@ -29,17 +29,33 @@ type UnionStringSchema = {
   anyOf?: StringSchema[];
 };
 
+type ExampleNodeSchema = {
+  properties?: { type?: { const?: string; enum?: string[] } };
+};
+
+type ExampleSchemaShape = {
+  anyOf?: Array<{
+    required?: string[];
+    additionalProperties?: unknown;
+    properties?: {
+      version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
+      nodes?: { items?: { anyOf?: ExampleNodeSchema[]; oneOf?: ExampleNodeSchema[] } };
+    };
+  }>;
+};
+
 type GeneratedOpenApi = {
   paths: {
-    "/v1/packages": {
+    "/v1/extensions": {
       get: {
+        operationId?: string;
         parameters?: Array<{ name: string; in: string }>;
         responses: Record<string, unknown>;
       };
     };
-    "/v1/packages/{name}": { get: { responses: Record<string, unknown> } };
-    "/v1/packages/{name}/versions/{version}/bundle": {
-      get: { responses: Record<string, unknown> };
+    "/v1/extensions/{name}": { get: { operationId?: string; responses: Record<string, unknown> } };
+    "/v1/extensions/{name}/versions/{version}": {
+      get: { operationId?: string; responses: Record<string, unknown> };
     };
   };
   components: {
@@ -72,22 +88,20 @@ type GeneratedOpenApi = {
           preview: UnionStringSchema;
         };
       };
-      ExtensionExample: {
-        anyOf?: Array<{
-          required?: string[];
-          additionalProperties?: unknown;
-          properties?: {
-            version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
-          };
-        }>;
-      };
+      ExtensionExample: ExampleSchemaShape;
       ExtensionListingAccent: {
         properties: {
           background: StringSchema;
           object: StringSchema;
         };
       };
-      RegistryBundleResponse: {
+      RegistryExtensionListResponse: {
+        required?: string[];
+        properties: {
+          extensions?: unknown;
+        };
+      };
+      RegistryExtensionVersionResponse: {
         properties: {
           files: { propertyNames?: StringSchema };
         };
@@ -101,15 +115,7 @@ type GeneratedListingJsonSchema = {
   additionalProperties: boolean;
   required: string[];
   properties: {
-    example: {
-      anyOf?: Array<{
-        required?: string[];
-        additionalProperties?: unknown;
-        properties?: {
-          version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
-        };
-      }>;
-    };
+    example: ExampleSchemaShape;
     icon: UnionStringSchema;
     cover: UnionStringSchema;
     media: {
@@ -161,29 +167,46 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
   const listingJson = JSON.parse(buildExtensionListingSchema()) as GeneratedListingJsonSchema;
   const manifestJson = JSON.parse(buildExtensionManifestSchema()) as { $id: string };
 
-  test("published JSON Schemas carry their public $id URLs and v1 OpenAPI matches section 8", () => {
+  test("published JSON Schemas carry their public $id URLs and v1 OpenAPI matches sections 8 and 9", () => {
     expect(manifestJson.$id).toBe(MANIFEST_SCHEMA_ID);
     expect(listingJson.$id).toBe(LISTING_SCHEMA_ID);
     expect(listingJson.required).toEqual(["title"]);
     expect(listingJson.additionalProperties).toBe(false);
 
-    // No customer visibility or 401 responses in v1; search params present on /v1/packages.
+    // Routes and list body follow section 9 naming (/v1/extensions, { extensions: [...] }).
+    expect(Object.keys(spec.paths)).toEqual([
+      "/v1/extensions",
+      "/v1/extensions/{name}",
+      "/v1/extensions/{name}/versions/{version}",
+    ]);
+    expect(spec.paths["/v1/extensions"].get.operationId).toBe("registry_list_extensions");
+    expect(spec.paths["/v1/extensions/{name}"].get.operationId).toBe("registry_get_extension");
+    expect(spec.paths["/v1/extensions/{name}/versions/{version}"].get.operationId).toBe(
+      "registry_get_extension_version",
+    );
+    expect(spec.components.schemas.RegistryExtensionListResponse.required).toEqual(["extensions"]);
+    expect(
+      spec.components.schemas.RegistryExtensionListResponse.properties.extensions,
+    ).toBeDefined();
+
+    // No customer visibility or 401 responses in v1; search params present on /v1/extensions.
     expect(spec.components.schemas.ResolvedExtensionListing.properties.visibility).toBeUndefined();
     expect(spec.components.schemas.ResolvedExtensionListing.properties.score?.type).toBe("number");
-    const queryNames = (spec.paths["/v1/packages"].get.parameters ?? [])
+    const queryNames = (spec.paths["/v1/extensions"].get.parameters ?? [])
       .filter((p) => p.in === "query")
       .map((p) => p.name);
     expect(queryNames).toEqual(["q", "category", "limit"]);
-    expect(Object.keys(spec.paths["/v1/packages"].get.responses)).toEqual(["200"]);
-    expect(Object.keys(spec.paths["/v1/packages/{name}"].get.responses)).toEqual(["200", "404"]);
+    expect(Object.keys(spec.paths["/v1/extensions"].get.responses)).toEqual(["200"]);
+    expect(Object.keys(spec.paths["/v1/extensions/{name}"].get.responses)).toEqual(["200", "404"]);
     expect(
-      Object.keys(spec.paths["/v1/packages/{name}/versions/{version}/bundle"].get.responses),
+      Object.keys(spec.paths["/v1/extensions/{name}/versions/{version}"].get.responses),
     ).toEqual(["200", "404"]);
 
     // Resolved assets[].path is optional (inline script-backed schedules have no file).
     expect(spec.components.schemas.ExtensionListingAsset.required).not.toContain("path");
 
-    // ExtensionExample has a v1 graph branch (additionalProperties allowed) and a v2+ open branch.
+    // ExtensionExample has a v1 graph branch (additionalProperties allowed, node type "extension")
+    // and a v2+ open branch.
     for (const exampleSchema of [
       spec.components.schemas.ExtensionExample,
       listingJson.properties.example,
@@ -192,15 +215,23 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
       const [v1Branch, futureBranch] = exampleSchema.anyOf!;
       expect(v1Branch?.required).toEqual(["version", "nodes", "edges"]);
       expect(v1Branch?.additionalProperties).toEqual({});
+      const nodeVariants =
+        v1Branch?.properties?.nodes?.items?.anyOf ??
+        v1Branch?.properties?.nodes?.items?.oneOf ??
+        [];
+      const nodeTypes = nodeVariants.map(
+        (variant) => variant.properties?.type?.const ?? variant.properties?.type?.enum?.[0],
+      );
+      expect(nodeTypes).toEqual(["event", "extension", "result"]);
       expect(futureBranch?.required).toEqual(["version"]);
       expect(futureBranch?.properties?.version?.minimum).toBe(2);
       expect(futureBranch?.additionalProperties).toEqual({});
     }
   });
 
-  test("bundle path patterns (files propertyNames and assets[].path) match Zod", () => {
+  test("file path patterns (files propertyNames and assets[].path) match Zod", () => {
     const propertyNames =
-      spec.components.schemas.RegistryBundleResponse.properties.files.propertyNames;
+      spec.components.schemas.RegistryExtensionVersionResponse.properties.files.propertyNames;
     const assetPath = spec.components.schemas.ExtensionListingAsset.properties.path;
     expect(propertyNames).toBeDefined();
     expect(propertyNames?.minLength).toBe(1);
@@ -227,7 +258,7 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
       expect(matchesStringSchema(propertyNames!, filePath)).toBe(false);
       expect(matchesStringSchema(assetPath, filePath)).toBe(false);
       expect(
-        RegistryBundleResponseSchema.safeParse({
+        RegistryExtensionVersionResponseSchema.safeParse({
           manifest: VALID_MANIFEST,
           files: { [filePath]: "x" },
           contentHash: VALID_HASH,
@@ -254,7 +285,7 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
       expect(matchesStringSchema(propertyNames!, filePath)).toBe(true);
       expect(matchesStringSchema(assetPath, filePath)).toBe(true);
       expect(
-        RegistryBundleResponseSchema.safeParse({
+        RegistryExtensionVersionResponseSchema.safeParse({
           manifest: VALID_MANIFEST,
           files: { [filePath]: "x" },
           contentHash: VALID_HASH,
@@ -325,7 +356,9 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
     ]) {
       expect(matchesStringSchema(openApiVideoUrl!, badUrl)).toBe(false);
       expect(matchesStringSchema(listingVideoUrl!, badUrl)).toBe(false);
-      expect(RegistryPackageMediaSchema.safeParse({ video: { url: badUrl } }).success).toBe(false);
+      expect(RegistryExtensionMediaSchema.safeParse({ video: { url: badUrl } }).success).toBe(
+        false,
+      );
     }
     expect(matchesStringSchema(openApiVideoUrl!, "https://registry.agent-swarm.dev/demo.mp4")).toBe(
       true,

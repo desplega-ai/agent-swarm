@@ -28,7 +28,7 @@ export function buildExtensionListingSchema(): string {
     $id: LISTING_SCHEMA_ID,
     title: "Agent Swarm extension listing",
     description:
-      "Author-written marketplace metadata for an Agent Swarm extension package (listing.json or listing.yaml, outside the bundle content hash). Build-owned fields (publisher, verified, source, events, operations, full assets, accent, contentHash, score) are never author-written. Zod (`ExtensionListingSchema`) is the validation authority for example graph invariants and URL/path refinements.",
+      "Author-written marketplace metadata for an Agent Swarm extension (listing.json or listing.yaml, outside the content hash). Build-owned fields (publisher, verified, source, events, operations, full assets, accent, contentHash, score) are never author-written. Zod (`ExtensionListingSchema`) is the validation authority for example graph invariants and URL/path refinements.",
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
