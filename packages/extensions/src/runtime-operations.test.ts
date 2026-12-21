@@ -71,7 +71,7 @@ describe("extension state", () => {
     }
     expect(EXTENSION_SCOPE_OPERATIONS).toContain(TASK_CONTENT_READ_OPERATION);
     expect(EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS[TASK_CONTENT_READ_OPERATION]).toBe(
-      "Read the full text and output of every task in this swarm through its hooks",
+      "Read the full text, output, and metadata of every task in task hooks (does not cover pre.task.create or tool-call hooks)",
     );
     for (const op of EXTENSION_MEMORY_WRITE_OPERATIONS) {
       expect((EXTENSION_RUNTIME_OPERATIONS as readonly string[]).includes(op)).toBe(true);

@@ -10,7 +10,7 @@ export const config = z.object({
 const manifest = {
   name: "notify-on-complete",
   description: "Posts a short summary to a Slack channel when a task completes or fails",
-  version: "1.0.0",
+  version: "1.0.1",
   runtime: "api",
   assets: { hooks: "hooks.ts" },
   config,

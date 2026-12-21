@@ -333,9 +333,9 @@ export async function activateVersionWithGrants(
     ? plannedRuntimeGrants(version, existingGranted, ungranted, modifiedMemoryScripts)
     : { operations: [], skipped: null };
   const toGrant = grantPlan.operations;
-  // An upgrade keeps `task-content-read` when the previously active version holds it.
+  // An upgrade keeps an existing `task-content-read` grant, including under `force: true`.
   const carriedTaskContent =
-    runsAsExtension && !opts.force && version > current.activeVersion
+    runsAsExtension && version > current.activeVersion
       ? await activeTaskContentGrant(current)
       : null;
   // Another version would run as the extension: refuse while its code uses operations that it
@@ -379,7 +379,6 @@ export async function activateVersionWithGrants(
         const before = await getExtensionById(id);
         const carriedInTx =
           before &&
-          !opts.force &&
           version > before.activeVersion &&
           (before.identityMode === "principal" || snapshot.identityMode === "principal")
             ? await activeTaskContentGrant(before)
@@ -545,7 +544,8 @@ export async function installExtensionWithAssets(
         !installed.contentDeduped &&
         target !== null &&
         before &&
-        target !== before.activeVersion
+        target !== before.activeVersion &&
+        extension.activeVersion === target
       ) {
         await carryTaskContentGrant({
           extension,

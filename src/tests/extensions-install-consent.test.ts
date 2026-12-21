@@ -22,13 +22,16 @@ import {
   getExtensionVersion,
   listExtensionRuns,
 } from "../be/extensions/db";
+import { upgradeExtensionTaskContentGrants } from "../be/extensions/task-content-grant-upgrade";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { getStorage } from "../be/storage";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { activeRunBinding, resolveExtensionPrincipal } from "../extensions/principal";
 import {
   addRuntimeGrants,
+  changeRuntimeGrants,
   replaceRuntimeGrants,
+  revokeRuntimeGrants,
   scanRuntimeOperations,
 } from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
@@ -1039,9 +1042,187 @@ describe("task-content-read scan and upgrade carry-over", () => {
       `const e = (api: any) => { api.on("post.task.created", (ev: any) => JSON.stringify(ev.task)); };`,
       `const e = (api: any) => { api.on("post.task.created", ({ task, ...rest }: any) => [task.id, rest]); };`,
       `const e = (api: any) => { for (const name of ["post.task.completed"]) api.on(name, (ev: any) => ev); };`,
+      // Destructured .on, renamed receiver, bracket access, bound .on, and function arguments.
+      `const e = ({ on }: any) => { on("post.task.completed", (ev: any) => ev.output); };`,
+      `const EVS = ["post.task.completed"]; const e = (x: any) => { for (const ev of EVS) x.on(ev, (ev: any) => ev.output); };`,
+      `const e = (x: any) => { for (const ev of getEvents()) x.on(ev, (ev: any) => ev.output); };`,
+      `const e = (api: any) => { api["on"]("post.task.completed", (ev: any) => ev.output); };`,
+      `const e = (api: any) => { const reg = api.on.bind(api); reg("post.task.completed", (ev: any) => ev.output); };`,
+      `const e = (api: any) => { api.on("post.task.completed", function (ev: any) { void ev; return arguments[0].output; }); };`,
+      `const e = (api: any) => { api.on("post.task.completed", function () { return arguments[0].output; }); };`,
     ]) {
       expect(scan(source).used).toEqual([TASK_CONTENT_READ_OPERATION]);
     }
+  });
+
+  test("staged install does not pre-carry task-content-read, removal clears all stored versions, and force upgrade preserves an existing grant", async () => {
+    const base = await loadBundleFixture("minimal");
+    const taskHookBundle = (name: string, version: string, tag: string, extraCall = "") =>
+      ({
+        manifest: { ...base.manifest, name, version },
+        files: {
+          "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    ${extraCall}
+    if (event.task.task?.includes("${tag}")) await ctx.state.incr("hit");
+  });
+};
+export default extension;
+`,
+        },
+      }) satisfies BundleFixture;
+
+    // Variant 1 (P2.H1): stage v2 while v1 holds task-content-read, then remove on v1, then activate v2.
+    const v1 = await installInline(admin, taskHookBundle("tc-staged-revoke", "1.0.0", "v1"));
+    expect(v1.status).toBe(200);
+    const id = (v1.body.extension as { id: string }).id;
+    await enableExtension(id);
+
+    const stagedV2 = await installInline(
+      { kind: "agent", agentId: leadId },
+      taskHookBundle("tc-staged-revoke", "1.1.0", "v2"),
+    );
+    expect(stagedV2.status).toBe(200);
+    expect(stagedV2.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
+    // Staged v2 must NOT pre-carry task-content-read before activation.
+    expect(await grantRows(id, 2)).toEqual([]);
+
+    const v1Hash = (await getExtensionVersion(id, 1))!.contentHash;
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 1,
+      contentHash: v1Hash,
+      add: [],
+      remove: [TASK_CONTENT_READ_OPERATION],
+      actor: ADMIN,
+    });
+    // Activating staged v2 without force is refused, and with force does not restore task-content-read.
+    expect((await activate(editor, id, 2)).status).toBe(409);
+    const forcedWithout = await dispatch(editor, `/api/extensions/${id}/activate-version`, {
+      version: 2,
+      force: true,
+    });
+    expect(forcedWithout.status).toBe(200);
+    expect(await grantRows(id, 2)).toEqual([]);
+
+    // Re-adding task-content-read on active v2 restores carry-over, including on a force: true upgrade.
+    const v2Hash = (await getExtensionVersion(id, 2))!.contentHash;
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: v2Hash,
+      add: [TASK_CONTENT_READ_OPERATION],
+      remove: [],
+      actor: ADMIN,
+    });
+    const stagedV3 = await installInline(
+      { kind: "agent", agentId: leadId },
+      taskHookBundle("tc-staged-revoke", "1.2.0", "v3", `${DB_QUERY};`),
+    );
+    expect(stagedV3.status).toBe(200);
+    expect(stagedV3.body.extension).toMatchObject({ version: 3, activeVersion: 2 });
+    // v3 needs db-query (ungranted), so editor activates with force: true.
+    // Carry keeps existing task-content-read, while force still grants no new db-query.
+    const forcedWithCarry = await dispatch(editor, `/api/extensions/${id}/activate-version`, {
+      version: 3,
+      force: true,
+    });
+    expect(forcedWithCarry.status).toBe(200);
+    expect(forcedWithCarry.body.autoGranted).toEqual([]);
+    expect((await grantRows(id, 3)).map((row) => row.operation)).toEqual([
+      TASK_CONTENT_READ_OPERATION,
+    ]);
+
+    // Variant 2 & 3: one-time boot step grants all stored versions (v1, v2, v3); removing via
+    // PATCH, PUT, or DELETE clears task-content-read across every stored version so rollback or
+    // activating another version never brings it back.
+    await getStorage().repos.maintenance.deleteStatesLike("extension-task-content-grant-v1");
+    expect(await upgradeExtensionTaskContentGrants()).toBe(true);
+    expect((await grantRows(id, 1)).map((r) => r.operation)).toEqual([TASK_CONTENT_READ_OPERATION]);
+    expect((await grantRows(id, 2)).map((r) => r.operation)).toEqual([TASK_CONTENT_READ_OPERATION]);
+    expect((await grantRows(id, 3)).map((r) => r.operation)).toEqual([TASK_CONTENT_READ_OPERATION]);
+
+    // Remove on active v3 via PATCH -> clears v1, v2, v3; rollback to v1 keeps it absent.
+    const v3Hash = (await getExtensionVersion(id, 3))!.contentHash;
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 3,
+      contentHash: v3Hash,
+      add: [],
+      remove: [TASK_CONTENT_READ_OPERATION],
+      actor: ADMIN,
+    });
+    expect(await grantRows(id, 1)).toEqual([]);
+    expect(await grantRows(id, 2)).toEqual([]);
+    expect(await grantRows(id, 3)).toEqual([]);
+    expect((await activate(editor, id, 1)).status).toBe(409);
+
+    // Same for DELETE revokeRuntimeGrants.
+    await getStorage().repos.maintenance.deleteStatesLike("extension-task-content-grant-v1");
+    expect(await upgradeExtensionTaskContentGrants()).toBe(true);
+    await revokeRuntimeGrants(id);
+    expect(await grantRows(id, 1)).toEqual([]);
+    expect(await grantRows(id, 2)).toEqual([]);
+    expect(await grantRows(id, 3)).toEqual([]);
+  });
+
+  test("installed notify-on-complete 1.0.0 keeps working and catalog offers 1.0.1 update", async () => {
+    resetFixtureCatalog();
+    const v100Manifest = {
+      $schema: "../manifest.schema.json",
+      name: "notify-on-complete",
+      description: "Posts a short summary to a Slack channel when a task completes or fails",
+      version: "1.0.0",
+      runtime: "api" as const,
+      assets: { hooks: "hooks.ts" },
+    };
+    const v100Hooks = `import type { SwarmExtension } from "swarm-extension";
+import { z } from "zod";
+export const config = z.object({ channelId: z.string().min(1) });
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    void event.task.task;
+    void event.output;
+    await ctx.state.incr("v100");
+  });
+};
+export default extension;
+`;
+    const installedOld = await installInline(admin, {
+      manifest: v100Manifest,
+      files: { "hooks.ts": v100Hooks },
+    });
+    expect(installedOld.status).toBe(200);
+    const id = (installedOld.body.extension as { id: string }).id;
+    expect(installedOld.body.autoGranted).toEqual([TASK_CONTENT_READ_OPERATION]);
+
+    // Catalog reports 1.0.1 while v1 (1.0.0) is installed; reinstalling template updates to v2 (1.0.1).
+    const catalogRes = await dispatch(OPERATOR, "/api/extensions/catalog");
+    expect(catalogRes.status).toBe(200);
+    const entry = (
+      catalogRes.body.extensions as Array<{
+        name: string;
+        version: string;
+        installed: { id: string; version: number; enabled: boolean } | null;
+      }>
+    ).find((item) => item.name === "notify-on-complete");
+    expect(entry).toMatchObject({
+      name: "notify-on-complete",
+      version: "1.0.1",
+      installed: { id, version: 1, enabled: false },
+    });
+
+    const updated = await installTemplate(OPERATOR, "notify-on-complete");
+    expect(updated.status).toBe(200);
+    expect(updated.body.contentDeduped).toBe(false);
+    expect(updated.body.manifest).toMatchObject({
+      $schema: "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json",
+      name: "notify-on-complete",
+      version: "1.0.1",
+    });
+    expect(updated.body.extension).toMatchObject({ version: 2 });
+    expect(updated.body.autoGranted).toEqual(["slack-post", TASK_CONTENT_READ_OPERATION]);
   });
 
   test("admin install grants task-content-read, upgrades carry it over, removal stops carry-over, and rollback does not restore it", async () => {

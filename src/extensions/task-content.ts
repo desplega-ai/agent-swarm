@@ -165,7 +165,18 @@ export function reduceTaskEventPayload(event: keyof SwarmEventMap, payload: unkn
     }
     case "post.task.budgetRefused": {
       const p = payload as TaskBudgetRefusedEvent;
-      return { ...p, task: reduceTaskForHook(p.task) };
+      return {
+        task: reduceTaskForHook(p.task),
+        agentId: p.agentId,
+        cause: p.cause,
+        ...(p.agentSpendUsd !== undefined ? { agentSpendUsd: p.agentSpendUsd } : {}),
+        ...(p.agentBudgetUsd !== undefined ? { agentBudgetUsd: p.agentBudgetUsd } : {}),
+        ...(p.globalSpendUsd !== undefined ? { globalSpendUsd: p.globalSpendUsd } : {}),
+        ...(p.globalBudgetUsd !== undefined ? { globalBudgetUsd: p.globalBudgetUsd } : {}),
+        ...(p.userSpendUsd !== undefined ? { userSpendUsd: p.userSpendUsd } : {}),
+        ...(p.userBudgetUsd !== undefined ? { userBudgetUsd: p.userBudgetUsd } : {}),
+        resetAt: p.resetAt,
+      };
     }
     case "post.task.blocked": {
       return reduceBlockedEvent(payload as TaskBlockedEvent);

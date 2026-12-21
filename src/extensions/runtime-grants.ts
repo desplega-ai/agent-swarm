@@ -410,6 +410,39 @@ function bindingNeedsGrant(
   return false;
 }
 
+function isInsideTypeNode(node: ts.Node): boolean {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (ts.isTypeNode(cur)) return true;
+    if (ts.isExpression(cur) || ts.isStatement(cur)) break;
+  }
+  return false;
+}
+
+/** True when `fn` references `arguments` outside nested non-arrow functions. */
+function referencesArguments(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
+  let found = false;
+  const walk = (node: ts.Node): void => {
+    if (found) return;
+    if (
+      node !== fn &&
+      (ts.isFunctionExpression(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node))
+    ) {
+      return;
+    }
+    if (ts.isIdentifier(node) && node.text === "arguments" && isValueReference(node)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(fn.body);
+  return found;
+}
+
 /**
  * True when `handlerArg` registered on `event` reads a task-content field or cannot be proven
  * to read only reduced fields (conservative: admin install grants it so nothing breaks silently).
@@ -420,6 +453,7 @@ function hookHandlerNeedsTaskContent(
 ): boolean {
   const fn = unwrap(handlerArg);
   if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return true;
+  if (referencesArguments(fn)) return true;
   const param = fn.parameters[0];
   if (!param) return false;
   if (param.dotDotDotToken) return true;
@@ -506,11 +540,8 @@ export function scanRuntimeOperations(files: Record<string, string>): {
     };
     const kvArguments: ts.Expression[] = [];
     const memorySearchArguments: Array<ts.Expression | undefined> = [];
-    const hookRegistrations: Array<{
-      eventArg: ts.Expression;
-      handlerArg: ts.Expression;
-      isApiReceiver: boolean;
-    }> = [];
+    const hookRegistrations: Array<{ eventArg: ts.Expression; handlerArg: ts.Expression }> = [];
+    const taskEventLiterals: ts.Expression[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node)) {
         const list = ts.isVariableDeclarationList(node.parent) ? node.parent : undefined;
@@ -529,6 +560,13 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         node.name !== undefined
       ) {
         bind(scopeOf(node), node.name.text, null);
+      }
+      if (
+        (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+        isTaskContentEvent(node.text as never) &&
+        !isInsideTypeNode(node)
+      ) {
+        taskEventLiterals.push(node);
       }
       if (
         ts.isCallExpression(node) &&
@@ -550,11 +588,9 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         node.arguments[0] &&
         node.arguments[1]
       ) {
-        const recv = unwrap(node.expression.expression);
         hookRegistrations.push({
           eventArg: node.arguments[0],
           handlerArg: node.arguments[1],
-          isApiReceiver: ts.isIdentifier(recv) && recv.text === "api",
         });
       }
       ts.forEachChild(node, visit);
@@ -606,21 +642,32 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         used.add("memory-search");
       }
     }
+    const analyzedEventArgs = new Set<ts.Node>();
     for (const reg of hookRegistrations) {
       const arg = unwrap(reg.eventArg);
-      const eventName = literalText(arg) ?? (ts.isIdentifier(arg) ? resolve(arg) : null);
-      if (eventName !== null) {
+      const directLiteral = literalText(arg);
+      if (directLiteral !== null) {
+        analyzedEventArgs.add(arg);
         if (
-          isTaskContentEvent(eventName as never) &&
-          hookHandlerNeedsTaskContent(eventName as TaskContentEventName, reg.handlerArg)
+          isTaskContentEvent(directLiteral as never) &&
+          hookHandlerNeedsTaskContent(directLiteral as TaskContentEventName, reg.handlerArg)
         ) {
           used.add(TASK_CONTENT_READ_OPERATION);
         }
-      } else if (reg.isApiReceiver) {
+      } else {
         const fn = unwrap(reg.handlerArg);
         const zeroArg =
-          (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parameters.length === 0;
+          (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) &&
+          fn.parameters.length === 0 &&
+          !referencesArguments(fn);
         if (!zeroArg) used.add(TASK_CONTENT_READ_OPERATION);
+      }
+    }
+    // Any gated event literal outside an analyzed `.on(literal, fn)` call requests the grant.
+    for (const literal of taskEventLiterals) {
+      if (!analyzedEventArgs.has(literal)) {
+        used.add(TASK_CONTENT_READ_OPERATION);
+        break;
       }
     }
   }
@@ -982,6 +1029,9 @@ export async function replaceRuntimeGrants(input: {
       );
     if (snapshot?.contentHash !== input.contentHash) throw stale();
     await assertMemoryWriteGrantsAllowed(operations);
+    const hadTaskContent = (
+      await versionGrants(extension.id, input.version, input.contentHash)
+    ).operations.includes(TASK_CONTENT_READ_OPERATION);
     // The repository locks the extension row, so an activation runs before or after this write.
     const written = await storage.repos.extensions.replacePermissions({
       extensionId: extension.id,
@@ -992,6 +1042,12 @@ export async function replaceRuntimeGrants(input: {
       now: new Date().toISOString(),
     });
     if (!written) throw stale();
+    if (hadTaskContent && !operations.includes(TASK_CONTENT_READ_OPERATION)) {
+      await storage.repos.extensions.deletePermissionOperation(
+        extension.id,
+        TASK_CONTENT_READ_OPERATION,
+      );
+    }
     await recordGrantChange(extension, input.version, "replaced", operations);
     return await activeRuntimeGrants(extension);
   });
@@ -1054,14 +1110,25 @@ export async function changeRuntimeGrants(input: {
         400,
       );
     }
+    // Removing task-content-read clears it across every stored version in the same transaction.
+    const removedTaskContentElsewhere =
+      remove.includes(TASK_CONTENT_READ_OPERATION) &&
+      (await storage.repos.extensions.deletePermissionOperation(
+        extension.id,
+        TASK_CONTENT_READ_OPERATION,
+      )) > 0;
+    const loggedRemoved =
+      removedTaskContentElsewhere && !removed.includes(TASK_CONTENT_READ_OPERATION)
+        ? [...removed, TASK_CONTENT_READ_OPERATION].sort()
+        : removed;
     // The log names only the rows that changed. A change that changed nothing (a retry) logs nothing.
-    if (added.length > 0 || removed.length > 0) {
+    if (added.length > 0 || loggedRemoved.length > 0) {
       await insertExtensionRun({
         extensionId: extension.id,
         version: input.version,
         event: "lifecycle.runtime-grants.changed",
         action: "continue",
-        message: `Runtime grants added: ${added.length > 0 ? added.join(", ") : "none"}. Removed: ${removed.length > 0 ? removed.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
+        message: `Runtime grants added: ${added.length > 0 ? added.join(", ") : "none"}. Removed: ${loggedRemoved.length > 0 ? loggedRemoved.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
         subject: extension.name,
       });
     }

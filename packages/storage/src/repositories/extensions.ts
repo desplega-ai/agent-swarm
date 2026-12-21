@@ -394,6 +394,8 @@ export interface ExtensionsRepository {
   ): Promise<{ operations: string[]; added: string[]; removed: string[] } | null>;
   /** Deletes every runtime grant of the installation. */
   deletePermissions(extensionId: string): Promise<void>;
+  /** Deletes one runtime operation across every stored version of the installation. */
+  deletePermissionOperation(extensionId: string, operation: string): Promise<number>;
 
   insertRunCredential(credential: ExtensionRunCredentialRow): Promise<void>;
   /** The credential with this token hash that has not expired at `now`, if any. */
@@ -812,6 +814,13 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   async deletePermissions(extensionId: string): Promise<void> {
     await this.db.run(sql`DELETE FROM extension_permissions WHERE "extensionId" = ${extensionId}`);
+  }
+
+  async deletePermissionOperation(extensionId: string, operation: string): Promise<number> {
+    const result = await this.db.run(
+      sql`DELETE FROM extension_permissions WHERE "extensionId" = ${extensionId} AND operation = ${operation}`,
+    );
+    return result.changes;
   }
 
   async insertRunCredential(c: ExtensionRunCredentialRow): Promise<void> {

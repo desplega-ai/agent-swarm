@@ -229,10 +229,17 @@ describe("task-content-read reduced task shape", () => {
       agentSpendUsd: 12,
       agentBudgetUsd: 10,
       resetAt: "2026-12-22T00:00:00.000Z",
+      extraSecretField: "must not leak",
+    } as never);
+    expect(budget).toEqual({
+      task: reduceTaskForHook(fullTask),
+      agentId: "worker-1",
+      cause: "agent",
+      agentSpendUsd: 12,
+      agentBudgetUsd: 10,
+      resetAt: "2026-12-22T00:00:00.000Z",
     });
-    expect(budget.cause).toBe("agent");
-    expect(budget.agentSpendUsd).toBe(12);
-    expect("task" in budget.task).toBe(false);
+    expect("extraSecretField" in budget).toBe(false);
 
     const blocked = reduceTaskEventPayload("post.task.blocked", {
       extension: { id: "e1", name: "gate" },
@@ -412,7 +419,14 @@ describe("one-time task-content-read boot upgrade (SQLite)", () => {
       ),
     ).toEqual([TASK_CONTENT_READ_OPERATION]);
 
-    // Admin removes the grant from principalV1; a new extension installs after the marker.
+    // Admin removes the grant from principalV1 (which also clears staged v2, keeping other grants).
+    await replaceRuntimeGrants({
+      extensionId: principalV1.id,
+      version: 2,
+      contentHash: principalV2.contentHash,
+      operations: ["db-query", TASK_CONTENT_READ_OPERATION],
+      actor: "admin-1",
+    });
     await changeRuntimeGrants({
       extensionId: principalV1.id,
       version: 1,
@@ -421,6 +435,49 @@ describe("one-time task-content-read boot upgrade (SQLite)", () => {
       remove: [TASK_CONTENT_READ_OPERATION],
       actor: "admin-1",
     });
+    // Removing task-content-read cleared every stored version, while db-query stayed on v2.
+    expect(await extensions.listPermissions(principalV1.id, 1, principalV1.contentHash)).toEqual(
+      [],
+    );
+    expect(
+      (await extensions.listPermissions(principalV1.id, 2, principalV2.contentHash)).map(
+        (r) => r.operation,
+      ),
+    ).toEqual(["db-query"]);
+
+    // PUT removal also clears task-content-read across every stored version, leaving other grants intact.
+    await replaceRuntimeGrants({
+      extensionId: principalV1.id,
+      version: 1,
+      contentHash: principalV1.contentHash,
+      operations: ["get-config", TASK_CONTENT_READ_OPERATION],
+      actor: "admin-1",
+    });
+    await replaceRuntimeGrants({
+      extensionId: principalV1.id,
+      version: 2,
+      contentHash: principalV2.contentHash,
+      operations: ["db-query", TASK_CONTENT_READ_OPERATION],
+      actor: "admin-1",
+    });
+    await replaceRuntimeGrants({
+      extensionId: principalV1.id,
+      version: 1,
+      contentHash: principalV1.contentHash,
+      operations: ["get-config"],
+      actor: "admin-1",
+    });
+    expect(
+      (await extensions.listPermissions(principalV1.id, 1, principalV1.contentHash)).map(
+        (r) => r.operation,
+      ),
+    ).toEqual(["get-config"]);
+    expect(
+      (await extensions.listPermissions(principalV1.id, 2, principalV2.contentHash)).map(
+        (r) => r.operation,
+      ),
+    ).toEqual(["db-query"]);
+
     const afterDeploy = (
       await installExtension({
         ...base,
@@ -430,9 +487,16 @@ describe("one-time task-content-read boot upgrade (SQLite)", () => {
 
     // Second boot must NOT restore the removed grant and must NOT grant post-deploy installs.
     expect(await upgradeExtensionTaskContentGrants()).toBe(true);
-    expect(await extensions.listPermissions(principalV1.id, 1, principalV1.contentHash)).toEqual(
-      [],
-    );
+    expect(
+      (await extensions.listPermissions(principalV1.id, 1, principalV1.contentHash)).map(
+        (r) => r.operation,
+      ),
+    ).toEqual(["get-config"]);
+    expect(
+      (await extensions.listPermissions(principalV1.id, 2, principalV2.contentHash)).map(
+        (r) => r.operation,
+      ),
+    ).toEqual(["db-query"]);
     expect(await extensions.listPermissions(afterDeploy.id, 1, afterDeploy.contentHash)).toEqual(
       [],
     );

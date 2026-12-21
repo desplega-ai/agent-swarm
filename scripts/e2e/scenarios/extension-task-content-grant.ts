@@ -370,7 +370,7 @@ export const extensionTaskContentGrant: Scenario = {
       }
 
       // 3. Remove task-content-read from fresh and preRevoke: hooks still run with reduced task,
-      //    pre.task.create stays intact, and legacy stays full.
+      //    removing clears staged v2 of preRevoke too, pre.task.create stays intact, and legacy stays full.
       for (const id of [freshId, preRevokeId]) {
         const g = asRecord((await sut.api("GET", `/api/extensions/${id}/runtime-grants`)).json);
         expectStatus(
@@ -386,6 +386,14 @@ export const extensionTaskContentGrant: Scenario = {
           `remove task-content-read from ${id}`,
         );
       }
+      const revokeAfterPatch = asRecord(
+        (await sut.api("GET", `/api/extensions/${preRevokeId}/runtime-grants`)).json,
+      );
+      expect(
+        JSON.stringify(revokeAfterPatch.operations) === "[]" &&
+          JSON.stringify(asRecord(revokeAfterPatch.staged).operations) === "[]",
+        `removing task-content-read did not clear staged v2: ${JSON.stringify(revokeAfterPatch)}`,
+      );
 
       const t2 = await createAndCompleteTask("without-grant");
       for (const [ns, name, label] of [

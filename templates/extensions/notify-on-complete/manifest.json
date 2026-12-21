@@ -1,8 +1,8 @@
 {
-  "$schema": "../manifest.schema.json",
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json",
   "name": "notify-on-complete",
   "description": "Posts a short summary to a Slack channel when a task completes or fails",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "runtime": "api",
   "assets": { "hooks": "hooks.ts" }
 }

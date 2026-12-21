@@ -113,7 +113,7 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "memory-edit": "Edit or move memories that this extension created",
   "memory-delete": "Delete memories that this extension created",
   "task-content-read":
-    "Read the full text and output of every task in this swarm through its hooks",
+    "Read the full text, output, and metadata of every task in task hooks (does not cover pre.task.create or tool-call hooks)",
 };
 
 /**
