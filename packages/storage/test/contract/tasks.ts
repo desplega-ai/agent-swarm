@@ -436,16 +436,48 @@ export function tasksContract(engine: ContractEngine): void {
       expect((await repo.findTrackerContextTask(key, "kid", "linkedPr"))?.id).toBe("pr");
     });
 
-    test("active repo task naming: every needle, active only, wildcards literal", async () => {
+    test("active repo task starting with: prefix, scope, active only, wildcards literal", async () => {
       const brief = "review o/r#7 at head `abc123` now";
+      const gh = (number: number) => ({
+        repo: "o/r",
+        number,
+        provider: "github",
+        includeNullProvider: true,
+      });
+      const find = async (prefix: string, number = 7) =>
+        (await repo.findActiveRepoTaskStartingWith(gh(number), prefix))?.id ?? null;
       await seedTask(storage, { id: "live", vcsRepo: "o/r", task: brief, status: "in_progress" });
-      await seedTask(storage, { id: "done", vcsRepo: "o/r", task: brief, status: "completed" });
-      await seedTask(storage, { id: "other", vcsRepo: "o/x", task: brief });
-      expect((await repo.findActiveRepoTaskNaming("o/r", ["#7", "abc123"]))?.id).toBe("live");
-      expect(await repo.findActiveRepoTaskNaming("o/r", ["#7", "def456"])).toBeNull();
-      expect(await repo.findActiveRepoTaskNaming("o/r", ["#7", "abc_23"])).toBeNull();
-      expect(await repo.findActiveRepoTaskNaming("o/r", ["#7", "%"])).toBeNull();
-      expect(await repo.findActiveRepoTaskNaming("o/r", [])).toBeNull();
+      await seedTask(storage, {
+        id: "done",
+        vcsRepo: "o/r",
+        task: `${brief} done`,
+        status: "completed",
+      });
+      await seedTask(storage, { id: "other", vcsRepo: "o/x", task: `${brief} other` });
+      await seedTask(storage, { id: "quoted", vcsRepo: "o/r", task: `Title: ${brief} quoted` });
+      await seedTask(storage, {
+        id: "bound",
+        vcsRepo: "o/r",
+        vcsProvider: "github",
+        vcsNumber: 9,
+        task: `${brief} bound`,
+      });
+      await seedTask(storage, {
+        id: "gitlab",
+        vcsRepo: "o/r",
+        vcsProvider: "gitlab",
+        vcsNumber: 8,
+        task: "review o/r#8 at head",
+      });
+      expect(await find("review o/r#7 at head `abc123`")).toBe("live");
+      expect(await find("o/r#7 at head")).toBeNull();
+      expect(await find("review o/r#7 at head `abc12`x")).toBeNull();
+      expect(await find("review o/r#7 at head `abc_23`")).toBeNull();
+      expect(await find("review o/r#7 at head `%")).toBeNull();
+      expect(await find("review o/r#8 at head", 8)).toBeNull();
+      expect(await find("review o/r#7 at head `abc123` now bound", 9)).toBe("bound");
+      expect(await find("review o/r#7 at head `abc123` now bound", 7)).toBeNull();
+      expect(await find("")).toBeNull();
     });
 
     test("thread windows: completed paging, cancelled matching, dispatch counts", async () => {

@@ -713,10 +713,13 @@ export async function findActiveTasksByVcs(
 }
 
 /**
- * Newest active task of `vcsRepo` that names PR `#vcsNumber` and its full
- * `headSha` in its description. Workflow review tasks carry `vcsRepo` and the
- * head in their brief but no `vcsNumber`, so `findTaskByVcs` misses them.
- * Anything but a full 40-character hex SHA returns null.
+ * Newest active GitHub (or legacy no-provider) task of `vcsRepo` whose brief
+ * opens with the PR review pipeline header for `#vcsNumber` at the full
+ * `headSha`. Workflow review tasks carry `vcsRepo` and that header but no
+ * `vcsNumber`, so `findTaskByVcs` misses them. The match is anchored at the
+ * start of the brief, so PR titles and bodies quoted later in any brief cannot
+ * forge it, and a task bound to another PR number never matches. Anything but
+ * a full 40-character hex SHA returns null.
  */
 export async function findActiveTaskNamingPrHead(
   vcsRepo: string,
@@ -724,10 +727,13 @@ export async function findActiveTaskNamingPrHead(
   headSha: string,
 ): Promise<AgentTask | null> {
   if (!/^[0-9a-f]{40}$/i.test(headSha)) return null;
-  const row = await tasksRepo().findActiveRepoTaskNaming(vcsRepo, [
-    `#${vcsNumber}`,
-    headSha.toLowerCase(),
-  ]);
+  // If the pipeline's header wording changes this stops matching, and the request
+  // opens a lead task as before this guard existed.
+  const header = `PR review, pipeline mode: ${vcsRepo}#${vcsNumber} at head \`${headSha.toLowerCase()}\``;
+  const row = await tasksRepo().findActiveRepoTaskStartingWith(
+    { repo: vcsRepo, number: vcsNumber, provider: "github", includeNullProvider: true },
+    header,
+  );
   return row ? toTask(row) : null;
 }
 

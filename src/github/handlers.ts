@@ -396,7 +396,7 @@ export async function handlePullRequest(
       return { created: false };
     }
 
-    // Workflow review tasks name the PR and its head in their brief but carry no
+    // Workflow review tasks open their brief with the PR and its head but carry no
     // vcsNumber, so the lookup above misses them. A live one on this exact head
     // already covers the request; a new head still creates the lead task.
     const headTask = await findActiveTaskNamingPrHead(

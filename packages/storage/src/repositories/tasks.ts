@@ -890,11 +890,12 @@ export interface TasksRepository {
   /** Every non-terminal task of a VCS entity, newest first (ties: engine order, as today). */
   listActiveTasksByVcs(scope: TaskVcsScope): Promise<TaskRow[]>;
   /**
-   * Newest non-terminal task of `repo` whose description contains every one of
-   * `needles` (literal substrings, no LIKE wildcards). Matches tasks that carry
-   * `vcsRepo` but no `vcsNumber`, such as workflow review tasks.
+   * Newest non-terminal task of the scope's repo and provider whose description
+   * starts with `prefix` (literal, no LIKE wildcards). Unlike `findActiveTaskByVcs`
+   * it also matches tasks with no `vcsNumber`, such as workflow review tasks; a
+   * task bound to another number never matches.
    */
-  findActiveRepoTaskNaming(repo: string, needles: readonly string[]): Promise<TaskRow | null>;
+  findActiveRepoTaskStartingWith(scope: TaskVcsScope, prefix: string): Promise<TaskRow | null>;
   /** Counts of all tasks and of the main statuses. */
   taskStats(): Promise<TaskStatsRow | null>;
   /** Up to 200 completed/failed Slack tasks, last updated first (ties: engine order, as today). */
@@ -1983,11 +1984,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     );
   }
 
-  protected vcsScope(v: TaskVcsScope): SqlQuery {
-    const provider = v.includeNullProvider
+  protected vcsProviderScope(v: TaskVcsScope): SqlQuery {
+    return v.includeNullProvider
       ? sql`("vcsProvider" = ${v.provider} OR "vcsProvider" IS NULL)`
       : sql`"vcsProvider" = ${v.provider}`;
-    return sql`"vcsRepo" = ${v.repo} AND "vcsNumber" = ${v.number} AND ${provider}
+  }
+
+  protected vcsScope(v: TaskVcsScope): SqlQuery {
+    return sql`"vcsRepo" = ${v.repo} AND "vcsNumber" = ${v.number} AND ${this.vcsProviderScope(v)}
        AND status NOT IN ${TERMINAL}`;
   }
 
@@ -2003,16 +2007,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ORDER BY "createdAt" DESC`);
   }
 
-  findActiveRepoTaskNaming(repo: string, needles: readonly string[]): Promise<TaskRow | null> {
-    if (needles.length === 0) return Promise.resolve(null);
-    // Substring tests: each needle's LIKE wildcards are escaped.
-    const contains = needles.map(
-      (needle) =>
-        sql`${likeAsciiCi(sql`task`, sql`${`%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`, "\\")}`,
-    );
+  findActiveRepoTaskStartingWith(scope: TaskVcsScope, prefix: string): Promise<TaskRow | null> {
+    if (!prefix) return Promise.resolve(null);
+    const pattern = `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     return this.db.get<TaskRow>(sql`
       SELECT * FROM agent_tasks
-      WHERE "vcsRepo" = ${repo} AND status NOT IN ${TERMINAL} AND ${sqlJoin(contains, sql` AND `)}
+      WHERE "vcsRepo" = ${scope.repo} AND ${this.vcsProviderScope(scope)}
+        AND ("vcsNumber" IS NULL OR "vcsNumber" = ${scope.number})
+        AND status NOT IN ${TERMINAL} AND ${likeAsciiCi(sql`task`, sql`${pattern}`, "\\")}
       ORDER BY "createdAt" DESC LIMIT 1`);
   }
 
