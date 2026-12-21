@@ -1897,11 +1897,8 @@ export async function createTaskExtended(
    * unkeyed REST create sets it; see the comment at the transaction.
    * `originChain`: the ontology origin chain (migration 456), server-set only;
    * when absent the task inherits it from its run, run token or source task.
-   * `creatorExtensionId`: the principal-mode extension that creates the task,
-   * server-set only. The `task.created` event carries it, so that extension
-   * does not hear its own task (src/extensions/post-bridge.ts).
    */
-  txMode?: { readCommitted?: boolean; originChain?: string[]; creatorExtensionId?: string },
+  txMode?: { readCommitted?: boolean; originChain?: string[] },
 ): Promise<AgentTask> {
   if (typeof task !== "string" || task.trim().length === 0) {
     throw new Error("createTaskExtended: 'task' must be a non-empty string");
@@ -2550,7 +2547,6 @@ export async function createTaskExtended(
           agentId: row.agentId,
           workflowRunId: row.workflowRunId,
           workflowRunStepId: row.workflowRunStepId,
-          ...(txMode?.creatorExtensionId ? { creatorExtensionId: txMode.creatorExtensionId } : {}),
         });
       })
       .catch((err) =>

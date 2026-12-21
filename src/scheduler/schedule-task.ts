@@ -1,7 +1,9 @@
+import { extensionActorId, isExtensionActor } from "@desplega/extensions/runtime-operations";
 import { createTaskExtended, getAgentById, getTaskById } from "@/be/db";
 import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { carryUnhandledSteering } from "@/be/steering";
 import { getStorage } from "@/be/storage";
+import { BLANK_EXTENSION_TASK, extensionTaskText } from "@/extensions/extension-task";
 import type { ExtensionPrincipal } from "@/rbac/types";
 import { chatThreadOfContextKey, scheduleContextKey } from "@/tasks/context-key";
 import {
@@ -58,10 +60,11 @@ async function scheduleTaskContextKey(schedule: ScheduledTask): Promise<string> 
  * transaction is open. Throws `TaskCreationBlockedError` when a hook blocks.
  *
  * `extension`: the principal-mode extension whose package manages the schedule
- * (`scheduledTaskExtension`). The task is then created as that extension: no creator agent, no
- * requesting user (not the installer, and not the requester of a sibling task that becomes its
- * parent), and `extension:<name>` as the origin that the other
- * extensions' `pre.task.create` hooks judge. Its own hooks do not judge its own task.
+ * (`scheduledTaskExtension`). The task is then created as that extension
+ * (src/extensions/extension-task.ts): its actor ID as the creator, its sender line first, no
+ * requesting user (not the installer), and `extension:<name>` as the origin that the other
+ * extensions' `pre.task.create` hooks judge. Its own hooks do not judge its own task. The
+ * operator's settings of the schedule (agent, model, tags, priority, key) still apply.
  */
 export async function prepareStandaloneScheduleTask(
   schedule: ScheduledTask,
@@ -71,11 +74,11 @@ export async function prepareStandaloneScheduleTask(
   if (!schedule.taskTemplate) {
     throw new Error(`Schedule "${schedule.name}" has no taskTemplate (targetType=agent-task)`);
   }
-  return await prepareTaskWithSiblingAwareness(
+  const prepared = await prepareTaskWithSiblingAwareness(
     schedule.taskTemplate,
     {
       key: schedule.key,
-      creatorAgentId: extension ? undefined : schedule.createdByAgentId,
+      creatorAgentId: extension ? extensionActorId(extension) : schedule.createdByAgentId,
       taskType: schedule.taskType,
       tags: [...schedule.tags, "scheduled", `schedule:${schedule.name}`, ...extraTags],
       priority: schedule.priority,
@@ -89,8 +92,6 @@ export async function prepareStandaloneScheduleTask(
       scheduleId: schedule.id,
       source: "schedule",
       requestedByUserId: extension ? undefined : schedule.createdBy,
-      // Sibling awareness can make a person's open task under the schedule's key the parent:
-      // the extension's task does not take that person as its requester.
       ...(extension ? { inheritParentRequester: false } : {}),
       contextKey: await scheduleTaskContextKey(schedule),
       // Set only by `defer-task`. An explicit parent wins over the sibling-awareness
@@ -102,8 +103,28 @@ export async function prepareStandaloneScheduleTask(
       inheritParentFollowUpConfig: schedule.taskType === "deferred" && !!schedule.parentTaskId,
       inheritParentMetadata: schedule.taskType === "deferred" && !!schedule.parentTaskId,
     },
-    { origin: "schedule", ...(extension ? { requestInfo: extensionRequestInfo(extension) } : {}) },
+    {
+      origin: "schedule",
+      // Only tasks that the extension created: another task under the schedule's key (a person's
+      // question, a delegation or a Lead follow-up of an earlier fire) never becomes the parent,
+      // and its text never enters the extension's task, which the extension can read.
+      ...(extension
+        ? {
+            requestInfo: extensionRequestInfo(extension),
+            siblings: (task: AgentTask) =>
+              isExtensionActor(task.creatorAgentId, extension.extensionId),
+          }
+        : {}),
+    },
   );
+  if (!extension) return prepared;
+  const description = extensionTaskText(extension, prepared.description);
+  if (description === null) {
+    throw new Error(
+      `Schedule "${schedule.name}" of extension "${extension.name}" did not run: ${BLANK_EXTENSION_TASK}`,
+    );
+  }
+  return { ...prepared, description };
 }
 
 /**
@@ -115,13 +136,9 @@ export async function createStandaloneScheduleTask(
   extraTags: string[] = [],
   prepared?: PreparedTaskCreate,
 ): Promise<AgentTask> {
-  const { description, options, creatorExtensionId } =
+  const { description, options } =
     prepared ?? (await prepareStandaloneScheduleTask(schedule, extraTags));
-  const task = await createTaskExtended(
-    description,
-    options,
-    creatorExtensionId ? { creatorExtensionId } : undefined,
-  );
+  const task = await createTaskExtended(description, options);
   // Both timer and event dispatch wrap this helper in a transaction. Transfer
   // pending watchers before the resume task becomes visible or its schedule is
   // disabled; their own schedules retain the original ceilings.

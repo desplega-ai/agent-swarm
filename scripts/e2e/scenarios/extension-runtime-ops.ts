@@ -483,6 +483,7 @@ export const extensionRuntimeOps: Scenario = {
           workflows: [
             { file: "workflows/flow.yaml" },
             { file: "workflows/leaky.yaml" },
+            { file: "workflows/ask.yaml" },
             ...(withNest
               ? [
                   { file: "workflows/nest.yaml" },
@@ -512,6 +513,16 @@ export const extensionRuntimeOps: Scenario = {
         "workflows/flow.yaml": workflowFile(`${a}-flow`, `${a}-echo`, { label: "flow" }),
         // Input that the server would resolve with its own authority, handed to the script.
         "workflows/leaky.yaml": leakyWorkflow(`${a}-leaky`, `${a}-echo`, secretKey),
+        // An agent-task node: its task counts toward the same limit as send-task.
+        "workflows/ask.yaml": `name: ${a}-ask
+description: Runtime ops e2e
+definition:
+  nodes:
+    - id: ask
+      type: agent-task
+      config:
+        template: "e2e runtime ops ${mark} node"
+`,
       };
       const installedA = await installInline(ctx, {
         manifest: aManifest("1.0.0", true),
@@ -545,6 +556,7 @@ export const extensionRuntimeOps: Scenario = {
       const flowId = idOf(ctx, "workflows", `${a}-flow`);
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
       const leakyId = idOf(ctx, "workflows", `${a}-leaky`);
+      const askId = idOf(ctx, "workflows", `${a}-ask`);
       const fanOutId = idOf(ctx, "workflows", `${a}-fanout`);
       const lateId = idOf(ctx, "workflows", `${a}-late`);
       const droppedId = idOf(ctx, "workflows", `${a}-dropped`);
@@ -886,7 +898,7 @@ export const extensionRuntimeOps: Scenario = {
       expect(
         listed.success === true &&
           JSON.stringify([...(listed.workflowIds ?? [])].sort()) ===
-            JSON.stringify([flowId, nestId, leakyId, fanOutId, lateId, droppedId].sort()),
+            JSON.stringify([flowId, nestId, leakyId, askId, fanOutId, lateId, droppedId].sort()),
         `list-workflows shows only its own: ${JSON.stringify(listed)}`,
       );
       const read = await ask(`getwf/${flowId}`);
@@ -1095,6 +1107,20 @@ export const extensionRuntimeOps: Scenario = {
       expectForbidden(await ask(`run/${a}-echo`), "a detached and edited script");
 
       // ---------------------------------------------------------------- the per-minute limit
+      // One agent-task node of its workflow first: send-task and the node share one count, so
+      // the burst gets one call fewer.
+      const asked = (await triggerWorkflow(ctx, askId)).runId;
+      await waitForRun(ctx, asked, "waiting", 30_000, "the agent-task node run");
+      const nodeTask = ctx.db.get<{ id: string; creatorAgentId: string | null }>(
+        sql`SELECT id, "creatorAgentId" FROM agent_tasks WHERE "workflowRunId" = ${asked}`,
+      );
+      taskIds.push(asString(nodeTask?.id, "the node's task id"));
+      expect(
+        nodeTask?.creatorAgentId === `extension:${aId}@2`,
+        `node task: ${JSON.stringify(nodeTask)}`,
+      );
+      creating += 1;
+      firstCreatingAt ||= Date.now();
       const burst = asRecord(
         JSON.parse(
           expectToolError(
@@ -1113,9 +1139,11 @@ export const extensionRuntimeOps: Scenario = {
       const burstIds = (burst.ids as string[]) ?? [];
       taskIds.push(...burstIds);
       const withinOneMinute = Date.now() - firstCreatingAt < 50_000;
+      // The node ran just before the burst and takes one place in the shared count, so the burst
+      // stops below 60 however old the earlier calls are. The exact sum holds within the minute.
       expect(
         String(burst.refusal).includes("at most 60") &&
-          burstIds.length <= 60 &&
+          burstIds.length < 60 &&
           (!withinOneMinute || burstIds.length + creating === 60),
         `the limit of creating calls: ${JSON.stringify({ sent: burstIds.length, creating, refusal: burst.refusal })}`,
       );

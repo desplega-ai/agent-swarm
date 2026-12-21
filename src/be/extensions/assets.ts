@@ -48,7 +48,11 @@ import {
   settingFields,
   TIMING_FIELDS,
 } from "@desplega/extensions/operator-fields";
-import { type ExtensionScheduleAsset, scheduleTargetOf } from "@desplega/extensions/schemas";
+import {
+  EXTENSION_TASK_TYPES,
+  type ExtensionScheduleAsset,
+  scheduleTargetOf,
+} from "@desplega/extensions/schemas";
 import { type ParsedSkill, parseSkillContent } from "@desplega/extensions/skill-parser";
 import {
   type AgentProfileSpec,
@@ -494,6 +498,13 @@ export async function preflightAssets(
       continue;
     }
     if (target.type === "task") {
+      // The extension creates the task as itself: only a plain type, never one with a meaning.
+      if (schedule.taskType !== undefined && !EXTENSION_TASK_TYPES.includes(schedule.taskType)) {
+        diagnostics.push(
+          `schedule ${schedule.name}: task type "${schedule.taskType}" is not one that an extension may declare. Use one of ${EXTENSION_TASK_TYPES.join(", ")}.`,
+        );
+        continue;
+      }
       const prompt = files[target.task];
       if (prompt === undefined || prompt.trim().length === 0) {
         diagnostics.push(

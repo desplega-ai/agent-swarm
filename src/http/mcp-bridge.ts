@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   createCallLimiter,
-  EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_CREATE_OPERATIONS,
   EXTENSION_SCRIPT_RUNS_PER_MINUTE,
   EXTENSION_STATE_OPERATIONS,
@@ -22,6 +21,7 @@ import {
   ToolCallInFlightError,
 } from "../be/scripts/tool-call-idempotency";
 import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
+import { extensionTaskCreates, TOO_MANY_EXTENSION_TASKS } from "../extensions/extension-task";
 import { extensionRequestPrincipal, extensionRequestProvenance } from "../extensions/principal";
 import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
@@ -95,8 +95,6 @@ const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
   "get-tasks": getTasksExtensionInputSchema,
 };
 
-/** Creating calls per extension in the last minute, per API process (each replica counts its own). */
-const extensionCreateCalls = createCallLimiter();
 const extensionScriptRuns = createCallLimiter(EXTENSION_SCRIPT_RUNS_PER_MINUTE);
 
 export class InProcessToolInvocationError extends Error {
@@ -149,12 +147,9 @@ export async function invokeToolInProcess(args: {
     }
     if (
       (EXTENSION_CREATE_OPERATIONS as readonly string[]).includes(args.toolName) &&
-      !extensionCreateCalls.take(extension.extensionId)
+      !extensionTaskCreates.take(extension.extensionId)
     ) {
-      throw new InProcessToolInvocationError(
-        `Too many requests: an extension may make at most ${EXTENSION_CREATE_CALLS_PER_MINUTE} ${EXTENSION_CREATE_OPERATIONS.join(", ")} calls per minute.`,
-        429,
-      );
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_TASKS, 429);
     }
     // Each run is a process: its own budget, so a hook cannot start runs without limit.
     if (args.toolName === "script-run" && !extensionScriptRuns.take(extension.extensionId)) {

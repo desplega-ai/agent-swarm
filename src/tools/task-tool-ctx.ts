@@ -34,10 +34,12 @@ export function userCtx(user: User, sessionId?: string, grant?: AdmissionGrant):
   };
 }
 
+/** `runStarterUserId`: see `RbacResource`. Only a read passes it. */
 export function assertOwnsTask(
   ctx: ToolCtx,
   task: AgentTask,
   verb: PermissionVerb = "task.read.own",
+  runStarterUserId?: string | null,
 ): SwarmToolResult | null {
   // A principal-mode extension has no agent: it is never the operator (src/rbac/can.ts).
   const extension = ctx.kind === "owner" && ctx.requestInfo && requestExtension(ctx.requestInfo);
@@ -55,6 +57,7 @@ export function assertOwnsTask(
       taskId: task.id,
       requestedByUserId: task.requestedByUserId,
       creatorAgentId: task.creatorAgentId,
+      runStarterUserId,
     },
     source: "mcp",
   });
