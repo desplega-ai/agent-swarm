@@ -527,6 +527,31 @@ The flag is an ordinary configuration key, so a lead can turn it on with `set-co
 It is not reserved like `EXTENSION_ALLOW_LEAD_ACTIVATION`.
 To keep a human in the loop, also set `EXTENSION_ALLOW_LEAD_ACTIVATION=false`: a lead can then stage an inline extension, but only an operator or dashboard user can enable it.
 
+## Remote registry
+
+The [extension registry](/docs/reference/extension-registry-api) offers extensions that do not ship with Agent Swarm.
+Only an admin can install one. The install grants the runtime operations that its code uses, as for each admin install.
+
+```bash
+# Search the registry. Each item shows if it is installed and if an update is available.
+curl "$API/api/extensions/registry?q=digest" -H "Authorization: Bearer $ADMIN_TOKEN"
+
+# Install exactly the content that you reviewed: send listing.contentHash of the item.
+curl -X POST "$API/api/extensions/install" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"registry":{"name":"<name>","version":"1.0.0","contentHash":"<contentHash>"}}'
+```
+
+- **Agents cannot install it.** Every agent, the lead included, gets 403 `registry_install_requires_admin`. The message holds the marketplace link of the extension, for an admin. A request from an admin in a task does not change this.
+- **Changed content is refused.** The server computes the content hash again. Another hash than the one you sent gives 409 `registry_content_mismatch`, and nothing is installed.
+- **Names stay unique.** A registry extension cannot take the name of an extension that ships with Agent Swarm. An inline and a registry extension of the same name cannot replace each other: uninstall the first one.
+- **Updates are manual.** `updateAvailable` is `true` when the registry has a newer version. Install that version to update.
+- **The registry can be down.** The list then answers with `status: "unavailable"`. The built-in catalog and the installed extensions keep working.
+
+`EXTENSION_REGISTRY_URL` sets the registry. The default is `https://registry.agent-swarm.dev`, and an empty value turns the registry off.
+Only a user can change it through config. With RBAC enabled, the user must be an admin.
+
 ## Extension assets
 
 Install writes the assets in the same transaction as the extension, when the installed version is active.
@@ -721,11 +746,11 @@ export default extension;
 ## Version 1 limits
 
 - Only API runtime hooks can run.
-- Extensions install from the catalog. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
+- Extensions install from the catalog, or from the [remote registry](#remote-registry) by an admin. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
 - Assets are hooks, scripts, schedules, workflows, skills, and agent profiles. `hooks` is optional, but an extension needs hooks or at least one asset.
 - Extensions cannot ship connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - Manifests have no `lifecycle.setup`, `lifecycle.teardown`, or `permissions`.
-- There is no marketplace or remote install.
+- Registry extensions do not update automatically.
 - A schedule cannot pick an agent or a model profile of the deployment. The operator sets those.
 - Skills are never swarm-wide, and the extension does not install them on agents.
 - The dashboard does not show upgrade drift. Skipped assets appear only in the API response.

@@ -1447,6 +1447,7 @@ an extension.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `template` | string | No | Name of a predefined extension from `extension-catalog`. Exclusive with `manifest`/`files` |
+| `registry` | object | No | `{ name, version, contentHash }` of a remote registry extension. Refused for every agent with the marketplace link for an admin |
 | `manifest` | object | No | Inline extension manifest. Requires `files` |
 | `files` | object | No | Inline extension files keyed by relative path. Requires `manifest` |
 | `priority` | integer | No | Handler priority; lower values run first |

@@ -904,6 +904,7 @@ Detach a script, schedule, workflow or skill from the extension that manages it.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `template` | `string` | No | - | Name of a predefined extension from extension-catalog. Mutually exclusive with manifest and files. |
+| `registry` | `unknown` | No | - | One version of a remote registry extension. Refused for every agent, the Lead included: the error holds the marketplace link for an admin. |
 | `manifest` | `unknown` | No | - | Inline extension manifest. Requires files. Needs EXTENSION_ALLOW_INLINE_INSTALL and a lead, operator, or dashboard-user caller. |
 | `files` | `object` | No | - | Inline extension files keyed by relative path. Requires manifest. |
 | `priority` | `number` | No | - | Handler priority. Lower values run first. |
@@ -1753,7 +1754,7 @@ Create an approval request and return at once with the request id and URL. The a
 
 **Cancel approval request**
 
-Cancel a pending approval request by id. Allowed for a lead agent, or for the agent that owns the request's source task. If the request gates a running or waiting workflow run, that run is cancelled too. A request whose explicit timeout passed is already 'timeout' and cannot be cancelled.
+Cancel a pending approval request by id. Allowed for a lead agent, or for the agent that owns the request's source task or, for a workflow approval, the agent its run acts as. If the request gates a running or waiting workflow run, that run is cancelled too. A request whose explicit timeout passed is already 'timeout' and cannot be cancelled.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

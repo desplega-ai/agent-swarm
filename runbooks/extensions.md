@@ -7,6 +7,7 @@ Each extension contains a manifest and the files it references.
 An extension can have one API runtime hooks file (`assets.hooks`) and can ship scripts, schedules, workflows, and skills.
 It needs a hooks file, at least one asset, or both.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install inline.
+An admin can also install them from the remote registry (see [Install from the registry](#install-from-the-registry)).
 
 ## Lead activation and trust
 
@@ -66,7 +67,7 @@ They can stage code-only versions without replacing the active snapshot.
 
 ### Install from the catalog
 
-`POST /api/extensions/install` takes only `{ template, priority?, config? }`.
+`POST /api/extensions/install` takes `{ template, priority?, config? }` for a catalog extension.
 `template` names a directory in `templates/extensions/`.
 A body with `manifest` or `files` returns 400 `inline_install_disabled` unless inline install is on (see below).
 An unknown template returns 404 `extension_template_not_found`.
@@ -390,6 +391,28 @@ The `extension-install` MCP tool exposes the same fields.
 - After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a lead reinstall never activates; an operator or dashboard-user reinstall of an enabled extension activates, as for a catalog install.
 - The key is a normal `swarm_config` key, so a lead can set it. Setting `EXTENSION_ALLOW_LEAD_ACTIVATION=false` keeps enable operator-only.
 
+### Install from the registry
+
+`EXTENSION_REGISTRY_URL` names the remote registry (default `https://registry.agent-swarm.dev`, read per request). An empty value turns it off. The contract is `packages/extensions/src/registry.ts`, the client is `src/extensions/registry-client.ts`. v1 sends no token.
+
+- Only an admin user can change the key through config (`HUMAN_ONLY_CONFIG_KEYS`): it is the only proof of where the code comes from.
+- Each request passes `createSsrfGuardedFetch` with `publicEndpointSsrfOptions`, ends after 10 s, reads at most 5 MB, and must match the contract schema. The API asks the registry only while it answers one of the routes below, never at boot. A private or `http://` registry needs `ALLOW_PRIVATE_NETWORK_URLS=true`, or `NODE_ENV=development` or `test`.
+- `GET /api/extensions/registry` (`q`, `category`, `limit`, passed to the registry) returns `{ status, message, extensions }`. A registry that is down or off is a 200 with `status: "unavailable"` or `"disabled"` and no extensions. Each item has the catalog's `listing` shape, `installed`, and `updateAvailable` (installed from the registry with an older version). An extension with the name of a catalog or built-in extension is left out. The built-in catalog is not part of this list or its search.
+- `GET /api/extensions/registry/{name}` adds `manifest`, `readme` and `versions`, without the files. It answers 404 for an unknown extension and 503 when the registry is down or off.
+- `POST /api/extensions/install` takes `registry: { name, version, contentHash }`. `contentHash` is `listing.contentHash`, the content that the admin saw.
+
+| Refusal | Answer |
+|---|---|
+| Any agent (a lead too, also through the `extension-install` tool or a script), a page session, or the operator key with RBAC on | 403 `registry_install_requires_admin`, with the link `<APP_URL>/marketplace/<name>` for an admin |
+| A user without the admin role | 403 from RBAC admission, before the route reads the body, so without the link |
+| The name of a catalog or built-in extension | 409 `registry_name_reserved` |
+| The content has another hash than `contentHash`, or than the hash that the registry declares | 409 `registry_content_mismatch` |
+| An extension of that name from another source is installed, or the reverse | 409, uninstall it first |
+| Unknown extension or version | 404 `registry_extension_not_found` |
+| Registry down, off, or with an answer that breaks the contract | 503 `registry_unavailable` or `registry_disabled` |
+
+Admin means the `extension.grant` rule: with RBAC on, an admin user. With RBAC off, a dashboard user or the operator key without `X-Agent-ID`. The person who asked an agent for the install is not consent. After these checks the path is the catalog path, and the admin's install grants the operations that the code uses.
+
 ### Extensions installed inline
 
 Extensions installed inline before the catalog keep loading, enabling, disabling, and uninstalling.
@@ -585,7 +608,7 @@ An image from before migration 467 ignores the additive `extensions.source` colu
 
 ### Provenance (`extensions.source`)
 
-`extensions.source` (migration 467) records where each installation came from: `catalog` for a predefined catalog install, `inline` for an inline install, `builtin` for the trusted boot installer, `registry` (reserved for a planned remote extension registry, unused today so rollbacks still read those rows), and `legacy` for rows that existed before migration 467. No HTTP route or MCP tool accepts a `source` override. The column never changes across metadata or version updates. A catalog or inline install targeting a `builtin` extension returns 409, and a built-in install refuses to overwrite an existing `legacy`, `catalog`, `inline`, or `registry` extension.
+`extensions.source` (migration 467) records where each installation came from: `catalog` for a predefined catalog install, `inline` for an inline install, `builtin` for the trusted boot installer, `registry` for an admin install from the remote registry, and `legacy` for rows that existed before migration 467. No HTTP route or MCP tool accepts a `source` override. The column never changes across metadata or version updates. A catalog or inline install targeting a `builtin` extension returns 409, and a built-in install refuses to overwrite an existing `legacy`, `catalog`, `inline`, or `registry` extension. A registry install and an install from another source never write to the same row (409): uninstall the extension first.
 
 ## Runtime grants
 
@@ -850,7 +873,7 @@ One route, discriminated by `phase`:
 - Asset kinds are scripts, schedules, workflows, and skills. `hooks` is optional, but an extension needs hooks or at least one asset.
 - No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
-- No marketplace or remote install.
+- A registry install is manual and admin-only: no automatic update, token or signature.
 - A schedule cannot pick an agent or a model profile of the deployment. Those stay operator settings.
 - Skills are never swarm-scope, and extensions do not install them on agents.
 - The dashboard has no upgrade drift view. Skipped assets appear only in the API response.
