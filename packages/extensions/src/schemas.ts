@@ -485,11 +485,7 @@ export const ExtensionManifestSchema = ExtensionManifestBaseSchema.superRefine((
 ).openapi("ExtensionManifest");
 export type ExtensionManifest = z.infer<typeof ExtensionManifestSchema>;
 
-/**
- * Stored manifest response schema (GET /api/extensions/{id}). Matches `ExtensionManifestSchema`
- * in strict key structure while allowing unprefixed names and legacy schedule metadata stored
- * by trusted built-in extensions. Never use this schema for external install inputs.
- */
+/** Stored manifest response schema (GET /api/extensions/{id}); never for external install input. */
 export const StoredExtensionManifestSchema = BuiltinExtensionManifestBaseSchema.superRefine(
   (manifest, ctx) =>
     refineExtensionManifest(manifest, ctx, {
@@ -498,26 +494,7 @@ export const StoredExtensionManifestSchema = BuiltinExtensionManifestBaseSchema.
     }),
 ).openapi("StoredExtensionManifest");
 
-const unprefixedStrictScheduleSchema = ExtensionManifestBaseSchema.superRefine((manifest, ctx) =>
-  refineExtensionManifest(manifest, ctx, {
-    requireNamePrefix: false,
-    allowBuiltinScheduleMetadata: false,
-  }),
-);
-
-const prefixedBuiltinScheduleSchema = BuiltinExtensionManifestBaseSchema.superRefine(
-  (manifest, ctx) =>
-    refineExtensionManifest(manifest, ctx, {
-      requireNamePrefix: true,
-      allowBuiltinScheduleMetadata: true,
-    }),
-);
-
-/**
- * Parse a manifest with explicit trusted policy options. Default options enforce strict
- * `ExtensionManifestSchema`. Only trusted built-in paths may waive the prefix or schedule
- * metadata rules; strict unknown-key rejection always stays on.
- */
+/** Parse a manifest under trusted policy options (strict by default; unknown keys always refused). */
 export function parseExtensionManifest(
   input: unknown,
   options: ManifestParseOptions = {},
@@ -530,6 +507,12 @@ export function parseExtensionManifest(
   if (!requireNamePrefix && allowBuiltinScheduleMetadata) {
     return StoredExtensionManifestSchema.safeParse(input);
   }
-  if (!requireNamePrefix) return unprefixedStrictScheduleSchema.safeParse(input);
-  return prefixedBuiltinScheduleSchema.safeParse(input);
+  const base = allowBuiltinScheduleMetadata
+    ? BuiltinExtensionManifestBaseSchema
+    : ExtensionManifestBaseSchema;
+  return base
+    .superRefine((manifest, ctx) =>
+      refineExtensionManifest(manifest, ctx, { requireNamePrefix, allowBuiltinScheduleMetadata }),
+    )
+    .safeParse(input);
 }

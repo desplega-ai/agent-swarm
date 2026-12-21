@@ -58,11 +58,7 @@ export async function installExtension(
   args: InstallExtensionArgs,
 ): Promise<InstallExtensionResult> {
   const incomingSource: Exclude<ExtensionSource, "legacy"> = args.source ?? "inline";
-  if (
-    incomingSource !== "builtin" &&
-    incomingSource !== "catalog" &&
-    incomingSource !== "inline"
-  ) {
+  if (incomingSource !== "builtin" && incomingSource !== "catalog" && incomingSource !== "inline") {
     throw new Error(`Invalid extension source: ${String(incomingSource)}`);
   }
   const files = canonicalFiles(args.files);

@@ -81,15 +81,15 @@ import { EXTENSION_SCRIPT_NOT_RUNNABLE } from "../../extensions/principal";
 import { calculateNextRun } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
-import {
-  type AutomationIntegrationId,
-  type ExtensionManifest,
-  type ExtensionWorkflowFile,
-  type ModelTier,
-  type ScheduledTask,
-  type ScriptRecord,
-  type Skill,
-  type Workflow,
+import type {
+  AutomationIntegrationId,
+  ExtensionManifest,
+  ExtensionWorkflowFile,
+  ModelTier,
+  ScheduledTask,
+  ScriptRecord,
+  Skill,
+  Workflow,
 } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { getExecutorRegistry } from "../../workflows";
@@ -131,8 +131,8 @@ import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../s
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
-import { parseStoredExtensionManifest, policyForSource } from "./install-policy";
 import { getStorage } from "../storage";
+import { parseStoredExtensionManifest, policyForSource } from "./install-policy";
 
 type ScriptPlan = ScriptSpec & { kind: "script"; name: string; hash: string };
 

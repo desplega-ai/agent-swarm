@@ -815,7 +815,11 @@ export function extensionsContract(engine: ContractEngine): void {
         ["e-inline", "inline"],
         ["e-builtin", "builtin"],
       ] as const) {
-        await repo.updateColumns(id, { priority: 42, description: "edited" }, { actor: "u", now: T0 });
+        await repo.updateColumns(
+          id,
+          { priority: 42, description: "edited" },
+          { actor: "u", now: T0 },
+        );
         await repo.updateMetadata(id, {
           priority: 43,
           configJson: '{"k":1}',

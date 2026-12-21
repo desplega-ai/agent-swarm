@@ -104,6 +104,12 @@ async function legacyClaimRefused(ctx: ScenarioContext): Promise<void> {
       [200],
       "worker renames itself to the legacy extension identity name",
     );
+    const legacyBefore = await sut.api("GET", `/api/extensions/legacy-claim-${ctx.nonce}`);
+    expectStatus(legacyBefore, [200], "read pre-467 legacy extension");
+    expect(
+      asRecord(asRecord(legacyBefore.json).extension).source === "legacy",
+      `pre-467 extension did not keep source legacy: ${JSON.stringify(legacyBefore.json)}`,
+    );
     expectStatus(
       await sut.api("POST", "/api/extensions/install", { body: { template: name } }),
       [409],
@@ -252,6 +258,10 @@ export const extensions: Scenario = {
       const ticketId = extensionId(ticket, "require-ticket-ref");
       installedIds.add(ticketId);
       expect(ticket.version === 1, "First require-ticket-ref install is not version 1");
+      expect(
+        ticket.source === "catalog",
+        `Catalog install did not record source catalog: ${JSON.stringify(ticket)}`,
+      );
       await enable(ctx, ticketId);
       const blockedTask = await ctx.api("POST", "/api/tasks", {
         body: { task: `blocked extension task ${ctx.nonce}` },
@@ -266,12 +276,13 @@ export const extensions: Scenario = {
       leftoverTaskIds.push(String(asRecord(ticketedTask.json).id));
 
       // A blocked Slack-origin task must surface the extension's reason in the thread.
-      expectStatus(
-        await ctx.api("PATCH", `/api/extensions/${ticketId}`, {
-          body: { config: { origins: ["slack"] } },
-        }),
-        [200],
-        "point require-ticket-ref at the slack origin",
+      const patchedTicket = await ctx.api("PATCH", `/api/extensions/${ticketId}`, {
+        body: { config: { origins: ["slack"] } },
+      });
+      expectStatus(patchedTicket, [200], "point require-ticket-ref at the slack origin");
+      expect(
+        asRecord(asRecord(patchedTicket.json).extension).source === "catalog",
+        `PATCH changed source of catalog extension: ${JSON.stringify(patchedTicket.json)}`,
       );
       const blockedSlackMessage = await ask(ctx, `blocked slack task ${ctx.nonce}`);
       await ctx.slack.waitForMessage(
