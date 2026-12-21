@@ -304,7 +304,10 @@ describe("can() with an extension principal", () => {
       `teams:${b64u("a:personal-id")}:${svc}`,
       `teams:${b64u("29:personal-id")}:${svc}`,
     ]) {
-      expect(extensionChatTargetRefusal("teams", badTeams)?.isError).toBe(true);
+      expect(extensionChatTargetRefusal("teams", badTeams)).toMatchObject({
+        ok: false,
+        data: { code: "forbidden" },
+      });
     }
 
     // Slack conversations.info verification: allow real channels, refuse is_im, is_mpim, missing, empty.
@@ -320,7 +323,10 @@ describe("can() with an extension principal", () => {
       { is_im: true, is_mpim: false },
       { is_im: false, is_mpim: true, is_group: true },
     ]) {
-      expect(extensionSlackConversationRefusal("G01", badSlack)?.isError).toBe(true);
+      expect(extensionSlackConversationRefusal("G01", badSlack)).toMatchObject({
+        ok: false,
+        data: { code: "forbidden" },
+      });
     }
   });
 
