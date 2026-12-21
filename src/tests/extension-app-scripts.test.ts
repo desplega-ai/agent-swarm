@@ -1,18 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { runAppAction } from "../apps/action-runner";
-import type { AppDefinition } from "../apps/definition";
 import { EXTENSION_APP_SCRIPT_RUNS } from "../apps/extension-script";
-import { type AppRecord, createApp, getApp, updateApp } from "../apps/store";
+import { type AppRecord, getApp } from "../apps/store";
 import { runAppSync } from "../apps/sync";
 import { closeDb, createAgent, createScheduledTask, getDbClient, initDb } from "../be/db";
 import { getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { runScriptAsExtensionWithRunCredential } from "../be/scripts/run-credential";
-import * as runSaved from "../be/scripts/run-saved";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import {
-  disableExtension,
   enableExtension,
   installExtensionWithAssets,
   stopExtensionRuntime,
@@ -36,19 +33,12 @@ const PAGE = {
 };
 
 /** A model fed by a sync source on the script, and a script action on it. */
-function definition(scriptId: string, connection?: string) {
+function definition(scriptId: string) {
   return {
     models: {
       feed: {
         columns: { key: { kind: "string" } },
-        sources: {
-          pull: {
-            connector: "script",
-            scriptId,
-            joinKey: "key",
-            ...(connection ? { connection } : {}),
-          },
-        },
+        sources: { pull: { connector: "script", scriptId, joinKey: "key" } },
       },
     },
     queries: {},
@@ -58,13 +48,13 @@ function definition(scriptId: string, connection?: string) {
   };
 }
 
-async function installPackage(name: string, connection?: string) {
+async function installPackage(name: string) {
   const app = JSON.stringify({
     format: "swarm-app-bundle/v1",
     app: {
       id: crypto.randomUUID(),
       name: `${name}-board`,
-      definition: definition(REF, connection),
+      definition: definition(REF),
     },
     rows: {},
     scripts: [
@@ -156,189 +146,24 @@ describe("package scripts of extension apps", () => {
     }
   });
 
-  test("only a managed app of the same principal-mode installation runs as the extension", async () => {
+  // No API binds a managed app to another installation's script (bundle references are bound
+  // at install, and the managed lock refuses definition writes), and a write between the read
+  // and the check is a race. The black-box cases are in scripts/e2e/scenarios/extension-apps.ts.
+  test("another installation's app and a stale script read never run as the extension", async () => {
     const feeds = await installPackage("feeds");
     const other = await installPackage("other");
-
     const own = await appScriptBinding(feeds.app.id, feeds.script, "app action");
     expect(isVerified(own) && own.binding.extensionId).toBe(feeds.extension.id);
-
-    // A managed app of another installation.
     expect(await appScriptBinding(other.app.id, feeds.script, "app action")).toEqual({
       refusal: expect.stringContaining('belongs to extension "feeds"'),
     });
-    // A user's app (for example an imported copy).
-    const mine = await createApp({
-      name: "mine",
-      definition: definition(feeds.script.id) as unknown as AppDefinition,
-    });
-    expect(await appScriptBinding(mine.id, feeds.script, "sync source")).toEqual({
-      refusal: expect.stringContaining("only in an app that the same extension manages"),
-    });
-    // A detached package app is the user's.
-    await getDbClient().run(
-      "UPDATE extension_assets SET state = 'replaced' WHERE extensionId = ? AND kind = 'app'",
-      [feeds.extension.id],
-    );
-    expect(await appScriptBinding(feeds.app.id, feeds.script, "app action")).toHaveProperty(
-      "refusal",
-    );
-    await getDbClient().run(
-      "UPDATE extension_assets SET state = 'managed' WHERE extensionId = ? AND kind = 'app'",
-      [feeds.extension.id],
-    );
-
-    // A script read before another version was stored.
     expect(
       await appScriptBinding(feeds.app.id, { ...feeds.script, contentHash: "stale" }, "app action"),
     ).toEqual({ refusal: expect.stringContaining("changed while the run started") });
-
-    // A script that no extension manages, and a legacy installation's script: as before.
-    const { script: plain } = await upsertScriptByName({
-      name: "plain-pull",
-      scope: "global",
-      source: SCRIPT,
-      description: "Pull",
-      intent: "Pull",
-      signatureJson: "{}",
-      embeddingMode: "skip",
-    });
-    expect(await appScriptBinding(feeds.app.id, plain, "app action")).toBeNull();
-    await getDbClient().run("UPDATE extensions SET identityMode = 'legacy' WHERE id = ?", [
-      other.extension.id,
-    ]);
-    expect(await appScriptBinding(other.app.id, other.script, "sync source")).toBeNull();
-
-    // A disabled installation, and a script that differs from the package.
-    await disableExtension(feeds.extension.id);
-    expect(await appScriptBinding(feeds.app.id, feeds.script, "app action")).toEqual({
-      refusal: expect.stringContaining("the extension is disabled"),
-    });
-    await enableExtension(feeds.extension.id);
-    const { script: edited } = await upsertScriptByName({
-      name: "feeds-pull",
-      scope: "global",
-      source: "export default async function pull() {\n  return [];\n}\n",
-      description: "Pull",
-      intent: "Pull",
-      signatureJson: "{}",
-      embeddingMode: "skip",
-    });
-    expect(await appScriptBinding(feeds.app.id, edited, "app action")).toEqual({
-      refusal: expect.stringContaining("differs from the installed package"),
-    });
   });
 
-  test("an action and a sync pass run the package script as the extension", async () => {
-    const feeds = await installPackage("feeds");
-    const actor = `extension:${feeds.extension.id}@1`;
-    const runScript = spyOn(scriptLoader, "runScript").mockResolvedValue(scriptOutput(RECORDS));
-    const asAgent = spyOn(runSaved, "runSavedScriptAsAgent");
-    try {
-      const ran = await action(feeds.app, { value: "x" });
-      expect(ran.status).toBe(200);
-      const input = runScript.mock.calls[0]![0];
-      // What a scheduled run gets: no agent, an extension credential, no secrets, connections,
-      // agent-fs or file system. The person's input and the app contract arrive.
-      expect(input).toMatchObject({
-        agentId: "",
-        fsMode: "none",
-        egressSecrets: [],
-        failedBindings: [],
-        userConfig: {},
-        apiConnections: [],
-        mcpConnections: [],
-        args: { value: "x", app: { id: feeds.app.id }, caller: { kind: "user", id: "u1" } },
-      });
-      expect(input.apiKey).toStartWith("aseext_");
-      expect(input.agentFs).toBeUndefined();
-      const runId = (ran.body as { run?: { id: string } }).run?.id;
-      expect(
-        await getDbClient().get<{ agentId: string; status: string }>(
-          "SELECT agentId, status FROM script_runs WHERE id = ?",
-          [runId],
-        ),
-      ).toEqual({ agentId: actor, status: "completed" });
-
-      const sync = await runAppSync({ appId: feeds.app.id, invokedBy: "user:u1" });
-      expect(sync.ok).toBe(true);
-      expect(sync.passes[0]).toMatchObject({ created: 1 });
-      expect(runScript.mock.calls[1]![0]).toMatchObject({
-        agentId: "",
-        apiConnections: [],
-        args: { app: { id: feeds.app.id }, model: "feed", source: "pull" },
-      });
-      const syncRun = await getDbClient().get<{ agentId: string; args: string }>(
-        "SELECT agentId, args FROM script_runs WHERE scriptName = 'feeds-pull' AND id != ?",
-        [runId],
-      );
-      expect(syncRun?.agentId).toBe(actor);
-      expect(JSON.parse(syncRun!.args)).toEqual({
-        app: { id: feeds.app.id },
-        model: "feed",
-        source: "pull",
-      });
-      expect(asAgent).not.toHaveBeenCalled();
-    } finally {
-      runScript.mockRestore();
-      asAgent.mockRestore();
-    }
-  });
-
-  test("a refused run starts no script, and a legacy installation syncs as before", async () => {
-    const feeds = await installPackage("feeds");
-    const mine = await createApp({
-      name: "mine",
-      definition: definition(feeds.script.id) as unknown as AppDefinition,
-    });
-    const runScript = spyOn(scriptLoader, "runScript").mockResolvedValue(scriptOutput(RECORDS));
-    const asAgent = spyOn(runSaved, "runSavedScriptAsAgent").mockResolvedValue(
-      scriptOutput(RECORDS),
-    );
-    try {
-      expect(await action(mine)).toMatchObject({
-        status: 400,
-        body: { code: "extension_script_not_runnable" },
-      });
-      const sync = await runAppSync({ appId: mine.id });
-      expect(sync.passes[0]?.error).toStartWith("extension_script_not_runnable: ");
-      expect(runScript).not.toHaveBeenCalled();
-      expect(asAgent).not.toHaveBeenCalled();
-      expect(
-        await getDbClient().get<{ n: number }>("SELECT count(*) AS n FROM script_runs"),
-      ).toEqual({ n: 0 });
-
-      await getDbClient().run("UPDATE extensions SET identityMode = 'legacy' WHERE id = ?", [
-        feeds.extension.id,
-      ]);
-      expect((await runAppSync({ appId: feeds.app.id })).ok).toBe(true);
-      expect(asAgent).toHaveBeenCalledTimes(1);
-      expect(runScript).not.toHaveBeenCalled();
-    } finally {
-      runScript.mockRestore();
-      asAgent.mockRestore();
-    }
-  });
-
-  test("a sync source with a connection never installs and never runs as the extension", async () => {
-    await expect(installPackage("linked", "github")).rejects.toThrow(
-      "which holds no script connection",
-    );
-    // A definition from before this check (for example a legacy app that moved to principal mode).
-    const feeds = await installPackage("feeds");
-    await updateApp(feeds.app.id, {
-      definition: definition(feeds.script.id, "github") as unknown as AppDefinition,
-    });
-    const runScript = spyOn(scriptLoader, "runScript").mockResolvedValue(scriptOutput(RECORDS));
-    try {
-      const sync = await runAppSync({ appId: feeds.app.id });
-      expect(sync.passes[0]?.error).toContain('connection "github"');
-      expect(runScript).not.toHaveBeenCalled();
-    } finally {
-      runScript.mockRestore();
-    }
-  });
-
+  // Runs held open under controlled concurrency: the API cannot keep four script runs in
+  // progress while a fifth call, a sync and a scheduled sync arrive.
   test("app runs hold at most half of the run slots, and never wait", async () => {
     const feeds = await installPackage("feeds");
     const lead = await createAgent({ name: "app-scripts-lead", isLead: true, status: "idle" });

@@ -38,8 +38,10 @@ import { callTool } from "./platformb-helpers";
  * - Refused installs: a bundle script that the package does not ship, an action that names a
  *   script the bundle does not list, bundle rows, a name that another app holds, and (principal
  *   mode) a sync source with a connection change nothing.
- * - Legacy install: its `ext:` agent owns the package script, so the bound action runs it. After
- *   an upgrade moves it to principal mode, the same action runs it as the extension.
+ * - Legacy install: its `ext:` agent owns the package script, so the bound action runs it, and a
+ *   sync source with a connection syncs. After an upgrade moves it to principal mode, the same
+ *   action runs it as the extension, and that unchanged sync source fails before any run: an
+ *   extension holds no connection. A detached package app cannot run the package script.
  */
 
 type Json = Record<string, unknown>;
@@ -48,7 +50,9 @@ type Json = Record<string, unknown>;
 const SCRIPT_REF = "8c1d4a8e-2f4b-4c35-9a51-6f7d2a1b9c00";
 const OTHER_REF = "4f0b9c0e-7f61-4a7e-8d3c-2b6e5a1c9d11";
 
-const ECHO = `export default async function echo(args: { value?: string }) {
+/** Echoes an action's value. A sync pass (it gets \`model\`) pulls one row. */
+const ECHO = `export default async function echo(args: { value?: string; model?: string }) {
+  if (args.model) return [{ key: "echo-row", fields: {} }];
   return { echoed: args.value ?? null };
 }
 `;
@@ -719,8 +723,32 @@ async function invalidPackages(sut: FixtureSut, mark: string) {
   );
 }
 
-async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string; body: Json }) {
+async function legacyPackage(
+  sut: FixtureSut,
+  legacy: { id: string; name: string; body: Json; feed: string; connection: string },
+) {
   const { api } = sut;
+  // A connection that every agent reaches, so the legacy `ext:` agent may sync with it.
+  const connection = await api("POST", "/api/script-connections", {
+    body: {
+      kind: "openapi",
+      slug: legacy.connection,
+      displayName: "E2E apps connection",
+      openapiSpecJson: JSON.stringify({
+        openapi: "3.0.0",
+        info: { title: "E2E apps", version: "1.0.0" },
+        servers: [{ url: "https://api.example.com/v1" }],
+        paths: {
+          "/ping": { get: { operationId: "ping", responses: { "200": { description: "ok" } } } },
+        },
+      }),
+    },
+  });
+  expectStatus(connection, [200], "create a script connection");
+  expect(
+    asRecord(asRecord(connection.json).connection).slug === legacy.connection,
+    `connection slug: ${connection.text.slice(0, 300)}`,
+  );
   const record = await api("GET", `/api/extensions/${legacy.id}`);
   expectStatus(record, [200], "read the legacy installation");
   expect(
@@ -746,6 +774,17 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
     body.ok === true && asRecord(body.result).echoed === "legacy",
     `legacy action result: ${ran.text.slice(0, 300)}`,
   );
+  const feedId = asString(
+    sut.db.get<{ id: string }>(sql`SELECT id FROM apps WHERE name = ${`${legacy.name}-feed`}`)?.id,
+    "legacy feed app id",
+  );
+  const syncFeed = async (label: string) => {
+    const synced = await api("POST", `/api/apps/${feedId}/sync`, { body: { model: "feed" } });
+    expectStatus(synced, [200], label);
+    return asRecord(synced.json);
+  };
+  const legacySync = await syncFeed("sync the legacy source with a connection");
+  expect(legacySync.ok === true, `legacy sync: ${JSON.stringify(legacySync).slice(0, 400)}`);
 
   // A new version moves the installation to principal mode. The script keeps its `ext:` creator.
   const runs = () =>
@@ -762,6 +801,8 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
         text: { kind: "string" },
         tag: { kind: "string" },
       }),
+      // Unchanged, so the upgrade does not write it again: its connection stays.
+      "apps/feed.json": legacy.feed,
     }),
     "upgrade the legacy package to principal mode",
   );
@@ -782,6 +823,15 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
       movedRun?.agentId === `extension:${legacy.id}@${String(version)}` &&
       runs() === before + 1,
     `the moved package's action run: ${moved.text.slice(0, 300)} ${JSON.stringify(movedRun)}`,
+  );
+  // The extension holds no connection: the source fails before its script starts.
+  const movedSync = await syncFeed("sync the moved source with a connection");
+  const pass = asRecords(movedSync, "passes")[0];
+  expect(
+    movedSync.ok === false &&
+      String(pass?.error).includes(`connection "${legacy.connection}"`) &&
+      runs() === before + 1,
+    `the moved sync with a connection: ${JSON.stringify(movedSync).slice(0, 400)}`,
   );
 }
 
@@ -925,6 +975,20 @@ async function appScripts(sut: FixtureSut, mark: string, workerId: string) {
     disabled.text.includes("the extension is disabled") && actors().length === 6,
     `disabled refusal: ${disabled.text.slice(0, 300)}`,
   );
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/enable`), [200], "enable again");
+
+  // A detached app is the user's: it cannot run the package script.
+  expectStatus(await api("POST", `/api/assets/app/${appId}/detach`), [200], "detach the app");
+  expectNotRunnable(
+    await api("POST", `/api/apps/${appId}/actions/probe`, { body: { input: {} } }),
+    "the action of a detached package app",
+  );
+  expectNotRunnable(
+    await api("POST", `/api/apps/${appId}/sync`, { body: { model: "feed" } }),
+    "a sync of a detached package app",
+  );
+  expect(actors().length === 6, `the detached app ran the script: ${JSON.stringify(actors())}`);
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/disable`), [200], "disable");
   expectStatus(await api("DELETE", `/api/extensions/${extensionId}`), [200], "uninstall");
 }
 
@@ -979,10 +1043,22 @@ export const extensionApps: Scenario = {
   async run(ctx) {
     const mark = markOf(ctx.nonce);
     const legacyName = `e2e-appslegacy-${mark}`;
+    // Lowercase letters and digits: the slug a connection keeps as it is.
+    const connection = `appsfeed${mark}`;
+    const feed = appFile(`${legacyName}-feed`, feedDefinition(SCRIPT_REF, false, connection), [
+      { id: SCRIPT_REF, name: `${legacyName}-echo` },
+    ]);
     const legacyBundle = bundle(legacyName, "1.0.0", {
       "apps/notes.json": notesApp(legacyName, { text: { kind: "string" } }),
+      "apps/feed.json": feed,
     });
-    const legacy = { id: `apps-legacy-${mark}`, name: legacyName, body: legacyBundle };
+    const legacy = {
+      id: `apps-legacy-${mark}`,
+      name: legacyName,
+      body: legacyBundle,
+      feed,
+      connection,
+    };
     const fixture = await legacyExtensionsFixture(`extension-apps-${mark}`, [
       { id: legacy.id, name: legacyName, ...legacyBundle, enabled: true },
     ]);
