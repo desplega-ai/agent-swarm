@@ -13,6 +13,7 @@ import {
   postApprovalCancellationUpdates,
 } from "./approval-notifications";
 import { cancelWorkflowRunRows, postTreeApprovalCancellations } from "./resume";
+import { resolveWorkflowRunPrincipal } from "./run-principal";
 
 export type CancelApprovalRequestResult =
   | { ok: true; request: ApprovalRequest; alreadyCancelled: boolean; runCancelled: boolean }
@@ -51,9 +52,7 @@ export async function cancelApprovalRequest(input: {
     }
 
     if (!authorized) {
-      const ownerAgentId = existing.sourceTaskId
-        ? ((await getTaskById(existing.sourceTaskId))?.agentId ?? null)
-        : null;
+      const ownerAgentId = await approvalOwnerAgentId(existing);
       const decision = can({
         principal: input.principal,
         verb: "approval.cancel.any",
@@ -85,6 +84,18 @@ export async function cancelApprovalRequest(input: {
   }
 
   return { ok: false, status: 409, message: "Approval request changed during cancellation" };
+}
+
+/**
+ * The agent that owns a request: its source task's agent, else the agent its
+ * workflow run acts as. A workflow approval node has no source task, so
+ * without the run fallback only a lead or a person could cancel it.
+ */
+async function approvalOwnerAgentId(request: ApprovalRequest): Promise<string | null> {
+  if (request.sourceTaskId) return (await getTaskById(request.sourceTaskId))?.agentId ?? null;
+  if (!request.workflowRunId) return null;
+  const principal = await resolveWorkflowRunPrincipal(null, request.workflowRunId);
+  return principal.ok === true ? (principal.agentId ?? null) : null;
 }
 
 /**
