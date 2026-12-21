@@ -773,6 +773,22 @@ export const extensionHooksOptional: Scenario = {
           "MCP refuse activate-version on built-in",
         );
         const admin = await adminToken(fixtureSut.api, `e2e-builtin-admin-${ctx.nonce}`);
+        // The boot upgrade granted `task-content-read` to both stored versions of this old row.
+        const builtinGrants = () =>
+          JSON.stringify(
+            fixtureSut.db.query(
+              sql`SELECT version, operation FROM extension_permissions WHERE "extensionId" = ${builtinId} ORDER BY version, operation`,
+            ),
+          );
+        const grantsBefore = builtinGrants();
+        expect(
+          grantsBefore ===
+            JSON.stringify([
+              { version: 1, operation: "task-content-read" },
+              { version: 2, operation: "task-content-read" },
+            ]),
+          `built-in grants after boot: ${grantsBefore}`,
+        );
         expectStatus(
           await fixtureSut.api("PUT", `/api/extensions/${builtinId}/runtime-grants`, {
             body: { version: 1, contentHash: builtinHash, operations: ["db-query"] },
@@ -803,13 +819,17 @@ export const extensionHooksOptional: Scenario = {
           [409],
           "refuse DELETE runtime-grants on built-in",
         );
+        expectStatus(
+          await fixtureSut.api("PATCH", `/api/extensions/${builtinId}/runtime-grants`, {
+            apiKey: admin.token,
+            body: { version: 1, contentHash: builtinHash, remove: ["task-content-read"] },
+          }),
+          [409],
+          "refuse removal of task-content-read on built-in",
+        );
         expect(
-          Number(
-            fixtureSut.db.get<{ n: number | string }>(
-              sql`SELECT count(*) AS n FROM extension_permissions WHERE "extensionId" = ${builtinId}`,
-            )?.n,
-          ) === 0,
-          "built-in runtime-grants wrote permission rows",
+          builtinGrants() === grantsBefore,
+          `refused runtime-grants writes changed permission rows: ${builtinGrants()}`,
         );
 
         // Detach refused on assets tracked under a built-in extension (HTTP + MCP).
