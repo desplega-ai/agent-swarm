@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   EXTENSION_CREATE_CALLS_PER_MINUTE,
   extensionActorId,
@@ -22,6 +22,7 @@ import {
   installExtensionWithAssets,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
+import * as principalModule from "../extensions/principal";
 import { invokeToolInProcess } from "../http/mcp-bridge";
 import type { ExtensionPrincipal } from "../rbac/types";
 import type { Extension, Workflow } from "../types";
@@ -289,6 +290,28 @@ describe("trigger-workflow and retry-workflow-run for a principal-mode extension
     expect(looped).toMatchObject({ success: false, code: "forbidden" });
     expect(looped.message).toContain("only from a hook");
     expect(await runIds(route.id)).toEqual([runId]);
+  });
+
+  test("a workflow that leaves the package before the run pins it runs as nobody", async () => {
+    const ops = await installPackage("ops");
+    const route = await workflow("ops-route");
+    // The scope check sees the package. Every later read sees the workflow outside it.
+    const real = principalModule.principalAssetOwner;
+    let reads = 0;
+    const owner = spyOn(principalModule, "principalAssetOwner").mockImplementation(
+      async (kind, id) => (reads++ === 0 ? real(kind, id) : null),
+    );
+    try {
+      const started = await asExtension(principalOf(ops), "trigger-workflow", { id: route.id });
+      expect(started.success).toBe(true);
+      const row = await getWorkflowRunPrincipalRow(started.runId!);
+      expect(JSON.parse(row!.principal!)).toEqual({
+        ok: false,
+        error: "the workflow no longer belongs to the extension that started it",
+      });
+    } finally {
+      owner.mockRestore();
+    }
   });
 
   test("scopes its idempotency key to the extension", async () => {
