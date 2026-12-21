@@ -237,6 +237,12 @@ class ACPSession implements ProviderSession {
    * the fallback operator key is in use (e.g. during tests or if the API is
    * not yet upgraded). Revoked in finish(). */
   private ephemeralTokenId: string | null = null;
+  /**
+   * The model the agent reports as current once the configured options are
+   * applied (its `model` select's `currentValue`). Cost rows fall back to it
+   * when no model was configured, so a run on the agent's default is priced.
+   */
+  private readonly advertisedModel: string | undefined;
   /** Present only when the target has a `steer` hook. */
   readonly deliverSteering?: (delivery: SteerDelivery) => Promise<SteerDeliveryResult>;
 
@@ -254,6 +260,7 @@ class ACPSession implements ProviderSession {
   ) {
     this.sessionId = sessionId;
     this.ephemeralTokenId = ephemeralTokenId ?? null;
+    this.advertisedModel = advertisedModelId(providerMeta?.configOptions);
     this.completionPromise = new Promise((resolve) => {
       this.completionResolve = resolve;
     });
@@ -433,7 +440,7 @@ class ACPSession implements ProviderSession {
       cacheWriteTokens: usage?.cachedWriteTokens ?? undefined,
       durationMs: Date.now() - this.startedAt,
       numTurns: 1,
-      model: this.config.model,
+      model: this.config.model.trim() || this.advertisedModel || this.config.model,
       isError,
       provider: this.providerName,
       ...this.client.reportedUsage,
@@ -712,6 +719,16 @@ export async function applyConfiguredOptions(
     }
   }
   return current;
+}
+
+/** The current value of an agent's `model` select (ACP category `model`), if it advertises one. */
+export function advertisedModelId(options: unknown): string | undefined {
+  if (!Array.isArray(options)) return undefined;
+  const model = options.find((o) => o?.type === "select" && o?.category === "model") as
+    | { currentValue?: unknown }
+    | undefined;
+  const value = model?.currentValue;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 export function sanitizeAcpConfigOptions(options: SessionConfigOption[]): AcpSessionConfigOption[] {

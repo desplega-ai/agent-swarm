@@ -33,4 +33,4 @@ When a key runs out of Vibe allowance, `vibe-acp` reports `You're out of Vibe al
 
 ## Cost
 
-Vibe reports no USD cost, so vibe runs are not priced. Token counts are recorded: input, cache reads and output come from the session totals in Vibe's last `usage_update`, and its model calls count as turns.
+Vibe reports no USD cost, so the swarm prices vibe runs from Mistral's published per-token rates ([pricing](https://docs.mistral.ai/inference/pricing), Standard, global endpoint); Mistral Medium 3.5, which that page does not list, uses models.dev's rate. A run with no model picked is priced as the model Vibe reports running. Token counts are recorded: input, cache reads and output come from the session totals in Vibe's last `usage_update`, and its model calls count as turns.

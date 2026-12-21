@@ -127,6 +127,7 @@ describe("Phase 2 — POST /api/session-costs recompute fires for every provider
     "opencode",
     "devin",
     "gemini",
+    "vibe",
   ] as const) {
     test(`provider=${provider} with seeded rows → costSource='pricing-table'`, async () => {
       await seedTwoClassRates(provider, `${provider}-test-model`, 2, 10);
