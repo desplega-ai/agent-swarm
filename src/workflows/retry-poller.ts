@@ -137,6 +137,8 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
             requestedByUserId: run.createdBy,
             inputCtx,
             scriptRun: node.type === "swarm-script" ? ({} as ScriptRunCapture) : undefined,
+            // This poller is serial: a retried node never waits for an extension's run slot.
+            noRunSlotWait: true,
           };
 
           if (meta.scriptRun) {

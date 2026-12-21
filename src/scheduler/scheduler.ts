@@ -1,3 +1,4 @@
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
@@ -212,6 +213,8 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         },
         extension,
         { sourceScriptRunId: record.id },
+        // No wait for a run slot: the poller is serial, so a wait would hold every due
+        // schedule. A fire past the limit is refused, and the next occurrence fires again.
         "schedule",
       );
     } else {
@@ -860,6 +863,20 @@ export async function executeSchedule(
         wasRecovered,
         consecutiveErrors: schedule.consecutiveErrors ?? 0,
       });
+      return;
+    }
+    if (err instanceof TooManyScriptRunsError) {
+      // The extension's run limit refused the fire: its script_runs row holds the error. It is
+      // no error of the schedule, so it never counts toward auto-disable and never backs off.
+      // It never hides the cause of a real failure that still counts.
+      const message = err.message.slice(0, 500);
+      console.warn(`[Scheduler] Schedule "${schedule.name}" skipped this fire: ${message}`);
+      if (!schedule.consecutiveErrors) {
+        await updateClaimedSchedule(claimed ?? schedule, {
+          lastErrorAt: new Date().toISOString(),
+          lastErrorMessage: message,
+        });
+      }
       return;
     }
     const errorCount = (schedule.consecutiveErrors ?? 0) + 1;
