@@ -1,0 +1,310 @@
+import { type LucideIcon, Package } from "lucide-react";
+import { useMemo } from "react";
+import { useExtensionCatalog, useExtensions } from "@/api/hooks/use-extensions";
+import type { Extension, ExtensionCatalogItem, ExtensionManifest } from "@/api/types";
+import { compareSemver } from "@/lib/semver";
+import {
+  PACKAGE_LISTINGS,
+  type PackageListing,
+  type PackageNeed,
+  type PackageSetting,
+} from "./package-listings";
+
+/** `built-in` ships with this server. `custom` is on this swarm only, from an inline install. */
+export type PackageOrigin = "built-in" | "custom";
+
+export interface InstalledPackage {
+  id: string;
+  enabled: boolean;
+  /** It runs through its `ext:<name>` agent, with Lead rights: an install from before grants. */
+  legacy: boolean;
+  /** A stored version above the active one: a staged version, or what a rollback left. */
+  pendingVersion: boolean;
+  /**
+   * The server recorded that this installation came from its catalog. False for an install from
+   * before it recorded sources: the name says what it is, and nothing proves its content.
+   */
+  confirmed: boolean;
+}
+
+/** A newer catalog version than the installed one. */
+export interface PackageUpdate {
+  /** The installed version. */
+  from: string;
+}
+
+export interface MarketplacePackage {
+  name: string;
+  title: string;
+  description: string;
+  /** Semver of the catalog entry, or of the installed version of a custom extension. */
+  version: string;
+  category: string;
+  icon: LucideIcon;
+  origin: PackageOrigin;
+  /** "Hooks", "1 script": what it ships. */
+  kinds: string[];
+  /** What an install grants. Null when this dashboard does not know it for this version. */
+  operations: string[] | null;
+  needs: PackageNeed[];
+  settings: PackageSetting[];
+  moreSettings: number;
+  highlights: string[];
+  /** What the operator must know before the extension is on. */
+  enableWarning: string | null;
+  readme: string | null;
+  installed: InstalledPackage | null;
+  update: PackageUpdate | null;
+}
+
+/** "comms-adherence-gate" to "Comms adherence gate", for an extension with no listing. */
+function titleOf(name: string): string {
+  const words = name.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const KIND_LABELS: Record<string, string> = {
+  scripts: "script",
+  schedules: "schedule",
+  workflows: "workflow",
+  skills: "skill",
+  agentProfiles: "agent profile",
+  apps: "app",
+};
+
+function kindLabels(counts: Record<string, number>, hooks: boolean): string[] {
+  const kinds = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => `${count} ${KIND_LABELS[kind] ?? kind}${count === 1 ? "" : "s"}`);
+  return hooks ? ["Hooks", ...kinds] : kinds;
+}
+
+function manifestOf(row: Extension): ExtensionManifest | null {
+  try {
+    return JSON.parse(row.manifestJson) as ExtensionManifest;
+  } catch {
+    return null;
+  }
+}
+
+function installedOf(row: Extension): InstalledPackage {
+  return {
+    id: row.id,
+    enabled: row.enabled,
+    legacy: row.identityMode === "legacy",
+    pendingVersion: row.version > row.activeVersion,
+    confirmed: row.source === "catalog" || row.source === "builtin",
+  };
+}
+
+/**
+ * A newer catalog version. A stored version above the active one is not an update: a rollback
+ * leaves the same numbers, and an install of the same catalog content changes nothing then.
+ */
+function updateOf(row: Extension, catalogVersion: string): PackageUpdate | null {
+  const from = manifestOf(row)?.version;
+  return from && compareSemver(from, catalogVersion) < 0 ? { from } : null;
+}
+
+/**
+ * Content that is not the catalog entry of its name. An inline or a registry install is never
+ * it. An install with no recorded source (from before the server recorded them, which is every
+ * older install of a catalog extension) keeps the catalog entry only while its version is not
+ * above the catalog version. The page then claims nothing about its content: it shows the
+ * permissions that the server gives, and the hook examples only next to the code of this release.
+ */
+function isForeign(row: Extension, catalogVersion: string): boolean {
+  if (row.source === "inline" || row.source === "registry") return true;
+  if (row.source === "catalog" || row.source === "builtin") return false;
+  const version = manifestOf(row)?.version;
+  return !version || compareSemver(version, catalogVersion) > 0;
+}
+
+function describe(name: string, listing: PackageListing | undefined) {
+  return {
+    title: listing?.title ?? titleOf(name),
+    category: listing?.category ?? "Other",
+    icon: listing?.icon ?? Package,
+    needs: listing?.needs ?? [],
+    settings: listing?.settings ?? [],
+    moreSettings: listing?.moreSettings ?? 0,
+    highlights: listing?.highlights ?? [],
+    enableWarning: listing?.enableWarning ?? null,
+  };
+}
+
+export function catalogPackage(
+  item: ExtensionCatalogItem,
+  row: Extension | undefined,
+): MarketplacePackage {
+  const listing = PACKAGE_LISTINGS[item.name];
+  return {
+    ...describe(item.name, listing),
+    name: item.name,
+    description: item.description,
+    version: item.version,
+    origin: "built-in",
+    // The catalog counts the items and not the hooks: an extension with no items has hooks only.
+    kinds: kindLabels(item.assets, listing !== undefined || Object.keys(item.assets).length === 0),
+    // The server can hold another version of the extension than this dashboard knows.
+    operations: listing?.version === item.version ? listing.operations : null,
+    readme: item.readme,
+    // The catalog also says that it is installed: this holds when the row is not in the list.
+    installed: row
+      ? installedOf(row)
+      : item.installed
+        ? {
+            id: item.installed.id,
+            enabled: item.installed.enabled,
+            legacy: false,
+            pendingVersion: false,
+            confirmed: false,
+          }
+        : null,
+    update: row ? updateOf(row, item.version) : null,
+  };
+}
+
+/** An installed extension that is not in the catalog of this server. */
+export function customPackage(row: Extension): MarketplacePackage {
+  const manifest = manifestOf(row);
+  const { hooks, ...items } = manifest?.assets ?? {};
+  const counts = Object.fromEntries(
+    Object.entries(items).map(([kind, list]) => [kind, Array.isArray(list) ? list.length : 0]),
+  );
+  return {
+    ...describe(row.name, undefined),
+    name: row.name,
+    description: row.description,
+    version: manifest?.version ?? `v${row.activeVersion}`,
+    origin: "custom",
+    kinds: kindLabels(counts, hooks !== undefined),
+    operations: null,
+    readme: null,
+    installed: installedOf(row),
+    update: null,
+  };
+}
+
+export interface MarketplaceGroups {
+  installed: MarketplacePackage[];
+  /** Not on this swarm yet. */
+  available: MarketplacePackage[];
+}
+
+export function useMarketplace() {
+  const catalog = useExtensionCatalog();
+  const extensions = useExtensions();
+
+  const packages = useMemo(() => {
+    const rows = new Map((extensions.data ?? []).map((row) => [row.name, row]));
+    const builtIn: MarketplacePackage[] = [];
+    for (const item of catalog.data ?? []) {
+      const row = rows.get(item.name);
+      // Other content under a catalog name is not ours: it shows as a custom extension.
+      if (row && isForeign(row, item.version)) continue;
+      rows.delete(item.name);
+      builtIn.push(catalogPackage(item, row));
+    }
+    return [...builtIn, ...[...rows.values()].map(customPackage)];
+  }, [catalog.data, extensions.data]);
+
+  const groups = useMemo<MarketplaceGroups>(
+    () => ({
+      installed: packages.filter((pkg) => pkg.installed),
+      available: packages.filter((pkg) => !pkg.installed),
+    }),
+    [packages],
+  );
+
+  return {
+    packages,
+    groups,
+    isLoading: catalog.isLoading || extensions.isLoading,
+    /**
+     * Both lists are here. Until then the pages offer no action: an install over an
+     * installation that the page does not see replaces its settings.
+     */
+    ready:
+      catalog.data !== undefined &&
+      extensions.data !== undefined &&
+      // A failed refresh leaves old lists: an install or a removal after them does not show.
+      !catalog.isError &&
+      !extensions.isError,
+    error: catalog.error ?? extensions.error,
+    retry: () => {
+      void catalog.refetch();
+      void extensions.refetch();
+    },
+  };
+}
+
+export function accessSummary(pkg: MarketplacePackage): string {
+  if (pkg.installed?.legacy) return "Runs with Lead rights";
+  // The listing describes the catalog content. Nothing proves that this install is that content.
+  if (!pkg.operations || (pkg.installed && !pkg.installed.confirmed)) return "See its permissions";
+  const count = pkg.operations.length;
+  if (count === 0) return "No permission needed";
+  return `${count} permission${count === 1 ? "" : "s"}`;
+}
+
+/** Short labels for the permission list. The full text of each operation stays one tap away. */
+const OPERATION_LABELS: Record<string, string> = {
+  "db-query": "Read the swarm database",
+  "get-config": "Read configuration, secrets masked",
+  "get-tasks": "Read every task",
+  "slack-post": "Post to Slack",
+  "system-one-decide": "Ask System One for a decision",
+  "send-task": "Send tasks to any agent, Lead included",
+  "get-task-details": "Read the tasks it sent",
+  "list-workflows": "List its own workflows",
+  "get-workflow": "Read its own workflows",
+  "list-workflow-runs": "List its own workflow runs",
+  "get-workflow-run": "Read its own workflow runs",
+  "script-run": "Run its own scripts from a hook",
+};
+
+const SHARED_STATE_PREFIX = "kv-namespace:";
+
+/** The short label of an operation, or undefined when the full text must show. */
+export function operationLabel(operation: string): string | undefined {
+  if (operation.startsWith(SHARED_STATE_PREFIX)) {
+    return `Use shared state ${operation.slice(SHARED_STATE_PREFIX.length)}`;
+  }
+  return OPERATION_LABELS[operation];
+}
+
+/** What no grant ever opens to an extension (`EXTENSION_DENIED_OPERATIONS`), in plain words. */
+export const NEVER_ALLOWED = [
+  "Read stored secrets or change configuration",
+  "Manage people, roles or API keys",
+  "Install, change or grant extensions",
+  "Write scripts, workflows, schedules, skills, apps or pages",
+  "Create, archive or delete Slack channels",
+];
+
+const CATEGORY_HUES: Record<string, number> = {
+  Slack: 305,
+  Guardrails: 28,
+  Operations: 152,
+  Reporting: 252,
+};
+
+/** The color of an extension, as an oklch hue. One hue per category, moved a little by the name. */
+export function packageHue(pkg: MarketplacePackage): number {
+  let hash = 0;
+  for (const char of pkg.name) hash = (hash * 31 + char.charCodeAt(0)) % 997;
+  return ((CATEGORY_HUES[pkg.category] ?? 70) + (hash % 25) - 12 + 360) % 360;
+}
+
+/** Other extensions of the same category, then the rest, for a "Related" block. */
+export function relatedPackages(
+  pkg: MarketplacePackage,
+  all: MarketplacePackage[],
+  count = 4,
+): MarketplacePackage[] {
+  const others = all.filter((entry) => entry.name !== pkg.name);
+  const same = others.filter((entry) => entry.category === pkg.category);
+  const rest = others.filter((entry) => entry.category !== pkg.category);
+  return [...same, ...rest].slice(0, count);
+}
