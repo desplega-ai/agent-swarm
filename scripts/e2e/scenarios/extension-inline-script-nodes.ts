@@ -16,7 +16,8 @@ import { getRunDetail, outputOf, stepOf, waitForRun } from "./workflow-helpers";
  * - an activation of a stored version with such a node fails the same way, and the active version
  *   stays;
  * - a package installed before this check (planted in the fixture) runs the workflow, and the
- *   node fails with a clear error and no script output (the unit test
+ *   node fails with a clear error and no script output. A required script validator of a notify
+ *   step halts it: one message, a failed run, and the refusal in the step error (the unit test
  *   src/tests/extension-inline-script-nodes.test.ts proves that no process starts).
  * Controls run the node as before: the same workflow after a detach, a legacy installation (its
  * reinstall adds the asset and is not refused), and a person's workflow.
@@ -26,6 +27,8 @@ type Json = Record<string, unknown>;
 type Node = Json & { id: string; type: string };
 
 const REFUSED_RUN = "cannot run an inline script node, so no process was started";
+/** The `general` channel that every swarm seeds. */
+const GENERAL_CHANNEL = "00000000-0000-4000-8000-000000000001";
 const FIX = "run it from a swarm-script node";
 
 const echo = (text: string): Node => ({
@@ -53,8 +56,20 @@ const validator: Node = {
   },
 };
 
-/** A package of one workflow, `<name>-flow`, with `nodes`, and `schedules`. No hooks. */
-function bundle(name: string, version: string, nodes: Node[], schedules: Json[] = []) {
+/**
+ * A package with the workflow `<name>-flow` of `nodes`, the workflow `<name>-tell` of `tell` when
+ * given, and `schedules`. No hooks.
+ */
+function bundle(
+  name: string,
+  version: string,
+  nodes: Node[],
+  extra: { schedules?: Json[]; tell?: Node[] } = {},
+) {
+  const flows: Record<string, Node[]> = {
+    flow: nodes,
+    ...(extra.tell ? { tell: extra.tell } : {}),
+  };
   return {
     manifest: {
       name,
@@ -62,28 +77,32 @@ function bundle(name: string, version: string, nodes: Node[], schedules: Json[] 
       version,
       runtime: "api",
       assets: {
-        workflows: [{ file: "workflows/flow.json" }],
-        ...(schedules.length > 0 ? { schedules } : {}),
+        workflows: Object.keys(flows).map((flow) => ({ file: `workflows/${flow}.json` })),
+        ...(extra.schedules ? { schedules: extra.schedules } : {}),
       },
     },
-    files: {
-      "workflows/flow.json": JSON.stringify({ name: `${name}-flow`, definition: { nodes } }),
-    },
+    files: Object.fromEntries(
+      Object.entries(flows).map(([flow, flowNodes]) => [
+        `workflows/${flow}.json`,
+        JSON.stringify({ name: `${name}-${flow}`, definition: { nodes: flowNodes } }),
+      ]),
+    ),
   };
 }
 
 type Bundle = ReturnType<typeof bundle>;
 
 /**
- * A principal-mode installation with version 1 active and version 2 stored, and the workflow of
- * version 1 installed as its managed asset: what a release before this check left. The boot
+ * A principal-mode installation with version 1 active and version 2 stored, and the workflows of
+ * version 1 (`workflowIds`, by file stem) installed as its managed assets: what a release before
+ * this check left. The boot
  * marker of the asset hash conversion is set, as on every swarm that ran migration 461, so the
  * planted row stays `managed`.
  */
 function plantPrincipal(
   base: DbFixture,
   name: string,
-  p: { id: string; workflowId: string; active: Bundle; staged: Bundle },
+  p: { id: string; workflowIds: Record<string, string>; active: Bundle; staged: Bundle },
 ): DbFixture {
   const now = "2026-12-20T00:00:00.000Z";
   return editDbFixture(base, name, (db) => {
@@ -127,17 +146,19 @@ function plantPrincipal(
         [`${p.id}-${path}`, p.id, path, content, computeContentHash(content)],
       );
     }
-    const workflow = JSON.parse(p.active.files["workflows/flow.json"]) as Json;
-    db.run(
-      `INSERT INTO workflows (id, name, description, enabled, definition, triggers, createdAt, lastUpdatedAt)
-       VALUES (?, ?, 'Installed before the check', 1, ?, '[]', ?, ?)`,
-      [p.workflowId, workflow.name as string, JSON.stringify(workflow.definition), now, now],
-    );
-    db.run(
-      `INSERT INTO extension_assets (id, extensionId, kind, assetId, name, seededHash, state, createdAt, updatedAt)
-       VALUES (?, ?, 'workflow', ?, ?, 'planted', 'managed', ?, ?)`,
-      [`${p.id}-flow`, p.id, p.workflowId, workflow.name as string, now, now],
-    );
+    for (const [flow, workflowId] of Object.entries(p.workflowIds)) {
+      const workflow = JSON.parse(p.active.files[`workflows/${flow}.json`] ?? "{}") as Json;
+      db.run(
+        `INSERT INTO workflows (id, name, description, enabled, definition, triggers, createdAt, lastUpdatedAt)
+         VALUES (?, ?, 'Installed before the check', 1, ?, '[]', ?, ?)`,
+        [workflowId, workflow.name as string, JSON.stringify(workflow.definition), now, now],
+      );
+      db.run(
+        `INSERT INTO extension_assets (id, extensionId, kind, assetId, name, seededHash, state, createdAt, updatedAt)
+         VALUES (?, ?, 'workflow', ?, ?, 'planted', 'managed', ?, ?)`,
+        [`${p.id}-${flow}`, p.id, workflowId, workflow.name as string, now, now],
+      );
+    }
     db.run(
       `INSERT OR REPLACE INTO seed_state (kind, key, seededHash) VALUES ('maintenance', 'extension-asset-hash-v2', 'complete')`,
     );
@@ -182,7 +203,21 @@ export const extensionInlineScriptNodes: Scenario = {
     const preId = `pre-${mark}`;
     const oldId = `old-${mark}`;
     const preFlowId = crypto.randomUUID();
+    const preTellId = crypto.randomUUID();
     const said = (who: string) => `ran-${who}-${mark}`;
+    // A notify step with a required script validator that may retry twice.
+    const told = `told-${mark}`;
+    const tell: Node = {
+      id: "tell",
+      type: "notify",
+      config: { channel: "swarm", target: GENERAL_CHANNEL, template: told },
+      validation: {
+        executor: "script",
+        config: { runtime: "bash", script: "true" },
+        mustPass: true,
+        retry: { maxRetries: 2, strategy: "static", baseDelayMs: 0, maxDelayMs: 0 },
+      },
+    };
 
     const legacy = bundle(old, "1.0.0", [echo(said("legacy"))]);
     const base = await legacyExtensionsFixture(`extension-inline-script-nodes-${mark}`, [
@@ -190,8 +225,8 @@ export const extensionInlineScriptNodes: Scenario = {
     ]);
     const fixture = plantPrincipal(base, `extension-inline-script-nodes-${mark}-pre`, {
       id: preId,
-      workflowId: preFlowId,
-      active: bundle(pre, "1.0.0", [echo(said("pre"))]),
+      workflowIds: { flow: preFlowId, tell: preTellId },
+      active: bundle(pre, "1.0.0", [echo(said("pre"))], { tell: [tell] }),
       staged: bundle(pre, "2.0.0", [validator]),
     });
     const sut = await ctx.startFixtureSut(fixture, { EXTENSION_ALLOW_INLINE_INSTALL: "true" });
@@ -207,7 +242,11 @@ export const extensionInlineScriptNodes: Scenario = {
             fresh,
             "1.0.0",
             [{ ...echo("top"), next: "fan" }, { ...foreachBody, next: "checked" }, validator],
-            [{ name: `${fresh}-tick`, workflow: `${fresh}-flow`, cronExpression: "0 3 1 1 *" }],
+            {
+              schedules: [
+                { name: `${fresh}-tick`, workflow: `${fresh}-flow`, cronExpression: "0 3 1 1 *" },
+              ],
+            },
           ),
         }),
         '"shell", "fan", "checked"',
@@ -245,6 +284,18 @@ export const extensionInlineScriptNodes: Scenario = {
         String(refused.error).includes(REFUSED_RUN) &&
           !JSON.stringify(refused.output ?? {}).includes(said("pre")),
         `the installed package's node: ${JSON.stringify(refused)}`,
+      );
+
+      // A refused required validator halts its step: the notify step posts once, never again.
+      const halted = stepOf(await runFlow(sut, ctx, preTellId, "failed"), "tell");
+      const posts = sut.db.get<{ n: number }>(
+        sql`SELECT COUNT(*) AS n FROM channel_messages WHERE content = ${told}`,
+      );
+      expect(
+        posts?.n === 1 &&
+          String(halted.error).includes("Validation failed (mustPass)") &&
+          String(halted.error).includes(REFUSED_RUN),
+        `the validated notify step: ${posts?.n} posts, ${JSON.stringify(halted)}`,
       );
 
       // ---------------------------------------------------------------- controls run it as before

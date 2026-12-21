@@ -207,14 +207,14 @@ describe("inline script nodes in a package that runs as its extension", () => {
     for (const [tag, node, error] of [
       ["top", topLevel, EXTENSION_INLINE_SCRIPT_REFUSED],
       ["body", foreachBody, EXTENSION_INLINE_SCRIPT_REFUSED],
-      // A refused validator fails the check, so the step halts.
-      ["validator", validator, undefined],
+      // A refused validator fails the check, so the step halts and shows why.
+      ["validator", validator, `Validation failed (mustPass): ${EXTENSION_INLINE_SCRIPT_REFUSED}`],
     ] as const) {
       const path = marker(tag);
       wf = await plant(wf, [node(path)]);
       const result = await run(wf);
       expect(result.status).toBe("failed");
-      if (error) expect(result.errors).toContain(error);
+      expect(result.errors).toContain(error);
       expect(existsSync(path)).toBe(false);
     }
   });
@@ -309,26 +309,34 @@ describe("inline script nodes in a package that runs as its extension", () => {
     await activateVersion(legacy.id, inlineVersion);
 
     // An install of other content commits after the install of the active content read the row.
+    // Activated, the version would move the installation. Staged, only the version runs as it.
     const readByName = extensionsDb.getExtensionByName;
-    const byName = spyOn(extensionsDb, "getExtensionByName").mockImplementationOnce(
-      async (name) => {
-        const stale = await readByName(name);
-        await installExtension({ ...bundle("old", "3.0.0", [PASS]), activate: false });
-        return stale;
-      },
-    );
-    try {
-      await expect(
-        installExtensionWithAssets({ ...bundle("old", "2.0.0", inline), activate: true }),
-      ).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
-    } finally {
-      byName.mockRestore();
+    for (const [other, activate] of [
+      ["3.0.0", true],
+      ["3.1.0", false],
+    ] as const) {
+      await activateVersion(legacy.id, inlineVersion);
+      const { version: before } = (await getExtensionById(legacy.id))!;
+      const byName = spyOn(extensionsDb, "getExtensionByName").mockImplementationOnce(
+        async (name) => {
+          const stale = await readByName(name);
+          await installExtension({ ...bundle("old", other, [PASS]), activate: false });
+          return stale;
+        },
+      );
+      try {
+        await expect(
+          installExtensionWithAssets({ ...bundle("old", "2.0.0", inline), activate }),
+        ).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
+      } finally {
+        byName.mockRestore();
+      }
+      expect(await getExtensionById(legacy.id)).toMatchObject({
+        identityMode: "legacy",
+        activeVersion: inlineVersion,
+        version: before + 1,
+      });
     }
-    expect(await getExtensionById(legacy.id)).toMatchObject({
-      identityMode: "legacy",
-      activeVersion: inlineVersion,
-      version: 3,
-    });
 
     // An activation of a principal version commits after the activation of a legacy one read it.
     await activateVersion(legacy.id, 1);
@@ -360,11 +368,13 @@ describe("inline script nodes in a package that runs as its extension", () => {
     const script = getExecutorRegistry().get("script");
     for (const [principal, refused] of [
       ["{not json", true],
+      ["{}", true],
+      [JSON.stringify({ ok: "extension" }), true],
       [JSON.stringify({ ok: false, error: "edited by another agent" }), false],
     ] as const) {
       const runId = crypto.randomUUID();
       await createWorkflowRun({ id: runId, workflowId: own.id, principal });
-      const path = marker(`stored-${refused}`);
+      const path = marker(`stored-${runId}`);
       const result = await script.run({
         config: touch(path),
         context: {},
