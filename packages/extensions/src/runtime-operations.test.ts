@@ -11,6 +11,7 @@ import {
   extensionStateNamespace,
   isDeniedRuntimeOperation,
   isGrantableRuntimeOperation,
+  scriptTimeLeftMs,
   TooManyScriptRunsError,
 } from "./runtime-operations";
 
@@ -110,11 +111,12 @@ describe("createConcurrencyGate", () => {
     options: { waitMs?: number; signal?: AbortSignal } = {},
   ) {
     let end!: (error?: Error) => void;
-    const state = { started: false };
+    const state = { started: false, waitedMs: -1 };
     const done = gate.run(
       key,
-      () => {
+      (waitedMs) => {
         state.started = true;
+        state.waitedMs = waitedMs;
         return new Promise<void>((resolve, reject) => {
           end = (error) => (error ? reject(error) : resolve());
         });
@@ -219,11 +221,60 @@ describe("createConcurrencyGate", () => {
     // Nothing leaked: the slot is free.
     expect(await gate.run("a", async () => "ran")).toBe("ran");
   });
+  test("refuses at once while maxWaiting runs already wait, and queues again after one leaves", async () => {
+    const gate = createConcurrencyGate(1, 2);
+    const holder = hold(gate, "a");
+    const first = hold(gate, "a", { waitMs: 5_000 });
+    const second = hold(gate, "a", { waitMs: 5_000 });
+    await tick();
+    const startedAt = Date.now();
+    const refused = await gate.run("a", async () => 1, { waitMs: 5_000 }).catch((e) => e);
+    expect(refused).toBeInstanceOf(TooManyScriptRunsError);
+    expect(refused.message).toContain("2 runs already wait for a slot");
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    // Another installation has its own queue.
+    expect(await gate.run("b", async () => "b ran", { waitMs: 5_000 })).toBe("b ran");
+    holder.end();
+    await holder.done;
+    await tick();
+    expect(first.state.started).toBe(true);
+    const third = hold(gate, "a", { waitMs: 5_000 });
+    await tick();
+    expect(third.state.started).toBe(false);
+    for (const run of [first, second, third]) {
+      await tick();
+      run.end();
+      await run.done;
+    }
+    expect(third.state.started).toBe(true);
+  });
+
+  test("hands each run the time it waited for its slot", async () => {
+    const gate = createConcurrencyGate(1);
+    const holder = hold(gate, "a");
+    const waiter = hold(gate, "a", { waitMs: 5_000 });
+    await Bun.sleep(40);
+    holder.end();
+    await holder.done;
+    await tick();
+    expect(holder.state.waitedMs).toBe(0);
+    expect(waiter.state.waitedMs).toBeGreaterThanOrEqual(35);
+    waiter.end();
+    await waiter.done;
+  });
 });
 
 describe("extensionScriptRunWaitMs", () => {
   test("waits half the run's budget, at most EXTENSION_SCRIPT_RUN_WAIT_MS", () => {
     expect(extensionScriptRunWaitMs(30_000)).toBe(15_000);
     expect(extensionScriptRunWaitMs(300_000)).toBe(EXTENSION_SCRIPT_RUN_WAIT_MS);
+  });
+});
+
+describe("scriptTimeLeftMs", () => {
+  test("keeps the rest of the budget after the wait, never 0", () => {
+    expect(scriptTimeLeftMs(30_000, 12_000)).toBe(18_000);
+    expect(scriptTimeLeftMs(30_000, 0)).toBe(30_000);
+    expect(scriptTimeLeftMs(100, 500)).toBe(1);
   });
 });

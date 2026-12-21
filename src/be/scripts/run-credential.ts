@@ -1,4 +1,4 @@
-import { createConcurrencyGate } from "@desplega/extensions/runtime-operations";
+import { createConcurrencyGate, scriptTimeLeftMs } from "@desplega/extensions/runtime-operations";
 import { type ExtensionRunBinding, mintExtensionCredential } from "../../extensions/principal";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
@@ -179,8 +179,10 @@ const extensionScriptRuns = createConcurrencyGate();
  * run or the workflow step. The credential is released when the run ends.
  *
  * At most EXTENSION_CONCURRENT_SCRIPT_RUNS runs of one installation are in progress at once. The
- * next run waits up to `waitMs` for a slot (`input.signal` ends the wait), then throws
- * TooManyScriptRunsError. The wait comes before the credential exists.
+ * next run waits up to `slot.waitMs` for a slot (`input.signal` ends the wait), then throws
+ * TooManyScriptRunsError. The wait comes before the credential exists, and a run that waited
+ * keeps only the rest of its `timeoutMs`. `slot.onSlot` runs in the slot before the script, with
+ * the time the run waited: when it throws, the slot is freed and the script does not run.
  */
 export async function runScriptAsExtensionWithRunCredential(
   input: Omit<
@@ -198,16 +200,21 @@ export async function runScriptAsExtensionWithRunCredential(
   binding: ExtensionRunBinding,
   provenance: ScriptRunProvenance,
   trigger: ScriptRunTrigger,
-  waitMs = 0,
+  slot: { waitMs?: number; onSlot?: (waitedMs: number) => Promise<void> } = {},
 ): Promise<RunScriptOutput> {
   return extensionScriptRuns.run(
     binding.extensionId,
-    async () => {
+    async (waitedMs) => {
+      await slot.onSlot?.(waitedMs);
       const credential = await mintExtensionCredential(binding, provenance);
       try {
         return await countedRun(trigger, input.executor, () =>
           runScript({
             ...input,
+            timeoutMs:
+              waitedMs > 0 && input.timeoutMs
+                ? scriptTimeLeftMs(input.timeoutMs, waitedMs)
+                : input.timeoutMs,
             apiKey: credential.token,
             dbDialect: scriptDbDialect(),
             // Empty: the SDK then sends no X-Agent-ID.
@@ -224,6 +231,6 @@ export async function runScriptAsExtensionWithRunCredential(
         await credential.release();
       }
     },
-    { waitMs, signal: input.signal },
+    { waitMs: slot.waitMs, signal: input.signal },
   );
 }

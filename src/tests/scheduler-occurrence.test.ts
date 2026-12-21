@@ -11,6 +11,7 @@ import {
   test,
 } from "bun:test";
 import { rm } from "node:fs/promises";
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import * as db from "../be/db";
 import {
   type InstallExtensionArgs,
@@ -284,6 +285,24 @@ test("successful recovery clears errors and repeated failures still auto-disable
   expect(succeeded.consecutiveErrors).toBe(0);
   expect(succeeded.lastErrorAt).toBeUndefined();
   expect(succeeded.lastErrorMessage).toBeUndefined();
+});
+
+test("a fire that an extension's run limit refuses never counts toward auto-disable", async () => {
+  const schedule = await dueSchedule();
+  const failing = (await db.updateScheduledTask(schedule.id, {
+    consecutiveErrors: 4,
+    lastErrorAt: new Date().toISOString(),
+    lastErrorMessage: "prior error",
+  }))!;
+  dispatch.mockRejectedValueOnce(
+    new TooManyScriptRunsError("Too many runs: an extension may have at most 8 script runs"),
+  );
+  await executeSchedule(failing);
+  const after = (await db.getScheduledTaskById(schedule.id))!;
+  expect(after.enabled).toBe(true);
+  expect(after.consecutiveErrors).toBe(4);
+  // The operator still sees why the fire did nothing.
+  expect(after.lastErrorMessage).toContain("at most 8 script runs");
 });
 
 test("a slow failed dispatch cannot overwrite a newer occurrence", async () => {

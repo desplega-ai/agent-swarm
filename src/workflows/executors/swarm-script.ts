@@ -230,8 +230,22 @@ export class SwarmScriptExecutor extends BaseExecutor<
           // As for an agent: rows the script creates point back at this step.
           await runScriptProvenance(meta.stepId, meta.runId),
           "workflow_node",
-          // A fan-out waits for a run slot of the extension, inside this step's budget.
-          extensionScriptRunWaitMs(config.timeoutMs),
+          {
+            // A fan-out waits for a run slot of the extension, inside this step's budget. A
+            // serial poller never waits.
+            waitMs: meta.noRunSlotWait ? 0 : extensionScriptRunWaitMs(config.timeoutMs),
+            onSlot: async (waitedMs) => {
+              meta.runSlotWaitMs = waitedMs;
+              if (waitedMs === 0) return;
+              // A cancel during the wait does not reach this step: it must not run now.
+              const run = await this.deps.db.getWorkflowRun(meta.runId);
+              if (run && run.status !== "running" && run.status !== "waiting") {
+                throw new Error(
+                  `swarm-script: the run is ${run.status}, so the script did not run`,
+                );
+              }
+            },
+          },
         )
       : await this.runAsAgent(config, resolved.source, resolved.script.executor, agentId, meta);
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {

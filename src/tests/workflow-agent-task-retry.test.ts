@@ -18,6 +18,7 @@ import {
 } from "../be/db";
 import {
   type AgentTask,
+  type ExecutorMeta,
   SUPERSEDED_WORKFLOW_TASK_REASON,
   type WorkflowDefinition,
   type WorkflowRunStep,
@@ -56,6 +57,32 @@ class NotifyStubExecutor extends BaseExecutor<
   }
 }
 
+/** Records `meta.noRunSlotWait` of each attempt. The first attempt fails. */
+class SlotProbeExecutor extends BaseExecutor<
+  typeof SlotProbeExecutor.schema,
+  typeof SlotProbeExecutor.outSchema
+> {
+  static readonly schema = z.object({});
+  static readonly outSchema = z.object({ ok: z.boolean() });
+
+  readonly type = "slot-probe";
+  readonly mode = "instant" as const;
+  readonly configSchema = SlotProbeExecutor.schema;
+  readonly outputSchema = SlotProbeExecutor.outSchema;
+  readonly attempts: Array<boolean | undefined> = [];
+
+  protected async execute(
+    _config: z.infer<typeof SlotProbeExecutor.schema>,
+    _context: Readonly<Record<string, unknown>>,
+    meta: ExecutorMeta,
+  ): Promise<ExecutorResult<z.infer<typeof SlotProbeExecutor.outSchema>>> {
+    this.attempts.push(meta.noRunSlotWait);
+    return this.attempts.length === 1
+      ? { status: "failed", error: "the first attempt fails" }
+      : { status: "success", output: { ok: true } };
+  }
+}
+
 const deps: ExecutorDependencies = {
   db: db as typeof import("../be/db"),
   eventBus: workflowEventBus,
@@ -63,6 +90,7 @@ const deps: ExecutorDependencies = {
 };
 
 let registry: ExecutorRegistry;
+let slotProbe: SlotProbeExecutor;
 let teardownResumeListener: (() => void) | undefined;
 
 beforeAll(() => {
@@ -70,6 +98,8 @@ beforeAll(() => {
   registry = new ExecutorRegistry();
   registry.register(new NotifyStubExecutor(deps));
   registry.register(new AgentTaskExecutor(deps));
+  slotProbe = new SlotProbeExecutor(deps);
+  registry.register(slotProbe);
   teardownResumeListener = setupWorkflowResumeListener(workflowEventBus, registry);
 });
 
@@ -696,4 +726,24 @@ describe("recovery sweep holding a stale failed-task snapshot", () => {
   test("with retries exhausted, the stale snapshot does not route onNodeFailure", async () => {
     await raceStaleRecovery(1);
   });
+});
+
+// The retry poller is serial: a script node of an extension that it runs must never wait for a
+// run slot of the extension (`ExecutorMeta.noRunSlotWait`), or every other retry waits behind it.
+test("the retry poller runs a step with noRunSlotWait, and the first walk without it", async () => {
+  const workflow = await createWorkflow({
+    name: `slot-probe-${Date.now()}`,
+    definition: { nodes: [{ id: "probe", type: "slot-probe", config: {}, retry: RETRY_ONCE }] },
+  });
+  const runId = await startWorkflowExecution(workflow, {}, registry);
+  await waitFor(async () => {
+    const step = (await getWorkflowRunStepsByRunId(runId)).find((s) => s.nodeId === "probe");
+    return step?.status === "failed" && step.nextRetryAt != null;
+  }, "probe step queued for retry");
+  startRetryPoller(registry, 10);
+  await waitFor(
+    async () => (await getWorkflowRun(runId))?.status === "completed",
+    "run completed after the retry",
+  );
+  expect(slotProbe.attempts).toEqual([undefined, true]);
 });

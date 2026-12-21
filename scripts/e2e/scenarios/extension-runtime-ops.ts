@@ -32,8 +32,10 @@ import {
  * - `script-run` runs only a script of its own package, by name, from a hook: never another
  *   extension's or a person's script, never inline source, and never from inside a run;
  * - a package workflow with more parallel script nodes than run slots runs at most
- *   EXTENSION_CONCURRENT_SCRIPT_RUNS scripts at once and completes. A hook's `script-run` is
- *   refused meanwhile, and a scheduled run waits for the same slots. A legacy package is not limited.
+ *   EXTENSION_CONCURRENT_SCRIPT_RUNS scripts at once and completes. A hook's `script-run` and a
+ *   scheduled fire are refused at once meanwhile. A node that waited names the wait when its
+ *   budget runs out, and a node of a run cancelled while it waited never runs. A legacy package
+ *   is not limited.
  * A grant row forced into `extension_permissions` (a fixture) opens no denied tool and no tool
  * outside the grantable list (`trigger-workflow` and `retry-workflow-run` included), while a
  * forced grantable row works.
@@ -227,8 +229,10 @@ export default extension;
 /** A script that sleeps `ms` and reports when it ran. */
 const NAP_SCRIPT = `import type { ScriptContext } from "swarm-sdk";
 
-export default async function nap(args: { ms?: number }, _ctx: ScriptContext) {
+export default async function nap(args: { ms?: number; mark?: string }, ctx: ScriptContext) {
   const start = Date.now();
+  // Its own state, no grant: proof that this run started.
+  if (args.mark) await ctx.swarm.kv_set({ key: args.mark, value: "ran" });
   await new Promise((resolve) => setTimeout(resolve, args.ms ?? 0));
   return { start, end: Date.now() };
 }
@@ -261,6 +265,22 @@ definition:
         conditions: [{ field: "trigger.kind", op: "neq", value: "never" }]
       next: ${JSON.stringify(ids)}
 ${nodes.join("\n")}
+`;
+}
+
+/** A workflow of one script node with a budget of `timeoutMs`. */
+function oneNapFile(name: string, script: string, timeoutMs: number, args: Json): string {
+  return `name: ${name}
+description: Runtime ops e2e
+definition:
+  nodes:
+    - id: nap
+      type: swarm-script
+      config:
+        scriptName: ${script}
+        scope: global
+        timeoutMs: ${timeoutMs}
+        args: ${JSON.stringify(args)}
 `;
 }
 
@@ -464,7 +484,12 @@ export const extensionRuntimeOps: Scenario = {
             { file: "workflows/flow.yaml" },
             { file: "workflows/leaky.yaml" },
             ...(withNest
-              ? [{ file: "workflows/nest.yaml" }, { file: "workflows/fanout.yaml" }]
+              ? [
+                  { file: "workflows/nest.yaml" },
+                  { file: "workflows/fanout.yaml" },
+                  { file: "workflows/late.yaml" },
+                  { file: "workflows/dropped.yaml" },
+                ]
               : []),
           ],
           ...(withNest
@@ -497,6 +522,12 @@ export const extensionRuntimeOps: Scenario = {
           "scripts/nap.ts": NAP_SCRIPT,
           "workflows/nest.yaml": workflowFile(`${a}-nest`, `${a}-nest`, {}),
           "workflows/fanout.yaml": fanOutFile(`${a}-fanout`, `${a}-nap`),
+          // Waits for a slot, then naps past the rest of its budget.
+          "workflows/late.yaml": oneNapFile(`${a}-late`, `${a}-nap`, 14_000, { ms: 20_000 }),
+          "workflows/dropped.yaml": oneNapFile(`${a}-dropped`, `${a}-nap`, 40_000, {
+            ms: 0,
+            mark: `dropped-${mark}`,
+          }),
         },
       });
       const aId = asString(asRecord(installedA.extension).id, "extension a id");
@@ -515,6 +546,8 @@ export const extensionRuntimeOps: Scenario = {
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
       const leakyId = idOf(ctx, "workflows", `${a}-leaky`);
       const fanOutId = idOf(ctx, "workflows", `${a}-fanout`);
+      const lateId = idOf(ctx, "workflows", `${a}-late`);
+      const droppedId = idOf(ctx, "workflows", `${a}-dropped`);
       const bFlowId = idOf(ctx, "workflows", `${b}-flow`);
 
       // Creating calls after the grant, for the per-minute limit at the end.
@@ -773,7 +806,7 @@ export const extensionRuntimeOps: Scenario = {
       expect(
         listed.success === true &&
           JSON.stringify([...(listed.workflowIds ?? [])].sort()) ===
-            JSON.stringify([flowId, nestId, leakyId, fanOutId].sort()),
+            JSON.stringify([flowId, nestId, leakyId, fanOutId, lateId, droppedId].sort()),
         `list-workflows shows only its own: ${JSON.stringify(listed)}`,
       );
       const read = await ask(`getwf/${flowId}`);
@@ -861,7 +894,7 @@ export const extensionRuntimeOps: Scenario = {
 
       // ---------------------------------------------------------------- one count of script runs
       // Workflow nodes, a hook's `script-run` and a scheduled run share the run slots of the
-      // installation. A node or a scheduled run waits for a slot, a hook is refused at once.
+      // installation. A node waits for a slot. A hook and a scheduled fire are refused at once.
       const fanOut = (await triggerWorkflow(ctx, fanOutId, {}, { wait: false })).runId;
       let statuses: unknown[] = [];
       const busy = await pollUntil(
@@ -882,27 +915,65 @@ export const extensionRuntimeOps: Scenario = {
           String(full.message).includes(`at most ${EXTENSION_CONCURRENT_SCRIPT_RUNS} script runs`),
         `a hook run while the workflow holds every slot: ${JSON.stringify(full)}`,
       );
+      // The scheduler is serial: a fire never waits for a slot, so it holds no other schedule.
       const napScheduleId = asString(
         ctx.db.get<{ id: string }>(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${a}-nap`}`)
           ?.id,
         "nap schedule id",
       );
-      const scheduled = ctx.api("POST", `/api/schedules/${napScheduleId}/run`);
-      const fanOutDetail = await waitForRun(ctx, fanOut, "completed", 60_000, "the fan-out run");
-      expectStatus(await scheduled, [200], "run the nap schedule while the fan-out runs");
-      const napRun = ctx.db.get<{ status: string; output: string | null; error: string | null }>(
-        sql`SELECT status, output, error FROM script_runs WHERE "scheduleId" = ${napScheduleId}`,
+      const askedAt = Date.now();
+      const scheduled = await ctx.api("POST", `/api/schedules/${napScheduleId}/run`);
+      const napRun = ctx.db.get<{ status: string; error: string | null }>(
+        sql`SELECT status, error FROM script_runs WHERE "scheduleId" = ${napScheduleId}`,
       );
-      expect(napRun?.status === "completed", `the scheduled run waited: ${JSON.stringify(napRun)}`);
-      const spans = [
-        ...napSpans(fanOutDetail.steps),
-        asRecord(JSON.parse(napRun?.output ?? "{}")) as Span,
-      ];
       expect(
-        spans.length === FAN_OUT + 1 &&
+        Date.now() - askedAt < 3_000 &&
+          String(asRecord(scheduled.json).error).includes("Too many runs") &&
+          napRun?.status === "failed" &&
+          String(napRun.error).includes(`at most ${EXTENSION_CONCURRENT_SCRIPT_RUNS} script runs`),
+        `a scheduled fire while the workflow holds every slot: ${Date.now() - askedAt} ms, HTTP ${scheduled.status} ${scheduled.text.slice(0, 300)}, ${JSON.stringify(napRun)}`,
+      );
+      // A node that waited keeps the rest of its budget, and its timeout names the wait. A node
+      // of a run cancelled while it waited never runs its script.
+      const late = (await triggerWorkflow(ctx, lateId, {}, { wait: false })).runId;
+      const dropped = (await triggerWorkflow(ctx, droppedId, {}, { wait: false })).runId;
+      const waits = await pollUntil(
+        async () =>
+          (await getRunDetail(ctx, dropped)).steps.some((s) => s.status === "running") &&
+          (await getRunDetail(ctx, late)).steps.some((s) => s.status === "running"),
+        10_000,
+        100,
+      );
+      expect(waits, "the late and the dropped node never started to wait");
+      expectStatus(
+        await ctx.api("POST", `/api/workflow-runs/${dropped}/cancel`),
+        [200],
+        "cancel the run of a waiting node",
+      );
+      const fanOutDetail = await waitForRun(ctx, fanOut, "completed", 60_000, "the fan-out run");
+      const spans = napSpans(fanOutDetail.steps);
+      expect(
+        spans.length === FAN_OUT &&
           spans.every((s) => s.end > s.start) &&
           mostAtOnce(spans) <= EXTENSION_CONCURRENT_SCRIPT_RUNS,
         `script runs of the extension at once: ${mostAtOnce(spans)} of ${JSON.stringify(spans)}`,
+      );
+      const lateDetail = await waitForRun(ctx, late, "failed", 30_000, "the late run");
+      expect(
+        /Step timed out after 14000ms, \d+ ms of it waiting for a free script run slot of the extension \(at most 8 at once\)/.test(
+          JSON.stringify(lateDetail.steps),
+        ),
+        `the timeout of a node that waited: ${JSON.stringify(lateDetail.steps).slice(0, 600)}`,
+      );
+      // The dropped node got its slot with the first free ones, then saw its run ended.
+      await Bun.sleep(2_000);
+      const droppedMark = await ctx.api(
+        "GET",
+        `/api/kv/_/${encodeURIComponent(`extension:${aId}`)}/${encodeURIComponent(`dropped-${mark}`)}`,
+      );
+      expect(
+        droppedMark.status === 404,
+        `a cancelled run's waiting node ran its script: HTTP ${droppedMark.status} ${droppedMark.text.slice(0, 200)}`,
       );
 
       // ---------------------------------------------------------------- after a version change

@@ -83,16 +83,27 @@ export const EXTENSION_SCRIPT_RUNS_PER_MINUTE = 60;
  */
 export const EXTENSION_CONCURRENT_SCRIPT_RUNS = 8;
 
-/** The longest a workflow node or a scheduled run of an extension waits for a free run slot. */
+/** The longest a workflow node of an extension waits for a free run slot. */
 export const EXTENSION_SCRIPT_RUN_WAIT_MS = 60_000;
 
 /**
- * How long a run with a time budget of `budgetMs` waits for a slot: half its budget, at most
- * EXTENSION_SCRIPT_RUN_WAIT_MS. The step watchdog of a workflow counts the wait too, so the wait
- * ends first, with an error that names the limit. The serial scheduler poller waits with it.
+ * The most runs of one installation that may wait for a slot at once. A run past it is refused
+ * at once: each waiter holds a timer and a workflow step.
+ */
+export const EXTENSION_SCRIPT_RUN_QUEUE = 4 * EXTENSION_CONCURRENT_SCRIPT_RUNS;
+
+/**
+ * How long a workflow node with a time budget of `budgetMs` waits for a slot: half its budget,
+ * at most EXTENSION_SCRIPT_RUN_WAIT_MS. The step watchdog counts the wait too, so the wait ends
+ * first, with an error that names the limit.
  */
 export function extensionScriptRunWaitMs(budgetMs: number): number {
   return Math.min(EXTENSION_SCRIPT_RUN_WAIT_MS, Math.floor(budgetMs / 2));
+}
+
+/** The time budget a run keeps after it waited `waitedMs` for its slot: the rest, never 0. */
+export function scriptTimeLeftMs(budgetMs: number, waitedMs: number): number {
+  return Math.max(1, budgetMs - waitedMs);
 }
 
 /** No run slot of the installation was free, or none became free within the wait. */
@@ -102,12 +113,16 @@ export class TooManyScriptRunsError extends Error {
 
 /**
  * A count of the runs in progress per installation, in one process, with a first-in, first-out
- * queue. `run` starts `task` in a free slot and frees the slot when `task` settles. While `limit`
- * runs are in progress, it waits up to `waitMs` for a slot, then rejects with
- * TooManyScriptRunsError. With `waitMs` 0 it rejects at once. An abort of `signal` takes the
- * waiter out of the queue. A freed slot goes to the oldest waiter, so a new run never jumps it.
+ * queue. `run` starts `task` in a free slot, with the time it waited for it, and frees the slot
+ * when `task` settles. While `limit` runs are in progress, it waits up to `waitMs` for a slot,
+ * then rejects with TooManyScriptRunsError. It rejects at once with `waitMs` 0, or when
+ * `maxWaiting` runs of the installation already wait. An abort of `signal` takes the waiter out
+ * of the queue. A freed slot goes to the oldest waiter, so a new run never jumps the queue.
  */
-export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) {
+export function createConcurrencyGate(
+  limit = EXTENSION_CONCURRENT_SCRIPT_RUNS,
+  maxWaiting = EXTENSION_SCRIPT_RUN_QUEUE,
+) {
   const running = new Map<string, number>();
   const waiting = new Map<string, Array<() => void>>();
 
@@ -121,22 +136,26 @@ export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) 
   };
 
   // A waiter exists only while `limit` runs are in progress, so a free slot never has a queue.
+  // Resolves to the milliseconds the run waited.
   const slot = (key: string, waitMs: number, signal?: AbortSignal) =>
-    new Promise<void>((resolve, reject) => {
+    new Promise<number>((resolve, reject) => {
       signal?.throwIfAborted();
       const count = running.get(key) ?? 0;
       if (count < limit) {
         running.set(key, count + 1);
-        return resolve();
+        return resolve(0);
       }
-      const refuse = () =>
-        new TooManyScriptRunsError(
-          `Too many runs: an extension may have at most ${limit} script runs in progress at once, from hooks, workflows and schedules together. ` +
-            (waitMs > 0 ? `No run ended within ${waitMs} ms.` : "Wait for a run to end."),
-        );
-      if (waitMs <= 0) return reject(refuse());
       const queue = waiting.get(key) ?? [];
+      const refuse = (why: string) =>
+        new TooManyScriptRunsError(
+          `Too many runs: an extension may have at most ${limit} script runs in progress at once, from hooks, workflows and schedules together. ${why}`,
+        );
+      if (waitMs <= 0) return reject(refuse("Wait for a run to end."));
+      if (queue.length >= maxWaiting) {
+        return reject(refuse(`${queue.length} runs already wait for a slot.`));
+      }
       waiting.set(key, queue);
+      const startedAt = Date.now();
       const leave = () => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
@@ -146,7 +165,7 @@ export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) 
       };
       const take = () => {
         leave();
-        resolve();
+        resolve(Date.now() - startedAt);
       };
       const onAbort = () => {
         leave();
@@ -154,7 +173,7 @@ export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) 
       };
       const timer = setTimeout(() => {
         leave();
-        reject(refuse());
+        reject(refuse(`No run ended within ${waitMs} ms.`));
       }, waitMs);
       signal?.addEventListener("abort", onAbort, { once: true });
       queue.push(take);
@@ -163,12 +182,12 @@ export function createConcurrencyGate(limit = EXTENSION_CONCURRENT_SCRIPT_RUNS) 
   return {
     async run<T>(
       key: string,
-      task: () => Promise<T>,
+      task: (waitedMs: number) => Promise<T>,
       options: { waitMs?: number; signal?: AbortSignal } = {},
     ): Promise<T> {
-      await slot(key, options.waitMs ?? 0, options.signal);
+      const waitedMs = await slot(key, options.waitMs ?? 0, options.signal);
       try {
-        return await task();
+        return await task(waitedMs);
       } finally {
         free(key);
       }
