@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { extensionSenderLine } from "@desplega/extensions/runtime-operations";
 import { getBuiltinModel } from "@earendil-works/pi-ai/providers/all";
 import type { completeStructuredWithModel } from "../../utils/internal-ai/complete-structured.js";
 import type {
@@ -62,6 +63,13 @@ describe("prepareTaskTextForTitle", () => {
     const prepared = prepareTaskTextForTitle(long);
     expect(prepared.length).toBe(TASK_TITLE_MAX_TASK_CHARS + 2);
     expect(prepared.endsWith(" …")).toBe(true);
+  });
+
+  test("titles the work of an extension task, not its sender line", () => {
+    const line = extensionSenderLine({ name: "digest", extensionId: "ext-1", version: 2 });
+    expect(prepareTaskTextForTitle(`${line}\n\nSummarize the open pull requests`)).toBe(
+      "Summarize the open pull requests",
+    );
   });
 });
 

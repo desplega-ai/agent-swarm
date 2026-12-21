@@ -1,5 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { EXTENSION_STATE_OPERATIONS } from "@desplega/extensions/runtime-operations";
+import {
+  createCallLimiter,
+  EXTENSION_CREATE_CALLS_PER_MINUTE,
+  EXTENSION_CREATE_OPERATIONS,
+  EXTENSION_SCRIPT_RUNS_PER_MINUTE,
+  EXTENSION_STATE_OPERATIONS,
+  isGrantableRuntimeOperation,
+} from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   type AnySchema,
@@ -88,6 +95,10 @@ const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
   "get-tasks": getTasksExtensionInputSchema,
 };
 
+/** Creating calls per extension in the last minute, per API process (each replica counts its own). */
+const extensionCreateCalls = createCallLimiter();
+const extensionScriptRuns = createCallLimiter(EXTENSION_SCRIPT_RUNS_PER_MINUTE);
+
 export class InProcessToolInvocationError extends Error {
   constructor(
     message: string,
@@ -112,14 +123,10 @@ export async function invokeToolInProcess(args: {
   /** The provenance of the extension's script run, from its credential. */
   extensionProvenance?: ScriptRunProvenance;
 }): Promise<unknown> {
-  if (!isMcpToolAllowedForScripts(args.toolName)) {
-    throw new InProcessToolInvocationError(
-      `Tool '${args.toolName}' is not in the SDK allowlist`,
-      403,
-    );
-  }
-  // An extension principal runs only the operations its grants allow (src/rbac/can.ts).
-  const { extension } = args;
+  // An extension principal runs only the operations its grants allow (src/rbac/can.ts). Checked
+  // first, so a denied tool gets its own reason whether or not scripts may call it.
+  // The tool that runs this call rides on the principal: a grant covers only its own checks.
+  const extension = args.extension && { ...args.extension, tool: args.toolName };
   if (extension) {
     const check: RbacCheck = {
       principal: extension,
@@ -134,10 +141,34 @@ export async function invokeToolInProcess(args: {
       : can(check);
     if (!decision.allow) {
       throw new InProcessToolInvocationError(
-        `Forbidden: ${decision.reason}. An admin grants it with PUT /api/extensions/${extension.extensionId}/runtime-grants.`,
+        isGrantableRuntimeOperation(args.toolName)
+          ? `Forbidden: ${decision.reason}. An admin grants it with PUT /api/extensions/${extension.extensionId}/runtime-grants.`
+          : `Forbidden: ${decision.reason}.`,
         403,
       );
     }
+    if (
+      (EXTENSION_CREATE_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionCreateCalls.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(
+        `Too many requests: an extension may make at most ${EXTENSION_CREATE_CALLS_PER_MINUTE} ${EXTENSION_CREATE_OPERATIONS.join(", ")} calls per minute.`,
+        429,
+      );
+    }
+    // Each run is a process: its own budget, so a hook cannot start runs without limit.
+    if (args.toolName === "script-run" && !extensionScriptRuns.take(extension.extensionId)) {
+      throw new InProcessToolInvocationError(
+        `Too many requests: an extension may make at most ${EXTENSION_SCRIPT_RUNS_PER_MINUTE} script-run calls per minute.`,
+        429,
+      );
+    }
+  }
+  if (!isMcpToolAllowedForScripts(args.toolName)) {
+    throw new InProcessToolInvocationError(
+      `Tool '${args.toolName}' is not in the SDK allowlist`,
+      403,
+    );
   }
 
   const tools = await registeredTools();

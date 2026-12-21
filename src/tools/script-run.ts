@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { createToolRegistrar } from "@/tools/utils";
+import { createToolRegistrar, requestExtension } from "@/tools/utils";
 import { getBridgedScriptRunId } from "@/utils/request-auth-context";
+import { runOwnScript } from "./extension-scope";
 import {
   proxyScriptsApi,
   scriptExecutorSchema,
@@ -93,6 +94,9 @@ export const registerScriptRunTool = (server: McpServer) => {
       outputSchema: scriptToolOutputSchema,
     },
     async (args, requestInfo) => {
+      // A principal-mode extension runs only a script of its own package, as itself.
+      const extension = requestExtension(requestInfo);
+      if (extension) return runOwnScript(extension, args, renderRunOutput);
       // A background run's call: carry its id so the inline run joins its tree.
       const parentScriptRunId = getBridgedScriptRunId();
       return proxyScriptsApi({

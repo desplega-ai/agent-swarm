@@ -49,16 +49,48 @@ describe("can() with an extension principal", () => {
       reason: 'the extension has no runtime grant for "db-query"',
       missing: "extension.runtime",
     });
-    // Any other tool stays denied, whatever is granted.
-    for (const op of [
-      "send-task",
-      "get-task-details",
-      "script-run",
-      "task-action-run",
-      "memory-store",
-    ]) {
+    // Any other tool stays denied, whatever is granted: also a denied tool with a grant row.
+    for (const op of ["cancel-task", "steer-task", "task-action-run", "memory-store"]) {
       expect(allows(extension(ALL_GRANTS), "extension.runtime", operation(op))).toBe(false);
     }
+    for (const op of ["set-config", "manage-user", "extension-enable", "script-upsert"]) {
+      expect(
+        decide({
+          principal: extension([op]),
+          verb: "extension.runtime",
+          resource: operation(op),
+          source: "mcp",
+        }),
+      ).toMatchObject({ allow: false, reason: `no grant can give an extension "${op}"` });
+    }
+  });
+
+  test("a granted tool's own checks pass while it runs, only on a task the extension created", () => {
+    const own: RbacResource = { kind: "task", taskId: "t1", creatorAgentId: "extension:ext-1@1" };
+    const foreign: RbacResource = { kind: "task", taskId: "t2", creatorAgentId: "agent-1" };
+    const running = (tool: string, operations: readonly string[] = [tool]) => ({
+      ...extension(operations),
+      tool,
+    });
+    expect(allows(running("get-task-details"), "task.read.own", own)).toBe(true);
+    expect(allows(running("send-task"), "task.parent.attach", own)).toBe(true);
+    // Another installation's task, an agent's task, or a task with no creator.
+    expect(allows(running("get-task-details"), "task.read.own", foreign)).toBe(false);
+    expect(
+      allows(running("get-task-details"), "task.read.own", {
+        ...own,
+        creatorAgentId: "extension:ext-10@1",
+      }),
+    ).toBe(false);
+    expect(
+      allows(running("get-task-details"), "task.read.own", { kind: "task", taskId: "t3" }),
+    ).toBe(false);
+    // Without the grant, outside the tool, or a verb the tool does not check.
+    expect(allows(running("get-task-details", []), "task.read.own", own)).toBe(false);
+    expect(allows(extension(["get-task-details"]), "task.read.own", own)).toBe(false);
+    expect(allows(running("get-task-details"), "task.parent.attach", own)).toBe(false);
+    expect(allows(running("send-task"), "task.requester.assign", { kind: "none" })).toBe(false);
+    expect(allows(running("cancel-task"), "task.cancel.own", own)).toBe(false);
   });
 
   test("the KV state operations need no grant, and each call is limited to one namespace", () => {

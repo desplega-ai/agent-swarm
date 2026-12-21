@@ -342,7 +342,8 @@ An administrator can grant runtime operations to one stored version of an instal
 An install or an activation can also grant them (see below).
 A grant binds to that version and its content hash.
 
-A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted: `db-query`, `get-config` (masked secrets), `get-tasks`, `slack-post`, `system-one-decide`, and `kv-namespace:ext:<namespace>` for one shared KV namespace.
+A hook or a bundled scheduled or workflow script can use only its own state and the operations it was granted (table below), and `kv-namespace:ext:<namespace>` for one shared KV namespace.
+A grant for a tool is consent for the permission checks inside that tool. The tool still limits the extension to its own work, and records the extension, not an agent or a person, as the actor.
 
 Install is consent.
 An install, an upgrade, or an `activate-version` call grants the version the supported operations that its code uses, in the same step, when one of these is true:
@@ -365,7 +366,15 @@ The task requester is never consent, because a lead can name any requester on a 
 | `get-tasks` | `ctx.swarm.task_list` |
 | `slack-post` | `ctx.swarm.slack_post` |
 | `system-one-decide` | `ctx.swarm.systemOne_decide` |
+| `send-task` | `ctx.swarm.task_send`: ask any agent, the Lead included, to do work, and choose its model. The extension is the creator, and the task text starts with a line that names it. It cannot name a requester, ask for Lead-only work, set Slack routing, metadata, a task type or a follow-up, or start a session. Its tasks never become memory. A parent or a dependency must be a task that it created. |
+| `get-task-details` | `ctx.swarm.task_get`, on a task that the extension created |
+| `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run` | Reads of the workflows that the extension's own package manages, and of their runs |
+| `script-run` | `ctx.swarm.script_run` with the `name` of an unchanged script of its own package, from a hook only. No inline source, and a script run cannot start another one. |
 | `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` calls on that one exact namespace |
+
+An extension may make at most 60 `send-task` calls per minute, per API process. It does not hear the task events of the tasks it sends. It cannot start or retry a workflow run yet.
+
+No grant ever opens configuration and secrets, people, roles and credentials, the extension and runtime pool tools, or a write of scripts, workflows, schedules, skills, MCP servers, prompt templates, app schemas, pages or Slack channels. Every other tool is denied too.
 
 Anyone who can read extensions can read their grants.
 With RBAC on, only a user with the admin role can change grants: the operator key gets 403, so each change names a person.

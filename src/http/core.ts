@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { SerializationFailureError } from "@desplega/storage";
 import { z } from "zod";
 import { getStorage } from "@/be/storage";
@@ -660,6 +661,13 @@ export async function handleCore(
         return true;
       }
     }
+  }
+
+  // `extension:` is an extension's actor ID (extensionActorId), which its scope rules trust. Only
+  // the extension principal writes it, so no other caller may present it as an agent ID.
+  if ([req.headers["x-agent-id"] ?? []].flat().some(claimsExtensionActor)) {
+    jsonError(res, "X-Agent-ID cannot name an extension", 403);
+    return true;
   }
 
   const userId = authUserId(auth);
