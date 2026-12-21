@@ -56,6 +56,11 @@ export type RbacResource =
       creatorAgentId?: string | null;
       /** Assignee. fs "owner" = assignee OR creator (src/http/fs.ts canMutateTask). */
       agentId?: string | null;
+      /**
+       * The person who started the workflow run whose node created the task as an extension.
+       * Only `get-task-details` sets it, and only `task.read.own` reads it.
+       */
+      runStarterUserId?: string | null;
     }
   /** Target-agent resources (profile, context, skills-for-agent). */
   | { kind: "agent"; agentId: string }

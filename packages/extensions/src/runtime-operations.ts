@@ -51,7 +51,11 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
     "Run the scripts of its own package from a hook, with all the grants of the extension",
 };
 
-/** The calls that start new work. One installation may make at most this many per minute. */
+/**
+ * The calls that start new work. One installation may make at most this many per minute. The
+ * `agent-task` nodes of a workflow that acts as the extension count too (src/extensions/
+ * extension-task.ts): a run can loop.
+ */
 export const EXTENSION_CREATE_OPERATIONS = ["send-task"] as const;
 
 /** The most creating calls (EXTENSION_CREATE_OPERATIONS) one installation may make per minute. */
@@ -309,6 +313,14 @@ export function extensionSenderLine(sender: {
   version: number;
 }): string {
   return `Sent by extension ${sender.name} (${sender.extensionId}@${sender.version}), ${SENDER_LINE_TAIL}`;
+}
+
+/** `text` after `extensionSenderLine`: the stored text of a task that the extension creates. */
+export function withExtensionSenderLine(
+  sender: Parameters<typeof extensionSenderLine>[0],
+  text: string,
+): string {
+  return `${extensionSenderLine(sender)}\n\n${text}`;
 }
 
 const SENDER_LINE = new RegExp(

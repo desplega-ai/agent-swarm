@@ -1,3 +1,4 @@
+import { extensionActorId } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import {
   modelGroupRefError,
@@ -6,9 +7,18 @@ import {
 } from "../../be/db/model-profiles";
 import { explicitModelErrorForAgent } from "../../be/model-validation";
 import { applyPreTaskCreate } from "../../extensions/apply-task-create";
+import {
+  BLANK_EXTENSION_TASK,
+  extensionTaskCreates,
+  extensionTaskRefusal,
+  extensionTaskText,
+  TOO_MANY_EXTENSION_TASKS,
+} from "../../extensions/extension-task";
+import type { ExtensionPrincipal } from "../../rbac/types";
 import { workflowContextKey } from "../../tasks/context-key";
 import { TaskCreationBlockedError } from "../../tasks/errors";
-import type { ExecutorMeta } from "../../types";
+import { extensionRequestInfo } from "../../tools/utils";
+import type { ExecutorMeta, Workflow } from "../../types";
 import {
   FollowUpConfigSchema,
   ModelTierSchema,
@@ -17,6 +27,7 @@ import {
   splitLegacyModelAlias,
 } from "../../types";
 import { getNodeEnv } from "../../utils/node-env";
+import { resolveWorkflowRunPrincipal } from "../run-principal";
 import type { ExecutorResult } from "./base";
 import { BaseExecutor } from "./base";
 
@@ -100,13 +111,21 @@ export class AgentTaskExecutor extends BaseExecutor<
     let effectiveDir = config.dir;
     let effectiveVcsRepo = config.vcsRepo;
     let effectiveKey: string | undefined;
-    if (meta.workflowId) {
-      const workflow = await db.getRunWorkflow({ id: meta.runId, workflowId: meta.workflowId });
-      if (workflow) {
-        if (!effectiveDir && workflow.dir) effectiveDir = workflow.dir;
-        if (!effectiveVcsRepo && workflow.vcsRepo) effectiveVcsRepo = workflow.vcsRepo;
-        effectiveKey = workflow.key;
-      }
+    const workflow = meta.workflowId
+      ? await db.getRunWorkflow({ id: meta.runId, workflowId: meta.workflowId })
+      : null;
+    if (workflow) {
+      if (!effectiveDir && workflow.dir) effectiveDir = workflow.dir;
+      if (!effectiveVcsRepo && workflow.vcsRepo) effectiveVcsRepo = workflow.vcsRepo;
+      effectiveKey = workflow.key;
+    }
+
+    // A run of a principal-mode extension's workflow creates the task as the extension, under the
+    // send-task rules (src/extensions/extension-task.ts), whoever started the run. The interpolated
+    // config can carry trigger data, so it passes the same field allowlist and own-task check.
+    const extension = await this.runExtension(workflow, config, meta);
+    if (typeof extension === "string") {
+      return { status: "failed", error: `agent-task: ${extension}` };
     }
 
     // 3. Create the task (config is already deep-interpolated by the engine)
@@ -151,13 +170,18 @@ export class AgentTaskExecutor extends BaseExecutor<
         profile: config.profile?.trim() || undefined,
         modelGroup: config.modelGroup?.trim() || undefined,
         parentTaskId: config.parentTaskId,
-        requestedByUserId: config.requestedByUserId ?? meta.requestedByUserId,
+        creatorAgentId: extension && extensionActorId(extension),
+        requestedByUserId: extension
+          ? undefined
+          : (config.requestedByUserId ?? meta.requestedByUserId),
+        ...(extension ? { inheritParentRequester: false } : {}),
         outputSchema: config.outputSchema,
         followUpConfig: config.followUpConfig,
         contextKey: workflowContextKey({ workflowRunId: meta.runId }),
       },
       origin: "workflow",
       allowCustomModel: config.allowCustomModel,
+      requestInfo: extension && extensionRequestInfo(extension),
     });
     if (preCreate.kind === "blocked") {
       throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
@@ -167,9 +191,15 @@ export class AgentTaskExecutor extends BaseExecutor<
     // block handed each child its siblings' task ids, and one child completed
     // a sibling's task with its own report. It would also wire parentTaskId to
     // a concurrent same-agent sibling's session.
+    const description = extension
+      ? extensionTaskText(extension, preCreate.description)
+      : preCreate.description;
+    if (description === null) {
+      return { status: "failed", error: `agent-task: ${BLANK_EXTENSION_TASK}` };
+    }
     let task: Awaited<ReturnType<typeof db.createTaskExtended>>;
     try {
-      task = await db.createTaskExtended(preCreate.description, preCreate.options);
+      task = await db.createTaskExtended(description, preCreate.options);
     } catch (error) {
       // The profile or group was deleted between taskProfileError and the insert.
       if (modelGroupRefError(error)) {
@@ -178,7 +208,7 @@ export class AgentTaskExecutor extends BaseExecutor<
       if (modelProfileRefError(error) !== "missing") throw error;
       return { status: "failed", error: `Unknown model profile "${config.profile}".` };
     }
-    crashAfterTaskInsertForTest(preCreate.description);
+    crashAfterTaskInsertForTest(description);
 
     // 4. Return async result — engine will pause the workflow
     return {
@@ -187,6 +217,36 @@ export class AgentTaskExecutor extends BaseExecutor<
       waitFor: "task.completed",
       correlationId: task.id,
     } as ExecutorResult<AgentTaskOutput>;
+  }
+
+  /**
+   * The extension that the run acts as, checked for this node, or undefined for every other run.
+   * A string is the refusal: the run, a config field, the parent or the rate refuses the task.
+   */
+  private async runExtension(
+    workflow: Workflow | null,
+    config: z.infer<typeof AgentTaskConfigSchema>,
+    meta: ExecutorMeta,
+  ): Promise<ExtensionPrincipal | string | undefined> {
+    const principal = await resolveWorkflowRunPrincipal(workflow, meta.runId);
+    if (principal.ok !== "extension") return undefined;
+    try {
+      // Lazy: the asset module behind it imports the scheduler, which imports the workflows.
+      const { workflowTaskExtension } = await import("../../extensions/managed-run");
+      const pinned = workflow ?? { id: meta.workflowId, name: meta.workflowId };
+      const extension = await workflowTaskExtension(pinned, principal);
+      const { template, ...fields } = config;
+      const refusal = await extensionTaskRefusal(extension.extensionId, {
+        ...fields,
+        task: template,
+      });
+      if (refusal) return refusal;
+      return extensionTaskCreates.take(extension.extensionId)
+        ? extension
+        : TOO_MANY_EXTENSION_TASKS;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
   }
 }
 

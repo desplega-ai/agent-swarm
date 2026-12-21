@@ -13,19 +13,21 @@ import { createWorkflow, deleteWorkflowQuietly, waitForRun } from "./workflow-he
  * A package declares a script-target schedule, a workflow-target schedule, an agent-task
  * schedule with a placeholder (its prompt is a Markdown file of the bundle), and a workflow
  * with `requires` and `placeholders`. A bad entry fails the install and writes nothing: two
- * targets, a field of another target, a model selector on a script target, a missing prompt
- * file, an undeclared workflow, or a prompt that holds a secret.
+ * targets, a field of another target, a model selector on a script target, a task type outside
+ * the allowlist, a missing prompt file, an undeclared workflow, or a prompt that holds a secret.
  *
  * The install resolves the workflow target to the installed workflow's ID. Extension enable
  * turns on the assets that need no setup; the ones with placeholders or requires stay off.
  * The agent-task schedule waits for its parameter, then creates its task as the extension:
- * no creator agent, no requesting user, the operator's model tier, and the extension's own
- * `pre.task.create` hook does not judge it. The lock refuses an edit of its prompt (409
- * `managed_by_extension`). Its tags are an operator setting: they save, keep the package hash,
- * and the next task carries them. When the operator pins it to a worker that holds a person's
- * open task under the schedule's key, that task becomes the parent of the next one, which still
- * has no requester. The extension's own `post.task.created` hook hears the person's task and
- * never its own. The workflow-target schedule starts a run pinned to the extension.
+ * its actor ID as the creator, its sender line first, no requesting user, the operator's model
+ * tier, and the extension's own `pre.task.create` hook does not judge it. The lock refuses an
+ * edit of its prompt (409 `managed_by_extension`). Its tags are an operator setting: they save,
+ * keep the package hash, and the next task carries them. When the operator pins it to a worker
+ * that holds a person's open task under the schedule's key, that task does not become the
+ * parent of the next one (the extension did not create it), which has no requester. The task
+ * after that continues the extension's own task. The extension's own `post.task.created` hook
+ * hears the person's task and never its own. The workflow-target schedule starts a run pinned
+ * to the extension.
  *
  * Version 2 changes two targets (script to workflow, workflow to task), clears the old target
  * fields, and keeps the operator's settings (params, model tier, cron, tags). It drops a
@@ -128,7 +130,7 @@ function bundle(name: string, mark: string, v: Variant) {
       ? { workflow: `${prefix}-report` }
       : {
           task: "prompts/weekly.md",
-          taskType: "weekly-review",
+          taskType: "report",
           ...(v.weeklyTier ? { modelTier: v.weeklyTier } : {}),
         };
   const files: Record<string, string> = {
@@ -335,6 +337,14 @@ export const extensionsAssetKinds: Scenario = {
           `workflow "${name}-nowhere" is not a workflow of this bundle`,
         ],
         [
+          "a task type that the swarm gives a meaning",
+          withSchedules((entries) => {
+            entries[digestIndex] = { ...entries[digestIndex], taskType: "lead-session" };
+            return entries;
+          }),
+          'task type "lead-session" is not one that an extension may declare',
+        ],
+        [
           "a missing prompt file",
           {
             ...good,
@@ -496,7 +506,8 @@ export const extensionsAssetKinds: Scenario = {
           task.tags.includes("scheduled") &&
           task.modelTier === "smart" &&
           task.source === "schedule" &&
-          !task.creatorAgentId &&
+          task.creatorAgentId === `extension:${extensionId}@1` &&
+          String(task.task).startsWith(`Sent by extension ${name} (${extensionId}@1), `) &&
           !task.requestedByUserId,
         `the extension's task: ${json(task)}`,
       );
@@ -528,15 +539,15 @@ export const extensionsAssetKinds: Scenario = {
       expect(
         Array.isArray(taggedTask.tags) &&
           taggedTask.tags.includes("ops") &&
-          !taggedTask.creatorAgentId &&
+          taggedTask.creatorAgentId === `extension:${extensionId}@1` &&
           !taggedTask.requestedByUserId,
         `the tagged task: ${json(taggedTask)}`,
       );
 
-      // ---------------------------------------------------------------- a person's sibling task lends no requester
+      // ---------------------------------------------------------------- a person's sibling task is no parent
       // The operator pins the digest to a worker that holds a person's open task under the
-      // schedule's key. Sibling awareness makes that task the parent of the next task, and the
-      // extension's task still has no requester.
+      // schedule's key. Sibling awareness would make that task the parent of the next task. The
+      // extension did not create it, so its task gets no parent and no requester.
       const workerId = await registerWorker(ctx, `${name}-worker`);
       await putSchedule("digest", { targetAgentId: workerId }, "operator pins the digest");
       const asked = await ctx.api("POST", "/api/tasks", {
@@ -559,11 +570,25 @@ export const extensionsAssetKinds: Scenario = {
       const pinnedTask = asRecord(asRecord(pinned.json).task);
       taskIds.push(asString(pinnedTask.id, "pinned task id"));
       expect(
-        pinnedTask.parentTaskId === askedId &&
+        !pinnedTask.parentTaskId &&
+          // Its sibling block names no task that the extension did not create.
+          !String(pinnedTask.task).includes(askedId) &&
           pinnedTask.agentId === workerId &&
           !pinnedTask.requestedByUserId &&
-          !pinnedTask.creatorAgentId,
+          pinnedTask.creatorAgentId === `extension:${extensionId}@1`,
         `the extension's task under a person's sibling: ${json(pinnedTask)}`,
+      );
+      // Its own earlier task on that worker is the newest sibling: the next task continues it.
+      await Bun.sleep(5);
+      const continued = await runNow("digest");
+      expectStatus(continued, [200], "run the pinned digest again");
+      const continuedTask = asRecord(asRecord(continued.json).task);
+      taskIds.push(asString(continuedTask.id, "second pinned task id"));
+      expect(
+        continuedTask.parentTaskId === pinnedTask.id &&
+          String(continuedTask.task).includes(`task:${String(pinnedTask.id)}`) &&
+          !String(continuedTask.task).includes(askedId),
+        `the extension's task under its own sibling: ${json(continuedTask)}`,
       );
       await putSchedule("digest", { targetAgentId: null }, "operator unpins the digest");
 
@@ -683,7 +708,7 @@ export const extensionsAssetKinds: Scenario = {
       expect(
         weekly2.targetType === "agent-task" &&
           weekly2.taskTemplate === `Weekly review (${mark}).\n` &&
-          weekly2.taskType === "weekly-review" &&
+          weekly2.taskType === "report" &&
           weekly2.workflowId === undefined,
         `workflow target moved to a task: ${json(weekly2)}`,
       );

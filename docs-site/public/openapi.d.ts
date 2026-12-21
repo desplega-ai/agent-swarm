@@ -35815,7 +35815,7 @@ export interface components {
                     workflow?: string;
                     /** @description Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
                     task?: string;
-                    /** @description `task` targets only: the type of the task the schedule creates. */
+                    /** @description `task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage. */
                     taskType?: string;
                     /** @description `task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them. */
                     tags?: string[];

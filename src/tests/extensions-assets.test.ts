@@ -845,8 +845,8 @@ describe("extension assets", () => {
       const fired = await dispatchScheduleTarget((await getScheduledTaskByName("digest-ask"))!);
       expect(trigger).toHaveBeenCalledTimes(1);
       expect(bound?.createdByAgentId).toBeUndefined();
-      // No bound workflow: the extension creates the task, with no creator agent.
-      expect(fired.task?.creatorAgentId).toBeFalsy();
+      // No bound workflow: the extension creates the task as itself, not as the `ext:` agent.
+      expect(fired.task?.creatorAgentId).toBe(`extension:${extension.id}@1`);
     } finally {
       trigger.mockRestore();
     }
