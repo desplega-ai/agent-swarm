@@ -240,6 +240,66 @@ describe("check-builtin-extension-groups", () => {
       ),
     );
 
+    // P2.H2 + P3.H1: moving a `desplega:`-qualified dependency of core `implementing` back out
+    // fails both the shipped qualified-name scanner and the core-required check.
+    for (const qualifiedDep of ["phase-running", "ask-user", "delegate-work"] as const) {
+      const movedQualifiedDep: BuiltinGroupDefinition[] = BUILTIN_EXTENSION_GROUPS.map((g) => {
+        if (g.name === "swarm-core")
+          return { ...g, skills: g.skills.filter((s) => s !== qualifiedDep) };
+        if (g.name === "swarm-dev-workflow") return { ...g, skills: [...g.skills, qualifiedDep] };
+        return g;
+      });
+      expect(
+        checkGroupDefinitions({
+          ...base,
+          coreRequired: { scripts: [], skills: [] },
+          groups: movedQualifiedDep,
+        }),
+      ).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `templates/skills/implementing/SKILL\\.md:\\d+:.*swarm-core skill "implementing" references optional skill "${qualifiedDep}"`,
+          ),
+        ),
+      );
+      expect(checkGroupDefinitions({ ...base, groups: movedQualifiedDep })).toContainEqual(
+        expect.stringContaining(
+          `core-required skill "${qualifiedDep}" must belong to "swarm-core"`,
+        ),
+      );
+    }
+
+    // Qualified `/desplega:<name>` form (both backticked and bare) is caught independently.
+    const qualifiedPromptProblems = checkGroupDefinitions({
+      ...base,
+      groups: BUILTIN_EXTENSION_GROUPS,
+      promptFiles: [
+        {
+          path: "src/prompts/test-qualified.ts",
+          content:
+            "Use `/desplega:brainstorming` first.\nOr invoke /desplega:brainstorming directly.\n",
+        },
+      ],
+      referenceAllowlist: [
+        {
+          asset: "comms",
+          referencedFrom: "skill:slack-interaction",
+          reason:
+            "Names the user's metadata.comms preference field on manage-user rather than the comms skill.",
+        },
+      ],
+    });
+    expect(qualifiedPromptProblems).toContainEqual(
+      expect.stringContaining(
+        'src/prompts/test-qualified.ts:1: prompt references optional skill "brainstorming"',
+      ),
+    );
+    expect(qualifiedPromptProblems).toContainEqual(
+      expect.stringContaining(
+        'src/prompts/test-qualified.ts:2: prompt references optional skill "brainstorming"',
+      ),
+    );
+
     // Cross-optional script-to-script reference is rejected (must stay in same group or swarm-core).
     const crossOptionalScripts = SEED_SCRIPTS.map((s) =>
       s.name === "linear-issue"
@@ -318,6 +378,11 @@ describe("check-builtin-extension-groups", () => {
     expect(coreSection).toContain("`app-sync-run`");
     expect(coreSection).toContain("`pages`");
     expect(coreSection).toContain("`pr-review-prep`");
+    expect(coreSection).toContain("`phase-running`");
+    const devSection =
+      table.split("### `swarm-dev-workflow` (optional)")[1]?.split("### `")[0] ?? "";
+    expect(devSection).toContain("`brainstorming`");
+    expect(devSection).toContain("`comms`");
     const dreamingSection =
       table.split("### `swarm-dreaming` (optional)")[1]?.split("### `")[0] ?? "";
     expect(dreamingSection).toContain("`dreaming`");

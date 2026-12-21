@@ -250,27 +250,39 @@ function findTokenMatches(
   targetNames: readonly string[],
 ): Array<{ name: string; line: number }> {
   if (targetNames.length === 0) return [];
+  const alt = [...targetNames]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
+  // Match unqualified and qualified (`ns:name`, `/ns:name`) tokens in backticks, escaped
+  // backticks, quotes, or bare prose, plus `script-run <name>`.
+  const lineRe = new RegExp(
+    `(?:\\\\?\`/?(?:[a-z0-9-]+:)?(${alt})(?:\\s[^\`]*)?\\\\?\`|["']/?(?:[a-z0-9-]+:)?(${alt})["']|(?:^|[\\s(\\[,/*])/?[a-z0-9-]+:(${alt})(?=$|[\\s),.\\];:\`"'*])|\\bscript-run\\s+(?:--?[a-z]+\\s+)*(${alt})\\b)`,
+    "g",
+  );
   const lines = text.split("\n");
   const hits: Array<{ name: string; line: number }> = [];
-  for (const name of targetNames) {
-    const esc = escapeRegExp(name);
-    const lineRe = new RegExp(
-      `(?:\\\\?\`/?${esc}(?:\\s[^\`]*)?\\\\?\`|["']${esc}["']|\\bscript-run\\s+(?:--?[a-z]+\\s+)*${esc}\\b)`,
-    );
-    const matchedLines = new Set<number>();
-    for (let i = 0; i < lines.length; i++) {
-      if (lineRe.test(lines[i]!)) {
-        matchedLines.add(i + 1);
-        hits.push({ name, line: i + 1 });
-      }
+  const seen = new Set<string>();
+  const addHit = (name: string, line: number) => {
+    const key = `${name}:${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hits.push({ name, line });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    for (const match of lines[i]!.matchAll(lineRe)) {
+      const name = match[1] ?? match[2] ?? match[3] ?? match[4];
+      if (name) addHit(name, i + 1);
     }
-    const runRe = new RegExp(`\\brunScript\\s*\\([\\s\\S]{0,120}?["']${esc}["']`, "g");
+  }
+  if (text.includes("runScript")) {
+    const runRe = new RegExp(`\\brunScript\\s*\\([\\s\\S]{0,120}?["'](${alt})["']`, "g");
     for (const match of text.matchAll(runRe)) {
+      const name = match[1];
+      if (!name) continue;
       const line = text.slice(0, match.index).split("\n").length;
-      if (!matchedLines.has(line)) {
-        matchedLines.add(line);
-        hits.push({ name, line });
-      }
+      addHit(name, line);
     }
   }
   return hits;
