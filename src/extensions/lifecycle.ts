@@ -281,6 +281,8 @@ export async function activateVersionWithGrants(
   const plan = await planAssets(
     ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
+    // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
+    current.identityMode === "principal" || snapshot.identityMode === "principal",
   );
   const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
   // The operations to grant: the ungranted ones, never an unsupported one.
@@ -383,8 +385,9 @@ async function restoreEnabled(
 async function planAssets(
   manifest: Parameters<typeof preflightAssets>[0],
   files: Record<string, string>,
+  runsAsExtension: boolean,
 ): Promise<AssetPlan> {
-  const preflight = await preflightAssets(manifest, files);
+  const preflight = await preflightAssets(manifest, files, { runsAsExtension });
   if (!preflight.ok) throw new ExtensionAssetsInvalidError(preflight.diagnostics);
   return preflight.plan;
 }
@@ -418,9 +421,13 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
 export async function installExtensionWithAssets(
   args: InstallExtensionArgs & { grant?: InstallGrant },
 ): Promise<InstallWithAssetsResult> {
-  const plan = await planAssets(args.manifest, args.files);
-  // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   const existing = await getExtensionByName(args.manifest.name);
+  const plan = await planAssets(
+    args.manifest,
+    args.files,
+    await installRunsAsExtension(existing, args.manifest, args.files),
+  );
+  // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
     getStorage().transaction(async () => {
       const before = await getExtensionByName(args.manifest.name);
@@ -458,6 +465,23 @@ export async function installExtensionWithAssets(
       return { ...installed, assets, autoGranted };
     }),
   );
+}
+
+/**
+ * Does the version that an install stores or reuses run as the extension? Yes for a new install,
+ * a principal installation and new content (a version stored now is `principal`). A legacy
+ * installation that gets the content of a stored legacy version again stays legacy.
+ */
+async function installRunsAsExtension(
+  existing: Extension | null,
+  manifest: InstallExtensionArgs["manifest"],
+  files: Record<string, string>,
+): Promise<boolean> {
+  const contentHash = bundleContentHash(manifest, canonicalFiles(files));
+  if (existing?.identityMode !== "legacy" || existing.contentHash !== contentHash) return true;
+  const version = await storedVersionWithContent(existing, contentHash);
+  if (version === null) return true;
+  return (await getExtensionVersion(existing.id, version))?.identityMode !== "legacy";
 }
 
 /**

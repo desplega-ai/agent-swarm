@@ -91,6 +91,10 @@ import { scrubSecrets } from "../../utils/secret-scrubber";
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
 import {
+  inlineScriptDiagnostic,
+  inlineScriptNodeIds,
+} from "../../workflows/extension-inline-script";
+import {
   createScheduledTask,
   createSkill,
   createWorkflow,
@@ -422,9 +426,14 @@ function planApp(
 
 // ─── Preflight (outside any transaction) ────────────────────────────────────
 
+/**
+ * `runsAsExtension`: the version runs as its extension once active (principal mode). Then a
+ * workflow may not run an inline `script` node (src/workflows/extension-inline-script.ts).
+ */
 export async function preflightAssets(
   manifest: ExtensionManifest,
   files: Record<string, string>,
+  opts: { runsAsExtension: boolean },
 ): Promise<PreflightResult> {
   const diagnostics: string[] = [];
   const prefix = `${manifest.name}-`;
@@ -476,6 +485,11 @@ export async function preflightAssets(
     const validation = validateDefinition(parsed.definition, getExecutorRegistry());
     if (!validation.valid) {
       diagnostics.push(`workflow ${parsed.name}: ${validation.errors.join("; ")}`);
+      continue;
+    }
+    const inlineScripts = opts.runsAsExtension ? inlineScriptNodeIds(parsed.definition) : [];
+    if (inlineScripts.length > 0) {
+      diagnostics.push(inlineScriptDiagnostic(parsed.name, inlineScripts));
       continue;
     }
     const spec = workflowSpecOf(parsed);
