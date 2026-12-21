@@ -55,7 +55,7 @@ import { packageHref, usePackageLinkState } from "./marketplace-nav";
 import type { PackageNeed, PackageSetting } from "./package-listings";
 import { PackageIcon } from "./package-visuals";
 
-/** Who made the package. The packages of the Agent Swarm team show the logo and a check. */
+/** Who made the extension. The extensions of the Agent Swarm team show the logo and a check. */
 export function PublisherMark({
   pkg,
   check = false,
@@ -84,7 +84,7 @@ const ORIGINS: Record<PackageOrigin, { label: string; icon: LucideIcon }> = {
   custom: { label: "Custom", icon: Package },
 };
 
-/** Where the package comes from. */
+/** Where the extension comes from. */
 export function OriginBadge({ pkg }: { pkg: MarketplacePackage }) {
   const origin = ORIGINS[pkg.origin];
   return (
@@ -95,7 +95,7 @@ export function OriginBadge({ pkg }: { pkg: MarketplacePackage }) {
   );
 }
 
-/** On, Off or Update, for an installed package. */
+/** On, Off or Update, for an installed extension. */
 export function StatusBadge({ pkg }: { pkg: MarketplacePackage }) {
   if (!pkg.installed) return null;
   if (pkg.update) {
@@ -188,7 +188,7 @@ function Row({
 }
 
 /**
- * What the package may do: a short label, with the full text one tap away. `null` operations are
+ * What the extension may do: a short label, with the full text one tap away. `null` operations are
  * unknown, which is not the same as none.
  */
 export function AccessList({ operations }: { operations: string[] | null }) {
@@ -229,7 +229,7 @@ export function AccessList({ operations }: { operations: string[] | null }) {
         tone={operations.length > 0 ? "muted" : "ok"}
         info={
           <InfoPop label="More about: Keep its own private state">
-            <p>Every package has this. No other package can read it.</p>
+            <p>Every extension has this. No other extension can read it.</p>
           </InfoPop>
         }
       >
@@ -239,7 +239,7 @@ export function AccessList({ operations }: { operations: string[] | null }) {
   );
 }
 
-/** What no package can do, with or without a grant: one line, with the full list behind it. */
+/** What no extension can do, with or without a grant: one line, with the full list behind it. */
 export function NeverList() {
   return (
     <ul className="flex flex-col">
@@ -247,8 +247,8 @@ export function NeverList() {
         icon={Ban}
         tone="no"
         info={
-          <InfoPop label="The full list of what a package can never do">
-            <p className="mb-1.5 font-medium">No grant opens these to a package:</p>
+          <InfoPop label="The full list of what an extension can never do">
+            <p className="mb-1.5 font-medium">No grant opens these to an extension:</p>
             <ul className="flex flex-col gap-1 text-muted-foreground">
               {NEVER_ALLOWED.map((line) => (
                 <li key={line} className="flex gap-2">
@@ -341,7 +341,7 @@ function NeedStatus({ need, state }: { need: PackageNeed; state: NeedState }) {
   );
 }
 
-/** What must exist on the swarm for the package to work, and whether this swarm has it. */
+/** What must exist on the swarm for the extension to work, and whether this swarm has it. */
 export function NeedsList({ pkg }: { pkg: MarketplacePackage }) {
   const { needs } = pkg;
   const checks = useNeedChecks(needs);
@@ -394,7 +394,7 @@ function settingValue(setting: PackageSetting, raw: string): unknown {
   return raw;
 }
 
-/** Turn an installed package on or off. */
+/** Turn an installed extension on or off. */
 export function EnableSwitch({
   pkg,
   id,

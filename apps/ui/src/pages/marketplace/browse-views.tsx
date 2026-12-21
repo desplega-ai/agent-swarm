@@ -59,7 +59,7 @@ function SectionHeading({ section }: { section: BrowseSection }) {
 }
 
 // ---------------------------------------------------------------------------
-// The featured banner: one package at a time.
+// The featured banner: one extension at a time.
 // ---------------------------------------------------------------------------
 
 export function FeaturedBanner({
@@ -85,7 +85,7 @@ export function FeaturedBanner({
   if (!pkg) return null;
   return (
     <section
-      aria-label="Featured packages"
+      aria-label="Featured extensions"
       className={cn(
         "relative overflow-hidden rounded-xl",
         cover.light ? "text-black" : "text-white",
@@ -107,7 +107,7 @@ export function FeaturedBanner({
             />
             <h2 className="text-2xl font-semibold leading-8">{pkg.title}</h2>
           </div>
-          {/* Two lines always, so that the banner keeps one height from package to package. */}
+          {/* Two lines always, so that the banner keeps one height from extension to extension. */}
           <p className="line-clamp-2 min-h-12 max-w-xl text-sm leading-6 opacity-85">
             {pkg.description}
           </p>
@@ -135,7 +135,7 @@ export function FeaturedBanner({
               asChild
             >
               <Link to={packageHref(pkg.name)} state={linkState}>
-                See the package
+                See the extension
                 <ChevronRight />
               </Link>
             </Button>

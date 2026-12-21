@@ -4,7 +4,7 @@ import { useLocation } from "react-router-dom";
 /** The browse page. Its search string holds the query, the source filter and the view. */
 export const BROWSE_PATH = "/marketplace";
 
-/** Router state of a package link: the search string of the browse page the user came from. */
+/** Router state of an extension link: the search string of the browse page the user came from. */
 export interface PackageLinkState {
   marketplaceSearch?: string;
 }
@@ -14,8 +14,8 @@ export function packageHref(name: string): string {
 }
 
 /**
- * The search string of the browse page, on the browse page and on each package page opened
- * from it. Package links carry it as router state, so that "Back to the Marketplace" shows
+ * The search string of the browse page, on the browse page and on each extension page opened
+ * from it. Extension links carry it as router state, so that "Back to the Marketplace" shows
  * the same query, filter and view.
  */
 function useBrowseSearch(): string {
@@ -24,7 +24,7 @@ function useBrowseSearch(): string {
   return (location.state as PackageLinkState | null)?.marketplaceSearch ?? "";
 }
 
-/** The `state` prop of a link to a package page. */
+/** The `state` prop of a link to an extension page. */
 export function usePackageLinkState(): PackageLinkState {
   return { marketplaceSearch: useBrowseSearch() };
 }

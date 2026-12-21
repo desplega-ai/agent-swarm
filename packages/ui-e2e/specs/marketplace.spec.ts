@@ -44,7 +44,7 @@ test("the marketplace is hidden until its feature flag is on", async ({ page, ap
   await setFlag(api, "false");
 });
 
-test("a package installs from its page, with the permissions that the page showed", async ({
+test("an extension installs from its page, with the permissions that the page showed", async ({
   page,
   api,
   seed,
@@ -56,7 +56,7 @@ test("a package installs from its page, with the permissions that the page showe
     await page.goto("/marketplace/task-digest");
     await expect(page.getByRole("heading", { name: "Task digest", level: 1 })).toBeVisible();
 
-    // The code of a hook and of an item comes from the files of the package.
+    // The code of a hook and of an item comes from the files of the extension.
     await page.getByRole("button", { name: /After a task completes/ }).click();
     await expect(page.getByRole("dialog")).toContainText("post.task.completed");
     await page.keyboard.press("Escape");

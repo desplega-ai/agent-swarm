@@ -150,7 +150,7 @@ const topNav: NavItem[] = [
     requires: "marketplace",
     section: "extensions",
     newTag: {
-      tooltip: "Find and install packages: hooks, scripts, workflows, skills, agents and apps",
+      tooltip: "Find and install extensions: hooks, scripts, workflows, skills, agents and apps",
       minVersion: "1.82.0",
     },
   },

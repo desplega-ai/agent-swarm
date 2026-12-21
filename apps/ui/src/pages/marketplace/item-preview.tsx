@@ -185,7 +185,7 @@ function ItemPreviewBody({ item, pkg }: { item: PackageItem; pkg: MarketplacePac
   );
 }
 
-/** Preview dialog (bottom sheet on phones) for one package item. */
+/** Preview dialog (bottom sheet on phones) for one extension item. */
 export function ItemPreview({
   item,
   pkg,

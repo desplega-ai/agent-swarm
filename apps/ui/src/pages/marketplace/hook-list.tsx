@@ -4,7 +4,7 @@ import { HookKindTile, HookPreview, hookEventInfo } from "./hook-preview";
 import type { MarketplacePackage } from "./marketplace-data";
 import type { PackageHook } from "./package-content";
 
-/** The hooks of the package: when each one runs and what it can do. */
+/** The hooks of the extension: when each one runs and what it can do. */
 export function HookList({ pkg, hooks }: { pkg: MarketplacePackage; hooks: PackageHook[] }) {
   const [selected, setSelected] = useState<PackageHook | null>(null);
 

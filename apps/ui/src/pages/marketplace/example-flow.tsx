@@ -426,7 +426,7 @@ function ExampleGraphInner({
 }
 
 function ExampleGraphCanvas(props: ExampleGraphCanvasProps) {
-  // Remounting when package, direction, or detail mode changes resets handle positions cleanly.
+  // Remounting when extension, direction, or detail mode changes resets handle positions cleanly.
   const instanceKey = `${props.pkg.name}-${props.direction}-${props.expanded ? "lg" : "sm"}`;
   return (
     <ReactFlowProvider key={instanceKey}>
@@ -491,7 +491,7 @@ function EnlargedDialogBody({
   );
 }
 
-/** One visual scene of the package at work: the incoming event, the package, and its effects. */
+/** One visual scene of the extension at work: the incoming event, the extension, and its effects. */
 export function ExampleFlow({ pkg, graph }: { pkg: MarketplacePackage; graph: ExampleGraphData }) {
   const isPhone = useIsPhone();
   const direction: LayoutDirection = isPhone ? "TB" : "LR";

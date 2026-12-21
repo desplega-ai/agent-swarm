@@ -29,7 +29,7 @@ function useUpdatePackage(pkg: MarketplacePackage) {
     try {
       const result = await install.mutateAsync({ template: pkg.name });
       const version = installedVersion(result);
-      // The server activates the update of a package that is on. When it is off, or when a caller
+      // The server activates the update of an extension that is on. When it is off, or when a caller
       // may not grant, the new version waits: this call activates it, or says why it cannot.
       if (version !== result.extension.activeVersion) {
         await api.activateExtensionVersion(result.extension.id, version);
@@ -51,7 +51,7 @@ function useUpdatePackage(pkg: MarketplacePackage) {
   return { update, pending, error };
 }
 
-/** A newer version of an installed package: what changes, and the action. */
+/** A newer version of an installed extension: what changes, and the action. */
 export function UpdatePanel({
   pkg,
   granted,

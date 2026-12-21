@@ -1,6 +1,6 @@
 /**
- * The example graphs of the package pages: an event, the package, and its results. The marketplace
- * UI owns this shape. The package listing will carry it as `example` with a `version`.
+ * The example graphs of the extension pages: an event, the extension, and its results. The marketplace
+ * UI owns this shape. The extension listing will carry it as `example` with a `version`.
  */
 
 export type EventKind = "slack" | "github" | "task" | "schedule" | "tool";
@@ -156,7 +156,7 @@ function simpleGraph(scene: SimpleSceneSpec): ExampleGraphData {
   };
 }
 
-/** Multi-step and branching examples for complex packages, grounded in their hooks and assets. */
+/** Multi-step and branching examples for complex extensions, grounded in their hooks and assets. */
 const COMPLEX_GRAPHS: Record<string, ExampleGraphData> = {
   "task-digest": {
     nodes: [
@@ -352,7 +352,7 @@ const SIMPLE_SCENES: Record<string, SimpleSceneSpec> = {
   },
 };
 
-/** The example of a package, or undefined when nobody wrote one. */
+/** The example of an extension, or undefined when nobody wrote one. */
 export function exampleGraphData(name: string): ExampleGraphData | undefined {
   const scene = SIMPLE_SCENES[name];
   return COMPLEX_GRAPHS[name] ?? (scene ? simpleGraph(scene) : undefined);

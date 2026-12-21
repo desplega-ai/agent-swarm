@@ -215,7 +215,7 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
   );
 }
 
-/** Preview dialog (bottom sheet on phones) for one package hook. */
+/** Preview dialog (bottom sheet on phones) for one extension hook. */
 export function HookPreview({
   hook,
   pkg,

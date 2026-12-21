@@ -865,7 +865,7 @@ export const appRoutes: RouteObject[] = [
             requires: "marketplace",
             section: "extensions",
           },
-          { searchOptOut: "packages are few and the page has its own search" },
+          { searchOptOut: "extensions are few and the page has its own search" },
         ),
       },
       {

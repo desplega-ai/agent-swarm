@@ -43,7 +43,7 @@ const SECTIONS: Omit<BrowseSection, "packages">[] = [
   },
 ];
 
-/** The packages of the banner, by name. */
+/** The extensions of the banner, by name. */
 const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-admin-only"];
 
 function matches(pkg: MarketplacePackage, query: string): boolean {
@@ -69,7 +69,7 @@ export default function MarketplacePage() {
 function MarketplaceBrowse() {
   const { packages, groups, isLoading, error } = useMarketplace();
   // The query, the source filter and the view live in the URL (`?q=&tab=&view=`): a link
-  // shows the same page, and Back from a package returns to it.
+  // shows the same page, and Back from an extension returns to it.
   const { searchParams, setParam } = useUrlSearchState();
   const [query, setQuery] = useUrlSearchInput("q");
   const tab = readStringParam(searchParams, "tab", "all");
@@ -110,14 +110,14 @@ function MarketplaceBrowse() {
       ref={pageRef}
       className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto lg:pr-2 [&>*]:shrink-0"
     >
-      {/* Sticky: the search, the source filter and the view stay while the packages scroll. */}
+      {/* Sticky: the search, the source filter and the view stay while the extensions scroll. */}
       <div className="sticky top-0 z-20 -mx-1 flex flex-col gap-3 bg-background/95 px-1 py-3 backdrop-blur md:flex-row md:items-center">
         <div className="flex min-w-0 items-center gap-3 md:flex-1">
           <SearchBox
             value={query}
             onChange={setQuery}
-            placeholder="Search packages"
-            ariaLabel="Search packages"
+            placeholder="Search extensions"
+            ariaLabel="Search extensions"
             clearable
             className="min-w-0 flex-1"
           />
@@ -125,7 +125,7 @@ function MarketplaceBrowse() {
         <div className="flex items-center justify-between gap-3 md:shrink-0">
           <div className="-mx-1 min-w-0 overflow-x-auto px-1">
             <SegmentedControl
-              aria-label="Packages to show"
+              aria-label="Extensions to show"
               value={filter}
               onValueChange={(next) => setParam("tab", next, { defaultValue: "all" })}
               options={[
@@ -173,7 +173,7 @@ function MarketplaceBrowse() {
         {sections.length === 0 ? (
           <EmptyState
             icon={PackageSearch}
-            title="No package matches"
+            title="No extension matches"
             description="Try another word, or show every source."
             action={
               <Button
@@ -185,7 +185,7 @@ function MarketplaceBrowse() {
                   setParam("tab", "all", { defaultValue: "all" });
                 }}
               >
-                Show all packages
+                Show all extensions
               </Button>
             }
           />

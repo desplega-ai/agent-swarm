@@ -30,7 +30,7 @@ export interface MarketplacePackage {
   name: string;
   title: string;
   description: string;
-  /** Semver of the catalog entry, or of the installed version of a custom package. */
+  /** Semver of the catalog entry, or of the installed version of a custom extension. */
   version: string;
   category: string;
   icon: LucideIcon;
@@ -48,7 +48,7 @@ export interface MarketplacePackage {
   update: PackageUpdate | null;
 }
 
-/** "comms-adherence-gate" to "Comms adherence gate", for a package with no listing. */
+/** "comms-adherence-gate" to "Comms adherence gate", for an extension with no listing. */
 function titleOf(name: string): string {
   const words = name.replace(/[-_]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -112,9 +112,9 @@ export function catalogPackage(
     description: item.description,
     version: item.version,
     origin: "built-in",
-    // The catalog counts the items and not the hooks: a package with no items has hooks only.
+    // The catalog counts the items and not the hooks: an extension with no items has hooks only.
     kinds: kindLabels(item.assets, listing !== undefined || Object.keys(item.assets).length === 0),
-    // The server can hold another version of the package than this dashboard knows.
+    // The server can hold another version of the extension than this dashboard knows.
     operations: listing?.version === item.version ? listing.operations : null,
     readme: item.readme,
     installed: row ? installedOf(row) : null,
@@ -210,7 +210,7 @@ export function operationLabel(operation: string): string | undefined {
   return OPERATION_LABELS[operation];
 }
 
-/** What no grant ever opens to a package (`EXTENSION_DENIED_OPERATIONS`), in plain words. */
+/** What no grant ever opens to an extension (`EXTENSION_DENIED_OPERATIONS`), in plain words. */
 export const NEVER_ALLOWED = [
   "Read secrets or change configuration",
   "Manage people, roles or API keys",
@@ -226,14 +226,14 @@ const CATEGORY_HUES: Record<string, number> = {
   Reporting: 252,
 };
 
-/** The color of a package, as an oklch hue. One hue per category, moved a little by the name. */
+/** The color of an extension, as an oklch hue. One hue per category, moved a little by the name. */
 export function packageHue(pkg: MarketplacePackage): number {
   let hash = 0;
   for (const char of pkg.name) hash = (hash * 31 + char.charCodeAt(0)) % 997;
   return ((CATEGORY_HUES[pkg.category] ?? 70) + (hash % 25) - 12 + 360) % 360;
 }
 
-/** Other packages of the same category, then the rest, for a "Related" block. */
+/** Other extensions of the same category, then the rest, for a "Related" block. */
 export function relatedPackages(
   pkg: MarketplacePackage,
   all: MarketplacePackage[],

@@ -86,7 +86,7 @@ function facts(pkg: MarketplacePackage): [string, ReactNode][] {
   ];
 }
 
-/** What the package may do now, or what an install would allow. */
+/** What the extension may do now, or what an install would allow. */
 function AccessSection({
   pkg,
   grants,
@@ -101,7 +101,7 @@ function AccessSection({
           aria-hidden="true"
           className="mt-0.5 size-4 shrink-0 text-status-warning-strong"
         />
-        It runs as an agent with Lead rights. The install is from before packages had their own
+        It runs as an agent with Lead rights. The install is from before extensions had their own
         permissions.
       </p>
     );
@@ -121,7 +121,7 @@ function AccessSection({
 }
 
 /**
- * The side panel: what the package may do, what it needs, and the main action. From `lg` up
+ * The side panel: what the extension may do, what it needs, and the main action. From `lg` up
  * it fills the height of the page and stays in view while the content scrolls.
  */
 function AccessPanel({
@@ -206,8 +206,8 @@ function PackageDetail() {
   const cover = useCoverLook(pkg);
   const { content, grants } = usePackageContent(pkg);
 
-  // A link to another package keeps this page mounted: start it at the top again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the package changes
+  // A link to another extension keeps this page mounted: start it at the top again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the extension changes
   useEffect(() => {
     document.getElementById("main-content")?.scrollTo(0, 0);
     document.getElementById("marketplace-package")?.scrollTo(0, 0);
@@ -226,8 +226,8 @@ function PackageDetail() {
         </Button>
         <EmptyState
           icon={PackageX}
-          title="Package not found"
-          description={`The marketplace has no package named ${name ?? ""}.`}
+          title="Extension not found"
+          description={`The marketplace has no extension named ${name ?? ""}.`}
         />
       </div>
     );
@@ -288,7 +288,7 @@ function PackageDetail() {
 
       <div className="grid grid-cols-1 gap-8 pb-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-10">
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-1">
-          {/* The hero: what the package does, next to its cover image. */}
+          {/* The hero: what the extension does, next to its cover image. */}
           {pkg.highlights.length > 0 ? (
             <div
               className={cn(

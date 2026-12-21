@@ -19,7 +19,7 @@ function coverGradient(hue: number): string {
 }
 
 /**
- * The colors of the package icon: its background color under the text, and a glow of its
+ * The colors of the extension icon: its background color under the text, and a glow of its
  * object color from the far corner.
  */
 function accentGradient({ edge, center }: IconAccent): string {
@@ -38,7 +38,7 @@ const ICON_SIZES = {
 };
 
 /**
- * The app icon of a package: its image, or a glyph tile on the category color when the package
+ * The app icon of an extension: its image, or a glyph tile on the category color when the extension
  * has no image.
  */
 export function PackageIcon({
@@ -83,7 +83,7 @@ export function PackageIcon({
   );
 }
 
-/** The cover of a package: its image, or its icon on its colors when it has none. */
+/** The cover of an extension: its image, or its icon on its colors when it has none. */
 export function Cover({
   pkg,
   active = false,
@@ -129,7 +129,7 @@ export interface CoverLook {
 }
 
 /**
- * The background of a banner or a cover of the package: the color of its icon. A package with
+ * The background of a banner or a cover of the extension: the color of its icon. An extension with
  * no icon image gets a dark gradient on the color of its category.
  */
 export function useCoverLook(pkg: MarketplacePackage | undefined): CoverLook {

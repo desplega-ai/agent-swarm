@@ -12,7 +12,7 @@ const SHEEN_STYLE: CSSProperties = {
     "linear-gradient(105deg, transparent 28%, color-mix(in srgb, white 34%, transparent) 46%, color-mix(in srgb, currentColor 18%, transparent) 55%, transparent 72%)",
 };
 
-/** The main install action of a package. */
+/** The main install action of an extension. */
 export function InstallButton({ onClick, className }: { onClick: () => void; className?: string }) {
   return (
     <Button

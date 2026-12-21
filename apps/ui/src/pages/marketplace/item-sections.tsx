@@ -14,7 +14,7 @@ const KIND_TITLES: Record<PackageItemKind, string> = {
   "agent profile": "Agent profiles",
 };
 
-/** What the package installs, one block per kind: scripts, schedules, workflows and so on. */
+/** What the extension installs, one block per kind: scripts, schedules, workflows and so on. */
 export function ItemSections({ pkg, items }: { pkg: MarketplacePackage; items: PackageItem[] }) {
   const [selected, setSelected] = useState<PackageItem | null>(null);
   const groups = (Object.keys(KIND_TITLES) as PackageItemKind[])

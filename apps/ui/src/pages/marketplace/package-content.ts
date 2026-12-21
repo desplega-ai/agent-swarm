@@ -4,7 +4,7 @@ import { useExtension } from "@/api/hooks/use-extensions";
 import type { ExtensionManifest, WorkflowDefinition } from "@/api/types";
 import type { MarketplacePackage } from "./marketplace-data";
 
-/** The manifest and the files of one package version. */
+/** The manifest and the files of one extension version. */
 interface PackageFiles {
   manifest: ExtensionManifest;
   files: Record<string, string>;
@@ -12,7 +12,7 @@ interface PackageFiles {
 
 type BundledCatalog = Record<string, PackageFiles>;
 
-/** The packages of this release, as the server embeds them. Loaded on the first package page. */
+/** The extensions of this release, as the server embeds them. Loaded on the first extension page. */
 let bundledCatalog: Promise<BundledCatalog> | undefined;
 function loadBundledCatalog(): Promise<BundledCatalog> {
   bundledCatalog ??= import("../../../../../src/extensions/catalog.generated.json").then(
@@ -98,7 +98,7 @@ export function packageHooks({ manifest, files }: PackageFiles): PackageHook[] {
   return [...new Set(events)].map((event) => ({ event: event ?? "", file, source }));
 }
 
-/** What the package adds to the swarm, read from its manifest and its files. */
+/** What the extension adds to the swarm, read from its manifest and its files. */
 export function packageItems({ manifest, files }: PackageFiles): PackageItem[] {
   const assets: ManifestAssets = manifest.assets;
   return [
@@ -180,12 +180,12 @@ export interface PackageContent {
 export interface PackageDetailData {
   /** Undefined while it loads. Null when this dashboard has no files for this version. */
   content: PackageContent | null | undefined;
-  /** An installed package: what its active version is granted, and what it calls without a grant. */
+  /** An installed extension: what its active version is granted, and what it calls without a grant. */
   grants?: { granted: string[]; ungranted: string[] };
 }
 
 /**
- * The hooks and the items of a package. An installed package reads them from the server. For
+ * The hooks and the items of an extension. An installed extension reads them from the server. For
  * another one they come from the files of this release, when they are of the same version.
  */
 export function usePackageContent(pkg: MarketplacePackage | undefined): PackageDetailData {

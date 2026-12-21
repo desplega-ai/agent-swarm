@@ -11,7 +11,7 @@ const media = resolve(import.meta.dir, "../../../public/marketplace");
  * permissions of a listing only when the versions match, so a listing of an old version hides
  * them.
  */
-test("each built-in package has a listing of its version, an icon and a cover", () => {
+test("each built-in extension has a listing of its version, an icon and a cover", () => {
   const versions = Object.fromEntries(
     Object.entries(catalog).map(([name, entry]) => [name, entry.manifest.version]),
   );

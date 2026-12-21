@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** One titled block of the package page, with an optional count next to the title. */
+/** One titled block of the extension page, with an optional count next to the title. */
 export function Block({
   title,
   count,

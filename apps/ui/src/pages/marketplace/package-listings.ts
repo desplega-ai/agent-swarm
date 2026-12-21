@@ -13,11 +13,11 @@ import {
 } from "lucide-react";
 
 /**
- * What the marketplace shows about the packages that ship with the server, beyond the catalog
+ * What the marketplace shows about the extensions that ship with the server, beyond the catalog
  * route: a title, a category, the highlights, the permissions, the needs and the settings.
  *
- * `GET /api/extensions/catalog` does not return these facts yet. When it returns the package
- * listing, this file goes. `package-listings.test.ts` compares it with the real packages.
+ * `GET /api/extensions/catalog` does not return these facts yet. When it returns the extension
+ * listing, this file goes. `package-listings.test.ts` compares it with the real extensions.
  */
 
 export interface PackageNeed {
@@ -40,7 +40,7 @@ export interface PackageSetting {
 }
 
 export interface PackageListing {
-  /** The package version that this entry describes. */
+  /** The extension version that this entry describes. */
   version: string;
   title: string;
   category: string;
@@ -51,7 +51,7 @@ export interface PackageListing {
   settings?: PackageSetting[];
   /** Settings with defaults that `settings` does not list. */
   moreSettings?: number;
-  /** Three things the package does, for the page hero. */
+  /** Three things the extension does, for the page hero. */
   highlights: string[];
 }
 

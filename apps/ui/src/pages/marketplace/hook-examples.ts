@@ -11,7 +11,7 @@ export interface HookExample {
   decisionTone: HookDecisionTone;
 }
 
-/** Written examples of the hooks of the built-in packages, by `<package>:<event>`. */
+/** Written examples of the hooks of the built-in extensions, by `<extension>:<event>`. */
 const HOOK_EXAMPLES: Record<string, HookExample> = {
   "comms-adherence-gate:pre.tool.call": {
     description:
@@ -85,7 +85,7 @@ const HOOK_EXAMPLES: Record<string, HookExample> = {
     "id": "4e91c0ab-7c1d-4d91-9b0a-22a1d880f104",
     "title": "Run nightly dependency audit"
   },
-  "output": "Checked 42 packages. No high or critical advisories found."
+  "output": "Checked 42 dependencies. No high or critical advisories found."
 }`,
     exampleDecision: `// Returns nothing (observe only)
 // Side effect: posts summary to Slack channel C0123456789

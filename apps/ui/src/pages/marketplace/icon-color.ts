@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { PACKAGE_LISTINGS } from "./package-listings";
 
-/** The icon image of a package, when it has one. */
+/** The icon image of an extension, when it has one. */
 export function packageIconSrc(name: string): string | undefined {
   return Object.hasOwn(PACKAGE_LISTINGS, name) ? `/marketplace/icons/${name}.webp` : undefined;
 }
 
-/** The cover image (16:9) of a package, when it has one. */
+/** The cover image (16:9) of an extension, when it has one. */
 export function packageCoverSrc(name: string): string | undefined {
   return Object.hasOwn(PACKAGE_LISTINGS, name) ? `/marketplace/covers/${name}.webp` : undefined;
 }
