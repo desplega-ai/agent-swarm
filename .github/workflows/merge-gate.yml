@@ -113,7 +113,7 @@ jobs:
           # load-bearing for this job since the workspace migration. The Dockerfiles
           # feed the Bun version-pin check (check:bun-version); Dockerfile.worker and
           # packages/ui-e2e/package.json feed the Playwright pin check.
-          LINT=$(match '^(src/|packages/(extensions|model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|resource-writes|unit-test-allowlist|test-ports|(boot-transactions|business-use)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
+          LINT=$(match '^(src/|packages/(extensions|model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|resource-writes|unit-test-allowlist|test-ports|(boot-transactions|business-use)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema|listing-schema)\.ts$|docs-site/public/schemas/v1/|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
 
           # tests: src/ + scripts that tests import + lockfile/tsconfig + bunfig ([test]
           # preload + pathIgnorePatterns) + member manifests (root frozen install).
@@ -148,7 +148,7 @@ jobs:
 
           # openapi freshness: routes, types (src/types.ts and the extension manifest schemas
           # in packages/extensions/), generator, version, generated artifacts.
-          OPENAPI=$(match '^(src/http/|src/types\.ts$|packages/extensions/src/|scripts/generate-(registry-)?openapi\.ts$|(registry\.)?openapi\.json$|packages/agent-swarm-sdk/|docs-site/content/docs/api-reference/|docs-site/public/ext/registry\.openapi\.json$|package\.json$)')
+          OPENAPI=$(match '^(src/http/|src/types\.ts$|packages/extensions/src/|scripts/generate-(registry-)?openapi\.ts$|scripts/build-extension-(manifest|listing)-schema\.ts$|(registry\.)?openapi\.json$|packages/agent-swarm-sdk/|docs-site/content/docs/api-reference/|docs-site/public/schemas/v1/|package\.json$)')
 
           VENDORED_OPENAPI=$(match '^(vendored-openapi/|src/be/vendored-openapi\.ts$|src/be/script-connections\.ts$|src/http/script-connections\.ts$|src/tools/script-connections/|scripts/(check|refresh)-vendored-openapi\.ts$|scripts/vendored-openapi-utils\.ts$|package\.json$)')
 
@@ -346,6 +346,7 @@ jobs:
         run: |
           bun run check:extension-catalog
           bun run check:extension-schema
+          bun run check:extension-listing-schema
           bun run check:import-schema
 
       # scripts/vendor/gitleaks/gitleaks.toml is converted to src/utils/secret-rules.generated.ts;
@@ -1574,8 +1575,11 @@ jobs:
             exit 1
           fi
           echo "agent-swarm-sdk types are up to date."
-      - name: Check registry OpenAPI spec freshness
-        run: bun run check:registry-openapi
+      - name: Check published extension schemas and registry OpenAPI freshness
+        run: |
+          bun run check:extension-schema
+          bun run check:extension-listing-schema
+          bun run check:registry-openapi
       - name: Check for raw matchRoute usage
         run: |
           UNREGISTERED=$(grep -rn "matchRoute(" src/http/ --include="*.ts" | grep -v "route-def.ts" | grep -v "utils.ts" || true)

@@ -1,10 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { bundleContentHash } from "@desplega/extensions/hashes";
 import {
+  ExtensionListingSchema,
+  ExtensionMediaRefSchema,
+  ResolvedExtensionListingAssetSchema,
+} from "@desplega/extensions/listing";
+import {
   RegistryBundleResponseSchema,
   RegistryPackageMediaSchema,
 } from "@desplega/extensions/registry";
 import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
+import { buildExtensionListingSchema, LISTING_SCHEMA_ID } from "./build-extension-listing-schema";
+import {
+  buildExtensionManifestSchema,
+  MANIFEST_SCHEMA_ID,
+} from "./build-extension-manifest-schema";
 import { generateRegistryOpenApiSpec } from "./generate-registry-openapi";
 
 type StringSchema = {
@@ -15,22 +25,109 @@ type StringSchema = {
   pattern?: string;
 };
 
-type GeneratedSpec = {
+type UnionStringSchema = {
+  anyOf?: StringSchema[];
+};
+
+type GeneratedOpenApi = {
+  paths: {
+    "/v1/packages": {
+      get: {
+        parameters?: Array<{ name: string; in: string }>;
+        responses: Record<string, unknown>;
+      };
+    };
+    "/v1/packages/{name}": { get: { responses: Record<string, unknown> } };
+    "/v1/packages/{name}/versions/{version}/bundle": {
+      get: { responses: Record<string, unknown> };
+    };
+  };
   components: {
     schemas: {
-      RegistryBundleResponse: {
+      ResolvedExtensionListing: {
         properties: {
-          files: {
-            propertyNames?: StringSchema;
+          visibility?: unknown;
+          icon: UnionStringSchema;
+          cover: UnionStringSchema;
+          score?: { type?: string };
+        };
+      };
+      ExtensionListingMedia: {
+        properties: {
+          screenshots: { items: UnionStringSchema };
+          video: {
+            anyOf: Array<{
+              properties?: {
+                url?: StringSchema;
+                youtube?: { properties?: { id?: StringSchema } };
+              };
+            }>;
           };
         };
       };
-      RegistryPackageMedia: {
+      ExtensionListingAsset: {
+        required?: string[];
         properties: {
-          icon: StringSchema;
-          screenshots: { items: StringSchema };
-          video: StringSchema;
+          path: StringSchema;
+          preview: UnionStringSchema;
         };
+      };
+      ExtensionExample: {
+        anyOf?: Array<{
+          required?: string[];
+          additionalProperties?: unknown;
+          properties?: {
+            version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
+          };
+        }>;
+      };
+      ExtensionListingAccent: {
+        properties: {
+          background: StringSchema;
+          object: StringSchema;
+        };
+      };
+      RegistryBundleResponse: {
+        properties: {
+          files: { propertyNames?: StringSchema };
+        };
+      };
+    };
+  };
+};
+
+type GeneratedListingJsonSchema = {
+  $id: string;
+  additionalProperties: boolean;
+  required: string[];
+  properties: {
+    example: {
+      anyOf?: Array<{
+        required?: string[];
+        additionalProperties?: unknown;
+        properties?: {
+          version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
+        };
+      }>;
+    };
+    icon: UnionStringSchema;
+    cover: UnionStringSchema;
+    media: {
+      properties: {
+        screenshots: { items: UnionStringSchema };
+        video: {
+          anyOf: Array<{
+            properties?: {
+              url?: StringSchema;
+              youtube?: { properties?: { id?: StringSchema } };
+            };
+          }>;
+        };
+      };
+    };
+    assets: {
+      items: {
+        properties: { preview: UnionStringSchema };
       };
     };
   };
@@ -55,17 +152,61 @@ function matchesStringSchema(schema: StringSchema, value: string): boolean {
   return true;
 }
 
-describe("generated registry OpenAPI schema parity with Zod", () => {
-  const spec = JSON.parse(generateRegistryOpenApiSpec()) as GeneratedSpec;
+function matchesUnionString(schema: UnionStringSchema, value: string): boolean {
+  return (schema.anyOf ?? []).some((branch) => matchesStringSchema(branch, value));
+}
 
-  test("RegistryBundleResponse.files propertyNames and Zod both reject unsafe paths and accept safe paths", () => {
+describe("published extension schemas and OpenAPI parity with Zod", () => {
+  const spec = JSON.parse(generateRegistryOpenApiSpec()) as GeneratedOpenApi;
+  const listingJson = JSON.parse(buildExtensionListingSchema()) as GeneratedListingJsonSchema;
+  const manifestJson = JSON.parse(buildExtensionManifestSchema()) as { $id: string };
+
+  test("published JSON Schemas carry their public $id URLs and v1 OpenAPI matches section 8", () => {
+    expect(manifestJson.$id).toBe(MANIFEST_SCHEMA_ID);
+    expect(listingJson.$id).toBe(LISTING_SCHEMA_ID);
+    expect(listingJson.required).toEqual(["title"]);
+    expect(listingJson.additionalProperties).toBe(false);
+
+    // No customer visibility or 401 responses in v1; search params present on /v1/packages.
+    expect(spec.components.schemas.ResolvedExtensionListing.properties.visibility).toBeUndefined();
+    expect(spec.components.schemas.ResolvedExtensionListing.properties.score?.type).toBe("number");
+    const queryNames = (spec.paths["/v1/packages"].get.parameters ?? [])
+      .filter((p) => p.in === "query")
+      .map((p) => p.name);
+    expect(queryNames).toEqual(["q", "category", "limit"]);
+    expect(Object.keys(spec.paths["/v1/packages"].get.responses)).toEqual(["200"]);
+    expect(Object.keys(spec.paths["/v1/packages/{name}"].get.responses)).toEqual(["200", "404"]);
+    expect(
+      Object.keys(spec.paths["/v1/packages/{name}/versions/{version}/bundle"].get.responses),
+    ).toEqual(["200", "404"]);
+
+    // Resolved assets[].path is optional (inline script-backed schedules have no file).
+    expect(spec.components.schemas.ExtensionListingAsset.required).not.toContain("path");
+
+    // ExtensionExample has a v1 graph branch (additionalProperties allowed) and a v2+ open branch.
+    for (const exampleSchema of [
+      spec.components.schemas.ExtensionExample,
+      listingJson.properties.example,
+    ]) {
+      expect(exampleSchema.anyOf?.length).toBe(2);
+      const [v1Branch, futureBranch] = exampleSchema.anyOf!;
+      expect(v1Branch?.required).toEqual(["version", "nodes", "edges"]);
+      expect(v1Branch?.additionalProperties).toEqual({});
+      expect(futureBranch?.required).toEqual(["version"]);
+      expect(futureBranch?.properties?.version?.minimum).toBe(2);
+      expect(futureBranch?.additionalProperties).toEqual({});
+    }
+  });
+
+  test("bundle path patterns (files propertyNames and assets[].path) match Zod", () => {
     const propertyNames =
       spec.components.schemas.RegistryBundleResponse.properties.files.propertyNames;
+    const assetPath = spec.components.schemas.ExtensionListingAsset.properties.path;
     expect(propertyNames).toBeDefined();
-    expect(propertyNames?.type).toBe("string");
     expect(propertyNames?.minLength).toBe(1);
     expect(propertyNames?.maxLength).toBe(256);
-    expect(typeof propertyNames?.pattern).toBe("string");
+    expect(assetPath.minLength).toBe(1);
+    expect(assetPath.maxLength).toBe(256);
 
     const badPaths = [
       "../escape.ts",
@@ -84,11 +225,20 @@ describe("generated registry OpenAPI schema parity with Zod", () => {
     ];
     for (const filePath of badPaths) {
       expect(matchesStringSchema(propertyNames!, filePath)).toBe(false);
+      expect(matchesStringSchema(assetPath, filePath)).toBe(false);
       expect(
         RegistryBundleResponseSchema.safeParse({
           manifest: VALID_MANIFEST,
           files: { [filePath]: "x" },
           contentHash: VALID_HASH,
+        }).success,
+      ).toBe(false);
+      expect(
+        ResolvedExtensionListingAssetSchema.safeParse({
+          kind: "script",
+          name: "a",
+          description: "d",
+          path: filePath,
         }).success,
       ).toBe(false);
     }
@@ -102,6 +252,7 @@ describe("generated registry OpenAPI schema parity with Zod", () => {
     ];
     for (const filePath of goodPaths) {
       expect(matchesStringSchema(propertyNames!, filePath)).toBe(true);
+      expect(matchesStringSchema(assetPath, filePath)).toBe(true);
       expect(
         RegistryBundleResponseSchema.safeParse({
           manifest: VALID_MANIFEST,
@@ -112,47 +263,75 @@ describe("generated registry OpenAPI schema parity with Zod", () => {
     }
   });
 
-  test("RegistryPackageMedia URL patterns and Zod both reject non-HTTP(S) URLs on icon, screenshots, and video", () => {
-    const mediaProps = spec.components.schemas.RegistryPackageMedia.properties;
-    const fields: Array<[name: "icon" | "screenshots" | "video", schema: StringSchema]> = [
-      ["icon", mediaProps.icon],
-      ["screenshots", mediaProps.screenshots.items],
-      ["video", mediaProps.video],
+  test("media refs (icon, cover, screenshots, preview) and video URL match Zod in both specs", () => {
+    const mediaRefSchemas: UnionStringSchema[] = [
+      spec.components.schemas.ResolvedExtensionListing.properties.icon,
+      spec.components.schemas.ResolvedExtensionListing.properties.cover,
+      spec.components.schemas.ExtensionListingMedia.properties.screenshots.items,
+      spec.components.schemas.ExtensionListingAsset.properties.preview,
+      listingJson.properties.icon,
+      listingJson.properties.cover,
+      listingJson.properties.media.properties.screenshots.items,
+      listingJson.properties.assets.items.properties.preview,
     ];
 
-    for (const [, fieldSchema] of fields) {
-      expect(fieldSchema.type).toBe("string");
-      expect(fieldSchema.format).toBe("uri");
-      expect(typeof fieldSchema.pattern).toBe("string");
-    }
-
-    const badUrls = [
+    const badMediaRefs = [
+      "../escape.png",
+      "/abs.png",
+      "./icon.png",
+      "a\\b.png",
+      "a//b.png",
       "ftp://example.com/icon.png",
       "javascript:alert(1)",
       "data:image/png;base64,abc",
       "file:///etc/passwd",
+      "a:b.png",
       "https://",
-      "not-a-url",
+      "",
+      "a".repeat(257),
     ];
-    for (const [name, fieldSchema] of fields) {
-      for (const url of badUrls) {
-        expect(matchesStringSchema(fieldSchema, url)).toBe(false);
-        const payload = name === "screenshots" ? { screenshots: [url] } : { [name]: url };
-        expect(RegistryPackageMediaSchema.safeParse(payload).success).toBe(false);
+    for (const ref of badMediaRefs) {
+      for (const schema of mediaRefSchemas) {
+        expect(matchesUnionString(schema, ref)).toBe(false);
       }
+      expect(ExtensionMediaRefSchema.safeParse(ref).success).toBe(false);
+      expect(ExtensionListingSchema.safeParse({ title: "X", icon: ref }).success).toBe(false);
     }
 
-    const goodUrls = [
+    const goodMediaRefs = [
+      "media/icon.png",
+      "icon.png",
       "https://registry.agent-swarm.dev/media/icon.png",
-      "http://localhost:8080/demo.mp4",
+      "http://localhost:8080/cover.webp",
       "HTTPS://EXAMPLE.COM/screen.png",
     ];
-    for (const [name, fieldSchema] of fields) {
-      for (const url of goodUrls) {
-        expect(matchesStringSchema(fieldSchema, url)).toBe(true);
-        const payload = name === "screenshots" ? { screenshots: [url] } : { [name]: url };
-        expect(RegistryPackageMediaSchema.safeParse(payload).success).toBe(true);
+    for (const ref of goodMediaRefs) {
+      for (const schema of mediaRefSchemas) {
+        expect(matchesUnionString(schema, ref)).toBe(true);
       }
+      expect(ExtensionMediaRefSchema.safeParse(ref).success).toBe(true);
     }
+
+    const openApiVideoUrl =
+      spec.components.schemas.ExtensionListingMedia.properties.video.anyOf[0]?.properties?.url;
+    const listingVideoUrl = listingJson.properties.media.properties.video.anyOf[0]?.properties?.url;
+    expect(openApiVideoUrl?.pattern).toBeDefined();
+    expect(listingVideoUrl?.pattern).toBeDefined();
+    for (const badUrl of [
+      "ftp://example.com/demo.mp4",
+      "javascript:alert(1)",
+      "media/local.mp4",
+      "https://",
+    ]) {
+      expect(matchesStringSchema(openApiVideoUrl!, badUrl)).toBe(false);
+      expect(matchesStringSchema(listingVideoUrl!, badUrl)).toBe(false);
+      expect(RegistryPackageMediaSchema.safeParse({ video: { url: badUrl } }).success).toBe(false);
+    }
+    expect(matchesStringSchema(openApiVideoUrl!, "https://registry.agent-swarm.dev/demo.mp4")).toBe(
+      true,
+    );
+    expect(matchesStringSchema(listingVideoUrl!, "https://registry.agent-swarm.dev/demo.mp4")).toBe(
+      true,
+    );
   });
 });

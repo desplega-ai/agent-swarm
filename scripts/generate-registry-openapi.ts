@@ -1,8 +1,9 @@
 /**
  * Generate the OpenAPI 3.1 spec for the remote extension package registry API.
  *
- * Source: `packages/extensions/src/registry.ts` and `packages/extensions/src/schemas.ts`
- * Outputs: `registry.openapi.json` and `docs-site/public/ext/registry.openapi.json`
+ * Source: `packages/extensions/src/registry.ts`, `packages/extensions/src/listing.ts`,
+ *         and `packages/extensions/src/schemas.ts`
+ * Outputs: `registry.openapi.json` and `docs-site/public/schemas/v1/registry.openapi.json`
  * Usage:  bun run docs:registry-openapi | bun run check:registry-openapi
  */
 
@@ -19,6 +20,7 @@ import {
   REGISTRY_DEFAULT_URL,
   RegistryBundleResponseSchema,
   RegistryErrorResponseSchema,
+  RegistryListPackagesQuerySchema,
   RegistryPackageDetailSchema,
   RegistryPackageListResponseSchema,
 } from "@desplega/extensions/registry";
@@ -28,7 +30,7 @@ import * as z from "zod";
 const REPO_ROOT = join(import.meta.dir, "..");
 const OUTPUT_PATHS = [
   join(REPO_ROOT, "registry.openapi.json"),
-  join(REPO_ROOT, "docs-site", "public", "ext", "registry.openapi.json"),
+  join(REPO_ROOT, "docs-site", "public", "schemas", "v1", "registry.openapi.json"),
 ] as const;
 
 const jsonResponse = (description: string, schema: z.ZodType): ResponseConfig => ({
@@ -42,30 +44,26 @@ export function generateRegistryOpenApiSpec(): string {
     type: "http",
     scheme: "bearer",
     description:
-      "Optional customer bearer token (`Authorization: Bearer <token>`). Omit it for public packages. Supply a token to include private packages authorized for that customer.",
+      "Optional bearer token (`Authorization: Bearer <token>`), reserved for paid packages in a future release and unused in v1.",
   });
 
-  // Empty `{}` marks bearer auth optional for public packages in OpenAPI 3.1.
+  // Empty `{}` marks bearer auth optional (reserved and unused in v1).
   const security = [{}, { bearerAuth: [] }];
-  const res401 = jsonResponse("Invalid or revoked bearer token.", RegistryErrorResponseSchema);
   const res404 = (subject: string) =>
-    jsonResponse(
-      `${subject} does not exist or is a private package the caller may not see (never 403).`,
-      RegistryErrorResponseSchema,
-    );
+    jsonResponse(`${subject} does not exist.`, RegistryErrorResponseSchema);
 
   registry.registerPath({
     method: "get",
     path: "/v1/packages",
     operationId: "registry_list_packages",
-    summary: "List extension packages",
+    summary: "List or search extension packages",
     description:
-      "Returns public packages for every caller. With a valid bearer token, also includes private packages authorized for that customer.",
+      "Returns all registry packages or ranked fuzzy search matches. At build time, the registry indexes name, title, description, category, tags, highlights, and asset names with Orama. When `q` is supplied, typo-tolerant matches are returned in score order with `score` set on each item. When `q` is omitted, the full list is returned without `score`.",
     tags: ["Packages"],
     security,
+    request: { query: RegistryListPackagesQuerySchema },
     responses: {
-      200: jsonResponse("Packages visible to the caller.", RegistryPackageListResponseSchema),
-      401: res401,
+      200: jsonResponse("Matching or full list of packages.", RegistryPackageListResponseSchema),
     },
   });
 
@@ -75,13 +73,12 @@ export function generateRegistryOpenApiSpec(): string {
     operationId: "registry_get_package",
     summary: "Get extension package details",
     description:
-      "Returns one package with its manifest, README, versions, and optional media URLs. Private packages the caller may not see answer 404, not 403.",
+      "Returns one package with its resolved listing fields, manifest, README, and published versions.",
     tags: ["Packages"],
     security,
     request: { params: z.object({ name: ExtensionNameSchema.describe("Package slug.") }) },
     responses: {
       200: jsonResponse("Package details.", RegistryPackageDetailSchema),
-      401: res401,
       404: res404("Package"),
     },
   });
@@ -92,7 +89,7 @@ export function generateRegistryOpenApiSpec(): string {
     operationId: "registry_get_package_bundle",
     summary: "Download an extension package bundle",
     description:
-      "Returns `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. Callers verify `bundleContentHash(manifest, files)` before install. Private packages the caller may not see answer 404, not 403.",
+      "Returns `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. Callers parse `manifest` with `ExtensionManifestSchema`, compute `bundleContentHash(manifest, files)`, and refuse install on a hash mismatch.",
     tags: ["Packages"],
     security,
     request: {
@@ -106,7 +103,6 @@ export function generateRegistryOpenApiSpec(): string {
         "Package bundle with manifest, files, and content hash.",
         RegistryBundleResponseSchema,
       ),
-      401: res401,
       404: res404("Package or version"),
     },
   });
@@ -118,9 +114,9 @@ export function generateRegistryOpenApiSpec(): string {
       version: REGISTRY_API_VERSION,
       description:
         "Read-only contract for the remote Agent Swarm extension package registry. " +
-        "Public packages are visible without authentication. A customer bearer token also exposes authorized private packages. " +
-        "Private packages the caller cannot access answer 404 (never 403). " +
-        "Response objects are non-strict and operation names are open strings for forward compatibility.",
+        "Every package is visible to every swarm in v1 (bearer auth is optional and reserved for paid packages later). " +
+        "Search runs against a build-time Orama index with typo-tolerant ranking. " +
+        "Response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) preserve forward compatibility.",
     },
     servers: [{ url: REGISTRY_DEFAULT_URL, description: "Production" }],
   });
@@ -164,7 +160,7 @@ if (import.meta.main) {
       await Bun.write(outPath, spec);
     }
     console.log(
-      `Generated registry.openapi.json and docs-site/public/ext/registry.openapi.json (${(spec.length / 1024).toFixed(1)}KB)`,
+      `Generated registry.openapi.json and docs-site/public/schemas/v1/registry.openapi.json (${(spec.length / 1024).toFixed(1)}KB)`,
     );
   }
 }
