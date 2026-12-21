@@ -340,6 +340,23 @@ export const GROK_MODELS = [
  * `deepseek-official` catalog). dsh rejects other bare ids, so the picker
  * offers only these; anything else goes through OpenRouter or a custom id.
  */
+/**
+ * The models vibe-acp 3.2.7 advertises for a Vibe CLI key (its `model` config
+ * option on `session/new`, captured 2026-12-21), with Vibe's own names.
+ * Preview models are listed: Mistral may train on what they process, which
+ * their "(Preview)" label flags. The account's list can hold more, so a custom
+ * id still goes through.
+ */
+export const VIBE_MODELS = [
+  { id: "mistral-large-4-0", label: "Mistral Large 4" },
+  { id: "mistral-medium-latest", label: "Mistral Medium 3.5" },
+  { id: "mistral-5-0-flash", label: "Mistral 5 Flash (Preview)" },
+  { id: "mistral-5-0-nano", label: "Mistral 5 Nano (Preview)" },
+  { id: "zai-glm-5-3", label: "GLM 5.3 (Mistral Hosted)" },
+  { id: "zai-glm-5-3-flash", label: "GLM 5.3 Flash (Mistral Hosted)" },
+  { id: "deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash (Mistral Hosted)" },
+] as const;
+
 export const DSH_DIRECT_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 
 export const HARNESS_LABEL: Record<ProviderName | string, string> = {
@@ -360,8 +377,7 @@ export const HARNESS_LABEL: Record<ProviderName | string, string> = {
 } satisfies Record<ProviderName, string>;
 
 export function harnessSupportsModelSelection(harness: LocalHarnessProvider): boolean {
-  // Vibe lists its models over ACP only; MODEL_OVERRIDE still reaches its `model` option.
-  return harness !== "acp" && harness !== "vibe";
+  return harness !== "acp";
 }
 
 const ANTHROPIC_META = {
@@ -486,7 +502,8 @@ const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   fx: "openrouter/deepseek/deepseek-v4.1-flash-1017",
   // The antigravity regular-tier default (DEFAULT_MODEL_TIER_MAP.antigravity in src/types.ts).
   antigravity: "gemini-4-carbon",
-  vibe: "",
+  // Vibe's own default on 3.2.7.
+  vibe: "mistral-large-4-0",
   acp: "",
 };
 
@@ -640,7 +657,7 @@ export function modelGroupsForHarness(
   // Undefined for catalog-only callers, null while the selected Pi worker has no report.
   piModelIds?: readonly string[] | null,
 ): ModelGroup[] {
-  if (harness === "acp" || harness === "vibe") return [];
+  if (harness === "acp") return [];
 
   const providerCache = (providerId: SnapshotProviderId): CachedProvider | undefined =>
     liveCatalog?.[providerId] ?? snapshotCache()[providerId];
@@ -669,6 +686,7 @@ export function modelGroupsForHarness(
   if (harness === "amp") return ampModelGroups(configs, envPresence, liveCatalog);
   if (harness === "cursor") return cursorModelGroups(configs, envPresence, liveCatalog);
   if (harness === "grok") return grokModelGroups(configs, envPresence, liveCatalog);
+  if (harness === "vibe") return vibeModelGroups(configs, envPresence);
   if (harness === "fx") return fxModelGroups(configs, envPresence, liveCatalog);
   if (harness === "antigravity") return antigravityModelGroups(configs, envPresence, liveCatalog);
 
@@ -932,6 +950,29 @@ function grokModelGroups(
       models: openrouter,
       requiredKey: openrouterMeta.requiredKey,
       enabled: hasRuntimeCredential(openrouterMeta.requiredKey, configs, envPresence),
+    },
+  ];
+}
+
+/** Vibe runs every model it lists on MISTRAL_API_KEY; it takes no reasoning effort from the swarm. */
+function vibeModelGroups(
+  configs: SwarmConfig[] | undefined,
+  envPresence: Record<string, boolean> | undefined,
+): ModelGroup[] {
+  const models: ModelOption[] = VIBE_MODELS.map(({ id, label }) => ({
+    id,
+    label,
+    provider: "Mistral",
+    providerId: null,
+    requiredKey: "MISTRAL_API_KEY",
+    reasoningLevels: [],
+  }));
+  return [
+    {
+      provider: "Mistral",
+      models,
+      requiredKey: "MISTRAL_API_KEY",
+      enabled: hasRuntimeCredential("MISTRAL_API_KEY", configs, envPresence),
     },
   ];
 }

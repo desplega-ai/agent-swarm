@@ -3,6 +3,7 @@ import type { SwarmConfig } from "../api/types";
 import {
   effortAfterChange,
   effortLevelsFor,
+  harnessSupportsModelSelection,
   type LiveModelsCatalog,
   modelGroupsForHarness,
 } from "./agent-runtime-models";
@@ -55,6 +56,24 @@ describe("Codex picker credentials", () => {
       const configs = [{ key, value: "********" }] as SwarmConfig[];
       expect(modelGroupsForHarness("codex", configs, {})[0].enabled).toBe(true);
     }
+  });
+});
+
+describe("Mistral Vibe picker", () => {
+  test("lists Vibe's models, Preview ones labelled, enabled by a Mistral key", () => {
+    expect(harnessSupportsModelSelection("vibe")).toBe(true);
+    const [group] = modelGroupsForHarness("vibe", [], { MISTRAL_API_KEY: true });
+    expect(group.enabled).toBe(true);
+    expect(group.models[0]).toMatchObject({
+      id: "mistral-large-4-0",
+      label: "Mistral Large 4",
+      requiredKey: "MISTRAL_API_KEY",
+      reasoningLevels: [],
+    });
+    expect(group.models.find((m) => m.id === "mistral-5-0-flash")?.label).toBe(
+      "Mistral 5 Flash (Preview)",
+    );
+    expect(modelGroupsForHarness("vibe", [], {})[0].enabled).toBe(false);
   });
 });
 
