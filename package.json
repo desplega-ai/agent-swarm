@@ -102,6 +102,7 @@
     "check:import-schema": "bun scripts/build-import-schema.ts --check",
     "build:extension-catalog": "bun scripts/build-extension-catalog.ts",
     "check:extension-catalog": "bun scripts/build-extension-catalog.ts --check",
+    "check:builtin-extension-groups": "bun scripts/check-builtin-extension-groups.ts",
     "build:secret-rules": "bun scripts/gen-secret-rules.ts",
     "check:secret-rules": "bun scripts/gen-secret-rules.ts --check",
     "build:cli": "bun run scripts/build-cli.ts",

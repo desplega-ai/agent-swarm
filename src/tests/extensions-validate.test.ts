@@ -19,8 +19,8 @@ describe("extension bundle validation", () => {
     expect(result).toEqual({
       ok: false,
       diagnostics: [
-        'Unsafe bundle file path: "../escape.ts"',
-        'Unsafe bundle file path: "nested/../escape.ts"',
+        'Unsafe extension file path: "../escape.ts"',
+        'Unsafe extension file path: "nested/../escape.ts"',
       ],
     });
   });

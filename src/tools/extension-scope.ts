@@ -191,7 +191,7 @@ export async function runOwnScript(
   }).filter(([, value]) => value !== undefined);
   if (!input.name || refused.length > 0 || getCurrentRunProvenance()) {
     return toolErr(
-      "Forbidden: an extension runs only a global script of its own package, by name, from a hook" +
+      "Forbidden: an extension runs only a global script of its own, by name, from a hook" +
         (refused.length > 0 ? `, without ${refused.map(([field]) => field).join(", ")}.` : "."),
       { data: { code: "forbidden" } },
     );

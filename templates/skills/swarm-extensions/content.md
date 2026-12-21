@@ -1,15 +1,15 @@
 # Swarm Extensions
 
-An extension is a trusted TypeScript hook bundle that runs inside the swarm API server. Use one when a rule must apply to the whole swarm: block or rewrite new tasks, route Slack channels, suppress follow-ups, change stalled-task remediation, guard tool calls, or react after a task or tool call finishes.
+An extension is a trusted set of TypeScript hooks and assets that runs inside the swarm API server. Use one when a rule must apply to the whole swarm: block or rewrite new tasks, route Slack channels, suppress follow-ups, change stalled-task remediation, guard tool calls, or react after a task or tool call finishes.
 
 Do not use an extension for work that one task, one script, or one schedule can do.
 
 ## Build and use it on this swarm first
 
-For a new or custom extension, write an inline bundle (manifest plus every referenced file), install it on the swarm you are on, enable it, and use it. No PR or deploy is needed. Extensions are custom swarm behavior first; promoting one for other deployments comes later.
+For a new or custom extension, write an inline extension (manifest plus every referenced file), install it on the swarm you are on, enable it, and use it. No PR or deploy is needed. Extensions are custom swarm behavior first; promoting one for other deployments comes later.
 
-- **Inline (default authoring path):** send `manifest` plus a `files` map. This requires `EXTENSION_ALLOW_INLINE_INSTALL=true` and a lead, operator, or dashboard user. An inline bundle runs as code in the API process once enabled, so write it as carefully as a catalog one.
-- **Worker handoff:** workers cannot send inline bundles (403). Stage the full bundle, including the manifest and every file, where a lead can read it, such as `/workspace/shared/extensions/<name>/` or agent-fs. Hand the location and install/enable steps to a lead or operator; do not open a catalog PR to work around worker permissions.
+- **Inline (default authoring path):** send `manifest` plus a `files` map. This requires `EXTENSION_ALLOW_INLINE_INSTALL=true` and a lead, operator, or dashboard user. An inline extension runs as code in the API process once enabled, so write it as carefully as a catalog one.
+- **Worker handoff:** workers cannot send inline extensions (403). Stage the full extension, including the manifest and every file, where a lead can read it, such as `/workspace/shared/extensions/<name>/` or agent-fs. Hand the location and install/enable steps to a lead or operator; do not open a catalog PR to work around worker permissions.
 - **Flag off:** ask an operator to turn on `EXTENSION_ALLOW_INLINE_INSTALL` (Settings > Configuration > Security & access, or the API environment). Inline requests otherwise fail with `inline_install_disabled`. A catalog template PR is a fallback only if the operator will not enable inline installs and a human asks to promote the extension.
 - **Catalog (promotion):** an existing predefined extension can be installed by name by any authenticated agent. A PR adding `templates/extensions/<name>/` promotes a proven extension to every deployment once that build ships. Open one only when a human asks for promotion.
 
@@ -19,19 +19,19 @@ Both paths run the same validation and both land disabled.
 
 `extension-catalog`, `extension-install` and `extension-list`. They are deferred. Load them with your harness tool search before the first call.
 
-`extension-catalog` lists the predefined extensions, the assets each declares, and whether it is installed. `extension-install` takes `{ template: "<name>" }` or, for an inline bundle, `{ manifest, files }` (plus optional `priority` and `config`). `template` and `manifest`/`files` are mutually exclusive. It validates the bundle (manifest, imports, typecheck against the hook contract, script typecheck) and stores it. Any authenticated agent, including a worker, can install a catalog template. Your agent is recorded as its owner in `createdByAgentId`; `extension-list` exposes that field. Always send your `X-Agent-ID` when using REST so ownership is attributed to you.
+`extension-catalog` lists the predefined extensions, the assets each declares, and whether it is installed. `extension-install` takes `{ template: "<name>" }` or, for an inline install, `{ manifest, files }` (plus optional `priority` and `config`). `template` and `manifest`/`files` are mutually exclusive. It validates the extension (manifest, imports, typecheck against the hook contract, script typecheck) and stores it. Any authenticated agent, including a worker, can install a catalog template. Your agent is recorded as its owner in `createdByAgentId`; `extension-list` exposes that field. Always send your `X-Agent-ID` when using REST so ownership is attributed to you.
 
-Install also creates every asset the extension declares (and no agent: the extension runs as itself). Its schedules and workflow script nodes run the package scripts as the extension, with its grants. A workflow-target schedule starts a run of the package's own workflow as the extension. An agent-task schedule, and an agent-task node of a package workflow, create the task as the extension, with the rules of `send-task`: the extension is the creator, the text starts with a line that names it, there is no requester, and the task never becomes memory. A schedule may declare only the task type audit, check, cleanup, digest, maintenance, reminder, report, summary or triage. A worker then runs it as itself. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
+Install also creates every asset the extension declares (and no agent: the extension runs as itself). Its schedules and workflow script nodes run the extension's scripts as the extension, with its grants. A workflow-target schedule starts a run of the extension's own workflow as the extension. An agent-task schedule, and an agent-task node of an extension workflow, create the task as the extension, with the rules of `send-task`: the extension is the creator, the text starts with a line that names it, there is no requester, and the task never becomes memory. A schedule may declare only the task type audit, check, cleanup, digest, maintenance, reminder, report, summary or triage. A worker then runs it as itself. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 
-A package workflow cannot use an inline `script` node (as a node, a `foreach` body or a validation executor): install refuses it. Put the code in a package script and run it from a `swarm-script` node.
+An extension workflow cannot use an inline `script` node (as a node, a `foreach` body or a validation executor): install refuses it. Put the code in an extension script and run it from a `swarm-script` node.
 
 An extension skill is global, not swarm-wide, so no agent sees it until someone installs it on that agent. The extension never does this. After the extension is enabled, install the skill on each agent that needs it with `skill-install`. `skill-install` refuses a disabled skill, so enable the extension first.
 
-Workers may install subsequent versions only for their own extensions, and PATCH or DELETE their own disabled drafts. Ownership stays with the original creator; each version records its writer as `changedByAgentId`. Leads, operators, and dashboard users retain access to all bundles.
+Workers may install subsequent versions only for their own extensions, and PATCH or DELETE their own disabled drafts. Ownership stays with the original creator; each version records its writer as `changedByAgentId`. Leads, operators, and dashboard users retain access to all extensions.
 
 A new install is disabled and inert. A lead, operator, or dashboard user must enable it with `extension-enable` or `POST /api/extensions/{id}/enable`. Enabling turns its schedules, workflows, and skills on; disabling turns them off and remembers which ones you had turned off. Workers cannot enable, disable, or activate versions. Report the extension name and the required activation step.
 
-Installing a template or inline bundle whose content changed stages a new version without activating it. An operator or dashboard user reinstalling an enabled extension activates the new version immediately; a lead never does. Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
+Installing a template or inline extension whose content changed stages a new version without activating it. An operator or dashboard user reinstalling an enabled extension activates the new version immediately; a lead never does. Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
 
 Uninstall (`extension-delete`, disabled extensions only) deletes the assets you never edited and detaches the ones you did, so your edits survive.
 
@@ -74,17 +74,17 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 
 `event.origin` on `pre.task.create` tells where the task comes from: `rest`, `app`, `mcp`, `slack`, `schedule`, `workflow`, `webhook`, `followUp`, or `extension:<name>`.
 
-## Bundle shape
+## Extension shape
 
-An extension can also ship reusable agent profiles: `assets.agentProfiles: [{ name: "<extension name>-coder", dir: "profiles/coder" }]`, where `profiles/coder/` holds a template `config.json` (the format of `templates/official/coder/config.json`) and the files its `files` map names. A profile is inert text. Installing it creates no agent and runs no setup script. A person or the Lead creates a worker from it with `runtime-pool-create-agent` and `agentProfile: { id, revision }` (read both from `GET /api/agent-profiles`). The worker gets a copy once: later package updates never change it. The install refuses a file that a new worker would refuse: a `soulMd` or `identityMd` file above 10,000 characters, a `claudeMd` or `toolsMd` file above 20,000, or a `heartbeatMd` item under `## Tracked Items` without `DELETE <MM-DD>` or a 📌 pin.
+An extension can also ship reusable agent profiles: `assets.agentProfiles: [{ name: "<extension name>-coder", dir: "profiles/coder" }]`, where `profiles/coder/` holds a template `config.json` (the format of `templates/official/coder/config.json`) and the files its `files` map names. A profile is inert text. Installing it creates no agent and runs no setup script. A person or the Lead creates a worker from it with `runtime-pool-create-agent` and `agentProfile: { id, revision }` (read both from `GET /api/agent-profiles`). The worker gets a copy once: later extension updates never change it. The install refuses a file that a new worker would refuse: a `soulMd` or `identityMd` file above 10,000 characters, a `claudeMd` or `toolsMd` file above 20,000, or a `heartbeatMd` item under `## Tracked Items` without `DELETE <MM-DD>` or a 📌 pin.
 
-An extension can also ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. The file is the app export format (`swarm-app-bundle/v1`, from `GET /api/apps/{id}/export`) with `rows: {}`, and its `app.name` starts with `<extension name>-`. A script action names a script by an ID from the bundle's `scripts` list, and each entry there names a script of `assets.scripts`: install binds the action to that package script. An upgrade migrates the app and keeps its rows; one that would drop row data fails and changes nothing. While the extension manages the app, every definition write (`app-upsert`, `app-patch`, `app-patch-node`, `app-rollback`, HTTP PUT, PATCH, rollback, DELETE) is refused with `managed_by_extension`: detach it first. Rows stay writable. Uninstall deletes an app only when it holds no user data (rows, settings, favorites). In the current (principal) install mode, a script action or a sync source of the package's own app runs its package script as the extension, with its runtime grants only (no agent, secrets, connections or agent-fs), so such a sync source cannot name a `connection`. Another app that names the package script gets 400 `extension_script_not_runnable`. App runs hold at most 4 of the extension's 8 run slots and never wait (an action answers 429 `too_many_runs`).
+An extension can also ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. The file is the app export format (`swarm-app-bundle/v1`, from `GET /api/apps/{id}/export`) with `rows: {}`, and its `app.name` starts with `<extension name>-`. A script action names a script by an ID from the export's `scripts` list, and each entry there names a script of `assets.scripts`: install binds the action to that extension script. An upgrade migrates the app and keeps its rows; one that would drop row data fails and changes nothing. While the extension manages the app, every definition write (`app-upsert`, `app-patch`, `app-patch-node`, `app-rollback`, HTTP PUT, PATCH, rollback, DELETE) is refused with `managed_by_extension`: detach it first. Rows stay writable. Uninstall deletes an app only when it holds no user data (rows, settings, favorites). In the current (principal) install mode, a script action or a sync source of the extension's own app runs its extension script as the extension, with its runtime grants only (no agent, secrets, connections or agent-fs), so such a sync source cannot name a `connection`. Another app that names the extension script gets 400 `extension_script_not_runnable`. App runs hold at most 4 of the extension's 8 run slots and never wait (an action answers 429 `too_many_runs`).
 
-Only `runtime: "api"` is supported. Inline and catalog bundles use the same manifest and referenced files.
+Only `runtime: "api"` is supported. Inline and catalog extensions use the same manifest and referenced files.
 
-### Inline bundle
+### Inline extension
 
-An inline install sends the same manifest as a JSON object, plus every file it references in `files`, keyed by bundle path:
+An inline install sends the same manifest as a JSON object, plus every file it references in `files`, keyed by relative path:
 
 ```json
 {
@@ -99,9 +99,9 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 }
 ```
 
-`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, for each agent profile `dir` its `config.json` plus the files that config declares, and each app `file`. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full bundle again under the same name; it adds a new version.
+`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, for each agent profile `dir` its `config.json` plus the files that config declares, and each app `file`. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full extension again under the same name; it adds a new version.
 
-`assets.hooks` is optional. A bundle without hooks has no handlers: it ships only assets (for example a script and the schedule that runs it) and must declare at least one. Leave `hooks.ts` out of `files` then, or install rejects it as unreferenced.
+`assets.hooks` is optional. An extension without hooks has no handlers: it ships only assets (for example a script and the schedule that runs it) and must declare at least one. Leave `hooks.ts` out of `files` then, or install rejects it as unreferenced.
 
 ### Catalog template reference (promotion only)
 
@@ -125,14 +125,14 @@ assets:
       cronExpression: "0 9 * * *"        # or intervalMs, exactly one
       timezone: UTC
     - name: task-digest-review           # target: an agent task
-      task: prompts/review.md            # Markdown prompt in the bundle; {{REPO_URL}} renders the param
+      task: prompts/review.md            # Markdown prompt file; {{REPO_URL}} renders the param
       taskType: digest                   # optional; not a reserved type (deferred, resume, ...)
       tags: [digest]                     # optional
       modelTier: smol                    # optional start value; the operator picks agent, model, profile
       placeholders: [REPO_URL]           # params the operator must set; it stays off until then
       requires: [github]                 # integrations that must be set up
       cronExpression: "0 9 * * 1"
-    - name: task-digest-weekly           # target: a workflow of this bundle, by its name
+    - name: task-digest-weekly           # target: a workflow of this extension, by its name
       workflow: task-digest-report
       cronExpression: "0 9 * * 1"
   workflows:
@@ -141,11 +141,11 @@ assets:
     - dir: skills/task-digest-guide      # SKILL.md + optional files/**; frontmatter `name` must start with "<name>-"
 ```
 
-A workflow file holds `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`. Install validates the definition. A schedule or workflow with `placeholders` or `requires` stays off at enable: the operator sets its `params` and turns it on. A package never names an agent ID or a model profile. A `swarm-script` node can call the extension's own scripts. A skill directory holds only `SKILL.md` and `files/**`; each file under `files/` becomes a skill file.
+A workflow file holds `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`. Install validates the definition. A schedule or workflow with `placeholders` or `requires` stays off at enable: the operator sets its `params` and turns it on. An extension never names an agent ID or a model profile. A `swarm-script` node can call the extension's own scripts. A skill directory holds only `SKILL.md` and `files/**`; each file under `files/` becomes a skill file.
 
 A JSON manifest carries `"$schema": "../manifest.schema.json"` instead. After changing a template, run `bun run build:extension-catalog` and commit `src/extensions/catalog.generated.json`.
 
-### Hook rules (all bundles)
+### Hook rules (all extensions)
 
 Rules for `hooks.ts`:
 
@@ -210,6 +210,6 @@ export default extension;
 - Modifying fields the event does not allow. Read the `*Modify` type for that event.
 - Expecting the extension to run after install. Its hooks, schedules, workflows, and skills are off until a lead or operator enables it.
 - Expecting agents to see an extension skill after enable. Install it on each agent with `skill-install`.
-- Sending an inline `manifest`/`files` bundle as a worker, or without `EXTENSION_ALLOW_INLINE_INSTALL` on. Workers stage the full inline bundle for a lead or operator. With the flag off, ask an operator to turn it on; a catalog PR requires a human promotion request and is a fallback only if the operator will not enable inline installs.
+- Sending an inline `manifest`/`files` install as a worker, or without `EXTENSION_ALLOW_INLINE_INSTALL` on. Workers stage the full inline extension for a lead or operator. With the flag off, ask an operator to turn it on; a catalog PR requires a human promotion request and is a fallback only if the operator will not enable inline installs.
 - Sending both `template` and `manifest`/`files`. Pick one.
 - Blocking tasks from every origin. Check `event.origin` so schedules, workflows, and follow-ups keep working unless you mean to block them.
