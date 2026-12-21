@@ -183,6 +183,10 @@ export const extensions: Scenario = {
         }),
       );
       expect(drafted.isError !== true, "extension-install returned isError");
+      expect(
+        asRecord(drafted.structuredContent).source === "catalog",
+        `extension-install did not return source catalog: ${JSON.stringify(drafted.structuredContent)}`,
+      );
       const catalog = await ctx.api("GET", "/api/extensions/catalog");
       expectStatus(catalog, [200], "read extension catalog after MCP install");
       const verificationEntry = catalogItems(catalog.json).find(
@@ -196,6 +200,15 @@ export const extensions: Scenario = {
       );
       const verificationId = extensionId(verificationInstalled, "require-verification-note");
       installedIds.add(verificationId);
+      const mcpListAfterInstall = asRecord(await leadConnection.callTool("extension-list", {}));
+      expect(mcpListAfterInstall.isError !== true, "extension-list after install returned isError");
+      const mcpVerificationRow = catalogItems(mcpListAfterInstall.structuredContent).find(
+        (item) => item.id === verificationId,
+      );
+      expect(
+        mcpVerificationRow?.source === "catalog",
+        `extension-list did not return source catalog: ${JSON.stringify(mcpVerificationRow)}`,
+      );
       const extensionList = await ctx.api("GET", "/api/extensions");
       expectStatus(extensionList, [200], "list extensions after MCP install");
       const extensionRows = asRecord(extensionList.json).extensions;
