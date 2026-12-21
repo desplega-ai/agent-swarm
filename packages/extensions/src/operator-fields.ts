@@ -36,6 +36,9 @@ export const OPERATOR_FIELDS = {
   skill: ["isEnabled"],
   // A managed profile has no operator setting. Its workers are independent copies.
   "agent-profile": [],
+  // An app row has no enabled flag and no setting. Its rows and per-user config are user data
+  // outside the definition: no upgrade or lock touches them.
+  app: [],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /**
@@ -81,6 +84,7 @@ export const PACKAGE_FIELDS = {
     "files",
   ],
   "agent-profile": ["name", "description", "payload"],
+  app: ["name", "description", "definition"],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 export type PackageField<K extends ExtensionAssetKind> = (typeof PACKAGE_FIELDS)[K][number];

@@ -320,6 +320,25 @@ export async function principalAssetOwner(
   return { extensionId: record.id, name: record.name, record };
 }
 
+/** The code of `appPackageScriptRefusal`: HTTP 400, MCP and sync results carry it. */
+export const EXTENSION_SCRIPT_NOT_RUNNABLE = "extension_script_not_runnable";
+
+/**
+ * The refusal of an app action or a sync source that names a principal-mode extension's package
+ * script. That code runs only as its extension, and no app path runs as an extension yet. Null for
+ * any other script. Call it before the run identity is resolved and before a run row is written:
+ * a script created by a legacy installation keeps its `ext:` creator after the move to principal
+ * mode, so the creator says nothing.
+ */
+export async function appPackageScriptRefusal(
+  script: { id: string; name: string },
+  use: "app action" | "sync source",
+): Promise<string | null> {
+  const owner = await principalAssetOwner("script", script.id);
+  if (!owner) return null;
+  return `an ${use === "app action" ? "app action" : "app sync source"} cannot run a package script of a principal-mode extension yet: script "${script.name}" belongs to extension "${owner.name}"`;
+}
+
 /**
  * The refusal for a run of a principal-mode extension's script that no person chose at that
  * moment, from anywhere but a schedule or workflow of the same installation

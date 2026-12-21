@@ -108,7 +108,7 @@ The generator embeds the directory's `README.md`.
 A YAML manifest references it with `# yaml-language-server: $schema=../manifest.schema.json`.
 A JSON manifest references it with `"$schema": "../manifest.schema.json"`.
 
-The manifest can declare five asset lists besides `hooks`:
+The manifest can declare six asset lists besides `hooks`:
 
 - `assets.scripts[]`: `name`, `file`, `description`, and optional `intent` (defaults to `description`).
 - `assets.schedules[]`: `name`, optional `description`, exactly one target, exactly one of `cronExpression` or `intervalMs`, optional `timezone` (default `UTC`), and optional `placeholders` and `requires`. The target is one of:
@@ -118,6 +118,7 @@ The manifest can declare five asset lists besides `hooks`:
 - `assets.workflows[]`: `file`, the bundle path of a YAML or JSON workflow file.
 - `assets.skills[]`: `dir`, a bundle directory that holds `SKILL.md` and optional `files/**`.
 - `assets.agentProfiles[]`: `name` and `dir`, a bundle directory that holds a template `config.json` (the format of `templates/official/<name>/config.json`) and the files its `files` map declares. See [Agent profiles](#agent-profiles).
+- `assets.apps[]`: `file`, the bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, JSON or YAML). See [Apps](#apps).
 
 A workflow file matches `ExtensionWorkflowFileSchema`: optional `$schema`, `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`.
 
@@ -191,6 +192,7 @@ Each kind is an adapter in `assets.ts`. The hash covers these fields:
 | Workflow | Name, definition, `triggerSchema`, `requiredParams` and `requires` | Description, triggers, cooldown, input, `params`, `dir`, `vcsRepo`, `key` |
 | Skill | Every field an update can change except the enabled flag, plus every bundled file | None |
 | Agent profile | Name, description, and the payload (defaults and file text) | None |
+| App | Name, description, and the parsed definition with each script reference as the package script name | None |
 
 The enabled flags (`enabled`, `isEnabled`) and the schedule's next run are lifecycle state, not settings (`LIFECYCLE_FIELDS`). Extension enable and disable manage them.
 
@@ -249,6 +251,22 @@ Installing, enabling, upgrading, disabling or uninstalling a package never creat
 - A profile never leaves its extension (`neverUserChanged` in `assets.ts`). An upgrade overwrites a profile that differs from the package (a direct database write), and recreates one that was renamed. The asset hash conversion keeps it `managed`. Uninstall, and a new version that drops it, delete it, changed or not. Workers created from it keep their copy and their source fields.
 - No route edits a profile in this release, so the installer is its only writer. The managed lock (`LOCK_ONLY_FIELDS` and `AssetRow` in `gates.ts` know the kind) applies when an edit route arrives: a profile has no operator field, so all of its fields are locked.
 - Detach refuses a profile (400 from the route and the `extension-asset-detach` tool). A detached profile would have no owner, would stay available while its extension is disabled, and no route could delete it.
+
+#### Apps
+
+An extension can ship Swarm Apps. The app lives in `apps` and its rows in the KV store, as for any app.
+
+- Each `assets.apps[].file` holds the format of `GET /api/apps/{id}/export`: `{ format: "swarm-app-bundle/v1", app: { id, name, description?, definition }, rows, scripts }`. An exported app goes into a package unchanged when it has no rows. `rows` must be `{}`: a package ships no user data. The bundle's app ID is ignored: install gives the app a new ID.
+- `app.name` starts with `<extension name>-`, and app names do not repeat in a package. The swarm does not keep app names unique. An upgrade and a removal find a tracked app by its ID while it keeps the name, so a user's app that takes the same name does not hide it. Only an untracked name (a first install) uses the oldest app with the name: an app with the name that the extension does not track is a collision, as for every kind, and the install writes nothing.
+- A script action or a sync source names a script by a bundle script ID (`scripts[].id`). Each `scripts[]` entry names a script of `assets.scripts` by its `name`. Its `source` is ignored: the package ships the source in `assets.scripts`. Preflight refuses a bundle script that the package does not ship and a reference to an ID that `scripts` does not list. Install and upgrade bind each reference to the script that this extension tracks under that name, never to another script with the same name. The script must be `managed`: a detached package script fails the install or upgrade that writes the app, and the app stays as it was.
+- Preflight checks the bundle shape, the name, the rows and the script references. The full `app-upsert` validation (pages, elements, script ownership) needs the installed script IDs, so it runs in the install transaction. A refusal rolls back the whole install and answers 400 `extension_validation_failed` with the issues.
+- An upgrade writes the new definition through `migrateAppSchema` with no migration directive, the same as `app-upsert` without `migration`. Rows stay. A change that would drop row data (a removed column that holds values, a removed model that holds rows, a type change without a directive) fails the whole upgrade, and nothing changes. A changed app is always written: the lock (below) leaves no user edit to keep. The hash of an app sorts keys, so it matches an app read back from PostgreSQL, whose `jsonb` reorders keys. An upgrade also compares the key order of each app with the package version that wrote it, so a reorder-only version (pages, columns) is an update. PostgreSQL keeps no key order for any app, so there the sidebar shows the `jsonb` order.
+- Lock order: an app definition write takes the app's definition lock and model locks before any database transaction. So install, activation and uninstall take the locks of the extension's managed apps (`withTrackedAppLocks` in `assets.ts`) before they open their transaction. An extension that manages no app takes no lock. The set of apps is read before the locks, so the transaction reads it again first and answers 409 (retry, nothing changed) when another install, upgrade or uninstall changed it in between. A detach of an app takes its definition lock too, and the removal locks the app row (`FOR UPDATE` on PostgreSQL), so a user config saved meanwhile waits for it.
+- Uninstall, and a version that drops an app, delete only an app that holds no user data: no entry in its row namespace (rows, index entries, sync state), no saved user config of any person and no favorite. Any other app is released: its tracking row goes, the app and its user data stay, and the result lists it under `detached`. A released app is the user's. Its script action can point at a package script that the same uninstall deleted.
+- The managed lock (`src/be/resources/apps.ts`): while an extension manages the app, every definition write is refused with 409 `managed_by_extension`. That covers HTTP `PUT`, `PATCH`, `POST /rollback` and `DELETE /api/apps/{id}`, and the `app-upsert` (with `appId`), `app-patch`, `app-patch-node` and `app-rollback` tools. A dry run passes. Import always creates a new app. Rows, per-user config, sync, action runs and favorites are user data: the lock and the upgrades never touch them. `OPERATOR_FIELDS.app` is empty: an app has no enabled flag and no setting.
+- Detach (`POST /api/assets/app/{id}/detach`) gives the app to the user: it edits freely, and upgrades skip it. `GET /api/apps/{id}` carries `managedBy`, and the app page shows the managed notice with Detach.
+- Known gap: in principal mode, an app action or a sync source cannot run a package script yet. A package script runs only as its extension, and no app path runs as an extension. The action, and a sync of that one source (`POST /api/apps/{id}/sync`, a sync action, `app-sync`, scheduled syncs too), answer 400 `extension_script_not_runnable` before any run row or run identity, also for a script that a legacy installation created before it moved to principal mode. A sync of more sources runs the others, and the pass of that source fails with an error that starts with the code. A principal-mode install refuses a sync source on a package script (400 `extension_validation_failed`). A legacy installation runs both through its `ext:` agent, the owner of its scripts, never as the Lead. A later release adds the run as the extension.
+- Storage: migration `466_extension_apps.sql` adds the `app` kind to `extension_assets`.
 
 Read profiles with `GET /api/agent-profiles` (no file text) and `GET /api/agent-profiles/{id}` (the exact defaults and file text of the current revision). Both need `agent_profile.read`: the operator key, a person and a Lead without RBAC. With RBAC, the Agents & runtime area at the view level grants it, and the built-in viewer and requester roles do not. A page session gets 403 on both reads, whoever views the page: page code acts as the agent that owns the page.
 
@@ -519,6 +537,8 @@ Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 An image from before migration 463 (main before step 6a) has no identity mode. Its enable, `activate-version` and install call `ensureExtensionAgent` for every installation. So one enable, activation or reinstall on that image gives a principal-mode installation an `ext:<name>` agent, with Lead equivalence. Before you roll the image back past this release, disable or uninstall every principal-mode installation (`identityMode: principal` in `GET /api/extensions`). Or accept the trust model of that image for them.
 
 An image from before migration 464 (migration 463 only, or main) does not run the scripts of a principal-mode installation as the extension. It runs an enabled schedule of the package as `"schedule"`, and a script node of a workflow that an event triggers as `"workflow"`, both with the operator key. Before you roll the image back past this release, disable each principal-mode installation that manages schedules or workflows. A disable turns off its schedules and workflows.
+
+An image from before migration 466 does not know the `app` asset kind. Its strict manifest schema refuses `assets.apps`, so it cannot load, update or uninstall an installation that ships apps. Before you roll the image back past this release, uninstall every extension that ships apps. Apps that hold rows stay, released to the user.
 
 An image from before migration 465 does not know agent profiles. Its strict manifest schema refuses `assets.agentProfiles`, and it has no asset adapter for the `agent-profile` kind, so it cannot load, update or uninstall an installation that ships profiles. Its supervisor also gives a worker created from a profile the global `TEMPLATE_ID` again. Before you roll the image back past this release, uninstall every extension that ships agent profiles (an `agent-profile` row in its assets). Workers created from a profile keep their copy.
 

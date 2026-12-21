@@ -9,6 +9,7 @@ import {
   reconcileAssets,
   removeAssets,
   setAssetsEnabled,
+  withTrackedAppLocks,
 } from "../be/extensions/assets";
 import {
   activateExtensionVersionSnapshot,
@@ -324,33 +325,37 @@ export async function activateVersionWithGrants(
     autoGrantSkipped: string | null;
   } | null;
   try {
-    activated = await getStorage().transaction(async () => {
-      const before = await getExtensionById(id);
-      // Before the activation: it keeps the grants of the version that becomes active.
-      const autoGranted =
-        consent && opts.grant && toGrant.length > 0
-          ? await addRuntimeGrants({
-              extension: current,
-              version,
-              contentHash: snapshot.contentHash,
-              operations: toGrant,
-              grant: { consent, actor: opts.grant.actor, agentId: opts.grant.agentId },
-            })
-          : [];
-      const row = await activateExtensionVersionSnapshot(id, version, opts.by);
-      if (!row) return null;
-      await carryLegacyState(before, row);
-      const agentId = await legacyAgentId(row);
-      await reconcileAssets({
-        extensionId: id,
-        agentId,
-        plan,
-        previousVersion: before?.activeVersion ?? null,
-        actor: opts.by,
-        actorAgentId: opts.agentId,
-      });
-      return { extension: row, autoGranted, autoGrantSkipped: grantPlan.skipped };
-    });
+    // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
+    activated = await withTrackedAppLocks(id, plan, (assertLocked) =>
+      getStorage().transaction(async () => {
+        await assertLocked(id);
+        const before = await getExtensionById(id);
+        // Before the activation: it keeps the grants of the version that becomes active.
+        const autoGranted =
+          consent && opts.grant && toGrant.length > 0
+            ? await addRuntimeGrants({
+                extension: current,
+                version,
+                contentHash: snapshot.contentHash,
+                operations: toGrant,
+                grant: { consent, actor: opts.grant.actor, agentId: opts.grant.agentId },
+              })
+            : [];
+        const row = await activateExtensionVersionSnapshot(id, version, opts.by);
+        if (!row) return null;
+        await carryLegacyState(before, row);
+        const agentId = await legacyAgentId(row);
+        await reconcileAssets({
+          extensionId: id,
+          agentId,
+          plan,
+          previousVersion: before?.activeVersion ?? null,
+          actor: opts.by,
+          actorAgentId: opts.agentId,
+        });
+        return { extension: row, autoGranted, autoGrantSkipped: grantPlan.skipped };
+      }),
+    );
     if (!activated)
       throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
   } catch (error) {
@@ -414,40 +419,45 @@ export async function installExtensionWithAssets(
   args: InstallExtensionArgs & { grant?: InstallGrant },
 ): Promise<InstallWithAssetsResult> {
   const plan = await planAssets(args.manifest, args.files);
-  return await getStorage().transaction(async () => {
-    const before = await getExtensionByName(args.manifest.name);
-    // A new install is in principal mode. An existing legacy installation moves to it only when
-    // this install activates a version stored from migration 463 on.
-    const installed = await installExtension(args);
-    const extension = installed.extension;
-    const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
-    const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
-    const autoGranted =
-      args.grant && target !== null
-        ? await addRuntimeGrants({
-            extension,
-            version: target,
-            contentHash,
-            operations: args.grant.operations,
-            grant: args.grant,
-          })
-        : [];
-    await carryLegacyState(before, extension);
-    const previousVersion = before?.activeVersion ?? null;
-    const agentId = await legacyAgentId(extension);
-    const assets =
-      extension.activeVersion === extension.version
-        ? await reconcileAssets({
-            extensionId: extension.id,
-            agentId,
-            plan,
-            previousVersion,
-            actor: args.createdBy ?? null,
-            actorAgentId: args.agentId,
-          })
-        : null;
-    return { ...installed, assets, autoGranted };
-  });
+  // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
+  const existing = await getExtensionByName(args.manifest.name);
+  return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
+    getStorage().transaction(async () => {
+      const before = await getExtensionByName(args.manifest.name);
+      await assertLocked(before?.id);
+      // A new install is in principal mode. An existing legacy installation moves to it only when
+      // this install activates a version stored from migration 463 on.
+      const installed = await installExtension(args);
+      const extension = installed.extension;
+      const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
+      const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
+      const autoGranted =
+        args.grant && target !== null
+          ? await addRuntimeGrants({
+              extension,
+              version: target,
+              contentHash,
+              operations: args.grant.operations,
+              grant: args.grant,
+            })
+          : [];
+      await carryLegacyState(before, extension);
+      const previousVersion = before?.activeVersion ?? null;
+      const agentId = await legacyAgentId(extension);
+      const assets =
+        extension.activeVersion === extension.version
+          ? await reconcileAssets({
+              extensionId: extension.id,
+              agentId,
+              plan,
+              previousVersion,
+              actor: args.createdBy ?? null,
+              actorAgentId: args.agentId,
+            })
+          : null;
+      return { ...installed, assets, autoGranted };
+    }),
+  );
 }
 
 /**
@@ -486,11 +496,15 @@ export async function uninstallExtension(
   id: string,
   opts: { ownerOnly?: string; agentId?: string | null } = {},
 ): Promise<RemoveResult> {
-  return await getStorage().transaction(async () => {
-    const assets = await removeAssets(id, opts.agentId);
-    await deleteExtension(id, opts.ownerOnly);
-    return assets;
-  });
+  // The app locks first: an empty app is deleted inside the transaction (withTrackedAppLocks).
+  return await withTrackedAppLocks(id, null, (assertLocked) =>
+    getStorage().transaction(async () => {
+      await assertLocked(id);
+      const assets = await removeAssets(id, opts.agentId);
+      await deleteExtension(id, opts.ownerOnly);
+      return assets;
+    }),
+  );
 }
 
 export async function reloadExtension(

@@ -577,6 +577,16 @@ Uninstall works only on a disabled extension.
 It removes skills first, then schedules, workflows, and scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
 
+### Apps
+
+An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. The file is an app bundle in the format of `GET /api/apps/{id}/export` (`swarm-app-bundle/v1`) with `rows: {}`, so you can export an app and put it in a package unchanged. Its `app.name` starts with `<extension name>-`.
+
+- A script action names a script by an ID from the bundle's `scripts` list. Each entry of that list names a script of `assets.scripts`. The install binds the action to that package script, never to another script with the same name. A reference to a script that the package does not ship fails the install.
+- Install creates the app. An upgrade migrates its definition and keeps its rows. An upgrade that would drop row data (for example, a removed column that holds values) fails, and nothing changes.
+- While the extension manages the app, every definition write is refused with 409 `managed_by_extension`: `PUT`, `PATCH`, rollback and delete, and the `app-upsert`, `app-patch`, `app-patch-node` and `app-rollback` tools. Rows, your own settings and action runs stay open. Detach the app to edit its definition: `POST /api/assets/app/{id}/detach`. The app page shows the managed notice with a **Detach** button.
+- Uninstall, or a version that drops the app, deletes the app only when it holds no user data: no rows, no saved settings of any person, no favorite. Any other app stays as yours, with its data, and the result lists it under `detached`.
+- Known gap: an extension installed in the current (principal) mode cannot run its package scripts from an app action or a sync source yet. The action and a sync of that source answer 400 `extension_script_not_runnable` (a sync of more sources runs the others), and such an install refuses a sync source on a package script. A later release adds it.
+
 ## Example hooks
 
 These examples come from the extension test fixtures.

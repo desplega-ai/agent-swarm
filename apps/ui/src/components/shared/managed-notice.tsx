@@ -26,6 +26,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 
 /** A field name in words: `scriptArgs` reads "script args". */
 function fieldWords(field: string): string {
@@ -43,6 +44,8 @@ function ExtensionLink({ extensionId, name }: { extensionId: string; name: strin
  * Detach. A detached asset gets a one-line note. `refusal` is a write that the
  * managed lock refused: the notice then says what was not saved. A refusal of
  * another asset does not show. Renders nothing for an asset that no extension owns.
+ * `compact` folds the notice into one icon button for a header row: the text and
+ * Detach open in a popover.
  */
 export function ManagedNotice({
   kind,
@@ -51,6 +54,7 @@ export function ManagedNotice({
   managedBy,
   refusal: refusalState,
   onDetached,
+  compact = false,
   className,
 }: {
   kind: ExtensionAssetKind;
@@ -60,9 +64,12 @@ export function ManagedNotice({
   refusal?: ManagedAssetError | null;
   /** After a detach: the page drops its refusal. */
   onDetached?: () => void;
+  /** An icon button with a popover, for a header row. */
+  compact?: boolean;
   className?: string;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [open, setOpen] = useState(false);
   const detach = useDetachAsset();
   const canDetach = useCan("extension.asset.detach");
   const noun = assetKindNoun(kind);
@@ -77,17 +84,45 @@ export function ManagedNotice({
 
   if (!owner) {
     if (managedBy?.state !== "replaced") return null;
+    const detached = (
+      <>
+        Detached from extension{" "}
+        <ExtensionLink extensionId={managedBy.extensionId} name={managedBy.extensionName} />.
+        Upgrades skip it.
+      </>
+    );
+    if (compact) {
+      return (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="detached-note"
+              aria-label={`Detached from extension ${managedBy.extensionName}`}
+              title={`Detached from extension ${managedBy.extensionName}`}
+              className={`h-7 w-7 text-muted-foreground ${className ?? ""}`}
+            >
+              <Unlink className="size-3.5" aria-hidden="true" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="text-xs text-muted-foreground [&_a]:underline [&_a]:underline-offset-2"
+          >
+            {detached}
+          </PopoverContent>
+        </Popover>
+      );
+    }
     return (
       <p
         data-testid="detached-note"
         className={`flex items-center gap-1.5 text-xs text-muted-foreground [&_a]:underline [&_a]:underline-offset-2 ${className ?? ""}`}
       >
         <Unlink className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>
-          Detached from extension{" "}
-          <ExtensionLink extensionId={managedBy.extensionId} name={managedBy.extensionName} />.
-          Upgrades skip it.
-        </span>
+        <span>{detached}</span>
       </p>
     );
   }
@@ -98,32 +133,76 @@ export function ManagedNotice({
       : `Not deleted: only the extension removes this ${noun}. `
     : "";
 
+  const title = (
+    <>
+      Managed by extension{" "}
+      <ExtensionLink extensionId={owner.extensionId} name={owner.extensionName} />
+    </>
+  );
+  const body = (
+    <>
+      {notSaved}
+      The extension updates this {noun}. You can change {editableSummary(kind)}.
+      {canDetach ? ` Detach it to edit everything else.` : null}
+    </>
+  );
+  const detachButton = canDetach && (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        setOpen(false);
+        setConfirming(true);
+      }}
+    >
+      <Unlink aria-hidden="true" />
+      Detach
+    </Button>
+  );
+
   return (
-    <div data-testid="managed-notice" className={className}>
-      <AlertCallout
-        tone={refusal ? "warning" : "info"}
-        icon={Package}
-        role={refusal ? "alert" : "note"}
-        className="[&_a]:underline [&_a]:underline-offset-2"
-        title={
-          <>
-            Managed by extension{" "}
-            <ExtensionLink extensionId={owner.extensionId} name={owner.extensionName} />
-          </>
-        }
-        action={
-          canDetach && (
-            <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(true)}>
-              <Unlink aria-hidden="true" />
-              Detach
+    <div
+      data-testid="managed-notice"
+      className={compact ? `contents ${className ?? ""}` : className}
+    >
+      {compact ? (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="managed-notice-trigger"
+              aria-label={`Managed by extension ${owner.extensionName}`}
+              title={`Managed by extension ${owner.extensionName}`}
+              className={`h-7 w-7 ${refusal ? "text-status-warning-strong" : "text-muted-foreground"}`}
+            >
+              <Package className="size-3.5" aria-hidden="true" />
             </Button>
-          )
-        }
-      >
-        {notSaved}
-        The extension updates this {noun}. You can change {editableSummary(kind)}.
-        {canDetach ? ` Detach it to edit everything else.` : null}
-      </AlertCallout>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            role={refusal ? "alert" : "note"}
+            className="flex w-80 flex-col gap-2 text-xs [&_a]:underline [&_a]:underline-offset-2"
+          >
+            <p className="text-sm font-medium">{title}</p>
+            <p className="text-muted-foreground">{body}</p>
+            {detachButton ? <div>{detachButton}</div> : null}
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <AlertCallout
+          tone={refusal ? "warning" : "info"}
+          icon={Package}
+          role={refusal ? "alert" : "note"}
+          className="[&_a]:underline [&_a]:underline-offset-2"
+          title={title}
+          action={detachButton}
+        >
+          {body}
+        </AlertCallout>
+      )}
       <AlertDialog
         open={confirming}
         onOpenChange={(open) => !detach.isPending && setConfirming(open)}

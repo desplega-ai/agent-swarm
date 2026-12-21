@@ -2350,7 +2350,7 @@ export interface ScriptsResponse {
 // Extensions (`extensions` table — mirrors Extension/ExtensionVersion/ExtensionRun in src/types.ts)
 
 /** The asset kinds an extension manages. Mirrors `ExtensionAssetKindSchema` in src/types.ts. */
-export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill";
+export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill" | "app";
 
 /**
  * The extension that owns an asset. Mirrors `ManagedBySchema` in src/types.ts.
@@ -4737,6 +4737,8 @@ export interface AppListItem {
 
 export interface AppDetail extends AppListItem {
   definition: AppDefinition;
+  /** Set when an extension installed the app. Set on the detail, not on the list. */
+  managedBy?: ManagedBy;
 }
 
 /** A row from `app/<appId>/<model>/row/<rowId>`. */

@@ -70,7 +70,7 @@ export class ResourceManagedError extends Error {
   ) {
     const what =
       fields.length > 0
-        ? `This write changes its package fields (${fields.join(", ")}), which only the extension updates. Its operator settings stay editable.`
+        ? `This write changes its package fields (${fields.join(", ")}), which only the extension updates.${kind === "app" ? " Its rows stay editable." : " Its operator settings stay editable."}`
         : "Only the extension deletes it (uninstall, or a version that drops it).";
     super(
       `${assetLabel(kind)} "${asset.name}" is managed by extension "${extension.name}". ${what} To change it yourself, first detach it from the extension: POST /api/assets/${kind}/${asset.id}/detach, or the ${DETACH_TOOL} tool with { "kind": "${kind}", "id": "${asset.id}" }. Extension upgrades then skip it.`,

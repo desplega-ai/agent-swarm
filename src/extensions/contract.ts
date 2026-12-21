@@ -61,6 +61,10 @@ export interface ExtensionAgentProfileAsset {
   dir: string;
 }
 
+export interface ExtensionAppAsset {
+  file: string;
+}
+
 export interface ExtensionManifest {
   $schema?: string;
   name: string;
@@ -75,6 +79,7 @@ export interface ExtensionManifest {
     workflows?: readonly ExtensionWorkflowAsset[];
     skills?: readonly ExtensionSkillAsset[];
     agentProfiles?: readonly ExtensionAgentProfileAsset[];
+    apps?: readonly ExtensionAppAsset[];
   };
   homepage?: string;
   author?: string;
