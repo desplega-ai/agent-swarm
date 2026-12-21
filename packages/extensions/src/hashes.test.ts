@@ -289,6 +289,17 @@ Body line
       { path: "b.md", content: "b" },
     ];
     expect(skillHash(spec, filesA)).toBe(skillHash(spec, filesB));
+
+    const swarmSpec = skillSpecOf(raw, parsed, false, {
+      scope: "swarm",
+      systemDefault: true,
+      userInvocable: false,
+    });
+    expect(swarmSpec.scope).toBe("swarm");
+    expect(swarmSpec.systemDefault).toBe(true);
+    expect(swarmSpec.userInvocable).toBe(false);
+    expect(swarmSpec.isComplex).toBe(false);
+    expect(skillHash(swarmSpec, [])).not.toBe(skillHash(skillSpecOf(raw, parsed, false), []));
   });
 
   test("bundleContentHash sorts file paths with localeCompare and preserves manifest order", () => {

@@ -338,6 +338,52 @@ export const extensionHooksOptional: Scenario = {
             files: { "scripts/helper.ts": script("v1") },
           },
         ],
+        [
+          "built-in schedule title taskType on inline install",
+          {
+            manifest: {
+              name: `${name}-title-type`,
+              description: "Title taskType probe",
+              version: "1.0.0",
+              runtime: "api",
+              assets: {
+                schedules: [
+                  {
+                    name: `${name}-title-type-daily`,
+                    task: "prompts/daily.md",
+                    taskType: "Daily Status Report",
+                    cronExpression: CRON,
+                  },
+                ],
+              },
+            },
+            files: { "prompts/daily.md": "Summarize status.\n" },
+          },
+        ],
+        [
+          "timezone placeholder on inline install",
+          {
+            manifest: {
+              name: `${name}-tz-placeholder`,
+              description: "Timezone placeholder probe",
+              version: "1.0.0",
+              runtime: "api",
+              assets: {
+                schedules: [
+                  {
+                    name: `${name}-tz-placeholder-weekly`,
+                    task: "prompts/weekly.md",
+                    taskType: "triage",
+                    placeholders: ["TIMEZONE"],
+                    cronExpression: CRON,
+                    timezone: "{{TIMEZONE}}",
+                  },
+                ],
+              },
+            },
+            files: { "prompts/weekly.md": "Triage weekly.\n" },
+          },
+        ],
       ];
       for (const [label, body] of rejectedBodies) {
         expectStatus(
