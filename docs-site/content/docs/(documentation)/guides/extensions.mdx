@@ -7,7 +7,7 @@ Extensions let operators change swarm behavior without changing the API server s
 Each extension is a bundle with a YAML or JSON manifest and the files it references.
 For a new or custom extension, build an [inline bundle](#inline-install), install it on your swarm, enable it, and use it. No pull request or deploy is needed. The catalog provides existing extensions by name; adding a catalog template promotes a proven extension to every deployment and should happen only when a human asks.
 
-A bundle can have one `hooks` file and can ship scripts, schedules, workflows, and skills. It needs a `hooks` file, at least one asset, or both. A bundle without hooks has no handlers: enabling it turns on its assets only.
+A bundle can have one `hooks` file and can ship scripts, schedules, workflows, skills, and agent profiles. It needs a `hooks` file, at least one asset, or both. A bundle without hooks has no handlers: enabling it turns on its assets only.
 
 Extension identities are internal execution principals. They do not appear in normal agent listings, status counts, or Slack rosters, and cannot receive task or schedule assignments.
 
@@ -491,6 +491,7 @@ Assets record no agent (a legacy installation records its `ext:<name>` agent).
 - Caller data runs with the extension's grants: a workflow's `params` and `input` and its trigger data reach the package script while it acts as the extension. Anyone who can trigger the workflow uses those grants through it.
 - Workflows are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 - Skills are created disabled with global scope.
+- Agent profiles are inert text. Installing a profile never creates an agent; see [Create workers from agent profiles](#create-workers-from-agent-profiles).
 
 ### Install extension skills on agents
 
@@ -500,6 +501,18 @@ A global skill reaches an agent only when it is installed on that agent and enab
 The extension never installs its skills on agents.
 To use one, enable the extension, then install the skill on each agent with the `skill-install` tool.
 `skill-install` refuses a disabled skill, so enable the extension first.
+
+### Create workers from agent profiles
+
+An agent profile is a reusable starting point for a new worker, declared in `assets.agentProfiles[]` with a `name` (prefixed `<extension name>-`) and a `dir` that holds a template `config.json` and the files its `files` map declares.
+Install, enable, upgrade, disable and uninstall never create, change or delete an agent, and never run a setup script.
+A profile is available while its extension is enabled. It has no settings and cannot be detached: upgrades overwrite it and uninstall deletes it. Workers already created from it keep their copy.
+
+List profiles with `GET /api/agent-profiles` and read one with `GET /api/agent-profiles/{id}`. Both need `agent_profile.read`.
+Create a worker from one with `POST /api/runtime-pools/{id}/agents` (or the `runtime-pool-create-agent` tool) and `agentProfile: { id, revision, includeSetupScript? }`.
+The worker copies the profile's role, description, capabilities, maxTasks and rendered instruction files once, and records `sourceAgentProfileId` and `sourceAgentProfileRevision`.
+A stale `revision` or a disabled extension returns 409. The setup script is copied only with `includeSetupScript: true`, which needs the right to write a setup script.
+Details and validation rules are in the [extensions runbook](https://github.com/desplega-ai/agent-swarm/blob/main/runbooks/extensions.md#agent-profiles).
 
 ### Asset lifecycle
 
@@ -638,7 +651,7 @@ export default extension;
 
 - Only API runtime hooks can run.
 - Extensions install from the catalog. Inline bundles are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Assets are hooks, scripts, schedules, workflows, and skills. `hooks` is optional, but a bundle needs hooks or at least one asset.
+- Assets are hooks, scripts, schedules, workflows, skills, and agent profiles. `hooks` is optional, but a bundle needs hooks or at least one asset.
 - Extensions cannot ship connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - Manifests have no `lifecycle.setup`, `lifecycle.teardown`, or `permissions`.
 - There is no marketplace or remote install.
