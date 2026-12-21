@@ -148,7 +148,7 @@ jobs:
 
           # openapi freshness: routes, types (src/types.ts and the extension manifest schemas
           # in packages/extensions/), generator, version, generated artifacts.
-          OPENAPI=$(match '^(src/http/|src/types\.ts$|packages/extensions/src/|scripts/generate-openapi\.ts$|openapi\.json$|packages/agent-swarm-sdk/|docs-site/content/docs/api-reference/|package\.json$)')
+          OPENAPI=$(match '^(src/http/|src/types\.ts$|packages/extensions/src/|scripts/generate-(registry-)?openapi\.ts$|(registry\.)?openapi\.json$|packages/agent-swarm-sdk/|docs-site/content/docs/api-reference/|docs-site/public/ext/registry\.openapi\.json$|package\.json$)')
 
           VENDORED_OPENAPI=$(match '^(vendored-openapi/|src/be/vendored-openapi\.ts$|src/be/script-connections\.ts$|src/http/script-connections\.ts$|src/tools/script-connections/|scripts/(check|refresh)-vendored-openapi\.ts$|scripts/vendored-openapi-utils\.ts$|package\.json$)')
 
@@ -1574,6 +1574,15 @@ jobs:
             exit 1
           fi
           echo "agent-swarm-sdk types are up to date."
+      - name: Rebuild registry OpenAPI spec and check for drift
+        run: |
+          bun run docs:registry-openapi
+          if [ -n "$(git status --porcelain registry.openapi.json docs-site/public/ext/registry.openapi.json)" ]; then
+            echo "::error::Registry OpenAPI spec is out of date! Run 'bun run docs:registry-openapi' and commit the changes."
+            git diff --stat registry.openapi.json docs-site/public/ext/registry.openapi.json
+            exit 1
+          fi
+          echo "Registry OpenAPI spec is up to date."
       - name: Check for raw matchRoute usage
         run: |
           UNREGISTERED=$(grep -rn "matchRoute(" src/http/ --include="*.ts" | grep -v "route-def.ts" | grep -v "utils.ts" || true)

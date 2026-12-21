@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { isSafeBundlePath } from "./bundle-path";
 import { type PackageField, packageContent } from "./operator-fields";
-import type { ExtensionManifest } from "./schemas";
+import { type ExtensionManifest, ExtensionManifestSchema } from "./schemas";
 import type {
   AgentProfileSpec,
   AppSpec,
@@ -38,6 +39,83 @@ export function bundleContentHash(
   files: Record<string, string>,
 ): string {
   return computeContentHash(JSON.stringify({ manifest, files: canonicalFiles(files) }));
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+export type VerifyBundleHashInput = {
+  manifest: unknown;
+  files: Record<string, string>;
+  contentHash: string;
+};
+
+export type VerifyBundleHashReason =
+  | "invalid_manifest"
+  | "invalid_files"
+  | "invalid_hash"
+  | "hash_mismatch";
+
+export type VerifyBundleHashResult =
+  | { ok: true; manifest: ExtensionManifest; contentHash: string }
+  | { ok: false; reason: VerifyBundleHashReason; diagnostics: string[]; computedHash?: string };
+
+const hashFail = (
+  reason: VerifyBundleHashReason,
+  diagnostics: string[],
+  computedHash?: string,
+): VerifyBundleHashResult => ({ ok: false, reason, diagnostics, computedHash });
+
+/**
+ * Verify a bundle against its `contentHash` (and an optional `expectedHash`
+ * approved from the registry list). Pure, no I/O: parses `manifest` through
+ * `ExtensionManifestSchema`, checks file paths with `isSafeBundlePath`, and
+ * compares `bundleContentHash(manifest, files)` with the declared hashes.
+ */
+export function verifyBundleHash(
+  input: VerifyBundleHashInput,
+  expectedHash?: string,
+): VerifyBundleHashResult {
+  const parsed = ExtensionManifestSchema.safeParse(input.manifest);
+  if (!parsed.success) {
+    return hashFail(
+      "invalid_manifest",
+      parsed.error.issues.map((i) => `${i.path.join(".") || "manifest"}: ${i.message}`),
+    );
+  }
+  if (!input.files || typeof input.files !== "object" || Array.isArray(input.files)) {
+    return hashFail("invalid_files", ["files must be a path-to-text map"]);
+  }
+  const fileDiagnostics: string[] = [];
+  for (const [filePath, content] of Object.entries(input.files)) {
+    if (!isSafeBundlePath(filePath)) {
+      fileDiagnostics.push(`Unsafe bundle file path: ${JSON.stringify(filePath)}`);
+    } else if (typeof content !== "string") {
+      fileDiagnostics.push(`Bundle file ${JSON.stringify(filePath)} content must be a string`);
+    }
+  }
+  if (fileDiagnostics.length > 0) return hashFail("invalid_files", fileDiagnostics);
+  if (!SHA256_HEX.test(input.contentHash)) {
+    return hashFail("invalid_hash", ["contentHash must be 64 lowercase hex chars"]);
+  }
+  if (expectedHash !== undefined && !SHA256_HEX.test(expectedHash)) {
+    return hashFail("invalid_hash", ["expectedHash must be 64 lowercase hex chars"]);
+  }
+  const computed = bundleContentHash(parsed.data, input.files);
+  if (computed !== input.contentHash) {
+    return hashFail(
+      "hash_mismatch",
+      [`Bundle contentHash mismatch: declared ${input.contentHash}, computed ${computed}`],
+      computed,
+    );
+  }
+  if (expectedHash !== undefined && computed !== expectedHash) {
+    return hashFail(
+      "hash_mismatch",
+      [`Bundle hash mismatch: expected ${expectedHash}, computed ${computed}`],
+      computed,
+    );
+  }
+  return { ok: true, manifest: parsed.data, contentHash: computed };
 }
 
 export function hashOf(value: unknown): string {

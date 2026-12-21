@@ -6,14 +6,14 @@ export const ExtensionNameSchema = z
   .min(1)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "must be a lowercase slug");
 
-const SemverSchema = z
+export const SemverSchema = z
   .string()
   .regex(
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
     "must be a semantic version",
   );
 
-const ExtensionBundlePathSchema = z
+export const ExtensionBundlePathSchema = z
   .string()
   .min(1)
   .refine(
