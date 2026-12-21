@@ -642,14 +642,15 @@ export const extensionAppData: Scenario = {
 
       // The app.row.created workflow trigger receives an extension origin, not system.
       const hookEvent = await findEventRunForRow(createdRowId);
+      // Compare field by field: PostgreSQL jsonb does not keep the key order.
+      const hookOrigin = asRecord(hookEvent.origin);
       expect(
-        JSON.stringify(hookEvent.origin) ===
-          JSON.stringify({
-            kind: "extension",
-            extensionId: extAId,
-            extensionVersion: 1,
-            chain: [],
-          }),
+        Object.keys(hookOrigin).length === 4 &&
+          hookOrigin.kind === "extension" &&
+          hookOrigin.extensionId === extAId &&
+          hookOrigin.extensionVersion === 1 &&
+          Array.isArray(hookOrigin.chain) &&
+          hookOrigin.chain.length === 0,
         `hook app-row-create emits extension origin: ${JSON.stringify(hookEvent.origin)}`,
       );
 
