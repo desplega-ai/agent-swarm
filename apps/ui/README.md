@@ -19,6 +19,21 @@ The development server proxies API requests to `http://localhost:3013`. Set
 The [product brief](./PRODUCT.md) and [design guide](./DESIGN.md) describe the dashboard.
 The [component guide](./docs/primitives.md) covers shared controls and confirmation dialogs.
 
+## Alpha feature flags
+
+A dashboard feature that is not ready for every swarm sits behind a global configuration key
+`AS_FF_<NAME>`. The feature shows only on a swarm that sets the key to `true`. Every other swarm
+has no sidebar entry, no search entry and no route for it.
+
+| Key | Feature |
+|---|---|
+| `AS_FF_MARKETPLACE` | The Marketplace: find and install packages. |
+
+Set the key in Settings, Configuration, as a global value. The dashboard reads the configuration
+rows, so an environment variable of the API process alone does not turn a feature on. To add a
+flag, add its name to `FeatureFlag` in `src/lib/feature-flags.ts`, gate each entry point with
+`useFeatureFlag`, and add a row to this table. Remove the flag when the feature ships to everyone.
+
 ## Fixed deployment configuration
 
 A dedicated UI deployment can connect to one swarm without showing connection or user switchers.

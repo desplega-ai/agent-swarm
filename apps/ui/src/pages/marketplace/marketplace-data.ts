@@ -1,0 +1,246 @@
+import { type LucideIcon, Package } from "lucide-react";
+import { useMemo } from "react";
+import { useExtensionCatalog, useExtensions } from "@/api/hooks/use-extensions";
+import type { Extension, ExtensionCatalogItem, ExtensionManifest } from "@/api/types";
+import { compareSemver } from "@/lib/semver";
+import {
+  PACKAGE_LISTINGS,
+  type PackageListing,
+  type PackageNeed,
+  type PackageSetting,
+} from "./package-listings";
+
+/** `built-in` ships with this server. `custom` is on this swarm only, from an inline install. */
+export type PackageOrigin = "built-in" | "custom";
+
+export interface InstalledPackage {
+  id: string;
+  enabled: boolean;
+  /** It runs through its `ext:<name>` agent, with Lead rights: an install from before grants. */
+  legacy: boolean;
+}
+
+/** A newer version than the one that runs. */
+export interface PackageUpdate {
+  /** The version that runs now, or null when only its stored number is known. */
+  from: string | null;
+}
+
+export interface MarketplacePackage {
+  name: string;
+  title: string;
+  description: string;
+  /** Semver of the catalog entry, or of the installed version of a custom package. */
+  version: string;
+  category: string;
+  icon: LucideIcon;
+  origin: PackageOrigin;
+  /** "Hooks", "1 script": what it ships. */
+  kinds: string[];
+  /** What an install grants. Null when this dashboard does not know it for this version. */
+  operations: string[] | null;
+  needs: PackageNeed[];
+  settings: PackageSetting[];
+  moreSettings: number;
+  highlights: string[];
+  readme: string | null;
+  installed: InstalledPackage | null;
+  update: PackageUpdate | null;
+}
+
+/** "comms-adherence-gate" to "Comms adherence gate", for a package with no listing. */
+function titleOf(name: string): string {
+  const words = name.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const KIND_LABELS: Record<string, string> = {
+  scripts: "script",
+  schedules: "schedule",
+  workflows: "workflow",
+  skills: "skill",
+  agentProfiles: "agent profile",
+  apps: "app",
+};
+
+function kindLabels(counts: Record<string, number>, hooks: boolean): string[] {
+  const kinds = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => `${count} ${KIND_LABELS[kind] ?? kind}${count === 1 ? "" : "s"}`);
+  return hooks ? ["Hooks", ...kinds] : kinds;
+}
+
+function manifestOf(row: Extension): ExtensionManifest | null {
+  try {
+    return JSON.parse(row.manifestJson) as ExtensionManifest;
+  } catch {
+    return null;
+  }
+}
+
+function installedOf(row: Extension): InstalledPackage {
+  return { id: row.id, enabled: row.enabled, legacy: row.identityMode === "legacy" };
+}
+
+/** A newer catalog version, or a stored version that waits for its activation. */
+function updateOf(row: Extension, catalogVersion: string): PackageUpdate | null {
+  if (row.version > row.activeVersion) return { from: null };
+  const from = manifestOf(row)?.version;
+  return from && compareSemver(from, catalogVersion) < 0 ? { from } : null;
+}
+
+function describe(name: string, listing: PackageListing | undefined) {
+  return {
+    title: listing?.title ?? titleOf(name),
+    category: listing?.category ?? "Other",
+    icon: listing?.icon ?? Package,
+    needs: listing?.needs ?? [],
+    settings: listing?.settings ?? [],
+    moreSettings: listing?.moreSettings ?? 0,
+    highlights: listing?.highlights ?? [],
+  };
+}
+
+export function catalogPackage(
+  item: ExtensionCatalogItem,
+  row: Extension | undefined,
+): MarketplacePackage {
+  const listing = PACKAGE_LISTINGS[item.name];
+  return {
+    ...describe(item.name, listing),
+    name: item.name,
+    description: item.description,
+    version: item.version,
+    origin: "built-in",
+    // The catalog counts the items and not the hooks: a package with no items has hooks only.
+    kinds: kindLabels(item.assets, listing !== undefined || Object.keys(item.assets).length === 0),
+    // The server can hold another version of the package than this dashboard knows.
+    operations: listing?.version === item.version ? listing.operations : null,
+    readme: item.readme,
+    installed: row ? installedOf(row) : null,
+    update: row ? updateOf(row, item.version) : null,
+  };
+}
+
+/** An installed extension that is not in the catalog of this server. */
+export function customPackage(row: Extension): MarketplacePackage {
+  const manifest = manifestOf(row);
+  const { hooks, ...items } = manifest?.assets ?? {};
+  const counts = Object.fromEntries(
+    Object.entries(items).map(([kind, list]) => [kind, Array.isArray(list) ? list.length : 0]),
+  );
+  return {
+    ...describe(row.name, undefined),
+    name: row.name,
+    description: row.description,
+    version: manifest?.version ?? `v${row.activeVersion}`,
+    origin: "custom",
+    kinds: kindLabels(counts, hooks !== undefined),
+    operations: null,
+    readme: null,
+    installed: installedOf(row),
+    update: null,
+  };
+}
+
+export interface MarketplaceGroups {
+  installed: MarketplacePackage[];
+  /** Not on this swarm yet. */
+  available: MarketplacePackage[];
+}
+
+export function useMarketplace() {
+  const catalog = useExtensionCatalog();
+  const extensions = useExtensions();
+
+  const packages = useMemo(() => {
+    const rows = new Map((extensions.data ?? []).map((row) => [row.name, row]));
+    const builtIn = (catalog.data ?? []).map((item) => catalogPackage(item, rows.get(item.name)));
+    for (const pkg of builtIn) rows.delete(pkg.name);
+    return [...builtIn, ...[...rows.values()].map(customPackage)];
+  }, [catalog.data, extensions.data]);
+
+  const groups = useMemo<MarketplaceGroups>(
+    () => ({
+      installed: packages.filter((pkg) => pkg.installed),
+      available: packages.filter((pkg) => !pkg.installed),
+    }),
+    [packages],
+  );
+
+  return {
+    packages,
+    groups,
+    isLoading: catalog.isLoading || extensions.isLoading,
+    error: catalog.error ?? extensions.error,
+  };
+}
+
+export function accessSummary(pkg: MarketplacePackage): string {
+  if (pkg.installed?.legacy) return "Runs with Lead rights";
+  if (!pkg.operations) return "See its permissions";
+  const count = pkg.operations.length;
+  if (count === 0) return "No permission needed";
+  return `${count} permission${count === 1 ? "" : "s"}`;
+}
+
+/** Short labels for the permission list. The full text of each operation stays one tap away. */
+const OPERATION_LABELS: Record<string, string> = {
+  "db-query": "Read the swarm database",
+  "get-config": "Read configuration, secrets masked",
+  "get-tasks": "Read every task",
+  "slack-post": "Post to Slack",
+  "system-one-decide": "Ask System One for a decision",
+  "send-task": "Send tasks to any agent, Lead included",
+  "get-task-details": "Read the tasks it sent",
+  "list-workflows": "List its own workflows",
+  "get-workflow": "Read its own workflows",
+  "list-workflow-runs": "List its own workflow runs",
+  "get-workflow-run": "Read its own workflow runs",
+  "script-run": "Run its own scripts from a hook",
+};
+
+const SHARED_STATE_PREFIX = "kv-namespace:";
+
+/** The short label of an operation, or undefined when the full text must show. */
+export function operationLabel(operation: string): string | undefined {
+  if (operation.startsWith(SHARED_STATE_PREFIX)) {
+    return `Use shared state ${operation.slice(SHARED_STATE_PREFIX.length)}`;
+  }
+  return OPERATION_LABELS[operation];
+}
+
+/** What no grant ever opens to a package (`EXTENSION_DENIED_OPERATIONS`), in plain words. */
+export const NEVER_ALLOWED = [
+  "Read secrets or change configuration",
+  "Manage people, roles or API keys",
+  "Install, change or grant extensions",
+  "Write scripts, workflows, schedules, skills, apps or pages",
+  "Create, archive or delete Slack channels",
+];
+
+const CATEGORY_HUES: Record<string, number> = {
+  Slack: 305,
+  Guardrails: 28,
+  Operations: 152,
+  Reporting: 252,
+};
+
+/** The color of a package, as an oklch hue. One hue per category, moved a little by the name. */
+export function packageHue(pkg: MarketplacePackage): number {
+  let hash = 0;
+  for (const char of pkg.name) hash = (hash * 31 + char.charCodeAt(0)) % 997;
+  return ((CATEGORY_HUES[pkg.category] ?? 70) + (hash % 25) - 12 + 360) % 360;
+}
+
+/** Other packages of the same category, then the rest, for a "Related" block. */
+export function relatedPackages(
+  pkg: MarketplacePackage,
+  all: MarketplacePackage[],
+  count = 4,
+): MarketplacePackage[] {
+  const others = all.filter((entry) => entry.name !== pkg.name);
+  const same = others.filter((entry) => entry.category === pkg.category);
+  const rest = others.filter((entry) => entry.category !== pkg.category);
+  return [...same, ...rest].slice(0, count);
+}

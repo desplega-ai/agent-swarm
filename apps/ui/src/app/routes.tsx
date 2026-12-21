@@ -103,6 +103,8 @@ const ModelsSettingsPage = lazyRoute(
   withModelsSnapshot(() => import("@/pages/settings/models-page")),
 );
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
+const MarketplacePage = lazyRoute(() => import("@/pages/marketplace/marketplace-page"));
+const MarketplacePackagePage = lazyRoute(() => import("@/pages/marketplace/package-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
 const RolesPage = lazyRoute(() => import("@/pages/settings/roles-page"));
 const RoleDetailPage = lazyRoute(() => import("@/pages/settings/role-detail-page"));
@@ -851,6 +853,24 @@ export const appRoutes: RouteObject[] = [
         path: "apps",
         element: guard("apps", <AppsListingPage />),
         handle: nav({ title: "Apps", icon: LayoutGrid, section: "apps" }, { search: ["apps"] }),
+      },
+      {
+        path: "marketplace",
+        element: guard("extensions", <MarketplacePage />),
+        handle: nav(
+          {
+            title: "Marketplace",
+            icon: Store,
+            keywords: ["packages", "extensions", "install", "store"],
+            requires: "marketplace",
+            section: "extensions",
+          },
+          { searchOptOut: "packages are few and the page has its own search" },
+        ),
+      },
+      {
+        path: "marketplace/:name",
+        element: guard("extensions", <MarketplacePackagePage />),
       },
       { path: "apps/:id", element: guard("apps", <AppDetailPage />) },
       // A named page of a multi-page app. Same component as `apps/:id` (which

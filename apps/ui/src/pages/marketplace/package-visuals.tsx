@@ -1,0 +1,140 @@
+import { useState } from "react";
+import { cn } from "@/lib/utils";
+import {
+  type IconAccent,
+  isLightColor,
+  packageCoverSrc,
+  packageIconSrc,
+  useIconAccent,
+} from "./icon-color";
+import { type MarketplacePackage, packageHue } from "./marketplace-data";
+
+function iconGradient(hue: number): string {
+  return `linear-gradient(140deg, oklch(0.62 0.19 ${hue}) 0%, oklch(0.4 0.15 ${(hue + 38) % 360}) 100%)`;
+}
+
+function coverGradient(hue: number): string {
+  const next = (hue + 40) % 360;
+  return `radial-gradient(130% 130% at 0% 0%, oklch(0.5 0.17 ${hue}) 0%, oklch(0.27 0.1 ${next}) 55%, oklch(0.17 0.04 ${next}) 100%)`;
+}
+
+/**
+ * The colors of the package icon: its background color under the text, and a glow of its
+ * object color from the far corner.
+ */
+function accentGradient({ edge, center }: IconAccent): string {
+  const glow = `color-mix(in oklab, ${center} 70%, ${edge})`;
+  return [
+    `radial-gradient(90% 150% at 100% 100%, ${glow} 0%, oklch(from ${glow} l c h / 0) 70%)`,
+    `radial-gradient(130% 130% at 0% 0%, oklch(from ${edge} calc(l + 0.03) c h) 0%, ${edge} 50%, oklch(from ${edge} calc(l - 0.06) calc(c + 0.02) h) 100%)`,
+  ].join(", ");
+}
+
+const ICON_SIZES = {
+  sm: "size-8 rounded-lg [&>svg]:size-4",
+  md: "size-10 rounded-[10px] [&>svg]:size-5",
+  lg: "size-12 rounded-xl [&>svg]:size-6",
+  xl: "size-16 rounded-2xl [&>svg]:size-8",
+};
+
+/**
+ * The app icon of a package: its image, or a glyph tile on the category color when the package
+ * has no image.
+ */
+export function PackageIcon({
+  pkg,
+  size = "md",
+  className,
+}: {
+  pkg: MarketplacePackage;
+  size?: keyof typeof ICON_SIZES;
+  className?: string;
+}) {
+  const src = packageIconSrc(pkg.name);
+  const [failed, setFailed] = useState<string | null>(null);
+  const Icon = pkg.icon;
+  if (src && failed !== src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        onError={() => setFailed(src)}
+        className={cn(
+          "shrink-0 object-cover shadow-sm ring-1 ring-inset ring-white/10",
+          ICON_SIZES[size],
+          className,
+        )}
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center text-white shadow-sm ring-1 ring-inset ring-white/20",
+        ICON_SIZES[size],
+        className,
+      )}
+      style={{ background: iconGradient(packageHue(pkg)) }}
+    >
+      <Icon strokeWidth={1.75} />
+    </div>
+  );
+}
+
+/** The cover of a package: its image, or its icon on its colors when it has none. */
+export function Cover({
+  pkg,
+  active = false,
+  className,
+}: {
+  pkg: MarketplacePackage;
+  /** The card is hovered or focused: the image comes a little closer. */
+  active?: boolean;
+  className?: string;
+}) {
+  const cover = useCoverLook(pkg);
+  const image = packageCoverSrc(pkg.name);
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "relative flex aspect-video items-center justify-center overflow-hidden",
+        className,
+      )}
+      style={cover.style}
+    >
+      {image ? (
+        <img
+          src={image}
+          alt=""
+          loading="lazy"
+          className={cn(
+            "size-full object-cover transition-transform duration-500 ease-snappy motion-reduce:transition-none",
+            active && "scale-105",
+          )}
+        />
+      ) : (
+        <PackageIcon pkg={pkg} size="xl" />
+      )}
+    </div>
+  );
+}
+
+export interface CoverLook {
+  style: { background: string };
+  /** The background is light: text on it must be dark. */
+  light: boolean;
+}
+
+/**
+ * The background of a banner or a cover of the package: the color of its icon. A package with
+ * no icon image gets a dark gradient on the color of its category.
+ */
+export function useCoverLook(pkg: MarketplacePackage | undefined): CoverLook {
+  const accent = useIconAccent(pkg ? packageIconSrc(pkg.name) : undefined);
+  if (accent)
+    return { style: { background: accentGradient(accent) }, light: isLightColor(accent.edge) };
+  return { style: { background: coverGradient(pkg ? packageHue(pkg) : 70) }, light: false };
+}

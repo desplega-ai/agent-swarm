@@ -1,0 +1,210 @@
+import { LayoutGrid, List, PackageCheck, PackagePlus, PackageSearch } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { MarketplaceRoute } from "@/components/layout/marketplace-route";
+import { EmptyState } from "@/components/shared/empty-state";
+import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { SearchBox } from "@/components/shared/search-box";
+import { AlertCallout } from "@/components/ui/alert-callout";
+import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  readStringParam,
+  useUrlSearchInput,
+  useUrlSearchState,
+} from "@/hooks/use-url-search-state";
+import { type BrowseSection, FeaturedBanner, GridView, ListView } from "./browse-views";
+import {
+  type MarketplaceGroups,
+  type MarketplacePackage,
+  useMarketplace,
+} from "./marketplace-data";
+import { useScrollMemory } from "./marketplace-nav";
+import { InstallDialog } from "./package-parts";
+
+type Filter = "all" | keyof MarketplaceGroups;
+type View = "list" | "grid";
+
+const FILTERS: readonly Filter[] = ["all", "installed", "available"];
+
+const VIEW_KEY = "marketplace-view";
+
+const SECTIONS: Omit<BrowseSection, "packages">[] = [
+  {
+    key: "installed",
+    title: "Installed",
+    note: "On this swarm now. Open one to turn it on or off, or to update it.",
+    icon: PackageCheck,
+  },
+  {
+    key: "available",
+    title: "Available",
+    note: "Not on this swarm yet. They ship with this server.",
+    icon: PackagePlus,
+  },
+];
+
+/** The packages of the banner, by name. */
+const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-admin-only"];
+
+function matches(pkg: MarketplacePackage, query: string): boolean {
+  if (!query) return true;
+  const text = [pkg.title, pkg.name, pkg.description, pkg.category, ...pkg.kinds]
+    .join(" ")
+    .toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}
+
+/** The route: the page shows only while the `AS_FF_MARKETPLACE` feature flag is on. */
+export default function MarketplacePage() {
+  return (
+    <MarketplaceRoute>
+      <MarketplaceBrowse />
+    </MarketplaceRoute>
+  );
+}
+
+function MarketplaceBrowse() {
+  const { packages, groups, isLoading, error } = useMarketplace();
+  // The query, the source filter and the view live in the URL (`?q=&tab=&view=`): a link
+  // shows the same page, and Back from a package returns to it.
+  const { searchParams, setParam } = useUrlSearchState();
+  const [query, setQuery] = useUrlSearchInput("q");
+  const tab = readStringParam(searchParams, "tab", "all");
+  const filter: Filter = FILTERS.includes(tab as Filter) ? (tab as Filter) : "all";
+  // With no `view` in the URL, the last choice on this browser applies.
+  const viewParam = readStringParam(searchParams, "view") || localStorage.getItem(VIEW_KEY);
+  const view: View = viewParam === "grid" ? "grid" : "list";
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [installing, setInstalling] = useState<MarketplacePackage | null>(null);
+
+  const sections = useMemo<BrowseSection[]>(
+    () =>
+      SECTIONS.filter((section) => filter === "all" || filter === section.key)
+        .map((section) => ({
+          ...section,
+          packages: groups[section.key].filter((pkg) => matches(pkg, query.trim())),
+        }))
+        .filter((section) => section.packages.length > 0),
+    [groups, filter, query],
+  );
+  // The banner shows on the plain page only: a search or a filter hides it.
+  const featured = useMemo(
+    () =>
+      filter === "all" && !query.trim()
+        ? FEATURED.flatMap((name) => packages.filter((pkg) => pkg.name === name))
+        : [],
+    [packages, filter, query],
+  );
+  const all = groups.installed.length + groups.available.length;
+
+  useScrollMemory(pageRef, !isLoading);
+
+  if (isLoading) return <PageSkeleton />;
+
+  return (
+    // From `lg` up the shell does not scroll, so this page does. Below `lg` the shell scrolls.
+    <div
+      ref={pageRef}
+      className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto lg:pr-2 [&>*]:shrink-0"
+    >
+      {/* Sticky: the search, the source filter and the view stay while the packages scroll. */}
+      <div className="sticky top-0 z-20 -mx-1 flex flex-col gap-3 bg-background/95 px-1 py-3 backdrop-blur md:flex-row md:items-center">
+        <div className="flex min-w-0 items-center gap-3 md:flex-1">
+          <SearchBox
+            value={query}
+            onChange={setQuery}
+            placeholder="Search packages"
+            ariaLabel="Search packages"
+            clearable
+            className="min-w-0 flex-1"
+          />
+        </div>
+        <div className="flex items-center justify-between gap-3 md:shrink-0">
+          <div className="-mx-1 min-w-0 overflow-x-auto px-1">
+            <SegmentedControl
+              aria-label="Packages to show"
+              value={filter}
+              onValueChange={(next) => setParam("tab", next, { defaultValue: "all" })}
+              options={[
+                { value: "all", label: `All ${all}` },
+                { value: "installed", label: `Installed ${groups.installed.length}` },
+                { value: "available", label: `Available ${groups.available.length}` },
+              ]}
+            />
+          </div>
+          <SegmentedControl
+            aria-label="View"
+            className="shrink-0"
+            value={view}
+            onValueChange={(next) => {
+              localStorage.setItem(VIEW_KEY, next);
+              setParam("view", next);
+            }}
+            options={[
+              {
+                value: "list",
+                label: <List aria-label="List" className="size-4" />,
+                tooltip: "List",
+              },
+              {
+                value: "grid",
+                label: <LayoutGrid aria-label="Grid" className="size-4" />,
+                tooltip: "Grid",
+              },
+            ]}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-8 pt-3 pb-6">
+        {error ? (
+          <AlertCallout tone="error">
+            {error instanceof Error ? error.message : "The catalog did not load"}
+          </AlertCallout>
+        ) : null}
+
+        {featured.length > 0 ? (
+          <FeaturedBanner packages={featured} onInstall={setInstalling} />
+        ) : null}
+
+        {sections.length === 0 ? (
+          <EmptyState
+            icon={PackageSearch}
+            title="No package matches"
+            description="Try another word, or show every source."
+            action={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setQuery("");
+                  setParam("tab", "all", { defaultValue: "all" });
+                }}
+              >
+                Show all packages
+              </Button>
+            }
+          />
+        ) : view === "list" ? (
+          <ListView sections={sections} onInstall={setInstalling} />
+        ) : (
+          <GridView sections={sections} onInstall={setInstalling} />
+        )}
+      </div>
+
+      {installing ? (
+        <InstallDialog
+          pkg={installing}
+          open
+          onOpenChange={(open) => {
+            if (!open) setInstalling(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
