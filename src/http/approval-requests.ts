@@ -184,6 +184,11 @@ const ApprovalRequestSchema = z.object({
   timeoutSeconds: z.number().nullable(),
   expiresAt: z.string().nullable(),
   notificationChannels: z.array(NotificationChannelSchema).nullable(),
+  createdByAgentId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Actor ID of the extension that created this request, when created by an extension."),
   createdBy: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

@@ -45,6 +45,10 @@ const EXTENSION_TOOL_VERBS: Readonly<Record<string, readonly PermissionVerb[]>> 
   "app-rows-delete": ["app.use"],
   "memory-edit": ["memory.edit.any"],
   "memory-delete": ["memory.delete.any"],
+  "slack-start-thread": ["integration.slack.thread.start"],
+  "slack-update": ["integration.slack.update"],
+  "chat-post": ["integration.chat.post"],
+  "cancel-approval-request": ["approval.cancel.any"],
 };
 
 /** A grant row counts only for a grantable operation: never for a denied or unknown tool. */
@@ -67,6 +71,9 @@ function inExtensionScope(principal: ExtensionPrincipal, resource: RbacResource 
     return resource.managedByExtensionId === principal.extensionId;
   }
   if (resource.kind === "owned") {
+    if (principal.tool === "cancel-approval-request") {
+      return isExtensionActor(resource.ownerAgentId, principal.extensionId);
+    }
     return (
       resource.scope === "agent" &&
       resource.ownerAgentId === extensionMemoryOwner(principal.extensionId)

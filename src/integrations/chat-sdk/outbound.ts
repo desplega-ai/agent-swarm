@@ -35,6 +35,7 @@ export interface ChatSentEvent {
   text: string;
   taskId?: string;
   messageId?: string;
+  actorId?: string;
 }
 
 /**
@@ -451,6 +452,7 @@ export async function postChatMessage(args: {
   taskId?: string;
   files?: OutboundChatFile[];
   replyToMessageId?: string;
+  actorId?: string;
 }): Promise<ChatPostResult> {
   let threadId = args.threadId;
   if (!threadId && args.channelId && args.adapter === "telegram") {
@@ -568,6 +570,7 @@ export async function postChatMessage(args: {
     text,
     taskId: args.taskId,
     messageId: result.messageIds.at(-1),
+    actorId: args.actorId,
   });
   return result;
 }

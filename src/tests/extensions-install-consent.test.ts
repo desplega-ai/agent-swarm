@@ -333,6 +333,56 @@ await ctx.swarm.memory_rate({ id: "m1", useful: true });`),
     });
   });
 
+  test("chat and human input calls map grantable tools to used and closed tools to unsupported", () => {
+    expect(
+      scan(`await ctx.swarm.slack_post({ channelId: "C1", message: "hi" });
+await ctx.swarm.slack_startThread({ channelId: "C1", message: "root" });
+await ctx.swarm.slack_update({ channelId: "C1", messageTs: "1.1", message: "edit" });
+await ctx.swarm.chat_post({ adapter: "telegram", channelId: "telegram:-1001", text: "hi" });
+await ctx.swarm.request_humanInput({ title: "Approve", questions: [] });
+await ctx.swarm.approval_cancel({ requestId: "r1" });
+await ctx.swarm.slack_read({ channelId: "C1" });
+await ctx.swarm.slack_reply({ taskId: "t1", message: "x" });
+await ctx.swarm.slack_uploadFile({ channelId: "C1", content: "YQ==", filename: "a.txt" });
+await ctx.swarm.slack_downloadFile({ fileId: "F1" });
+await ctx.swarm.slack_listChannels({});
+await ctx.swarm.slack_leaveThread({ channelId: "C1", threadTs: "1.1" });
+await ctx.swarm.slack_createChannel({ name: "bad" });
+await ctx.swarm.chat_openDm({ adapter: "telegram", userId: "1" });
+await ctx.swarm.chat_reply({ text: "x" });
+await ctx.swarm.chat_readThread({ threadId: "telegram:-1001" });
+await ctx.swarm.chat_registerChannel({ adapter: "telegram", channelId: "telegram:-1001" });
+await ctx.swarm.chat_unregisterChannel({ adapter: "telegram", channelId: "telegram:-1001" });
+await ctx.swarm.message_post({ content: "x" });
+await ctx.swarm.message_read({});`),
+    ).toEqual({
+      used: [
+        "cancel-approval-request",
+        "chat-post",
+        "request-human-input",
+        "slack-post",
+        "slack-start-thread",
+        "slack-update",
+      ],
+      unsupported: [
+        "chat-open-dm",
+        "chat-read-thread",
+        "chat-reply",
+        "post-message",
+        "read-messages",
+        "register-chat-channel",
+        "slack-create-channel",
+        "slack-download-file",
+        "slack-leave-thread",
+        "slack-list-channels",
+        "slack-read",
+        "slack-reply",
+        "slack-upload-file",
+        "unregister-chat-channel",
+      ],
+    });
+  });
+
   test("a namespace identifier means the const that the KV call sees, not one of another scope", () => {
     // A const of the same name in an unrelated function grants nothing.
     expect(

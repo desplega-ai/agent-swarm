@@ -1,7 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentById } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getAgentById, getApprovalRequestById } from "@/be/db";
+import { extensionActorId } from "@/extensions/principal";
+import { can, type RbacPrincipal } from "@/rbac";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { cancelApprovalRequest } from "@/workflows/approval-cancel";
 
 export const cancelApprovalRequestInputSchema = z.object({
@@ -28,19 +36,49 @@ export const registerCancelApprovalRequestTool = (server: McpServer) => {
       outputSchema: cancelApprovalRequestOutputSchema,
     },
     async ({ requestId, reason }, info) => {
-      if (!info.agentId) {
-        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+      const extension = requestExtension(info);
+      let principal: RbacPrincipal;
+      let resolvedBy: string;
+      if (extension) {
+        // Fail closed before inspecting status so an extension cannot probe foreign request IDs
+        // or statuses.
+        const existing = await getApprovalRequestById(requestId);
+        const decision = can({
+          principal: extension,
+          verb: "approval.cancel.any",
+          resource: { kind: "owned", ownerAgentId: existing?.createdByAgentId ?? null },
+          source: "mcp",
+        });
+        if (!existing || !decision.allow) {
+          return toolErr(
+            `Forbidden: approval request "${requestId}" was not created by this extension.`,
+            { data: { code: "forbidden" } },
+          );
+        }
+        principal = extension;
+        resolvedBy = extensionActorId(extension);
+      } else {
+        if (!info.agentId) {
+          return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+        }
+        const agent = await getAgentById(info.agentId);
+        principal = { kind: "agent", agentId: info.agentId, isLead: agent?.isLead ?? false };
+        resolvedBy = info.agentId;
       }
-      const agent = await getAgentById(info.agentId);
       const result = await cancelApprovalRequest({
         id: requestId,
         reason,
-        principal: { kind: "agent", agentId: info.agentId, isLead: agent?.isLead ?? false },
-        resolvedBy: info.agentId,
+        principal,
+        resolvedBy,
         source: "mcp",
       });
       if (!result.ok) {
-        return toolErr(result.message, { data: { yourAgentId: info.agentId } });
+        return toolErr(result.message, {
+          data: {
+            yourAgentId: info.agentId,
+            ...(extension && result.status === 403 ? { code: "forbidden" } : {}),
+          },
+        });
       }
       const data = {
         yourAgentId: info.agentId,
