@@ -436,6 +436,7 @@ const ASSET_KIND_ORDER: ExtensionLiveAssetKind[] = [
   "workflow",
   "skill",
   "agent-profile",
+  "app",
 ];
 const ASSET_KIND_HEADING: Record<ExtensionLiveAssetKind, string> = {
   script: "Scripts",
@@ -443,6 +444,7 @@ const ASSET_KIND_HEADING: Record<ExtensionLiveAssetKind, string> = {
   workflow: "Workflows",
   skill: "Skills",
   "agent-profile": "Agent profiles",
+  app: "Apps",
 };
 
 /**

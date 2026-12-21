@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { AppDefinition } from "../apps/definition";
+import { createApp } from "../apps/store";
+import { runAppSync } from "../apps/sync";
 import {
   closeDb,
   createAgent,
@@ -15,10 +18,20 @@ import {
   updateSkill,
   updateWorkflow,
 } from "../be/db";
-import { ExtensionAssetConflictError } from "../be/extensions/assets";
+import {
+  type AssetPlan,
+  assertAppLocksCover,
+  ExtensionAppLocksChangedError,
+  ExtensionAssetConflictError,
+  isPristine,
+  listAssetRows,
+  trackedAssetLive,
+} from "../be/extensions/assets";
 import { getExtensionById, getExtensionByName } from "../be/extensions/db";
 import { deleteScript, getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import * as runSaved from "../be/scripts/run-saved";
+import { getStorage } from "../be/storage";
 import { dispatchPre, listRegistered } from "../extensions/dispatcher";
 import {
   activateVersion,
@@ -837,5 +850,205 @@ describe("extension assets", () => {
     } finally {
       trigger.mockRestore();
     }
+  });
+  // The lock set of a lifecycle call is read before its locks and its transaction. Another
+  // install, upgrade or uninstall can commit in between; e2e cannot order two such calls, so
+  // this calls the in-transaction check with stale sets.
+  test("the app lock re-check refuses a lock set that misses an app or a model", async () => {
+    const definition = {
+      models: { notes: { columns: { text: { kind: "string" } } } },
+      queries: {},
+      actions: {},
+      pages: {
+        main: { root: "root", elements: { root: { type: "Stack", props: {}, children: [] } } },
+      },
+      defaultPage: "main",
+    };
+    const app = JSON.stringify({
+      format: "swarm-app-bundle/v1",
+      app: { id: crypto.randomUUID(), name: "applock-board", definition },
+      rows: {},
+      scripts: [],
+    });
+    const { extension } = await install({
+      manifest: {
+        name: "applock",
+        description: "App lock probe",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: { "apps/board.json": app },
+    });
+    const appId = (
+      await getDbClient().get<{ assetId: string }>(
+        "SELECT assetId FROM extension_assets WHERE extensionId = ? AND kind = 'app'",
+        [extension.id],
+      )
+    )?.assetId;
+    expect(appId).toBeString();
+    const full = new Map([[appId!, new Set(["notes"])]]);
+    await assertAppLocksCover(extension.id, null, full);
+    await expect(assertAppLocksCover(extension.id, null, new Map())).rejects.toBeInstanceOf(
+      ExtensionAppLocksChangedError,
+    );
+    await expect(
+      assertAppLocksCover(extension.id, null, new Map([[appId!, new Set<string>()]])),
+    ).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+    // A plan model the locks miss: an upgrade that adds a model must lock it too.
+    const plan = { apps: [{ name: "applock-board", definition: { models: { tags: {} } } }] };
+    await expect(
+      assertAppLocksCover(extension.id, plan as unknown as AssetPlan, full),
+    ).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+  });
+
+  // The e2e sees the 400 of each door; only a spy sees that the engine runs no package code under
+  // any identity (the Lead is the fallback run-as identity of an owner-less script).
+  test("a sync of a principal package script source refuses before any run", async () => {
+    const { extension } = await install();
+    expect(extension.identityMode).toBe("principal");
+    await createAgent({ name: "sync-lead", isLead: true, status: "idle" });
+    const script = (await getScript({ name: "digest-collect", scope: "global" }))!;
+    const app = await createApp({
+      name: "user-feed",
+      definition: {
+        models: {
+          feed: {
+            columns: { key: { kind: "string" } },
+            sources: { pull: { connector: "script", scriptId: script.id, joinKey: "key" } },
+          },
+        },
+        queries: {},
+        actions: {},
+        pages: {
+          main: { root: "root", elements: { root: { type: "Stack", props: {}, children: [] } } },
+        },
+        defaultPage: "main",
+      } as unknown as AppDefinition,
+    });
+    const run = spyOn(runSaved, "runSavedScriptAsAgent");
+    try {
+      // The engine itself, below the doors that answer 400: the pass fails before any run.
+      const result = await runAppSync({ appId: app.id });
+      expect(result.ok).toBe(false);
+      expect(result.passes[0]?.error).toContain("extension_script_not_runnable");
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+  });
+  // PostgreSQL stores apps.definition as jsonb, which reorders object keys (shorter first, then
+  // bytewise). SQLite keeps them, so this rewrites the stored row the way jsonb would.
+  test("an app read back in jsonb key order stays pristine, unchanged and deletable", async () => {
+    const jsonbOrder = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(jsonbOrder);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, nested]) => [key, jsonbOrder(nested)]),
+      );
+    };
+    const page = (title: string) => ({
+      title,
+      root: "root",
+      elements: { root: { type: "Stack", props: {}, children: [] } },
+    });
+    const definition = {
+      models: { notes: { columns: { title: { kind: "string" }, id2: { kind: "string" } } } },
+      queries: {},
+      actions: {},
+      pages: { overview: page("Overview"), a: page("A") },
+      defaultPage: "overview",
+    };
+    const app = JSON.stringify({
+      format: "swarm-app-bundle/v1",
+      app: { id: crypto.randomUUID(), name: "jsonb-board", definition },
+      rows: {},
+      scripts: [],
+    });
+    const packaged: Bundle = {
+      manifest: {
+        name: "jsonb",
+        description: "jsonb probe",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: { "apps/board.json": app },
+    };
+    const { extension } = await install(packaged);
+    const client = getDbClient();
+    const stored = (await client.get<{ id: string; definition: string }>(
+      "SELECT a.id, a.definition FROM apps a JOIN extension_assets e ON e.assetId = a.id WHERE e.extensionId = ?",
+      [extension.id],
+    ))!;
+    const reordered = JSON.stringify(jsonbOrder(JSON.parse(stored.definition)));
+    expect(reordered).not.toBe(stored.definition);
+    await client.run("UPDATE apps SET definition = ? WHERE id = ?", [reordered, stored.id]);
+
+    const row = (await listAssetRows(extension.id)).find((asset) => asset.kind === "app")!;
+    const live = await trackedAssetLive(row);
+    expect(live && isPristine(row, live)).toBe(true);
+    const again = await install(packaged);
+    expect(again.assets?.updated ?? []).toEqual([]);
+    const removed = await uninstallExtension(extension.id);
+    expect(removed.deleted).toContainEqual({ kind: "app", name: "jsonb-board" });
+  });
+
+  // The re-check runs only if each lifecycle call wires it into its transaction: a managed app
+  // row committed after the lock set was read must refuse install, activation and uninstall.
+  test("install, activation and uninstall re-check the app locks in their transaction", async () => {
+    const { extension } = await install();
+    const storage = getStorage();
+    const extensions = storage.repos.extensions;
+    const transaction = storage.transaction.bind(storage);
+    const listAssets = extensions.listAssets.bind(extensions);
+    let listed = false;
+    let inject = false;
+    const injected: string[] = [];
+    const listSpy = spyOn(extensions, "listAssets").mockImplementation(async (id) => {
+      listed = true;
+      return listAssets(id);
+    });
+    const txSpy = spyOn(storage, "transaction").mockImplementation(async (fn, opts) => {
+      if (inject && listed && !storage.inTransaction()) {
+        inject = false;
+        const id = crypto.randomUUID();
+        injected.push(id);
+        await transaction(() =>
+          extensions.upsertAsset({
+            id,
+            extensionId: extension.id,
+            kind: "app",
+            assetId: crypto.randomUUID(),
+            name: `digest-race-${injected.length}`,
+            seededHash: "x",
+            state: "managed",
+            enabledBefore: null,
+            actor: null,
+            now: new Date().toISOString(),
+          }),
+        );
+      }
+      return transaction(fn, opts);
+    });
+    const race = async (call: () => Promise<unknown>) => {
+      listed = false;
+      inject = true;
+      await expect(call()).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+      await getDbClient().run("DELETE FROM extension_assets WHERE id = ?", [injected.at(-1)!]);
+    };
+    try {
+      await race(() =>
+        installExtensionWithAssets({ ...bundle({ version: "1.1.0" }), activate: true }),
+      );
+      await race(() => activateVersion(extension.id, 1));
+      await race(() => uninstallExtension(extension.id));
+    } finally {
+      txSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+    expect(injected).toHaveLength(3);
   });
 });

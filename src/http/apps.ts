@@ -54,7 +54,7 @@ import {
 } from "../apps/schema-migrate";
 import { appWriteTypesWarnings } from "../apps/script-types";
 import { appDefinitionNeedsRepair, getApp, listApps } from "../apps/store";
-import { collectAppSyncStatus, runAppSync } from "../apps/sync";
+import { collectAppSyncStatus, packageScriptSyncRefusal, runAppSync } from "../apps/sync";
 import {
   getAppUserConfigValues,
   isReservedUserConfigKey,
@@ -76,6 +76,7 @@ import {
   getTaskById,
   withFavoriteFlags,
 } from "../be/db";
+import { oneWithManagedBy } from "../be/extensions/ownership";
 import {
   type AppWriter,
   assertCanManageApp,
@@ -86,10 +87,11 @@ import {
   replaceAppFor,
   rollbackAppFor,
 } from "../be/resources/apps";
+import { ResourceManagedError } from "../be/resources/errors";
 import type { RbacPrincipal, RbacResource } from "../rbac";
 import { can } from "../rbac";
 import { APP_SESSION_KEY_PATTERN, appSessionContextKey } from "../tasks/context-key";
-import { AgentTaskStatusSchema, AppIconSchema } from "../types";
+import { AgentTaskStatusSchema, AppIconSchema, ManagedBySchema } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubObject } from "../utils/secret-scrubber";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
@@ -102,6 +104,7 @@ import {
   enforceContentLengthCap,
   json,
   jsonError,
+  MANAGED_ASSET_CONFLICT,
   respondResourceError,
 } from "./utils";
 
@@ -446,6 +449,7 @@ const rollbackAppRoute = route({
     400: { description: "Invalid rollback definition or schema migration" },
     403: { description: "Permission denied" },
     404: { description: "App or app version not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: { permission: "app.manage" },
 });
@@ -523,7 +527,10 @@ const getAppRoute = route({
     200: {
       description: "App including its definition",
       schema: z.object({
-        app: AppRecordSchema,
+        app: AppRecordSchema.extend({
+          /** Present when an extension installed the app (src/be/resources/apps.ts lock). */
+          managedBy: ManagedBySchema.optional(),
+        }),
         // Present only once at least one declared source has completed a pass.
         syncStatus: z.record(z.string(), AppSyncStatusSchema).optional(),
       }),
@@ -554,6 +561,7 @@ const updateAppRoute = route({
     400: { description: "Invalid app definition" },
     403: { description: "Permission denied" },
     404: { description: "App not found" },
+    409: { description: `Definition needs repair. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: { permission: "app.manage" },
 });
@@ -581,6 +589,7 @@ const patchAppRoute = route({
     400: { description: "Invalid app definition" },
     403: { description: "Permission denied" },
     404: { description: "App not found" },
+    409: { description: `Definition needs repair. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: { permission: "app.manage" },
 });
@@ -596,6 +605,7 @@ const deleteAppRoute = route({
     200: { description: "App deleted", schema: z.object({ ok: z.literal(true) }) },
     403: { description: "Permission denied" },
     404: { description: "App not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: { permission: "app.manage" },
 });
@@ -873,7 +883,10 @@ const syncAppRoute = route({
       description: "Sync passes",
       schema: z.object({ ok: z.boolean(), passes: z.array(SyncPassResultSchema) }),
     },
-    400: { description: "Unknown model or source, or no model declares a source" },
+    400: {
+      description:
+        "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension",
+    },
     403: { description: "Permission denied" },
     409: { description: "App definition needs repair" },
     404: { description: "App not found" },
@@ -1032,6 +1045,19 @@ async function appManager(
   }
   const isUser = authUserId(getRequestAuth(req)) !== undefined;
   return { principal, caller, writer: { agentId: myAgentId, isUser } };
+}
+
+/** `write`, or null after the 409 of the managed lock (an extension manages the app). */
+async function managedRefusal<T>(res: ServerResponse, write: () => Promise<T>): Promise<T | null> {
+  try {
+    return await write();
+  } catch (error) {
+    if (error instanceof ResourceManagedError) {
+      respondResourceError(res, error);
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** The answer to a definition write that stored nothing. */
@@ -1639,7 +1665,7 @@ export async function handleApps(
         invalidMigration(res, error);
       } else if (error instanceof AppSnapshotFailure) {
         snapshotFailure(res);
-      } else {
+      } else if (!respondResourceError(res, error)) {
         throw error;
       }
     }
@@ -1961,14 +1987,21 @@ export async function handleApps(
     }
     if (definitionNeedsRepair(res, app)) return true;
 
-    const sync = await runAppSync({
-      appId: app.id,
+    const selection = {
       ...(parsed.body.model === undefined ? {} : { model: parsed.body.model }),
       ...(parsed.body.source === undefined ? {} : { source: parsed.body.source }),
-      invokedBy: actor,
-    });
+    };
+    const sync =
+      (await packageScriptSyncRefusal(app, selection)) ??
+      (await runAppSync({ appId: app.id, ...selection, invokedBy: actor }));
     if (sync.issues && sync.issues.length > 0) {
-      json(res, { error: "nothing to sync", issues: sync.issues }, 400);
+      json(
+        res,
+        sync.code
+          ? { error: sync.issues[0]!.message, code: sync.code, issues: sync.issues }
+          : { error: "nothing to sync", issues: sync.issues },
+        400,
+      );
       return true;
     }
     syncAppRoute.respond(res, 200, scrubObject({ ok: sync.ok, passes: sync.passes }));
@@ -1982,24 +2015,28 @@ export async function handleApps(
     const manager = await appManager(req, res, myAgentId, parsed.params.id);
     if (!manager) return true;
     const { definition, ops } = parsed.body;
-    const result = await patchAppFor(
-      manager.principal,
-      {
-        appId: parsed.params.id,
-        name: parsed.body.name,
-        description: parsed.body.description,
-        // Checked after the 404 and the 409, as before the resource layer.
-        nextDefinition: (stored) =>
-          definition !== undefined && ops !== undefined
-            ? { success: false, error: "give definition or ops, not both" }
-            : ops
-              ? applyAppDefinitionOps(stored, ops)
-              : applyAppDefinitionPatch(stored, definition ?? {}),
-        migration: parsed.body.migration,
-        forceElementBreak: parsed.body.forceElementBreak,
-      },
-      { source: "http", writer: manager.writer },
+    const result = await managedRefusal(res, () =>
+      patchAppFor(
+        manager.principal,
+        {
+          appId: parsed.params.id,
+          name: parsed.body.name,
+          description: parsed.body.description,
+          // Checked after the 404 and the 409, as before the resource layer.
+          nextDefinition: (stored) =>
+            definition !== undefined && ops !== undefined
+              ? { success: false, error: "give definition or ops, not both" }
+              : ops
+                ? applyAppDefinitionOps(stored, ops)
+                : applyAppDefinitionPatch(stored, definition ?? {}),
+          migration: parsed.body.migration,
+          forceElementBreak: parsed.body.forceElementBreak,
+          touchesDefinition: definition !== undefined || ops !== undefined,
+        },
+        { source: "http", writer: manager.writer },
+      ),
     );
+    if (!result) return true;
     if (!result.ok) {
       respondWriteFailure(res, result);
       return true;
@@ -2024,20 +2061,23 @@ export async function handleApps(
     if (!parsed) return true;
     const manager = await appManager(req, res, myAgentId, parsed.params.id);
     if (!manager) return true;
-    const result = await replaceAppFor(
-      manager.principal,
-      parsed.params.id,
-      {
-        name: parsed.body.name,
-        description: parsed.body.description,
-        ...(parsed.body.definition === undefined
-          ? {}
-          : { definition: { value: parsed.body.definition } }),
-        migration: parsed.body.migration,
-        forceElementBreak: parsed.body.forceElementBreak,
-      },
-      { source: "http", writer: manager.writer },
+    const result = await managedRefusal(res, () =>
+      replaceAppFor(
+        manager.principal,
+        parsed.params.id,
+        {
+          name: parsed.body.name,
+          description: parsed.body.description,
+          ...(parsed.body.definition === undefined
+            ? {}
+            : { definition: { value: parsed.body.definition } }),
+          migration: parsed.body.migration,
+          forceElementBreak: parsed.body.forceElementBreak,
+        },
+        { source: "http", writer: manager.writer },
+      ),
     );
+    if (!result) return true;
     if (!result.ok) {
       respondWriteFailure(res, result);
       return true;
@@ -2083,7 +2123,7 @@ export async function handleApps(
     // declared source has completed at least one pass.
     const syncStatus = await collectAppSyncStatus(app.id);
     getAppRoute.respond(res, 200, {
-      app,
+      app: await oneWithManagedBy("app", app),
       ...(Object.keys(syncStatus).length > 0 ? { syncStatus } : {}),
     });
     return true;

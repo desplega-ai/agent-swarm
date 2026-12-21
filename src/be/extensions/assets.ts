@@ -1,5 +1,5 @@
 /**
- * Assets an extension ships: scripts, schedules, workflows, skills and agent profiles.
+ * Assets an extension ships: scripts, schedules, workflows, skills, agent profiles and apps.
  *
  * Two stages, because script checks spawn processes and must not hold the write lock:
  * `preflightAssets` runs outside any transaction and returns a write plan;
@@ -22,17 +22,25 @@
  * A schedule has one target: a script, a workflow or an agent task. A workflow target names
  * the workflow; the hashes use that name, and the schedule row stores the ID of the installed
  * workflow. Workflows are written before schedules, so the ID exists when the schedule needs it.
+ *
+ * An app is written through src/be/resources/apps.ts. Its script references name package
+ * scripts, and the install binds each one to the script that this extension tracks under that
+ * name, never to another owner's script. An upgrade migrates its rows (`migrateAppSchema`), and
+ * the caller holds its locks (`withTrackedAppLocks`). Removing it never deletes rows: an app
+ * that holds data is released to the user instead (`detached`).
  */
 import { parseAgentProfile } from "@desplega/extensions/agent-profiles";
 import {
   agentProfileHash,
+  appHash,
+  appOrderHash,
   hashOf,
   scheduleHash,
   scriptHash,
   skillHash,
   workflowHash,
 } from "@desplega/extensions/hashes";
-import { skillDirs } from "@desplega/extensions/manifest-format";
+import { parseStructuredText, skillDirs } from "@desplega/extensions/manifest-format";
 import {
   mergeSettings,
   type Settings,
@@ -48,6 +56,7 @@ import {
 import { type ParsedSkill, parseSkillContent } from "@desplega/extensions/skill-parser";
 import {
   type AgentProfileSpec,
+  type AppSpec,
   type ExtensionAssetKind,
   type ScheduleSpec,
   type ScriptSpec,
@@ -61,8 +70,13 @@ import {
   type ExtensionAssetState,
   type ExtensionAssetRow as StoredExtensionAssetRow,
 } from "@desplega/storage";
+import { APP_BUNDLE_FORMAT, AppBundleSchema } from "../../apps/bundle";
+import { AppDefinitionSchema, collectScriptReferences } from "../../apps/definition";
+import { withAppLocks } from "../../apps/schema-migrate";
+import { type AppRecord, getApp } from "../../apps/store";
 import { type AssetKeyResource, defaultAssetKey } from "../../assets/key";
 import { parseWorkflowText } from "../../extensions/manifest-format";
+import { EXTENSION_SCRIPT_NOT_RUNNABLE } from "../../extensions/principal";
 import { calculateNextRun } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
@@ -101,6 +115,14 @@ import {
   updateWorkflow,
   upsertSkillFiles,
 } from "../db";
+import {
+  createManagedApp,
+  deleteManagedApp,
+  type ManagedAppInput,
+  type ManagedAppWrite,
+  managedAppHoldsUserData,
+  updateManagedApp,
+} from "../resources/apps";
 import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../scripts/db";
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
@@ -140,7 +162,20 @@ type AgentProfilePlan = {
   hash: string;
 };
 
-type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan | AgentProfilePlan;
+type AppPlan = {
+  kind: "app";
+  name: string;
+  spec: AppSpec;
+  hash: string;
+  /** `appOrderHash`: compared only with the same app of the version that wrote it. */
+  orderHash: string;
+  /** The definition as the bundle has it: each script reference holds a bundle script ID. */
+  definition: Record<string, unknown>;
+  /** Bundle script ID to the name of the package script it stands for. */
+  scripts: Record<string, string>;
+};
+
+type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan | AgentProfilePlan | AppPlan;
 
 export type AssetPlan = {
   scripts: ScriptPlan[];
@@ -148,6 +183,7 @@ export type AssetPlan = {
   workflows: WorkflowPlan[];
   skills: SkillPlan[];
   agentProfiles: AgentProfilePlan[];
+  apps: AppPlan[];
 };
 
 export type PreflightResult = { ok: true; plan: AssetPlan } | { ok: false; diagnostics: string[] };
@@ -161,7 +197,7 @@ export type ReconcileResult = {
   skipped: AssetRef[];
   /** Dropped from the manifest and pristine: deleted. */
   deleted: AssetRef[];
-  /** Dropped from the manifest but edited: kept and no longer tracked. */
+  /** Dropped from the manifest but edited, or an app that holds rows: kept and no longer tracked. */
   detached: AssetRef[];
 };
 
@@ -281,6 +317,110 @@ export function liveAgentProfileSpec(profile: AgentProfileRow): AgentProfileSpec
     name: profile.name,
     description: profile.description,
     payload: payload as AgentProfileSpec["payload"],
+  };
+}
+
+/** A copy of `definition` with each script reference (actions, model sources) mapped. */
+function mapScriptRefs(
+  definition: Record<string, unknown>,
+  map: (scriptId: string) => string,
+): Record<string, unknown> {
+  const copy = structuredClone(definition);
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const targets = [
+    ...Object.values(record(copy.actions)),
+    ...Object.values(record(copy.models)).flatMap((model) =>
+      Object.values(record(record(model).sources)),
+    ),
+  ];
+  for (const target of targets) {
+    const ref = record(target);
+    if (typeof ref.scriptId === "string") ref.scriptId = map(ref.scriptId);
+  }
+  return copy;
+}
+
+const scriptRef = (name: string) => `script:${name}`;
+
+/**
+ * A stored app as a spec: script IDs become the names of the scripts they point at. An ID with
+ * no script stays as it is, so the hash differs from every package hash.
+ */
+async function liveAppSpec(app: AppRecord): Promise<AppSpec> {
+  const names = new Map<string, string>();
+  for (const id of collectScriptReferences(app.definition).keys()) {
+    const script = await getScriptById(id);
+    if (script) names.set(id, script.name);
+  }
+  const { schemaVersion: _version, ...definition } = app.definition;
+  return {
+    name: app.name,
+    description: app.description ?? null,
+    definition: mapScriptRefs(definition, (id) => {
+      const name = names.get(id);
+      return name === undefined ? id : scriptRef(name);
+    }),
+  };
+}
+
+/**
+ * The plan of one app file: a `swarm-app-bundle/v1` with empty rows. Each bundle script names a
+ * package script, and each script reference of the definition names a bundle script. The full
+ * `app-upsert` validation needs the installed script IDs, so it runs when the install writes
+ * the app (`createManagedApp`, `updateManagedApp`).
+ */
+function planApp(
+  file: string,
+  text: string,
+  prefix: string,
+  packageScripts: ReadonlySet<string>,
+): AppPlan {
+  const bundle = AppBundleSchema.safeParse(parseStructuredText(file, text));
+  if (!bundle.success) {
+    const issues = bundle.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+    throw new Error(`not a ${APP_BUNDLE_FORMAT} bundle: ${issues.join("; ")}`);
+  }
+  const { app, rows, scripts } = bundle.data;
+  if (!app.name.startsWith(prefix)) {
+    throw new Error(`app name "${app.name}" must start with "${prefix}"`);
+  }
+  if (Object.values(rows).some((list) => list.length > 0)) {
+    throw new Error("a package app ships no rows: set rows to {}");
+  }
+  const names: Record<string, string> = {};
+  for (const script of scripts) {
+    if (!packageScripts.has(script.name)) {
+      throw new Error(`bundle script "${script.name}" is not a script of assets.scripts`);
+    }
+    names[script.id] = script.name;
+  }
+  for (const [id, paths] of collectScriptReferences(app.definition)) {
+    if (!Object.hasOwn(names, id)) {
+      throw new Error(`${paths.join(", ")}: script "${id}" is not one of the bundle's scripts`);
+    }
+  }
+  const { schemaVersion: _version, ...definition } = app.definition;
+  const parsed = AppDefinitionSchema.safeParse(definition);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+    throw new Error(`invalid app definition: ${issues.join("; ")}`);
+  }
+  const spec: AppSpec = {
+    name: app.name,
+    description: app.description ?? null,
+    definition: mapScriptRefs(parsed.data, (id) => scriptRef(names[id]!)),
+  };
+  return {
+    kind: "app",
+    name: app.name,
+    spec,
+    hash: appHash(spec),
+    orderHash: appOrderHash(spec),
+    definition,
+    scripts: names,
   };
 }
 
@@ -438,8 +578,23 @@ export async function preflightAssets(
     }
   }
 
+  const apps: AppPlan[] = [];
+  const packageScripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
+  for (const asset of manifest.assets.apps ?? []) {
+    const text = files[asset.file];
+    if (text === undefined) {
+      diagnostics.push(`app ${asset.file}: file is missing from the bundle`);
+      continue;
+    }
+    try {
+      apps.push(planApp(asset.file, text, prefix, packageScripts));
+    } catch (error) {
+      diagnostics.push(`app ${asset.file}: ${errorText(error)}`);
+    }
+  }
+
   const seen = new Set<string>();
-  for (const item of [...workflows, ...skills]) {
+  for (const item of [...workflows, ...skills, ...apps]) {
     const key = `${item.kind}:${item.name}`;
     if (seen.has(key)) diagnostics.push(`duplicate ${item.kind} name "${item.name}"`);
     seen.add(key);
@@ -447,7 +602,7 @@ export async function preflightAssets(
 
   return diagnostics.length > 0
     ? { ok: false, diagnostics }
-    : { ok: true, plan: { scripts, schedules, workflows, skills, agentProfiles } };
+    : { ok: true, plan: { scripts, schedules, workflows, skills, agentProfiles, apps } };
 }
 
 /**
@@ -652,10 +807,16 @@ export type Live = {
 type Actor = string | null;
 
 type Adapter<P extends Plan> = {
-  /** The live row with this name, whoever owns it. */
-  find(name: string): Promise<Live | null>;
-  /** `agentId`: the `ext:` agent of a legacy installation; null in principal mode. */
-  create(plan: P, agentId: string | null, actor: Actor): Promise<string>;
+  /**
+   * The live row with this name, whoever owns it. `trackedId` is the asset ID of the tracking
+   * row, when there is one: an app, whose names are not unique, resolves it first.
+   */
+  find(name: string, trackedId?: string): Promise<Live | null>;
+  /**
+   * `agentId`: the `ext:` agent of a legacy installation; null in principal mode.
+   * `extensionId`: the installation that writes it (an app binds its scripts through it).
+   */
+  create(plan: P, agentId: string | null, actor: Actor, extensionId: string): Promise<string>;
   /** Write the new package content and the merged settings that change. */
   update(
     plan: P,
@@ -663,8 +824,11 @@ type Adapter<P extends Plan> = {
     settings: Settings,
     agentId: string | null,
     actor: Actor,
+    extensionId: string,
   ): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
+  /** Apps: the asset holds user data (rows, user config, favorites): removing it releases it. */
+  holdsUserData?(row: ExtensionAssetRow): Promise<boolean>;
   /**
    * Schedules and workflows: give the asset `agentId` as its creator when it has none
    * (`takeOverAsset`).
@@ -1022,6 +1186,97 @@ const agentProfileAdapter: Adapter<AgentProfilePlan> = {
   },
 };
 
+/**
+ * The definition with each bundle script ID bound to the script that this extension manages
+ * under the package name. Throws when the package script is not installed or was detached.
+ */
+async function appInput(plan: AppPlan, extensionId: string): Promise<ManagedAppInput> {
+  const tracked = (await listAssetRows(extensionId)).filter((row) => row.kind === "script");
+  const ids: Record<string, string> = {};
+  const missing: string[] = [];
+  for (const [bundleId, name] of Object.entries(plan.scripts)) {
+    const row = tracked.find((candidate) => candidate.name === name);
+    // A detached script is the user's now: the package never binds its app to it.
+    if (row?.state === "replaced") {
+      missing.push(
+        `app "${plan.name}": the package script "${name}" is detached from the extension, so the app cannot use it. Remove the reference, or install a version whose script has another name`,
+      );
+      continue;
+    }
+    const script = row ? await getScriptById(row.assetId) : null;
+    if (script?.name === name) ids[bundleId] = script.id;
+    else missing.push(`app "${plan.name}": the package script "${name}" is not installed`);
+  }
+  if (missing.length > 0) throw new ExtensionAssetConflictError(missing);
+  return {
+    name: plan.spec.name,
+    description: plan.spec.description,
+    definition: mapScriptRefs(plan.definition, (id) => ids[id] ?? id),
+  };
+}
+
+/**
+ * A principal-mode installation (no `ext:` agent) refuses an app whose sync source runs a package
+ * script: package code runs only as its extension, and no sync runs as an extension yet
+ * (`appPackageScriptRefusal`). A legacy installation's sources run as its `ext:` agent.
+ */
+function refuseScriptSources(plan: AppPlan, agentId: string | null): void {
+  if (agentId !== null) return;
+  const sources = [...collectScriptReferences(plan.definition).values()]
+    .flat()
+    .filter((path) => path.startsWith("models."));
+  if (sources.length === 0) return;
+  throw new ExtensionAssetConflictError(
+    sources.map(
+      (path) =>
+        `app "${plan.name}": ${path}: ${EXTENSION_SCRIPT_NOT_RUNNABLE}: an app sync source cannot run a package script of a principal-mode extension yet`,
+    ),
+  );
+}
+
+/** The written app ID. A refused definition or migration rolls the install back. */
+function appWritten(plan: AppPlan, written: ManagedAppWrite): string {
+  if (written.ok) return written.appId;
+  throw new ExtensionAssetConflictError(
+    written.issues.map((issue) => `app "${plan.name}": ${issue.path}: ${issue.message}`),
+  );
+}
+
+/**
+ * An app has no enabled flag and no setting. While an extension manages it, the lock in
+ * src/be/resources/apps.ts refuses every definition write, and a detach makes it the user's.
+ */
+const appAdapter: Adapter<AppPlan> = {
+  async find(name, trackedId) {
+    // The tracked app while it keeps the name. App names are not unique, so the oldest app with
+    // the name decides only an untracked name (a first install, a collision).
+    const tracked = trackedId ? await getApp(trackedId) : null;
+    const id =
+      tracked?.name === name
+        ? tracked.id
+        : await getStorage().repos.pages.findOldestAppIdByName(name);
+    const app = tracked?.id === id ? tracked : id ? await getApp(id) : null;
+    if (!app) return null;
+    const hash = appHash(await liveAppSpec(app));
+    return { id: app.id, hash, legacyHash: hash, settings: {}, enabled: null };
+  },
+  async create(plan, agentId, _actor, extensionId) {
+    refuseScriptSources(plan, agentId);
+    return appWritten(plan, await createManagedApp(await appInput(plan, extensionId), agentId));
+  },
+  async update(plan, live, _settings, agentId, _actor, extensionId) {
+    refuseScriptSources(plan, agentId);
+    const input = await appInput(plan, extensionId);
+    appWritten(plan, await updateManagedApp(live.id, input, agentId));
+  },
+  async remove(row) {
+    await deleteManagedApp(row.assetId);
+  },
+  async holdsUserData(row) {
+    return await managedAppHoldsUserData(row.assetId);
+  },
+};
+
 function profileContent(plan: AgentProfilePlan) {
   return {
     name: plan.spec.name,
@@ -1036,6 +1291,7 @@ const ADAPTERS: { [K in ExtensionAssetKind]: Adapter<Extract<Plan, { kind: K }>>
   workflow: workflowAdapter,
   skill: skillAdapter,
   "agent-profile": agentProfileAdapter,
+  app: appAdapter,
 };
 
 function adapterFor(kind: ExtensionAssetKind): Adapter<Plan> {
@@ -1043,8 +1299,8 @@ function adapterFor(kind: ExtensionAssetKind): Adapter<Plan> {
 }
 
 /**
- * Scripts first (schedules and swarm-script nodes call them), workflows before the schedules
- * that target them, then skills and profiles. Removal runs in the reverse order.
+ * Scripts first (schedules, swarm-script nodes and app actions call them), workflows before the
+ * schedules that target them, then skills, profiles and apps. Removal runs in the reverse order.
  */
 const KIND_ORDER: ExtensionAssetKind[] = [
   "script",
@@ -1052,6 +1308,7 @@ const KIND_ORDER: ExtensionAssetKind[] = [
   "schedule",
   "skill",
   "agent-profile",
+  "app",
 ];
 
 // ─── Provenance ─────────────────────────────────────────────────────────────
@@ -1152,6 +1409,49 @@ export function isPristine(row: ExtensionAssetRow, live: Live, base?: VersionIte
  * in either format, is the row's `seededHash`. Versions that differ only in settings share
  * a package hash, so `preferred` (the version active when the row was last written) wins.
  */
+/**
+ * The `orderHash` of each app in the stored version `version`, by app name: the package content
+ * with its key order. A version that only reorders pages or columns has the same `appHash`
+ * (sorted keys, the only hash that matches content read back from `jsonb`), so the upgrade
+ * compares this package with that one to see the change. Unreadable files yield no entry.
+ */
+function previousAppOrders(
+  extensionId: string,
+  version: number | null,
+): (name: string) => Promise<string | undefined> {
+  let orders: Promise<Map<string, string>> | undefined;
+  const load = async () => {
+    const found = new Map<string, string>();
+    const snapshot =
+      version === null
+        ? null
+        : await getStorage().repos.extensions.getVersion(extensionId, version);
+    if (!snapshot) return found;
+    try {
+      const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+      const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+      const scripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
+      for (const asset of manifest.assets.apps ?? []) {
+        const text = files[asset.file];
+        if (text === undefined) continue;
+        try {
+          const plan = planApp(asset.file, text, `${manifest.name}-`, scripts);
+          found.set(plan.name, plan.orderHash);
+        } catch {
+          // An unreadable app file yields no entry.
+        }
+      }
+    } catch {
+      // An unreadable snapshot yields no entry.
+    }
+    return found;
+  };
+  return async (name) => {
+    orders ??= load();
+    return (await orders).get(name);
+  };
+}
+
 export function baselineFinder(
   extensionId: string,
   preferred: number | null,
@@ -1176,7 +1476,7 @@ export function baselineFinder(
 
 /** The live asset under the row's name, only while it is still the tracked asset ID. */
 export async function trackedAssetLive(row: ExtensionAssetRow): Promise<Live | null> {
-  const live = await adapterFor(row.kind).find(row.name);
+  const live = await adapterFor(row.kind).find(row.name, row.assetId);
   return live && live.id === row.assetId ? live : null;
 }
 
@@ -1189,6 +1489,7 @@ const BY_ID: Record<
   workflow: getWorkflow,
   skill: getSkillById,
   "agent-profile": (id) => getStorage().repos.agentProfiles.findById(id),
+  app: (id) => getStorage().repos.pages.findApp(id),
 };
 
 /** The live asset with this ID, under any name. */
@@ -1237,6 +1538,87 @@ async function deleteAssetRow(id: string): Promise<void> {
   await getStorage().repos.extensions.deleteAsset(id);
 }
 
+/** The app locks that a lifecycle call holds: app ID to the models it locked. */
+export type AppLockSet = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** Raised inside the transaction: the extension's apps changed after their locks were taken. */
+export class ExtensionAppLocksChangedError extends Error {
+  readonly status = 409;
+  constructor() {
+    super(
+      "The apps of this extension changed while the request waited for their locks (another install, upgrade or uninstall ran). Nothing changed: try again.",
+    );
+    this.name = "ExtensionAppLocksChangedError";
+  }
+}
+
+/** The managed apps of the extension and the models of each: the stored ones and the plan's. */
+async function appLockNeeds(
+  extensionId: string | null | undefined,
+  plan: AssetPlan | null,
+): Promise<Map<string, Set<string>>> {
+  const rows = extensionId
+    ? (await listAssetRows(extensionId)).filter(
+        (row) => row.kind === "app" && row.state === "managed",
+      )
+    : [];
+  const modelsOf = (definition: unknown) =>
+    Object.keys(((definition as { models?: unknown } | null)?.models ?? {}) as object);
+  const needs = new Map<string, Set<string>>();
+  for (const row of rows) {
+    needs.set(
+      row.assetId,
+      new Set([
+        ...modelsOf((await getApp(row.assetId))?.definition),
+        ...modelsOf(plan?.apps.find((app) => app.name === row.name)?.definition),
+      ]),
+    );
+  }
+  return needs;
+}
+
+/**
+ * Throws ExtensionAppLocksChangedError when `locked` does not cover every managed app of the
+ * extension and each of its models. Call it inside the transaction, before any app write.
+ */
+export async function assertAppLocksCover(
+  extensionId: string | null | undefined,
+  plan: AssetPlan | null,
+  locked: AppLockSet,
+): Promise<void> {
+  for (const [appId, models] of await appLockNeeds(extensionId, plan)) {
+    const held = locked.get(appId);
+    if (!held || [...models].some((model) => !held.has(model))) {
+      throw new ExtensionAppLocksChangedError();
+    }
+  }
+}
+
+/**
+ * Run `run` while holding the definition and model locks of every app that the extension
+ * manages (`withAppLocks`), in app ID order. Call it before the transaction that reconciles or
+ * removes the extension's assets opens: an app write takes its locks before the transaction,
+ * never inside it. The models are those of the stored definition and of the app in `plan`.
+ * The set is read before the locks, so `run` gets `assertLocked`: call it first inside the
+ * transaction, with the extension ID it reads there. It throws ExtensionAppLocksChangedError
+ * (409) when another lifecycle call changed the managed apps in between. An extension that
+ * manages no app takes no lock.
+ */
+export async function withTrackedAppLocks<T>(
+  extensionId: string | null | undefined,
+  plan: AssetPlan | null,
+  run: (assertLocked: (extensionId: string | null | undefined) => Promise<void>) => Promise<T>,
+): Promise<T> {
+  const needs = await appLockNeeds(extensionId, plan);
+  const assertLocked = (id: string | null | undefined) => assertAppLocksCover(id, plan, needs);
+  const locks = [...needs].sort(([a], [b]) => a.localeCompare(b));
+  const acquire = (index: number): Promise<T> =>
+    index >= locks.length
+      ? run(assertLocked)
+      : withAppLocks(locks[index]![0], locks[index]![1], () => acquire(index + 1));
+  return await acquire(0);
+}
+
 // ─── Reconcile (inside the caller's transaction) ────────────────────────────
 
 /**
@@ -1262,6 +1644,7 @@ export async function reconcileAssets(args: {
   const takeOver = (row: ExtensionAssetRow) =>
     takeOverAsset(row.kind, row.assetId, args.actorAgentId);
   const baseOf = baselineFinder(args.extensionId, args.previousVersion ?? null);
+  const previousOrderOf = previousAppOrders(args.extensionId, args.previousVersion ?? null);
   const result: ReconcileResult = {
     created: [],
     updated: [],
@@ -1280,13 +1663,14 @@ export async function reconcileAssets(args: {
     ...args.plan.schedules,
     ...args.plan.skills,
     ...args.plan.agentProfiles,
+    ...args.plan.apps,
   ];
   const conflicts: string[] = [];
   for (const item of desired) {
     const row = tracked.get(`${item.kind}:${item.name}`);
     // A replaced name is the user's: the package never writes it, so it cannot collide.
     if (row?.state === "replaced") continue;
-    const live = await adapterFor(item.kind).find(item.name);
+    const live = await adapterFor(item.kind).find(item.name, row?.assetId);
     // A tracked name whose live row has another id was deleted and recreated by
     // someone else: that row is not ours, same as an untracked name.
     if (live && (!row || live.id !== row.assetId)) {
@@ -1324,11 +1708,22 @@ export async function reconcileAssets(args: {
       continue;
     }
     // The pre-check above leaves a live asset only under its own tracked row.
-    const live = await adapter.find(item.name);
+    const live = await adapter.find(item.name, row?.assetId);
     if (row && live) {
       const base = await baseOf(row);
-      const contentChanged = live.hash !== item.hash;
-      if (contentChanged && !neverUserChanged(item.kind) && !isPristine(row, live, base)) {
+      // An app also changes when only its package order changed (pages, columns): `appHash`
+      // sorts keys, so compare the order with the package version that wrote it.
+      const previousOrder = item.kind === "app" ? await previousOrderOf(item.name) : undefined;
+      const contentChanged =
+        live.hash !== item.hash ||
+        (item.kind === "app" && previousOrder !== undefined && previousOrder !== item.orderHash);
+      // A managed app cannot change: its lock refuses every definition write.
+      if (
+        contentChanged &&
+        !neverUserChanged(item.kind) &&
+        item.kind !== "app" &&
+        !isPristine(row, live, base)
+      ) {
         // A user edited the package content: keep it, now and on every later update.
         await markAssetReplaced(row, actor);
         await takeOver(row);
@@ -1351,7 +1746,7 @@ export async function reconcileAssets(args: {
         : {};
       if (contentChanged || Object.keys(settings).length > 0) {
         const written = await withWorkflowTarget(args.extensionId, item);
-        await adapter.update(written, live, settings, args.agentId, actor);
+        await adapter.update(written, live, settings, args.agentId, actor, args.extensionId);
         result.updated.push(ref);
       }
       // A version that adds a parameter or an integration to set up turns the asset off, as a
@@ -1383,6 +1778,7 @@ export async function reconcileAssets(args: {
       await withWorkflowTarget(args.extensionId, item),
       args.agentId,
       actor,
+      args.extensionId,
     );
     await upsertAssetRow({
       extensionId: args.extensionId,
@@ -1518,7 +1914,7 @@ async function removeTrackedAsset(
   baseOf: ReturnType<typeof baselineFinder>,
   actorAgentId: string | null | undefined,
 ): Promise<"deleted" | "detached" | null> {
-  const live = await adapterFor(row.kind).find(row.name);
+  const live = await adapterFor(row.kind).find(row.name, row.assetId);
   await deleteAssetRow(row.id);
   if (neverUserChanged(row.kind)) {
     // Changed or renamed, it goes with its extension.
@@ -1542,6 +1938,11 @@ async function removeTrackedAsset(
     !isPristine(row, live, base) ||
     !sameSettings(row.kind, live.settings, seededSettings(row.kind, live.id, base?.spec))
   ) {
+    await keep();
+    return "detached";
+  }
+  // An app that holds user data stays, released to the user.
+  if (await adapterFor(row.kind).holdsUserData?.(row)) {
     await keep();
     return "detached";
   }

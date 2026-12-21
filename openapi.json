@@ -2785,6 +2785,24 @@
                   "additionalProperties": false
                 },
                 "description": "Reusable worker profiles. Installing one creates no agent and runs no setup script."
+              },
+              "apps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows."
               }
             },
             "additionalProperties": false
@@ -2978,7 +2996,8 @@
               "schedule",
               "workflow",
               "skill",
-              "agent-profile"
+              "agent-profile",
+              "app"
             ]
           },
           "id": {
@@ -15100,6 +15119,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -15718,6 +15747,9 @@
                         },
                         "updatedAt": {
                           "type": "string"
+                        },
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
                         }
                       },
                       "required": [
@@ -16185,6 +16217,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -16609,6 +16651,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -16670,6 +16722,16 @@
           },
           "404": {
             "description": "App not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -18217,7 +18279,7 @@
             }
           },
           "400": {
-            "description": "Unknown model or source, or no model declares a source",
+            "description": "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -21386,7 +21448,8 @@
                 "schedule",
                 "workflow",
                 "skill",
-                "agent-profile"
+                "agent-profile",
+                "app"
               ]
             },
             "required": true,
@@ -21418,7 +21481,8 @@
                         "schedule",
                         "workflow",
                         "skill",
-                        "agent-profile"
+                        "agent-profile",
+                        "app"
                       ]
                     },
                     "id": {
@@ -28344,7 +28408,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28369,7 +28434,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28394,7 +28460,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28419,7 +28486,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28444,7 +28512,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28529,7 +28598,7 @@
             }
           },
           "409": {
-            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
+            "description": "The ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
             "content": {
               "application/json": {
                 "schema": {
@@ -28885,7 +28954,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28910,7 +28980,8 @@
                                   "schedule",
                                   "workflow",
                                   "skill",
-                                  "agent-profile"
+                                  "agent-profile",
+                                  "app"
                                 ]
                               },
                               "name": {
@@ -28959,7 +29030,7 @@
             }
           },
           "409": {
-            "description": "Enabled extensions cannot be uninstalled",
+            "description": "Enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
             "content": {
               "application/json": {
                 "schema": {
@@ -29382,7 +29453,7 @@
             }
           },
           "409": {
-            "description": "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity",
+            "description": "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
             "content": {
               "application/json": {
                 "schema": {

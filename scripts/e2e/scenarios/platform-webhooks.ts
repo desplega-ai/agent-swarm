@@ -460,6 +460,104 @@ export const platformWebhooks: Scenario = {
         [200],
         "dismiss the bot login",
       );
+      // A review request on a head that a live task already reviews opens no lead task.
+      // Workflow review tasks open their brief with the PR and its full head SHA but carry
+      // no vcsNumber, so only that header ties them to it. A new head still opens one.
+      const reviewRepo = `e2e/review-${ctx.nonce}`;
+      const repoCreated = await ctx.api("POST", "/api/repos", {
+        body: { url: reviewRepo, name: `review-${ctx.nonce}` },
+      });
+      expectStatus(repoCreated, [201], "register the review repo");
+      const repoId = String(asRecord(repoCreated.json).id);
+      cleanup.add(`delete repo ${repoId}`, async () => {
+        await ctx.api("DELETE", `/api/repos/${repoId}`);
+      });
+      const head = (fill: string) => fill.repeat(40);
+      const header = (prNumber: number, sha: string) =>
+        `PR review, pipeline mode: ${reviewRepo}#${prNumber} at head \`${sha}\``;
+      const reviewTask = async (
+        task: string,
+        link?: { vcsProvider: "github" | "gitlab"; vcsNumber: number },
+      ) => {
+        const created = await ctx.api("POST", "/api/tasks", {
+          body: { task, vcsRepo: reviewRepo },
+        });
+        expectStatus(created, [201], `create the task "${task.slice(0, 80)}"`);
+        const id = String(asRecord(created.json).id);
+        cleanup.add(`cancel ${id}`, async () => {
+          await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: {} });
+        });
+        if (link) {
+          expectStatus(
+            await ctx.api("PATCH", `/api/tasks/${id}/vcs`, {
+              body: {
+                ...link,
+                vcsRepo: reviewRepo,
+                vcsUrl: `https://github.com/${reviewRepo}/pull/${link.vcsNumber}`,
+              },
+            }),
+            [200],
+            `link task ${id} to #${link.vcsNumber}`,
+          );
+        }
+      };
+      const requestReview = async (prNumber: number, sha: string) => {
+        const body = JSON.stringify({
+          action: "review_requested",
+          pull_request: {
+            number: prNumber,
+            title: "e2e review",
+            body: null,
+            html_url: `https://github.com/${reviewRepo}/pull/${prNumber}`,
+            user: { login: memberLogin },
+            head: { ref: "feature", sha },
+            base: { ref: "main" },
+          },
+          requested_reviewer: { login: botName, id: 1 },
+          repository: { full_name: reviewRepo, html_url: `https://github.com/${reviewRepo}` },
+          sender: { login: memberLogin },
+        });
+        const response = await github(body, {
+          "X-GitHub-Event": "pull_request",
+          "X-Hub-Signature-256": githubSig(body),
+        });
+        expectStatus(response, [200], `review_requested on #${prNumber}`);
+        const { created, taskId } = asRecord(response.json);
+        if (typeof taskId === "string") {
+          cleanup.add(`cancel ${taskId}`, async () => {
+            await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+          });
+        }
+        return created === true;
+      };
+      await reviewTask(header(2, head("a")));
+      await reviewTask(header(3, head("a")));
+      expect(
+        !(await requestReview(2, head("a"))),
+        "a review request on a head a live task reviews opens no task",
+      );
+      expect(
+        await requestReview(3, head("b")),
+        "a review request on a new head still opens a task",
+      );
+      expect(
+        await requestReview(4, head("a")),
+        "a review task of another PR on the same head does not cover this PR",
+      );
+      // Only the exact header counts: a longer PR number, a "#7" later in another
+      // PR's brief, a header quoted after other text, a task bound to another PR,
+      // and a task of another provider all leave the request to open its own task.
+      await reviewTask(header(50, head("c")));
+      expect(await requestReview(5, head("c")), "a review of #50 does not cover #5");
+      await reviewTask(`${header(8, head("d"))}. Title: depends on #7`);
+      expect(await requestReview(7, head("d")), "a brief naming #7 later does not cover #7");
+      await reviewTask(`Title: ${header(10, head("e"))}`);
+      expect(await requestReview(10, head("e")), "a header quoted mid-brief does not count");
+      await reviewTask(header(11, head("f")), { vcsProvider: "github", vcsNumber: 12 });
+      expect(await requestReview(11, head("f")), "a task bound to #12 does not cover #11");
+      await reviewTask(header(6, head("1")), { vcsProvider: "gitlab", vcsNumber: 6 });
+      expect(await requestReview(6, head("1")), "a gitlab task does not cover a github PR");
+
       for (const login of [strangerLogin, memberLogin]) {
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:meta`);
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:count`);

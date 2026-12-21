@@ -156,7 +156,9 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
   },
   {
     // The app definition: the `apps` row, its versions and the schema migration that writes
-    // rows with it. Row, user-config, sync and action writes are not the definition.
+    // rows with it. Row, user-config, sync and action writes are not the definition. The
+    // extension installer (src/be/extensions/assets.ts) writes package apps through the
+    // operations module too (createManagedApp, updateManagedApp, deleteManagedApp).
     resource: "swarm app",
     operations: "src/be/resources/apps.ts",
     mutations: [

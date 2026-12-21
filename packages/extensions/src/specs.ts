@@ -1,7 +1,24 @@
 import type { AgentProfilePayload } from "./schemas";
 import type { ParsedSkill } from "./skill-parser";
 
-export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+export type ExtensionAssetKind =
+  | "script"
+  | "schedule"
+  | "workflow"
+  | "skill"
+  | "agent-profile"
+  | "app";
+
+/**
+ * Every app field the install writes. `definition` is the parsed definition with each script
+ * reference written as `script:<package script name>`: the stored IDs differ per install, the
+ * names do not.
+ */
+export type AppSpec = {
+  name: string;
+  description: string | null;
+  definition: Record<string, unknown>;
+};
 
 /**
  * Every script field the install writes. A user edit to any of them (the source, or

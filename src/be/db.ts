@@ -479,6 +479,7 @@ export {
   type ExistingTrackerContextWork,
   type ExistingTrackerContextWorkReason,
   enqueueChatRelay,
+  findActiveTaskNamingPrHead,
   findActiveTasksByVcs,
   findCompletedTasksInThread,
   findExistingLinearTrackerContextWork,

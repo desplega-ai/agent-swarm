@@ -4,6 +4,7 @@
  * `extension-asset-detach` calls that route. It authorizes and writes in one transaction.
  */
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
+import { withAppDefinitionLock } from "../../apps/schema-migrate";
 import type { RbacPrincipal } from "../../rbac";
 import type { ManagedBy } from "../../types";
 import { liveAssetById, markAssetReplaced, takeOverAsset } from "../extensions/assets";
@@ -56,6 +57,20 @@ export async function detachAsset(
   audit: { userId: string | null; agentId: string | null },
 ): Promise<DetachResult> {
   if (kind === "agent-profile") throw new ResourceInvalidError(AGENT_PROFILE_DETACH_REFUSAL);
+  // An app: the definition lock first, as install, upgrade and uninstall take it before their
+  // transaction. An uninstall that holds it then reads the row after this detach, never before.
+  if (kind === "app") {
+    return withAppDefinitionLock(id, () => detachInTransaction(principal, kind, id, audit));
+  }
+  return detachInTransaction(principal, kind, id, audit);
+}
+
+async function detachInTransaction(
+  principal: RbacPrincipal,
+  kind: ExtensionAssetKind,
+  id: string,
+  audit: { userId: string | null; agentId: string | null },
+): Promise<DetachResult> {
   const storage = getStorage();
   return storage.transaction(async () => {
     const asset = await liveAssetById(kind, id);

@@ -458,6 +458,9 @@ declare module "swarm-extension" {
     name: string;
     dir: string;
   }
+  export interface ExtensionAppAsset {
+    file: string;
+  }
   export interface ExtensionManifest {
     $schema?: string;
     name: string;
@@ -472,6 +475,7 @@ declare module "swarm-extension" {
       workflows?: readonly ExtensionWorkflowAsset[];
       skills?: readonly ExtensionSkillAsset[];
       agentProfiles?: readonly ExtensionAgentProfileAsset[];
+      apps?: readonly ExtensionAppAsset[];
     };
     homepage?: string;
     author?: string;

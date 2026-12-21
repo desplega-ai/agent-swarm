@@ -8,6 +8,7 @@ import { deleteScript, getScript, getScriptById, insertScript } from "../be/scri
 import { extractArgsJsonSchema } from "../be/scripts/extract-schema";
 import { getSavedScriptOwnerAgentId } from "../be/scripts/run-saved";
 import { refuseSourceWithSecrets } from "../be/scripts/source-secrets";
+import { appPackageScriptRefusal } from "../extensions/principal";
 import { isExecutorAllowedByDeployment } from "../scripts-runtime/executors/registry";
 import { extractScriptSignature } from "../scripts-runtime/extract-signature";
 import { ScriptExecutorNameSchema, ScriptFsModeSchema, type ScriptRecord } from "../types";
@@ -560,6 +561,15 @@ async function requirementWarnings(definition: AppDefinition): Promise<string[]>
   for (const [scriptId, paths] of collectScriptReferences(definition)) {
     const script = await getScriptById(scriptId);
     if (!script) continue;
+    // A principal-mode package script never runs from an app: name that, not another identity's gaps.
+    const refusal = await appPackageScriptRefusal(
+      script,
+      paths[0]?.startsWith("actions.") ? "app action" : "sync source",
+    );
+    if (refusal) {
+      warnings.push(`${paths.join(", ")}: ${refusal}`);
+      continue;
+    }
     const required = scriptRequirements(script.source);
     if (required.connections.length + required.bindings.length + required.configKeys.length === 0) {
       continue;

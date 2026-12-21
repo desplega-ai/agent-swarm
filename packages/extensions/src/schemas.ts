@@ -194,6 +194,15 @@ export const ExtensionAgentProfileAssetSchema = z
   .strict();
 export type ExtensionAgentProfileAsset = z.infer<typeof ExtensionAgentProfileAssetSchema>;
 
+export const ExtensionAppAssetSchema = z
+  .object({
+    file: ExtensionBundlePathSchema.describe(
+      "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`.",
+    ),
+  })
+  .strict();
+export type ExtensionAppAsset = z.infer<typeof ExtensionAppAssetSchema>;
+
 /** Largest profile file. Equal to MAX_PROFILE_FILE_LENGTH in src/utils/constants.ts. */
 export const MAX_AGENT_PROFILE_FILE_LENGTH = 256 * 1024;
 
@@ -286,6 +295,13 @@ export const ExtensionManifestSchema = z
           .optional()
           .describe(
             "Reusable worker profiles. Installing one creates no agent and runs no setup script.",
+          ),
+        apps: z
+          .array(ExtensionAppAssetSchema)
+          .readonly()
+          .optional()
+          .describe(
+            "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows.",
           ),
       })
       .strict(),

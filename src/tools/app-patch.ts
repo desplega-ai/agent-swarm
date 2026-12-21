@@ -7,7 +7,12 @@ import {
 } from "@/apps/definition";
 import { AppMigrationSchema, ForceElementBreakSchema } from "@/apps/schema-migrate";
 import { patchAppFor } from "@/be/resources/apps";
-import { appManager, appWriteOutputShape, appWriteToolResult } from "@/tools/app-write-response";
+import {
+  appManager,
+  appWriteOutputShape,
+  appWriteToolResult,
+  unlessManaged,
+} from "@/tools/app-write-response";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr } from "@/tools/utils";
 
 export const registerAppPatchTool = (server: McpServer) => {
@@ -71,23 +76,27 @@ export const registerAppPatchTool = (server: McpServer) => {
       }
       const startedAt = performance.now();
       const ops = input.ops;
-      const result = await patchAppFor(
-        manager.principal,
-        {
-          appId: input.appId,
-          name: input.name,
-          description: input.description,
-          nextDefinition: (stored) =>
-            ops
-              ? applyAppDefinitionOps(stored, ops)
-              : applyAppDefinitionPatch(stored, input.definition ?? {}),
-          migration: input.migration,
-          forceElementBreak: input.forceElementBreak,
-          dryRun: input.dryRun,
-        },
-        { source: "mcp", writer: { agentId: requestInfo.agentId } },
+      const written = await unlessManaged(() =>
+        patchAppFor(
+          manager.principal,
+          {
+            appId: input.appId,
+            name: input.name,
+            description: input.description,
+            nextDefinition: (stored) =>
+              ops
+                ? applyAppDefinitionOps(stored, ops)
+                : applyAppDefinitionPatch(stored, input.definition ?? {}),
+            migration: input.migration,
+            forceElementBreak: input.forceElementBreak,
+            dryRun: input.dryRun,
+            touchesDefinition: input.definition !== undefined || input.ops !== undefined,
+          },
+          { source: "mcp", writer: { agentId: requestInfo.agentId } },
+        ),
       );
-      return appWriteToolResult(result, {
+      if ("refused" in written) return written.refused;
+      return appWriteToolResult(written.value, {
         startedAt,
         includeApp: input.includeApp,
         verb: "patched",
