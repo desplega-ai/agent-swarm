@@ -1,3 +1,4 @@
+import { createConcurrencyGate, scriptTimeLeftMs } from "@desplega/extensions/runtime-operations";
 import { type ExtensionRunBinding, mintExtensionCredential } from "../../extensions/principal";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
@@ -163,6 +164,12 @@ export async function runScriptAsUserWithRunCredential(
 }
 
 /**
+ * The script runs in progress per principal-mode installation, in this process. Every run that
+ * acts as an extension passes through it: `script-run` from a hook, a workflow node, a schedule.
+ */
+const extensionScriptRuns = createConcurrencyGate();
+
+/**
  * Run a script as a principal-mode extension (src/extensions/principal.ts), for a schedule or a
  * workflow that the extension's package manages. Its `ctx.swarm` calls present a credential
  * bound to the installation and version, which the api accepts only on `/api/mcp-bridge`, where
@@ -170,6 +177,12 @@ export async function runScriptAsUserWithRunCredential(
  * credentials, connections or deployment egress secrets. The credential carries `provenance`
  * like an agent's run token, so the rows its calls create point back at the schedule's script
  * run or the workflow step. The credential is released when the run ends.
+ *
+ * At most EXTENSION_CONCURRENT_SCRIPT_RUNS runs of one installation are in progress at once. The
+ * next run waits up to `slot.waitMs` for a slot (`input.signal` ends the wait), then throws
+ * TooManyScriptRunsError. The wait comes before the credential exists, and a run that waited
+ * keeps only the rest of its `timeoutMs`. `slot.onSlot` runs in the slot before the script, with
+ * the time the run waited: when it throws, the slot is freed and the script does not run.
  */
 export async function runScriptAsExtensionWithRunCredential(
   input: Omit<
@@ -187,25 +200,37 @@ export async function runScriptAsExtensionWithRunCredential(
   binding: ExtensionRunBinding,
   provenance: ScriptRunProvenance,
   trigger: ScriptRunTrigger,
+  slot: { waitMs?: number; onSlot?: (waitedMs: number) => Promise<void> } = {},
 ): Promise<RunScriptOutput> {
-  const credential = await mintExtensionCredential(binding, provenance);
-  try {
-    return await countedRun(trigger, input.executor, () =>
-      runScript({
-        ...input,
-        apiKey: credential.token,
-        dbDialect: scriptDbDialect(),
-        // Empty: the SDK then sends no X-Agent-ID.
-        agentId: "",
-        // Explicit empties: omitted, the loader falls back to deployment-wide bindings.
-        egressSecrets: [],
-        failedBindings: [],
-        userConfig: {},
-        apiConnections: [],
-        mcpConnections: [],
-      }),
-    );
-  } finally {
-    await credential.release();
-  }
+  return extensionScriptRuns.run(
+    binding.extensionId,
+    async (waitedMs) => {
+      await slot.onSlot?.(waitedMs);
+      const credential = await mintExtensionCredential(binding, provenance);
+      try {
+        return await countedRun(trigger, input.executor, () =>
+          runScript({
+            ...input,
+            timeoutMs:
+              waitedMs > 0 && input.timeoutMs
+                ? scriptTimeLeftMs(input.timeoutMs, waitedMs)
+                : input.timeoutMs,
+            apiKey: credential.token,
+            dbDialect: scriptDbDialect(),
+            // Empty: the SDK then sends no X-Agent-ID.
+            agentId: "",
+            // Explicit empties: omitted, the loader falls back to deployment-wide bindings.
+            egressSecrets: [],
+            failedBindings: [],
+            userConfig: {},
+            apiConnections: [],
+            mcpConnections: [],
+          }),
+        );
+      } finally {
+        await credential.release();
+      }
+    },
+    { waitMs: slot.waitMs, signal: input.signal },
+  );
 }

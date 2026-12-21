@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { EXTENSION_CONCURRENT_SCRIPT_RUNS } from "@desplega/extensions/runtime-operations";
 import { type DbFixture, editDbFixture, sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
@@ -6,7 +7,13 @@ import { cancelQuietly, claimTask, createAssignedTask, expectToolOk } from "./co
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool, expectToolError } from "./knowledge-helpers";
 import { getLead, upsertScript } from "./script-helpers";
-import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./workflow-helpers";
+import {
+  createWorkflow,
+  getRunDetail,
+  registerWorker,
+  triggerWorkflow,
+  waitForRun,
+} from "./workflow-helpers";
 
 /**
  * The task, workflow and script tools for an extension that runs as itself, through the
@@ -23,7 +30,12 @@ import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./w
  *   acts as the extension, so the extension reads it;
  * - a run of a package workflow with secret or env input fails at start and runs no script;
  * - `script-run` runs only a script of its own package, by name, from a hook: never another
- *   extension's or a person's script, never inline source, and never from inside a run.
+ *   extension's or a person's script, never inline source, and never from inside a run;
+ * - a package workflow with more parallel script nodes than run slots runs at most
+ *   EXTENSION_CONCURRENT_SCRIPT_RUNS scripts at once and completes. A hook's `script-run` and a
+ *   scheduled fire are refused at once meanwhile. A node that waited names the wait when its
+ *   budget runs out, and a node of a run cancelled while it waited never runs. A legacy package
+ *   is not limited.
  * A grant row forced into `extension_permissions` (a fixture) opens no denied tool and no tool
  * outside the grantable list (`trigger-workflow` and `retry-workflow-run` included), while a
  * forced grantable row works.
@@ -214,6 +226,81 @@ const extension: SwarmExtension = () => {};
 export default extension;
 `;
 
+/** A script that sleeps `ms` and reports when it ran. */
+const NAP_SCRIPT = `import type { ScriptContext } from "swarm-sdk";
+
+export default async function nap(args: { ms?: number; mark?: string }, ctx: ScriptContext) {
+  const start = Date.now();
+  // Its own state, no grant: proof that this run started.
+  if (args.mark) await ctx.swarm.kv_set({ key: args.mark, value: "ran" });
+  await new Promise((resolve) => setTimeout(resolve, args.ms ?? 0));
+  return { start, end: Date.now() };
+}
+`;
+
+/** More parallel script nodes than the extension has run slots. */
+const FAN_OUT = EXTENSION_CONCURRENT_SCRIPT_RUNS + 2;
+const NAP_MS = 6_000;
+
+/** A workflow of FAN_OUT parallel script nodes. A waiting node fits in its 40 s budget. */
+function fanOutFile(name: string, script: string): string {
+  const nodes = Array.from(
+    { length: FAN_OUT },
+    (_, i) => `    - id: nap${i}
+      type: swarm-script
+      config:
+        scriptName: ${script}
+        scope: global
+        timeoutMs: 40000
+        args: {"ms": ${NAP_MS}}`,
+  );
+  const ids = Array.from({ length: FAN_OUT }, (_, i) => `nap${i}`);
+  return `name: ${name}
+description: Runtime ops e2e
+definition:
+  nodes:
+    - id: start
+      type: property-match
+      config:
+        conditions: [{ field: "trigger.kind", op: "neq", value: "never" }]
+      next: ${JSON.stringify(ids)}
+${nodes.join("\n")}
+`;
+}
+
+/** A workflow of one script node with a budget of `timeoutMs`. */
+function oneNapFile(name: string, script: string, timeoutMs: number, args: Json): string {
+  return `name: ${name}
+description: Runtime ops e2e
+definition:
+  nodes:
+    - id: nap
+      type: swarm-script
+      config:
+        scriptName: ${script}
+        scope: global
+        timeoutMs: ${timeoutMs}
+        args: ${JSON.stringify(args)}
+`;
+}
+
+type Span = { start: number; end: number };
+
+/** The spans of the script nodes of a fan-out run. */
+function napSpans(steps: Array<Record<string, unknown>>): Span[] {
+  return steps
+    .filter((step) => String(step.nodeId).startsWith("nap"))
+    .map((step) => asRecord(asRecord(step.output).result) as Span);
+}
+
+/** The most spans in progress at one moment. */
+function mostAtOnce(spans: Span[]): number {
+  return Math.max(
+    0,
+    ...spans.map((at) => spans.filter((s) => s.start <= at.start && at.start < s.end).length),
+  );
+}
+
 function workflowFile(name: string, script: string, args: Json): string {
   return `name: ${name}
 description: Runtime ops e2e
@@ -387,14 +474,37 @@ export const extensionRuntimeOps: Scenario = {
           scripts: [
             { name: `${a}-echo`, file: "scripts/echo.ts", description: "Echo" },
             ...(withNest
-              ? [{ name: `${a}-nest`, file: "scripts/nest.ts", description: "Nest" }]
+              ? [
+                  { name: `${a}-nest`, file: "scripts/nest.ts", description: "Nest" },
+                  { name: `${a}-nap`, file: "scripts/nap.ts", description: "Nap" },
+                ]
               : []),
           ],
           workflows: [
             { file: "workflows/flow.yaml" },
             { file: "workflows/leaky.yaml" },
-            ...(withNest ? [{ file: "workflows/nest.yaml" }] : []),
+            ...(withNest
+              ? [
+                  { file: "workflows/nest.yaml" },
+                  { file: "workflows/fanout.yaml" },
+                  { file: "workflows/late.yaml" },
+                  { file: "workflows/dropped.yaml" },
+                ]
+              : []),
           ],
+          ...(withNest
+            ? {
+                schedules: [
+                  {
+                    name: `${a}-nap`,
+                    script: `${a}-nap`,
+                    // Early on 1 January: never due while the suite runs.
+                    cronExpression: "0 3 1 1 *",
+                    args: { ms: 1_000 },
+                  },
+                ],
+              }
+            : {}),
         },
       });
       const aFiles = {
@@ -409,7 +519,15 @@ export const extensionRuntimeOps: Scenario = {
           ...aFiles,
           "scripts/echo.ts": ECHO_SCRIPT,
           "scripts/nest.ts": NEST_SCRIPT(`${a}-echo`),
+          "scripts/nap.ts": NAP_SCRIPT,
           "workflows/nest.yaml": workflowFile(`${a}-nest`, `${a}-nest`, {}),
+          "workflows/fanout.yaml": fanOutFile(`${a}-fanout`, `${a}-nap`),
+          // Waits for a slot, then naps past the rest of its budget.
+          "workflows/late.yaml": oneNapFile(`${a}-late`, `${a}-nap`, 14_000, { ms: 20_000 }),
+          "workflows/dropped.yaml": oneNapFile(`${a}-dropped`, `${a}-nap`, 40_000, {
+            ms: 0,
+            mark: `dropped-${mark}`,
+          }),
         },
       });
       const aId = asString(asRecord(installedA.extension).id, "extension a id");
@@ -427,6 +545,9 @@ export const extensionRuntimeOps: Scenario = {
       const flowId = idOf(ctx, "workflows", `${a}-flow`);
       const nestId = idOf(ctx, "workflows", `${a}-nest`);
       const leakyId = idOf(ctx, "workflows", `${a}-leaky`);
+      const fanOutId = idOf(ctx, "workflows", `${a}-fanout`);
+      const lateId = idOf(ctx, "workflows", `${a}-late`);
+      const droppedId = idOf(ctx, "workflows", `${a}-dropped`);
       const bFlowId = idOf(ctx, "workflows", `${b}-flow`);
 
       // Creating calls after the grant, for the per-minute limit at the end.
@@ -685,7 +806,7 @@ export const extensionRuntimeOps: Scenario = {
       expect(
         listed.success === true &&
           JSON.stringify([...(listed.workflowIds ?? [])].sort()) ===
-            JSON.stringify([flowId, nestId, leakyId].sort()),
+            JSON.stringify([flowId, nestId, leakyId, fanOutId, lateId, droppedId].sort()),
         `list-workflows shows only its own: ${JSON.stringify(listed)}`,
       );
       const read = await ask(`getwf/${flowId}`);
@@ -769,6 +890,90 @@ export const extensionRuntimeOps: Scenario = {
       expect(
         JSON.stringify(nestedDetail.steps).includes("from a hook"),
         `a run started another run: ${JSON.stringify(nestedDetail.steps).slice(0, 600)}`,
+      );
+
+      // ---------------------------------------------------------------- one count of script runs
+      // Workflow nodes, a hook's `script-run` and a scheduled run share the run slots of the
+      // installation. A node waits for a slot. A hook and a scheduled fire are refused at once.
+      const fanOut = (await triggerWorkflow(ctx, fanOutId, {}, { wait: false })).runId;
+      let statuses: unknown[] = [];
+      const busy = await pollUntil(
+        async () => {
+          statuses = (await getRunDetail(ctx, fanOut)).steps.map((s) => s.status);
+          return statuses.filter((status) => status === "running").length === FAN_OUT;
+        },
+        15_000,
+        100,
+      );
+      expect(busy, `the fan-out nodes never all started: ${JSON.stringify(statuses)}`);
+      // The first nodes take their slots right after their steps start.
+      await Bun.sleep(1_000);
+      const full = await ask(`run/${a}-echo`);
+      expect(
+        full.success === false &&
+          full.code === "too_many_runs" &&
+          String(full.message).includes(`at most ${EXTENSION_CONCURRENT_SCRIPT_RUNS} script runs`),
+        `a hook run while the workflow holds every slot: ${JSON.stringify(full)}`,
+      );
+      // The scheduler is serial: a fire never waits for a slot, so it holds no other schedule.
+      const napScheduleId = asString(
+        ctx.db.get<{ id: string }>(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${a}-nap`}`)
+          ?.id,
+        "nap schedule id",
+      );
+      const askedAt = Date.now();
+      const scheduled = await ctx.api("POST", `/api/schedules/${napScheduleId}/run`);
+      const napRun = ctx.db.get<{ status: string; error: string | null }>(
+        sql`SELECT status, error FROM script_runs WHERE "scheduleId" = ${napScheduleId}`,
+      );
+      expect(
+        Date.now() - askedAt < 3_000 &&
+          String(asRecord(scheduled.json).error).includes("Too many runs") &&
+          napRun?.status === "failed" &&
+          String(napRun.error).includes(`at most ${EXTENSION_CONCURRENT_SCRIPT_RUNS} script runs`),
+        `a scheduled fire while the workflow holds every slot: ${Date.now() - askedAt} ms, HTTP ${scheduled.status} ${scheduled.text.slice(0, 300)}, ${JSON.stringify(napRun)}`,
+      );
+      // A node that waited keeps the rest of its budget, and its timeout names the wait. A node
+      // of a run cancelled while it waited never runs its script.
+      const late = (await triggerWorkflow(ctx, lateId, {}, { wait: false })).runId;
+      const dropped = (await triggerWorkflow(ctx, droppedId, {}, { wait: false })).runId;
+      const waits = await pollUntil(
+        async () =>
+          (await getRunDetail(ctx, dropped)).steps.some((s) => s.status === "running") &&
+          (await getRunDetail(ctx, late)).steps.some((s) => s.status === "running"),
+        10_000,
+        100,
+      );
+      expect(waits, "the late and the dropped node never started to wait");
+      expectStatus(
+        await ctx.api("POST", `/api/workflow-runs/${dropped}/cancel`),
+        [200],
+        "cancel the run of a waiting node",
+      );
+      const fanOutDetail = await waitForRun(ctx, fanOut, "completed", 60_000, "the fan-out run");
+      const spans = napSpans(fanOutDetail.steps);
+      expect(
+        spans.length === FAN_OUT &&
+          spans.every((s) => s.end > s.start) &&
+          mostAtOnce(spans) <= EXTENSION_CONCURRENT_SCRIPT_RUNS,
+        `script runs of the extension at once: ${mostAtOnce(spans)} of ${JSON.stringify(spans)}`,
+      );
+      const lateDetail = await waitForRun(ctx, late, "failed", 30_000, "the late run");
+      expect(
+        /Step timed out after 14000ms, \d+ ms of it waiting for a free script run slot of the extension \(at most 8 at once\)/.test(
+          JSON.stringify(lateDetail.steps),
+        ),
+        `the timeout of a node that waited: ${JSON.stringify(lateDetail.steps).slice(0, 600)}`,
+      );
+      // The dropped node got its slot with the first free ones, then saw its run ended.
+      await Bun.sleep(2_000);
+      const droppedMark = await ctx.api(
+        "GET",
+        `/api/kv/_/${encodeURIComponent(`extension:${aId}`)}/${encodeURIComponent(`dropped-${mark}`)}`,
+      );
+      expect(
+        droppedMark.status === 404,
+        `a cancelled run's waiting node ran its script: HTTP ${droppedMark.status} ${droppedMark.text.slice(0, 200)}`,
       );
 
       // ---------------------------------------------------------------- after a version change
@@ -940,18 +1145,23 @@ async function forcedGrants(ctx: ScenarioContext, mark: string): Promise<void> {
       runtime: "api",
       assets: {
         hooks: "hooks.ts",
-        scripts: [{ name: `${legacyName}-echo`, file: "scripts/echo.ts", description: "Echo" }],
-        workflows: [{ file: "workflows/leaky.yaml" }],
+        scripts: [
+          { name: `${legacyName}-echo`, file: "scripts/echo.ts", description: "Echo" },
+          { name: `${legacyName}-nap`, file: "scripts/nap.ts", description: "Nap" },
+        ],
+        workflows: [{ file: "workflows/leaky.yaml" }, { file: "workflows/fanout.yaml" }],
       },
     },
     files: {
       "hooks.ts": NO_HOOKS,
       "scripts/echo.ts": ECHO_SCRIPT,
+      "scripts/nap.ts": NAP_SCRIPT,
       "workflows/leaky.yaml": leakyWorkflow(
         `${legacyName}-leaky`,
         `${legacyName}-echo`,
         legacySecret,
       ),
+      "workflows/fanout.yaml": fanOutFile(`${legacyName}-fanout`, `${legacyName}-nap`),
     },
   };
   const base = await legacyExtensionsFixture(`extension-runtime-ops-${mark}`, [
@@ -994,23 +1204,34 @@ async function forcedGrants(ctx: ScenarioContext, mark: string): Promise<void> {
         `${action} the legacy package`,
       );
     }
-    const leakyId = asString(
-      sut.db.get<{ id: string }>(
-        sql`SELECT id FROM workflows WHERE name = ${`${legacyName}-leaky`}`,
-      )?.id,
-      "legacy workflow id",
-    );
-    const triggered = await sut.api("POST", `/api/workflows/${leakyId}/trigger`, { body: {} });
-    expectStatus(triggered, [201], "trigger the legacy workflow");
-    const runId = asString(asRecord(triggered.json).runId, "legacy run id");
-    let status = "";
-    for (let i = 0; i < 120 && !["completed", "failed"].includes(status); i++) {
-      await Bun.sleep(250);
-      status = String(
-        asRecord(asRecord((await sut.api("GET", `/api/workflow-runs/${runId}`)).json).run).status,
+    const runLegacy = async (workflow: string, label: string) => {
+      const workflowId = asString(
+        sut.db.get<{ id: string }>(sql`SELECT id FROM workflows WHERE name = ${workflow}`)?.id,
+        `${label} id`,
       );
-    }
-    expect(status === "completed", `a legacy package run with secret input: ${status}`);
+      const triggered = await sut.api("POST", `/api/workflows/${workflowId}/trigger?wait=false`, {
+        body: {},
+      });
+      expectStatus(triggered, [201], `trigger ${label}`);
+      const runId = asString(asRecord(triggered.json).runId, `${label} run id`);
+      let detail: Record<string, unknown> = {};
+      for (let i = 0; i < 160 && !["completed", "failed"].includes(String(detail.status)); i++) {
+        await Bun.sleep(250);
+        const json = asRecord((await sut.api("GET", `/api/workflow-runs/${runId}`)).json);
+        detail = { ...asRecord(json.run), steps: json.steps };
+      }
+      expect(detail.status === "completed", `${label}: ${JSON.stringify(detail).slice(0, 600)}`);
+      return detail.steps as Array<Record<string, unknown>>;
+    };
+    await runLegacy(`${legacyName}-leaky`, "a legacy package run with secret input");
+    // A legacy package's scripts run as its agent: no limit of the extension's run slots.
+    const legacySpans = napSpans(
+      await runLegacy(`${legacyName}-fanout`, "a legacy package fan-out"),
+    );
+    expect(
+      mostAtOnce(legacySpans) > EXTENSION_CONCURRENT_SCRIPT_RUNS,
+      `legacy script runs at once: ${mostAtOnce(legacySpans)} of ${JSON.stringify(legacySpans)}`,
+    );
 
     const bridge = (tool: string) =>
       sut.api("POST", "/api/mcp-bridge", { apiKey: token, body: { tool, args: {} } });

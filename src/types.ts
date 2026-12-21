@@ -3127,6 +3127,16 @@ export type ExecutorMeta = z.infer<typeof ExecutorMetaSchema> & {
    * ran even when the catalog changes or the step fails before any output.
    */
   scriptRun?: ScriptRunCapture;
+  /**
+   * Runtime-only. Set by a serial poller (the retry poller): a script node of an extension then
+   * never waits for a run slot of the extension, so the poller is never held by a wait.
+   */
+  noRunSlotWait?: boolean;
+  /**
+   * Runtime-only. The swarm-script executor writes how long the step waited for a run slot of
+   * its extension, so the step watchdog can name the wait when the budget runs out.
+   */
+  runSlotWaitMs?: number;
 };
 
 /** What one swarm-script execution resolved; see `ExecutorMeta.scriptRun`. */
