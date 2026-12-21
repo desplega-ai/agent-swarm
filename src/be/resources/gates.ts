@@ -59,15 +59,19 @@ export function authorize(gates: Gate[]): void {
 // ─── Managed lock ───────────────────────────────────────────────────────────
 
 /**
- * Fields that no package declares yet, but that a user may not change on a managed asset
- * either: the lock treats them as package content. They stay out of `PACKAGE_FIELDS`, which
- * the stored seed hashes cover, so the hashes of installed assets keep matching. A schedule's
- * `tags` stay an editable operator setting.
+ * Fields that no package declares, but that a user may not change on a managed asset either:
+ * the lock treats them as package content. They stay out of `PACKAGE_FIELDS`, which the stored
+ * seed hashes cover, so the hashes of installed assets keep matching. A schedule's `tags` are
+ * an operator setting (`OPERATOR_FIELDS`) and stay editable.
+ *
+ * `workflowName` in `PACKAGE_FIELDS.schedule` is derived (the name of the workflow that
+ * `workflowId` points at) and no write body has it: the lock skips a field that the body leaves
+ * undefined, so it never refuses a write.
  */
 export const LOCK_ONLY_FIELDS = {
   script: ["executor"],
-  schedule: ["taskType", "scheduleType", "requires", "requiredParams"],
-  workflow: ["requires", "requiredParams"],
+  schedule: ["scheduleType"],
+  workflow: [],
   skill: ["type", "ownerAgentId"],
   // Every profile field is package content already (PACKAGE_FIELDS): a profile has no setting.
   "agent-profile": [],

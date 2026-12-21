@@ -48,14 +48,22 @@ async function taskFrom(data: unknown) {
   return await getTaskById(taskId);
 }
 
+// The creating extension does not hear its own task: a principal-mode extension is named in the
+// event (`creatorExtensionId`), a legacy one is known by its `ext:` agent.
 const onTaskCreated = observed("task.created", async (data) => {
   const task = await taskFrom(data);
-  if (task)
-    await dispatchPost(
-      "post.task.created",
-      { task },
-      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
-    );
+  if (!task) return;
+  const creatorExtensionId = (data as { creatorExtensionId?: unknown }).creatorExtensionId;
+  await dispatchPost(
+    "post.task.created",
+    { task },
+    {
+      skipExtensionId:
+        typeof creatorExtensionId === "string"
+          ? creatorExtensionId
+          : extensionIdForCreator(task.creatorAgentId),
+    },
+  );
 });
 
 const onTaskBlocked = observed("task.create_blocked", async (data) => {

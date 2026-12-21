@@ -110,11 +110,32 @@ A JSON manifest sets `"$schema": "../manifest.schema.json"` instead of the comme
 `templates/extensions/manifest.schema.json` gives your editor completion and shape checks.
 
 A script entry has `name`, `file`, `description`, and an optional `intent` that defaults to `description`.
-A schedule entry has `name`, an optional `description`, `script`, exactly one of `cronExpression` or `intervalMs`, an optional `timezone` (default `UTC`), and optional `args`.
+A schedule entry has `name`, an optional `description`, exactly one target, exactly one of `cronExpression` or `intervalMs`, an optional `timezone` (default `UTC`), and optional `placeholders` and `requires`. The target is one of:
+
+- `script`: a script declared in `assets.scripts`, with optional `args`.
+- `workflow`: the `name` of a workflow file in the bundle.
+- `task`: the path of a Markdown (`.md`) file in the bundle that holds the prompt of an agent task. It takes an optional `taskType`, `tags`, and a portable `modelTier` (`smol`, `regular`, `smart` or `ultra`) that the schedule starts with.
+
+`placeholders` names the parameters that an operator must set in the schedule's `params` before it runs, such as `REPO_URL`. `{{REPO_URL}}` in the prompt or the args renders the value. `requires` names the integrations that must be set up first: `slack`, `github`, `linear`, `jira`, `gsc`, `agentmail` or `agentfs`. A package never names an agent ID or a model profile of a deployment. The operator picks the worker, the model and the timing.
+
+```yaml
+  schedules:
+    - name: repo-digest-daily
+      task: prompts/daily.md
+      taskType: digest
+      tags: [digest]
+      modelTier: smol
+      placeholders: [REPO_URL]
+      requires: [github]
+      cronExpression: "0 9 * * 1-5"
+    - name: repo-digest-weekly
+      workflow: repo-digest-report
+      cronExpression: "0 9 * * 1"
+```
 A workflow entry has `file`, the path of a YAML or JSON workflow file.
 A skill entry has `dir`, a directory that holds `SKILL.md` and optional `files/**`.
 
-A workflow file holds `name`, an optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, and `triggerSchema`.
+A workflow file holds `name`, an optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`.
 This is `workflows/report.yaml` from `task-digest`:
 
 ```yaml
@@ -139,9 +160,12 @@ The skill directory can hold nothing else.
 Install also enforces rules that the JSON Schema does not contain:
 
 - Every script, schedule, workflow, and skill name starts with the extension name and a hyphen, such as `task-digest-`.
-- A schedule's `script` names a script declared in `assets.scripts`.
+- A schedule has exactly one target. A `script` names a script declared in `assets.scripts`. A `workflow` names a workflow file of the bundle. A `task` is a `.md` file of the bundle that is not empty.
+- A schedule declares no field of another target: `args` goes with `script` only, and `taskType`, `tags` and `modelTier` go with `task` only.
+- A `taskType` is a lowercase slug, and not a type that the swarm reserves (`deferred`, `resume`, `follow-up`, `hitl-follow-up`, `reroute-decision`, `script-run-step`, `kapso-inbound`).
+- A task prompt holds no text that looks like a secret. Use a placeholder.
 - A schedule sets exactly one of `cronExpression` or `intervalMs`.
-- Names do not repeat within a kind.
+- Names do not repeat within a kind, and `tags`, `placeholders` and `requires` do not repeat a value.
 
 The install path validates the manifest, bundle paths, imports, and TypeScript types.
 It also typechecks every script, checks every schedule's timing, validates every workflow definition, and parses every `SKILL.md` before it writes anything.
@@ -490,11 +514,15 @@ To keep a human in the loop, also set `EXTENSION_ALLOW_LEAD_ACTIVATION=false`: a
 ## Bundled assets
 
 Install writes the assets in the same transaction as the extension, when the installed version is active.
-It writes scripts first, so schedules and workflow `swarm-script` nodes can call them.
+It writes scripts first, so schedules and workflow `swarm-script` nodes can call them, then workflows, so a schedule can target one. A workflow target is stored as the ID of the installed workflow.
 Assets record no agent (a legacy installation records its `ext:<name>` agent).
 
 - Scripts are global. They have no enabled state: they are callable from install, whether or not the extension is enabled.
-- Schedules run their script as the extension, with its grants, while the schedule and the script are unchanged package content.
+- A schedule fires as the extension, never as the person who installed it, the Lead or the operator key, while the schedule is unchanged package content and the extension is enabled. Otherwise the fire fails with an error that names the reason.
+  - A `script` target runs its script as the extension, with its grants, while the script is unchanged too.
+  - A `workflow` target starts a run of the extension's own workflow, which runs as the extension. When an upgrade left that workflow to you after your edit, the schedule no longer starts it.
+  - A `task` target creates an agent task as the extension: no creator agent and no requesting user. Other extensions' `pre.task.create` hooks see the origin `extension:<name>`. The extension's own hooks do not judge its own task. A worker runs the task as itself, with the worker, model and model tier the operator picks. It needs no runtime grant.
+- A schedule or workflow that declares `placeholders` or `requires` stays off when you enable the extension. Set its `params`, then turn it on. A run waits while a parameter or an integration is missing.
 - Workflow `swarm-script` nodes run the extension's own scripts as the extension, with the version that was active when the run started.
 - The extension's scripts run only that way. Any other schedule or workflow (one that a person made, or one that an upgrade detached after a user edit) cannot run them: the run fails with an error that names the script and the extension. Detach the script too, or use another script. A direct `script-run` runs as its caller.
 - Caller data runs with the extension's grants: a workflow's `params` and `input` and its trigger data reach the package script while it acts as the extension. Anyone who can trigger the workflow uses those grants through it.
@@ -522,9 +550,9 @@ To use one, enable the extension, then install the skill on each agent with the 
 | Uninstall | Deleted if unchanged, detached if edited or configured | Same rule |
 
 An upgrade is a version activation, or an install that activates the new version.
-Settings are not edits. On a schedule, you can change its cron, interval and timezone, its params, priority, model and target worker, and its key. On a workflow, you can change its description, triggers, cooldown, input, params, directory, repository and key. On a script, you can change its key. Turning an asset on or off is not a setting either. An upgrade still updates the rest of the asset.
+Settings are not edits. On a schedule, you can change its cron, interval and timezone, its params, priority, model, model tier, profile, model group, target worker and tags, and its key. On a workflow, you can change its description, triggers, cooldown, input, params, directory, repository and key. On a script, you can change its key. Turning an asset on or off is not a setting either. An upgrade still updates the rest of the asset.
 An upgrade merges each setting. A setting you did not change takes the new version's value. A setting you changed keeps your value. A schedule's cron, interval and timezone count as one setting, so a new timezone never moves the hour of your cron. A workflow input gets the keys a new version adds, keeps the keys you removed removed, and keeps the values you set.
-Any other change is an edit: the script source or executor, a schedule's name, description, args, target, task type or schedule type, a workflow's name or definition, a skill field, owner or file, or a delete. A schedule's tags stay editable. The extension owns these package fields, so the API refuses the edit with 409 `managed_by_extension` (MCP tools return the same reason), even for a Lead or the operator.
+Any other change is an edit: the script source or executor, a schedule's name, description, args, target, task prompt, task type, schedule type, placeholders or requires, a workflow's name, definition, placeholders or requires, a skill field, owner or file, or a delete. The extension owns these package fields, so the API refuses the edit with 409 `managed_by_extension` (MCP tools return the same reason), even for a Lead or the operator.
 To edit the package fields yourself, detach the asset first: `POST /api/assets/{kind}/{id}/detach`, or the `extension-asset-detach` tool with `{ "kind": "schedule", "id": "<id>" }`. The agent that installed the extension, a Lead, the operator or a dashboard user can detach (with RBAC on, an admin). A detach deletes and copies nothing, and a second one changes nothing. From then on the asset is yours: you can edit it freely, upgrades skip it, and extension enable and disable leave it alone. A detach while the extension is disabled leaves the asset off, so turn it on yourself. This does not reverse on its own.
 A detached schedule or workflow runs as whoever took it over. When an agent detaches it, that agent becomes its creator, and its runs act as that agent. When a person or the operator detaches it, it has no creator, the same as a schedule or workflow that you make in the dashboard. An upgrade or an uninstall that keeps a changed schedule or workflow applies the same rule to the agent or person that runs it.
 Reads of schedules, workflows, scripts and skills show the owner as `managedBy: { extensionId, extensionName, state }`. `state` is `managed`, or `replaced` after a detach. `GET /api/extensions/{id}` lists the live assets of the extension with their state in `assets`.
@@ -533,7 +561,7 @@ A file import never overwrites a managed asset. It skips the asset and logs a co
 Uninstall deletes only an asset that you did not edit or configure. Any setting counts, for example a schedule's target worker, a workflow's params, or a script's key. Uninstall detaches every other asset and keeps it.
 A detached asset stays in place, but the extension no longer tracks it.
 Uninstall works only on a disabled extension.
-It removes skills first, then workflows, schedules, and scripts.
+It removes skills first, then schedules, workflows, and scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
 
 ## Example hooks
@@ -651,7 +679,7 @@ export default extension;
 - Extensions cannot ship connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - Manifests have no `lifecycle.setup`, `lifecycle.teardown`, or `permissions`.
 - There is no marketplace or remote install.
-- Schedules can target only a script.
+- A schedule cannot pick an agent or a model profile of the deployment. The operator sets those.
 - Skills are never swarm-wide, and the extension does not install them on agents.
 - The dashboard does not show upgrade drift. Skipped assets appear only in the API response.
 - Scheduled script runs do not check the state of the extension's hooks.

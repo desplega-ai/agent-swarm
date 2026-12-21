@@ -81,7 +81,7 @@ The install route performs these checks:
 4. Reject the worker runtime.
 5. Reject relative, unapproved, and computed imports in the hooks file. A bundle without hooks skips steps 5 and 6.
 6. Typecheck the hooks file against `swarm-extension.d.ts`.
-7. Preflight every asset outside any transaction. Scripts: import allowlist, typecheck, signature, and args schema. Schedules: timing. Workflows: parse with `ExtensionWorkflowFileSchema`, check the name prefix, and run `validateDefinition` against the executor registry. Skills: parse the `SKILL.md` frontmatter and check the name prefix.
+7. Preflight every asset outside any transaction. Scripts: import allowlist, typecheck, signature, and args schema. Workflows: parse with `ExtensionWorkflowFileSchema`, check the name prefix, and run `validateDefinition` against the executor registry. Schedules, after the workflows: timing, a workflow target names a workflow file of the bundle, and a task prompt is not empty and holds no text that the secret scrubber would mask (the stored prompt would then never match the package). Skills: parse the `SKILL.md` frontmatter and check the name prefix.
 8. In one transaction, recheck worker ownership, store the bundle and an immutable version snapshot, and ensure the `ext:<name>` agent of a legacy installation only. Write the assets in the same transaction when the installed version is active.
 
 Any failure writes nothing.
@@ -111,12 +111,17 @@ A JSON manifest references it with `"$schema": "../manifest.schema.json"`.
 The manifest can declare five asset lists besides `hooks`:
 
 - `assets.scripts[]`: `name`, `file`, `description`, and optional `intent` (defaults to `description`).
-- `assets.schedules[]`: `name`, optional `description`, `script`, exactly one of `cronExpression` or `intervalMs`, optional `timezone` (default `UTC`), and optional `args`.
+- `assets.schedules[]`: `name`, optional `description`, exactly one target, exactly one of `cronExpression` or `intervalMs`, optional `timezone` (default `UTC`), and optional `placeholders` and `requires`. The target is one of:
+  - `script`: a script declared in `assets.scripts`, with optional `args`.
+  - `workflow`: the `name` of a workflow file of the bundle.
+  - `task`: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task. Optional `taskType` (a lowercase slug, not a type the swarm reserves such as `deferred` or `resume`), `tags`, and a portable `modelTier` that the schedule starts with.
 - `assets.workflows[]`: `file`, the bundle path of a YAML or JSON workflow file.
 - `assets.skills[]`: `dir`, a bundle directory that holds `SKILL.md` and optional `files/**`.
 - `assets.agentProfiles[]`: `name` and `dir`, a bundle directory that holds a template `config.json` (the format of `templates/official/<name>/config.json`) and the files its `files` map declares. See [Agent profiles](#agent-profiles).
 
-A workflow file matches `ExtensionWorkflowFileSchema`: optional `$schema`, `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, and `triggerSchema`.
+A workflow file matches `ExtensionWorkflowFileSchema`: optional `$schema`, `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`.
+
+`placeholders` names the parameters an operator must set in the asset's `params` (stored as `requiredParams`). A name starts with a letter and holds only letters, digits and `_`. `{{NAME}}` in the content renders the value at run time. `requires` names the integrations that must be set up (`slack`, `github`, `linear`, `jira`, `gsc`, `agentmail`, `agentfs`). A run waits (`needs_setup`) while a parameter or an integration is missing, on a timer and on run-now. A package never names a deployment's agent ID or model profile: `targetAgentId`, `model`, `profile`, `modelGroup` and the timing stay operator settings.
 The name comes from the file, not the manifest.
 A skill's name comes from the `SKILL.md` frontmatter.
 Each file under `<dir>/files/` becomes a skill file, with its path relative to `files/`.
@@ -126,9 +131,10 @@ Optional `toolSources` picks which tool calls reach the extension's `pre.tool.ca
 `ExtensionManifestSchema` adds refinements on top of the shape:
 
 - Every script, schedule and agent profile name starts with `<extension name>-`.
-- A schedule's `script` must be declared in `assets.scripts`.
+- A schedule has exactly one target. A `script` target must be declared in `assets.scripts`. A `workflow` target starts with `<extension name>-`. A `task` target is a `.md` file.
+- A schedule declares no field of another target: `args` only with `script`, and `taskType`, `tags` and `modelTier` only with `task`.
 - A schedule sets exactly one of `cronExpression` or `intervalMs`.
-- Names do not repeat within a kind.
+- Names do not repeat within a kind, and `tags`, `placeholders` and `requires` do not repeat a value.
 
 The workflow `name` and the `SKILL.md` frontmatter `name` must also start with `<extension name>-`.
 Those names live in the asset files, so the manifest schema cannot check them.
@@ -181,16 +187,18 @@ Each kind is an adapter in `assets.ts`. The hash covers these fields:
 | Kind | Hash covers (package content) | Settings (`OPERATOR_FIELDS`, merged on upgrade) |
 |---|---|---|
 | Script | Source, description, intent, signature, args schema, and `fsMode` | `key` |
-| Schedule | Name, description, target (`targetType`, workflow, task template, script), and args | Cron, interval and timezone (one timing setting), `params`, `priority`, `targetAgentId`, `model`, `modelTier`, `profile`, `modelGroup`, `key` |
-| Workflow | Name, definition, and `triggerSchema` | Description, triggers, cooldown, input, `params`, `dir`, `vcsRepo`, `key` |
+| Schedule | Name, description, target (`targetType`, workflow name, task template, script), args, the task type of a `task` target, `requiredParams` and `requires` | Cron, interval and timezone (one timing setting), `params`, `priority`, `targetAgentId`, `model`, `modelTier`, `profile`, `modelGroup`, `tags`, `key` |
+| Workflow | Name, definition, `triggerSchema`, `requiredParams` and `requires` | Description, triggers, cooldown, input, `params`, `dir`, `vcsRepo`, `key` |
 | Skill | Every field an update can change except the enabled flag, plus every bundled file | None |
 | Agent profile | Name, description, and the payload (defaults and file text) | None |
 
 The enabled flags (`enabled`, `isEnabled`) and the schedule's next run are lifecycle state, not settings (`LIFECYCLE_FIELDS`). Extension enable and disable manage them.
 
+A field that only some schedules declare (the workflow name, the task type, `requiredParams`, `requires`) is absent from the hash when the schedule does not declare it or holds an empty value, so the package hash of a schedule or workflow in the older shape stays the same. A workflow target hashes the workflow `name`, never its ID: the ID differs per deployment. The schedule row stores the ID of the installed workflow. A schedule whose stored workflow ID resolves to no workflow fails the next install or activation as a conflict (400 `extension_validation_failed`): delete or detach the schedule first. The task type counts as package content only for a `task` target. The `modelTier` and `tags` of a `task` target are settings: the package seeds them, and the operator can change them. `tags` are a setting on every target.
+
 An upgrade writes the new package content and a three-way merge of each setting (`mergeSettings` in `@desplega/extensions/operator-fields`).
 The merge base is the stored version that wrote the row: the version whose item hash is the row's `seededHash`, read from `extension_versions`. When versions share that hash, the version active before the upgrade wins. A rollback (activating an older version) therefore merges against the newer version.
-A setting's seeded value is the value the version declares (cron, interval, timezone, workflow description, triggers, cooldown, input), else the value create leaves (the default key, `params` `{}`, `priority` 50, otherwise null).
+A setting's seeded value is the value the version declares (cron, interval, timezone, model tier, tags, workflow description, triggers, cooldown, input), else the value create leaves (the default key, `params` `{}`, `priority` 50, `tags` `[]`, otherwise null).
 A setting whose live value still equals its seeded value takes the new version's value. A setting the operator changed keeps the operator's value.
 The schedule timing (cron, interval, timezone) merges as one setting, because a timezone sets the hour of a cron. The workflow input merges per key: a key the new version adds is added, a key the operator removed stays removed, an unchanged key takes the new value, and a key the operator changed keeps its value.
 Uninstall, and a new version that drops an asset, delete only an asset whose package content and every setting are unchanged against the version that wrote it. Any other asset is detached and kept, as before.
@@ -207,7 +215,7 @@ It applies only when `findAssetOwner(kind, assetId, name)` (the extensions repos
 | `managed` | Operator settings only, or a locked field set to its current value | Saved. The unchanged locked fields are not written, so the stored content keeps its hash |
 | `replaced`, renamed, or no extension | Any | As before the lock |
 
-Lock-only fields (`LOCK_ONLY_FIELDS` in `gates.ts`) are package content for the lock but stay out of `PACKAGE_FIELDS`, so the stored hashes keep matching: schedule `taskType`, `scheduleType`, `requires`, `requiredParams`; workflow `requires`, `requiredParams`; skill `type`, `ownerAgentId`; script `executor`. A schedule's `tags` stay an editable setting.
+Lock-only fields (`LOCK_ONLY_FIELDS` in `gates.ts`) are package content for the lock but stay out of `PACKAGE_FIELDS`, so the stored hashes keep matching: schedule `scheduleType`; skill `type`, `ownerAgentId`; script `executor`. A schedule's `taskType`, `requires` and `requiredParams` and a workflow's `requires` and `requiredParams` are in `PACKAGE_FIELDS`. A schedule's `tags` are a setting and stay editable. The lock refuses a user's write of `requires` or `requiredParams` on a managed asset with 409. A user value there exists only on a row written before the lock, or on a detached asset.
 The lock applies to every caller, the operator and Leads included. RBAC still runs first, so a refused caller gets its 403 before the 409.
 The HTTP body is `{ error, code: "managed_by_extension", kind, id, extensionId, extensionName, fields }` (`fields` is empty for a delete). MCP tools return the same message with `reason: "managed_by_extension"` and `detachTool: "extension-asset-detach"`. The script tools, which forward to HTTP, map the 409 to the same data.
 The message names the detach action. Absent, null, `""` and `{}` count as one value, so the full dashboard edit-dialog body (which restates every field) saves a cron change.
@@ -275,7 +283,13 @@ Assets record no agent in principal mode. A legacy installation records its `ext
 
 Scripts are global. Scripts have no enabled state.
 They are live and callable from install, and `script-run` does not check extension state. A direct call runs as its caller.
-Schedules use `targetType: script`. In principal mode a fire runs the script as the extension, with its runtime grants and no agent, credentials or connections (`src/extensions/managed-run.ts`). The schedule and the script must be pristine package content of that installation, else the fire fails. A legacy installation runs it as its `ext:<name>` agent.
+A schedule has one of three targets. In principal mode each fire acts as the extension, never as the installer, the Lead or the operator key (`src/extensions/managed-run.ts`). The schedule must be pristine package content of that installation and the installation enabled, else the fire fails with an error that names the reason. A legacy installation (only versions from before migration 463, which declare script targets only) acts as its `ext:<name>` agent, as before.
+
+- `script`: runs the script as the extension, with its runtime grants and no agent, credentials or connections. The script must be pristine too.
+- `workflow`: starts a run of the package's own workflow, which pins the extension and its active version (below). No triggering agent and no requesting user. When the workflow is not one that the same installation manages (an upgrade left it to the user after an edit), the fire fails and starts no run.
+- `task` (`targetType: agent-task`): creates the task as the extension principal (`requestExtension`, `src/tools/utils.ts`): no creator agent and no requesting user (the installer is recorded on the schedule, not on its tasks). The other extensions' `pre.task.create` hooks judge it with the origin `extension:<name>`. The extension's own hooks skip it. A worker then runs the task as itself, with the operator's choice of `targetAgentId`, `model`, `modelTier`, `profile` and `modelGroup`. No runtime grant is needed: the extension's code does not run.
+
+An asset that declares `placeholders` or `requires` is created with `enabledBefore` NULL, so extension enable leaves it off. The operator sets the `params` and turns it on. An upgrade that adds `placeholders` or `requires` to an existing asset turns it off and sets `enabledBefore` to NULL too. The runtime setup check (`src/be/automation-preflight.ts`) still blocks a run while a value or an integration is missing.
 
 Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`).
 In principal mode a run pins the extension and its active version (`workflow_runs.principal` is `{"ok":"extension",...}`, which an older reader refuses). Each `swarm-script` node runs a pristine global package script as the extension, at the version that the check verified: a node with another scope, or with a `pinHash` of an older version, fails. A disable, another version or lost ownership fails the node. A `sub-workflow` node fails. A row or task event trigger never delivers to it: the extension holds no read grant for rows or tasks.
@@ -309,8 +323,8 @@ The operator enables the extension, then installs the skill on each agent with t
 An upgrade is `activate-version` or an install that activates the new version.
 It applies the seed runner's three-way rule (`src/be/seed/runner.ts`).
 Detach keeps the live asset and drops its `extension_assets` row.
-Writes run in dependency order: scripts, schedules, workflows, skills, agent profiles.
-Removal runs in reverse: agent profiles, skills, workflows, schedules, scripts.
+Writes run in dependency order: scripts, workflows, schedules (a schedule can target a workflow of the package), skills, agent profiles.
+Removal runs in reverse: agent profiles, skills, schedules, workflows, scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
 
 ### Inline install
@@ -719,7 +733,7 @@ One route, discriminated by `phase`:
 - No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - No marketplace or remote install.
-- Schedules can target only a `script`.
+- A schedule cannot pick an agent or a model profile of the deployment. Those stay operator settings.
 - Skills are never swarm-scope, and extensions do not install them on agents.
 - The dashboard has no upgrade drift view. Skipped assets appear only in the API response.
 - Scheduled script runs do not check extension hook state.

@@ -335,7 +335,8 @@ export const extensionsOperatorFields: Scenario = {
         "after the user edit",
       );
 
-      // Only the asset unchanged in every field is deleted.
+      // Only the asset unchanged in every field is deleted. Removal runs schedules before
+      // workflows (a schedule can target a workflow of the package).
       const removed = await ctx.api("DELETE", `/api/extensions/${extensionId}`);
       expectStatus(removed, [200], "uninstall the extension");
       const assets = asRecord(asRecord(removed.json).assets);
@@ -344,8 +345,8 @@ export const extensionsOperatorFields: Scenario = {
           json({
             deleted: [{ kind: "script", name: `${name}-collect` }],
             detached: [
-              { kind: "workflow", name: `${name}-report` },
               { kind: "schedule", name: `${name}-daily` },
+              { kind: "workflow", name: `${name}-report` },
             ],
           }),
         `uninstall did not keep the changed assets: ${json(assets)}`,
@@ -403,8 +404,8 @@ export const extensionsOperatorFields: Scenario = {
           json({
             deleted: [],
             detached: [
-              { kind: "workflow", name: `${other}-report` },
               { kind: "schedule", name: `${other}-daily` },
+              { kind: "workflow", name: `${other}-report` },
               { kind: "script", name: `${other}-collect` },
             ],
           }),

@@ -2640,7 +2640,43 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 200,
-                      "description": "Name of a script declared in `assets.scripts`."
+                      "description": "Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`."
+                    },
+                    "workflow": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Target: the `name` of a workflow file declared in `assets.workflows`."
+                    },
+                    "task": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
+                    },
+                    "taskType": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,49}$",
+                      "description": "`task` targets only: the type of the task the schedule creates."
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "maxItems": 20,
+                      "description": "`task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them."
+                    },
+                    "modelTier": {
+                      "type": "string",
+                      "enum": [
+                        "smol",
+                        "regular",
+                        "smart",
+                        "ultra"
+                      ],
+                      "description": "`task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent."
                     },
                     "cronExpression": {
                       "type": "string",
@@ -2656,12 +2692,37 @@
                     },
                     "args": {
                       "type": "object",
-                      "additionalProperties": {}
+                      "additionalProperties": {},
+                      "description": "`script` targets only: the script arguments."
+                    },
+                    "placeholders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                      },
+                      "maxItems": 32,
+                      "description": "Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value."
+                    },
+                    "requires": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "slack",
+                          "github",
+                          "linear",
+                          "jira",
+                          "gsc",
+                          "agentmail",
+                          "agentfs"
+                        ]
+                      },
+                      "description": "Integrations that must be set up before it runs."
                     }
                   },
                   "required": [
-                    "name",
-                    "script"
+                    "name"
                   ],
                   "additionalProperties": false
                 }
