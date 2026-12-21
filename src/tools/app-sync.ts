@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { AppNameSchema } from "@/apps/definition";
 import { getApp } from "@/apps/store";
-import { runAppSync, type SyncPassResult } from "@/apps/sync";
+import { packageScriptSyncRefusal, runAppSync, type SyncPassResult } from "@/apps/sync";
 import { getAgentById } from "@/be/db";
 import { can } from "@/rbac";
 import {
@@ -63,18 +63,19 @@ export async function syncAppForAgent(
   const app = await getApp(appId);
   if (!app) return toolErr(`App ${appId} not found.`);
 
-  const result = await runAppSync({
-    appId,
+  const selection = {
     ...(model === undefined ? {} : { model }),
     ...(source === undefined ? {} : { source }),
-    invokedBy: `agent:${agentId}`,
-  });
+  };
+  const result =
+    (await packageScriptSyncRefusal(app, selection)) ??
+    (await runAppSync({ appId, ...selection, invokedBy: `agent:${agentId}` }));
 
   if (result.issues && result.issues.length > 0) {
     // Covers both "no matching pair" and "definition needs repair".
     return toolErr(`Cannot sync app "${app.name}" (${app.id}).`, {
       details: result.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"),
-      data: { ok: false },
+      data: { ok: false, ...(result.code ? { code: result.code } : {}) },
     });
   }
 
@@ -119,6 +120,7 @@ export const registerAppSyncTool = (server: McpServer) => {
       outputSchema: swarmToolOutputSchema({
         passes: z.array(z.looseObject({})).optional(),
         ok: z.boolean().optional(),
+        code: z.string().optional(),
       }),
     },
     async ({ appId, model, source }, requestInfo) => {

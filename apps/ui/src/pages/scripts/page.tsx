@@ -133,10 +133,16 @@ export default function ScriptsPage() {
       },
       {
         colId: "runs",
-        headerName: "Runs",
+        headerName: "Runs (30d)",
         context: HIDE_WHEN_COMPACT,
-        width: 90,
-        valueGetter: (params) => (params.data ? (runCounts.get(params.data.name) ?? 0) : 0),
+        width: 110,
+        valueGetter: (params) => {
+          if (!params.data) return 0;
+          const serverRuns = savingsByName.get(params.data.name)?.runs;
+          return serverRuns ?? runCounts.get(params.data.name) ?? 0;
+        },
+        valueFormatter: (params) =>
+          params.value != null ? Number(params.value).toLocaleString("en-US") : "0",
       },
       {
         colId: "saved30d",
@@ -313,7 +319,7 @@ export default function ScriptsPage() {
                   }
                   meta={[
                     `v${script.version}`,
-                    `${runCounts.get(script.name) ?? 0} runs`,
+                    `${(savingsByName.get(script.name)?.runs ?? runCounts.get(script.name) ?? 0).toLocaleString("en-US")} runs (30d)`,
                     script.description || null,
                     isManaged(script.managedBy) ? (
                       <ManagedByBadge key="managed" managedBy={script.managedBy} asLink={false} />

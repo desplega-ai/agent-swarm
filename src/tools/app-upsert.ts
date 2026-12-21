@@ -8,7 +8,7 @@ import {
 } from "@/apps/schema-migrate";
 import { appWriteTypesWarnings } from "@/apps/script-types";
 import { createAppFor, replaceAppFor } from "@/be/resources/apps";
-import { appManager } from "@/tools/app-write-response";
+import { appManager, unlessManaged } from "@/tools/app-write-response";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerAppUpsertTool = (server: McpServer) => {
@@ -56,21 +56,25 @@ export const registerAppUpsertTool = (server: McpServer) => {
       if (input.appId) {
         const appId = input.appId;
         let warnings: string[] = [];
-        const result = await replaceAppFor(
-          manager.principal,
-          appId,
-          {
-            name: input.name,
-            description: input.description,
-            definition: { value: input.definition },
-            migration: input.migration,
-            forceElementBreak: input.forceElementBreak,
-            onWritten: async (app) => {
-              warnings = await appWriteTypesWarnings(app.id);
+        const written = await unlessManaged(() =>
+          replaceAppFor(
+            manager.principal,
+            appId,
+            {
+              name: input.name,
+              description: input.description,
+              definition: { value: input.definition },
+              migration: input.migration,
+              forceElementBreak: input.forceElementBreak,
+              onWritten: async (app) => {
+                warnings = await appWriteTypesWarnings(app.id);
+              },
             },
-          },
-          context,
+            context,
+          ),
         );
+        if ("refused" in written) return written.refused;
+        const result = written.value;
         if (!result.ok) {
           const issueDetails = { details: JSON.stringify({ issues: result.issues }, null, 2) };
           switch (result.reason) {

@@ -259,6 +259,25 @@
             ],
             "additionalProperties": false
           }
+        },
+        "apps": {
+          "description": "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows.",
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+              }
+            },
+            "required": [
+              "file"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

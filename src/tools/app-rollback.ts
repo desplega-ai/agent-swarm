@@ -14,8 +14,16 @@ import {
   AppRollbackVersionNotFoundError,
 } from "@/apps/version";
 import { rollbackAppFor } from "@/be/resources/apps";
+import { ResourceManagedError } from "@/be/resources/errors";
 import { appManager } from "@/tools/app-write-response";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  managedRefusal,
+  managedToolErr,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 export const registerAppRollbackTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -93,6 +101,7 @@ export const registerAppRollbackTool = (server: McpServer) => {
         if (error instanceof AppSnapshotFailure) {
           return toolErr("Failed to snapshot app; rollback was not applied.");
         }
+        if (error instanceof ResourceManagedError) return managedToolErr(managedRefusal(error));
         return toolErr("Failed to roll back app; rollback was not applied.", {
           details: unexpectedMigrationDetails(error),
         });

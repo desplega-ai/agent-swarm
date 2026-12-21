@@ -4631,6 +4631,7 @@ export const ExtensionAssetKindSchema = z.enum([
   "workflow",
   "skill",
   "agent-profile",
+  "app",
 ]);
 
 /**

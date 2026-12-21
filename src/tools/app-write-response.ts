@@ -4,8 +4,16 @@ import { appWriteTypesWarnings } from "@/apps/script-types";
 import type { AppDefinitionWriteResult } from "@/apps/write";
 import { getAgentById } from "@/be/db";
 import { assertCanManageApp } from "@/be/resources/apps";
+import { ResourceManagedError } from "@/be/resources/errors";
 import type { RbacPrincipal } from "@/rbac";
-import { resourceErrorToToolErr, type SwarmToolResult, toolErr, toolOk } from "@/tools/utils";
+import {
+  managedRefusal,
+  managedToolErr,
+  resourceErrorToToolErr,
+  type SwarmToolResult,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 /**
  * The principal of an app definition tool call, after the `app.manage` pre-check of
@@ -25,6 +33,20 @@ export async function appManager(
     throw error;
   }
   return { principal };
+}
+
+/** The written value, or the tool error of the managed lock (an extension manages the app). */
+export async function unlessManaged<T>(
+  write: () => Promise<T>,
+): Promise<{ value: T } | { refused: SwarmToolResult }> {
+  try {
+    return { value: await write() };
+  } catch (error) {
+    if (error instanceof ResourceManagedError) {
+      return { refused: managedToolErr(managedRefusal(error)) };
+    }
+    throw error;
+  }
 }
 
 /**
