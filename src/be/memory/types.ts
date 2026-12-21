@@ -100,6 +100,8 @@ export interface MemoryStore {
   ): Promise<boolean>;
   getStats(agentId: string): Promise<MemoryStats>;
   getHealth(): Promise<MemoryHealth>;
+  /** Drop any cached search health entry after an out-of-band index mutation. */
+  invalidateSearchHealth?(): void;
 }
 
 // ============================================================================
@@ -259,6 +261,8 @@ export interface MemoryEditInput {
    * and author are untouched.
    */
   newKey?: string;
+  /** Optional UTF-8 byte ceiling on the resulting content (used for extension callers). */
+  maxContentBytes?: number;
 }
 
 export interface MemoryEditResult {

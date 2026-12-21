@@ -106,6 +106,9 @@ export const EXTENSION_MEMORY_WRITE_OPERATIONS = [
 /** The most memory writes (EXTENSION_MEMORY_WRITE_OPERATIONS) one installation may make per minute. */
 export const EXTENSION_MEMORY_WRITES_PER_MINUTE = 60;
 
+/** Maximum UTF-8 byte length of memory content an extension may store or edit (16 KB). */
+export const EXTENSION_MEMORY_CONTENT_MAX_BYTES = 16 * 1024;
+
 /**
  * A sliding window of creating calls per installation, in one process. `take` records a call and
  * returns true, or returns false (and records nothing) after `limit` calls in the last `windowMs`.

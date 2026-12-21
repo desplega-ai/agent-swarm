@@ -1021,6 +1021,15 @@ export class StorageMemoryStore implements MemoryStore {
               newString: input.newString,
             }),
           );
+      if (
+        !moveOnly &&
+        input.maxContentBytes !== undefined &&
+        Buffer.byteLength(nextContent, "utf8") > input.maxContentBytes
+      ) {
+        throw new Error(
+          `memory content exceeds the ${input.maxContentBytes}-byte limit for this caller`,
+        );
+      }
 
       const nextHash = contentSha256(nextContent);
       const contentChanged = !moveOnly && nextHash !== row.contentHash;
@@ -1479,7 +1488,7 @@ export class StorageMemoryStore implements MemoryStore {
    * the writing transaction commits: a refresh that starts before the commit
    * reads the snapshot without this write.
    */
-  private invalidateSearchHealth(): void {
+  invalidateSearchHealth(): void {
     this.dropSearchHealth();
     if (isInTransaction()) getStorage().afterCommit(() => this.dropSearchHealth());
   }

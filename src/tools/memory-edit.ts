@@ -1,4 +1,8 @@
-import { extensionActorId, extensionMemoryOwner } from "@desplega/extensions/runtime-operations";
+import {
+  EXTENSION_MEMORY_CONTENT_MAX_BYTES,
+  extensionActorId,
+  extensionMemoryOwner,
+} from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
@@ -24,6 +28,7 @@ import { can } from "@/rbac";
 import {
   extensionForbiddenMemoryKey,
   extensionHasOperation,
+  extensionMemoryContentTooLarge,
   outOfScope,
 } from "@/tools/extension-scope";
 import {
@@ -167,6 +172,14 @@ export const registerMemoryEditTool = (server: McpServer) => {
             { data: { code: "forbidden" } },
           );
         }
+        if (mode === "replace" && content !== undefined) {
+          const sizeRefusal = extensionMemoryContentTooLarge(content);
+          if (sizeRefusal) return sizeRefusal;
+        }
+        if (mode === "exact" && newString !== undefined) {
+          const sizeRefusal = extensionMemoryContentTooLarge(newString);
+          if (sizeRefusal) return sizeRefusal;
+        }
         const keyRefusal = extensionForbiddenMemoryKey(newKey);
         if (keyRefusal) return keyRefusal;
       }
@@ -242,6 +255,10 @@ export const registerMemoryEditTool = (server: McpServer) => {
           target && contentEdited
             ? editedContent(mode, target.content, { content, oldString, newString })
             : undefined;
+        if (extension && nextContent !== undefined) {
+          const sizeRefusal = extensionMemoryContentTooLarge(nextContent);
+          if (sizeRefusal) return sizeRefusal;
+        }
         // An edit store.edit will refuse (oldString missing or ambiguous, or a
         // content edit of a multi-chunk document) writes nothing: no hook.
         const refused =
@@ -282,6 +299,7 @@ export const registerMemoryEditTool = (server: McpServer) => {
           changedByAgentId: actorId,
           actorAgentId: actorId,
           newKey,
+          ...(extension ? { maxContentBytes: EXTENSION_MEMORY_CONTENT_MAX_BYTES } : {}),
         });
 
         // A pure move leaves the content, so the embedding and links stay valid.

@@ -1,4 +1,5 @@
 import {
+  claimsExtensionActor,
   extensionActorId,
   extensionMemoryOwner,
   isExtensionActor,
@@ -15,7 +16,11 @@ import {
   resolveStoreKey,
 } from "@/be/memory/key-paths";
 import { gateMemoryWrite, memoryWriteBlockedMessage, toolWriter } from "@/be/memory/write-gate";
-import { extensionForbiddenMemoryKey, extensionHasOperation } from "@/tools/extension-scope";
+import {
+  extensionForbiddenMemoryKey,
+  extensionHasOperation,
+  extensionMemoryContentTooLarge,
+} from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -107,6 +112,9 @@ export const registerMemoryStoreTool = (server: McpServer) => {
       if (!extension && !requestInfo.agentId) {
         return toolErr("Agent ID required. Are you registered in the swarm?");
       }
+      if (!extension && claimsExtensionActor(requestInfo.agentId)) {
+        return toolErr('Forbidden: memory owner cannot use the reserved "extension:" prefix.');
+      }
       const yourAgentId = extension ? undefined : requestInfo.agentId;
 
       const storeKey = resolveStoreKey(key, requestedName);
@@ -117,6 +125,8 @@ export const registerMemoryStoreTool = (server: McpServer) => {
             { data: { code: "forbidden" } },
           );
         }
+        const sizeRefusal = extensionMemoryContentTooLarge(content);
+        if (sizeRefusal) return sizeRefusal;
         const keyRefusal = extensionForbiddenMemoryKey(storeKey, name);
         if (keyRefusal) return keyRefusal;
         if (taskId) {

@@ -1,5 +1,6 @@
 import {
   EXTENSION_ACTIVE_RUNS,
+  EXTENSION_MEMORY_CONTENT_MAX_BYTES,
   extensionMemoryOwner,
   isGrantableRuntimeOperation,
   TooManyScriptRunsError,
@@ -318,6 +319,19 @@ export function extensionForbiddenMemoryKey(
   if (!blocked) return null;
   return toolErr(
     `Forbidden: an extension cannot write memories under ${LONGTERM_ROOT} or ${LEARNINGS_ROOT}.`,
+    { data: { code: "forbidden" } },
+  );
+}
+
+/**
+ * Refuse memory content larger than EXTENSION_MEMORY_CONTENT_MAX_BYTES (16 KB) for an extension,
+ * bounding chunk count and background embedding calls.
+ */
+export function extensionMemoryContentTooLarge(content: string): SwarmToolResult | null {
+  const bytes = Buffer.byteLength(content, "utf8");
+  if (bytes <= EXTENSION_MEMORY_CONTENT_MAX_BYTES) return null;
+  return toolErr(
+    `Forbidden: extension memory content is ${bytes} bytes, above the ${EXTENSION_MEMORY_CONTENT_MAX_BYTES}-byte (16 KB) limit.`,
     { data: { code: "forbidden" } },
   );
 }

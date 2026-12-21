@@ -5,9 +5,13 @@
  * Callers: the POST /api/memory/index route (file-index hook, session
  * summaries) and the `memory-store` MCP tool (any harness, no file system).
  */
+import {
+  claimsExtensionActor,
+  extensionMemoryOwner,
+} from "@desplega/extensions/runtime-operations";
 import { chunkContent } from "@/be/chunking";
 import { getEmbeddingProvider, getMemoryStore } from "@/be/memory";
-import { assertKeyWritable, type MemoryKeyWriter } from "@/be/memory/key-guard";
+import { assertKeyWritable, MemoryKeyError, type MemoryKeyWriter } from "@/be/memory/key-guard";
 import { refreshLinks, storeLinks } from "@/be/memory/link-resolver";
 import { getStorage } from "@/be/storage";
 import type { AgentMemoryScope, AgentMemorySource } from "@/types";
@@ -77,6 +81,19 @@ export async function indexMemoryContent(
   params: IndexMemoryContentParams,
 ): Promise<IndexMemoryContentResult> {
   const { agentId, content, name, scope, source, sourceTaskId, sourcePath, tags } = params;
+
+  if (claimsExtensionActor(agentId)) {
+    const writerPrincipal = params.writer?.principal;
+    if (
+      writerPrincipal?.kind !== "extension" ||
+      agentId !== extensionMemoryOwner(writerPrincipal.extensionId)
+    ) {
+      throw new MemoryKeyError(
+        'memory owner cannot use the reserved "extension:" prefix',
+        "forbidden",
+      );
+    }
+  }
 
   // The key every chunk will carry. Gate it here, before any read or write, so
   // both callers (memory-store and POST /api/memory/index) pass the same check

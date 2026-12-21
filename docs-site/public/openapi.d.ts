@@ -12564,7 +12564,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead */
+                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead, or agentId uses the reserved extension: prefix */
                 403: {
                     headers: {
                         [name: string]: unknown;

@@ -1,5 +1,9 @@
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
-import { extensionStateNamespace } from "@desplega/extensions/runtime-operations";
+import {
+  extensionMemoryOwner,
+  extensionStateNamespace,
+} from "@desplega/extensions/runtime-operations";
+import { invalidateMemorySearchHealth } from "@/be/memory";
 import { getStorage } from "@/be/storage";
 import {
   type AssetPlan,
@@ -537,7 +541,15 @@ export async function uninstallExtension(
     getStorage().transaction(async () => {
       await assertLocked(id);
       const assets = await removeAssets(id, opts.agentId);
-      await deleteExtension(id, opts.ownerOnly);
+      const deleted = await deleteExtension(id, opts.ownerOnly);
+      if (deleted) {
+        const removedMemories = await getStorage().repos.memory.deleteByOwner(
+          extensionMemoryOwner(id),
+        );
+        if (removedMemories > 0) {
+          getStorage().afterCommit(() => invalidateMemorySearchHealth());
+        }
+      }
       return assets;
     }),
   );

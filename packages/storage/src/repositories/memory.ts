@@ -321,6 +321,12 @@ export interface MemoryRepository {
   /** Ids of the document's rows. Order unspecified (callers use the set). */
   listDocumentIds(owner: MemoryDocumentOwner): Promise<string[]>;
   deleteMemoriesByIds(ids: string[]): Promise<number>;
+  /** All memory IDs owned by `agentId`, id ascending. */
+  listIdsByOwner(agentId: string): Promise<string[]>;
+  /** Delete inbound `memory_link` rows whose target is one of `ids`. */
+  deleteIncomingMemoryLinks(ids: string[]): Promise<void>;
+  /** Delete every memory owned by `agentId` along with its index rows and incoming links. */
+  deleteByOwner(agentId: string): Promise<number>;
   /** The lowest-chunkIndex row of the document. */
   findFirstChunk(owner: MemoryDocumentOwner): Promise<AgentMemoryRow | null>;
   /** Every row of the document, chunkIndex ascending (ties in engine order). */
@@ -722,6 +728,41 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     if (ids.length === 0) return 0;
     const result = await this.db.run(sql`DELETE FROM agent_memory WHERE id IN (${sqlList(ids)})`);
     return result.changes;
+  }
+
+  async listIdsByOwner(agentId: string): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(
+      sql`SELECT id FROM agent_memory WHERE "agentId" = ${agentId} ORDER BY id`,
+    );
+    return rows.map((row) => row.id);
+  }
+
+  async deleteIncomingMemoryLinks(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.db.run(
+      sql`DELETE FROM memory_link WHERE "targetKind" = 'memory' AND "targetId" IN (${sqlList(ids)})`,
+    );
+  }
+
+  /**
+   * Delete every memory row owned by `agentId`, with its search index rows (`memory_vec`,
+   * `memory_fts`), incoming memory links, and cascaded versions, outgoing links, and edges.
+   * Call inside the caller's transaction.
+   */
+  async deleteByOwner(agentId: string): Promise<number> {
+    const ids = await this.listIdsByOwner(agentId);
+    if (ids.length === 0) return 0;
+    const hasVec = (await this.vecTableSchema()) !== null;
+    const hasFts = (await this.ftsTableSchema()) !== null;
+    let deleted = 0;
+    for (let i = 0; i < ids.length; i += 500) {
+      const batch = ids.slice(i, i + 500);
+      if (hasVec) await this.deleteVecRows(batch);
+      if (hasFts) await this.deleteFtsRows(batch);
+      await this.deleteIncomingMemoryLinks(batch);
+      deleted += await this.deleteMemoriesByIds(batch);
+    }
+    return deleted;
   }
 
   findFirstChunk(owner: MemoryDocumentOwner): Promise<AgentMemoryRow | null> {
