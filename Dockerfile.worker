@@ -32,10 +32,10 @@ FROM mwader/static-ffmpeg:7.0.2@sha256:d9b22f65c2049d73bf8ae556bb4c5c7d45e9fb859
 
 # The runtime Bun binary for worker-base, from the same pinned image as the
 # builder. A separate stage so worker-base does not wait for the compile.
-FROM oven/bun:1.4.4 AS bun
+FROM oven/bun:1.5.0 AS bun
 
 # ─── Stage: builder ──────────────────────────────────────────────────────────
-FROM oven/bun:1.4.4 AS builder
+FROM oven/bun:1.5.0 AS builder
 WORKDIR /build
 # Root package.json declares Bun workspaces (apps/{ui,templates-ui,evals}); their manifests +
 # bunfig.toml (pins linker="hoisted"; the workspace default "isolated" would hide the

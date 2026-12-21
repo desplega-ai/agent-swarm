@@ -10,7 +10,45 @@ import { collectAppSyncStatus } from "@/apps/sync";
 import { getAgentById } from "@/be/db";
 import { AppQueryParamsError, applyQuery } from "@/http/apps";
 import { can, type RbacPrincipal } from "@/rbac";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { appOwnerExtensionId, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  type RequestInfo,
+  requestExtension,
+  type SwarmToolResult,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
+
+async function authorizeAppRead(
+  requestInfo: RequestInfo,
+  appId: string,
+): Promise<{ principal: RbacPrincipal } | { refused: SwarmToolResult }> {
+  const extension = requestExtension(requestInfo);
+  let principal: RbacPrincipal;
+  if (extension) {
+    principal = extension;
+  } else {
+    if (!requestInfo.agentId) {
+      return { refused: toolErr('Agent ID not found. Set the "X-Agent-ID" header.') };
+    }
+    const agent = await getAgentById(requestInfo.agentId);
+    principal = { kind: "agent", agentId: requestInfo.agentId, isLead: agent?.isLead ?? false };
+  }
+  const decision = can({
+    principal,
+    verb: "app.use",
+    resource: extension
+      ? { kind: "app", appId, managedByExtensionId: await appOwnerExtensionId(appId) }
+      : { kind: "app", appId },
+    source: "mcp",
+  });
+  if (!decision.allow) {
+    return { refused: extension ? outOfScope("app", appId) : toolErr(decision.reason) };
+  }
+  return { principal };
+}
 
 function escapeTableCell(value: unknown): string {
   const rendered = typeof value === "object" && value !== null ? JSON.stringify(value) : value;
@@ -66,15 +104,8 @@ export const registerAppGetTool = (server: McpServer) => {
       }),
     },
     async ({ appId, path, outline }, requestInfo) => {
-      if (!requestInfo.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      const agent = await getAgentById(requestInfo.agentId);
-      const decision = can({
-        principal: { kind: "agent", agentId: requestInfo.agentId, isLead: agent?.isLead ?? false },
-        verb: "app.use",
-        resource: { kind: "app", appId },
-        source: "mcp",
-      });
-      if (!decision.allow) return toolErr(decision.reason);
+      const auth = await authorizeAppRead(requestInfo, appId);
+      if ("refused" in auth) return auth.refused;
       const app = await getApp(appId);
       if (!app) return toolErr(`App ${appId} not found.`);
       if (path !== undefined && outline) return toolErr("Give path or outline, not both.");
@@ -105,7 +136,10 @@ export const registerAppGetTool = (server: McpServer) => {
       const syncStatus = await collectAppSyncStatus(app.id);
       const hasSyncStatus = Object.keys(syncStatus).length > 0;
       const sourcesPath = await appSourcesPath(app.id);
-      const sources = await listAppSources(sourcesPath, requestInfo.agentId);
+      // Extensions have no agent-fs access, so skip listing agent-fs sources.
+      const sources = requestInfo.agentId
+        ? await listAppSources(sourcesPath, requestInfo.agentId)
+        : {};
       const sourcesData = {
         sourcesPath,
         ...(sources.files ? { sourceFiles: sources.files } : {}),
@@ -154,20 +188,9 @@ export const registerAppQueryTool = (server: McpServer) => {
       }),
     },
     async ({ appId, query: queryName, params, expand, backlinks }, requestInfo) => {
-      if (!requestInfo.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      const agent = await getAgentById(requestInfo.agentId);
-      const principal: RbacPrincipal = {
-        kind: "agent",
-        agentId: requestInfo.agentId,
-        isLead: agent?.isLead ?? false,
-      };
-      const decision = can({
-        principal,
-        verb: "app.use",
-        resource: { kind: "app", appId },
-        source: "mcp",
-      });
-      if (!decision.allow) return toolErr(decision.reason);
+      const auth = await authorizeAppRead(requestInfo, appId);
+      if ("refused" in auth) return auth.refused;
+      const { principal } = auth;
       const app = await getApp(appId);
       const query = app?.definition.queries?.[queryName];
       if (!app || !query) return toolErr(`App ${appId} or query "${queryName}" not found.`);

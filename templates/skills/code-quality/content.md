@@ -37,6 +37,7 @@ A brief in a design area passes when it carries one of: a linked design, a desig
 5. One logical change per PR. Conventional commit titles when the repo uses them.
 6. Review-fix round: fix the failure class, not the reported instance. For each blocking finding, list every map, table, cache and route that reads or writes the same state, and every reader that prefers one copy over another. Add a test for each interleaving or entry point that fails on the old head, not only for the reported one. When the finding carries a reproduction, run it on your head before you push. When `pr-review-fix-loop` is installed, load it for the round.
 7. A diff that changes UI layout (a new nav or stepper item, a header or top-bar change): before the first push, grep the repo's UI e2e specs for every route the diff touches and run them at every viewport the suite configures, mobile included. A widened header can time out a spec that never mentions the change.
+8. A PR that touches a UI route, page or app is not ready until a browser smoke of every touched route at desktop (1280 px) and mobile (390 px) is attached to the PR as screenshots or a recording. Use the deployment's browser QA skill when one is installed.
 
 ## Write the PR body
 

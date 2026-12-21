@@ -1,3 +1,4 @@
+import { extensionActorId } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import {
@@ -29,8 +30,10 @@ import {
 } from "../http/apps";
 import { can, type RbacPrincipal } from "../rbac";
 import { withOntologySourceTask } from "../workflows/ontology-dispatch";
+import { appOwnerExtensionId, outOfScope } from "./extension-scope";
 import {
   createToolRegistrar,
+  requestExtension,
   type SwarmToolResult,
   swarmToolOutputSchema,
   toolErr,
@@ -100,21 +103,36 @@ export function registerAppRowTools(server: McpServer) {
         outputSchema: swarmToolOutputSchema(output),
       },
       async (args, info) => {
-        if (!info.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+        const extension = requestExtension(info);
+        if (!extension && !info.agentId) {
+          return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+        }
         const { appId, model: modelName } = z.object(base).parse(args);
-        const agent = await getAgentById(info.agentId);
-        const principal: RbacPrincipal = {
-          kind: "agent",
-          agentId: info.agentId,
-          isLead: agent?.isLead ?? false,
-        };
+        let principal: RbacPrincipal;
+        let actor: string;
+        if (extension) {
+          principal = extension;
+          actor = extensionActorId(extension);
+        } else {
+          const agent = await getAgentById(info.agentId!);
+          principal = {
+            kind: "agent",
+            agentId: info.agentId!,
+            isLead: agent?.isLead ?? false,
+          };
+          actor = `agent:${info.agentId!}`;
+        }
         const decision = can({
           principal,
           verb: "app.use",
-          resource: { kind: "app", appId },
+          resource: extension
+            ? { kind: "app", appId, managedByExtensionId: await appOwnerExtensionId(appId) }
+            : { kind: "app", appId },
           source: "mcp",
         });
-        if (!decision.allow) return toolErr(decision.reason);
+        if (!decision.allow) {
+          return extension ? outOfScope("app", appId) : toolErr(decision.reason);
+        }
         const app = await getApp(appId);
         if (!app) return toolErr("App not found.");
         if (appDefinitionNeedsRepair(app))
@@ -122,7 +140,7 @@ export function registerAppRowTools(server: McpServer) {
         if (!Object.hasOwn(app.definition.models, modelName)) return toolErr("Model not found.");
         try {
           return await withOntologySourceTask(info.sourceTaskId, () =>
-            operation(args, app.definition.models[modelName]!, `agent:${info.agentId}`, {
+            operation(args, app.definition.models[modelName]!, actor, {
               models: app.definition.models,
               principal,
             }),

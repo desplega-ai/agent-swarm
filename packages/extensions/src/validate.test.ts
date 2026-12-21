@@ -420,4 +420,177 @@ describe("manifest schema diagnostics", () => {
       });
     }
   });
+
+  test("rejects built-in-only metadata fields in external and built-in manifests", () => {
+    const manifestWith = (extra: Record<string, unknown>) => ({
+      ...baseManifest,
+      ...extra,
+    });
+    const cases: Array<[string, unknown, string]> = [
+      ["top-level retired", manifestWith({ retired: ["old"] }), 'Unrecognized key: "retired"'],
+      [
+        "skill systemDefault",
+        {
+          ...baseManifest,
+          assets: {
+            skills: [{ dir: "skills/swarm-reports-guide", systemDefault: true }],
+          },
+        },
+        'Unrecognized key: "systemDefault"',
+      ],
+      [
+        "schedule autoEnableCandidate",
+        {
+          ...baseManifest,
+          assets: {
+            schedules: [
+              {
+                name: "swarm-reports-morning",
+                task: "prompts/morning.md",
+                cronExpression: "0 9 * * *",
+                autoEnableCandidate: true,
+              },
+            ],
+          },
+        },
+        'Unrecognized key: "autoEnableCandidate"',
+      ],
+      [
+        "script adoptHashes",
+        {
+          ...baseManifest,
+          assets: {
+            scripts: [
+              {
+                name: "swarm-reports-daily",
+                file: "scripts/daily-report.ts",
+                description: "Daily",
+                adoptHashes: ["abc"],
+              },
+            ],
+          },
+        },
+        'Unrecognized key: "adoptHashes"',
+      ],
+    ];
+    for (const [label, manifest, expected] of cases) {
+      const strict = validateBundleStructure({ manifest, files: baseFiles });
+      expect(strict.ok, `${label} (default)`).toBe(false);
+      if (!strict.ok) expect(strict.diagnostics.join("\n")).toContain(expected);
+
+      const builtin = validateBundleStructure(
+        { manifest, files: baseFiles },
+        { requireNamePrefix: false, allowBuiltinScheduleMetadata: true },
+      );
+      expect(builtin.ok, `${label} (builtin)`).toBe(false);
+      if (!builtin.ok) expect(builtin.diagnostics.join("\n")).toContain(expected);
+    }
+  });
+
+  test("trusted built-in options waive only prefix and seeded schedule metadata", () => {
+    const builtinManifest = {
+      name: "swarm-reports",
+      description: "Built-in reports",
+      version: "1.0.0",
+      runtime: "api",
+      assets: {
+        scripts: [{ name: "swarm-update-check", file: "scripts/check.ts", description: "Check" }],
+        workflows: [{ file: "workflows/dreaming.yaml" }],
+        schedules: [
+          {
+            name: "daily-swarm-update-check",
+            script: "swarm-update-check",
+            cronExpression: "0 9 * * *",
+            taskType: "Daily Agent-Swarm Update Check",
+            tags: ["operations", "release"],
+          },
+          {
+            name: "dreaming-daily",
+            workflow: "dreaming",
+            cronExpression: "0 3 * * *",
+            taskType: "Dreaming Daily Trigger",
+            tags: ["memory"],
+          },
+          {
+            name: "daily-status-report",
+            task: "prompts/daily.md",
+            cronExpression: "0 18 * * *",
+            taskType: "Daily Status Report",
+            tags: ["operations"],
+          },
+        ],
+      },
+    };
+    const files = {
+      "scripts/check.ts": "export default async () => 'ok';\n",
+      "workflows/dreaming.yaml": "name: dreaming\n",
+      "prompts/daily.md": "Summarize daily status.\n",
+    };
+
+    // Strict default rejects unprefixed names and legacy schedule metadata.
+    const rejected = validateBundleStructure({ manifest: builtinManifest, files });
+    expect(rejected.ok).toBe(false);
+
+    // Built-in options accept them while still checking structure and files.
+    const accepted = validateBundleStructure(
+      { manifest: builtinManifest, files },
+      { requireNamePrefix: false, allowBuiltinScheduleMetadata: true },
+    );
+    expect(accepted.ok).toBe(true);
+
+    // Reserved task types (any case) and duplicate names still fail under built-in options.
+    const reserved = validateBundleStructure(
+      {
+        manifest: {
+          ...builtinManifest,
+          assets: {
+            schedules: [
+              {
+                name: "daily-status-report",
+                task: "prompts/daily.md",
+                cronExpression: "0 18 * * *",
+                taskType: "Deferred",
+              },
+            ],
+          },
+        },
+        files: { "prompts/daily.md": "Hi\n" },
+      },
+      { requireNamePrefix: false, allowBuiltinScheduleMetadata: true },
+    );
+    expect(reserved.ok).toBe(false);
+    if (!reserved.ok) {
+      expect(reserved.diagnostics).toContain(
+        'assets.schedules.0.taskType: task type "Deferred" is reserved for the swarm',
+      );
+    }
+
+    // modelTier still belongs only to task targets, even under built-in options.
+    const strayModelTier = validateBundleStructure(
+      {
+        manifest: {
+          ...builtinManifest,
+          assets: {
+            scripts: builtinManifest.assets.scripts,
+            schedules: [
+              {
+                name: "daily-swarm-update-check",
+                script: "swarm-update-check",
+                cronExpression: "0 9 * * *",
+                modelTier: "smol",
+              },
+            ],
+          },
+        },
+        files: { "scripts/check.ts": files["scripts/check.ts"] },
+      },
+      { requireNamePrefix: false, allowBuiltinScheduleMetadata: true },
+    );
+    expect(strayModelTier.ok).toBe(false);
+    if (!strayModelTier.ok) {
+      expect(strayModelTier.diagnostics).toContain(
+        'assets.schedules.0.modelTier: schedule field "modelTier" belongs to another target',
+      );
+    }
+  });
 });

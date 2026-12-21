@@ -9939,12 +9939,12 @@ export interface paths {
         };
         /**
          * List the runtime grants of an extension
-         * @description Returns the operations granted to the active version and its content hash, and those prepared for a staged version. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Returns the operations granted to the active version and its content hash, and those prepared for a staged version. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         get: operations["extensions_runtime_grants_get"];
         /**
          * Replace the runtime grants of an extension
-         * @description Replaces the grants of one stored version with `operations` (at most 64). An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Replaces the grants of one stored version with `operations` (at most 64). An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         put: operations["extensions_runtime_grants_replace"];
         post?: never;
@@ -9957,7 +9957,7 @@ export interface paths {
         head?: never;
         /**
          * Add or remove runtime grants of an extension version
-         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         patch: operations["extensions_runtime_grants_change"];
         trace?: never;
@@ -35796,6 +35796,11 @@ export interface components {
              * @enum {string}
              */
             identityMode: "legacy" | "principal";
+            /**
+             * @description Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded.
+             * @enum {string}
+             */
+            source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
             createdAt: string;
             updatedAt: string;
         };
@@ -35918,6 +35923,83 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+        };
+        StoredExtensionManifest: {
+            $schema?: string;
+            name: string;
+            description: string;
+            version: string;
+            /** @enum {string} */
+            runtime: "api" | "worker";
+            assets: {
+                /** @description Bundle path of the hooks file. Optional: a package can ship only assets. */
+                hooks?: string;
+                scripts?: {
+                    /** @description Global script name. Must start with `<extension name>-`. */
+                    name: string;
+                    /** @description Bundle path of the script source. */
+                    file: string;
+                    description: string;
+                    /** @description Defaults to `description`. */
+                    intent?: string;
+                }[];
+                schedules?: {
+                    /** @description Schedule name. Must start with `<extension name>-`. */
+                    name: string;
+                    description?: string;
+                    /** @description Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`. */
+                    script?: string;
+                    /** @description Target: the `name` of a workflow file declared in `assets.workflows`. */
+                    workflow?: string;
+                    /** @description Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
+                    task?: string;
+                    /** @description Built-in schedule task type label (never a reserved swarm task type). */
+                    taskType?: string;
+                    /** @description `task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them. */
+                    tags?: string[];
+                    /**
+                     * @description `task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.
+                     * @enum {string}
+                     */
+                    modelTier?: "smol" | "regular" | "smart" | "ultra";
+                    cronExpression?: string;
+                    intervalMs?: number;
+                    timezone?: string;
+                    /** @description `script` targets only: the script arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                    /** @description Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value. */
+                    placeholders?: string[];
+                    /** @description Integrations that must be set up before it runs. */
+                    requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
+                }[];
+                workflows?: {
+                    /** @description Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
+                    file: string;
+                }[];
+                skills?: {
+                    /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    dir: string;
+                }[];
+                /** @description Reusable worker profiles. Installing one creates no agent and runs no setup script. */
+                agentProfiles?: {
+                    /** @description Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name. */
+                    name: string;
+                    /** @description Bundle directory holding the template `config.json` and the files that its `files` map declares. */
+                    dir: string;
+                }[];
+                /** @description Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows. */
+                apps?: {
+                    /** @description Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
+                    file: string;
+                }[];
+            };
+            /** Format: uri */
+            homepage?: string;
+            author?: string;
+            /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
+            toolSources?: ("mcp" | "native")[];
         };
         ExtensionLiveAsset: {
             /** @enum {string} */
@@ -37652,7 +37734,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry) */
+            /** @description The name belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -37744,7 +37826,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         extension: components["schemas"]["Extension"];
-                        manifest: components["schemas"]["ExtensionManifest"];
+                        manifest: components["schemas"]["StoredExtensionManifest"];
                         files: {
                             [key: string]: string;
                         };
