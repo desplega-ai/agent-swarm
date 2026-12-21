@@ -1,5 +1,13 @@
 import { sql } from "../db";
-import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import {
+  type ApiClient,
+  type ApiResponse,
+  asRecord,
+  asRecords,
+  asString,
+  expect,
+  expectStatus,
+} from "../http";
 import type { FixtureSut, Scenario } from "../run";
 import { legacyExtensionsFixture } from "./extension-helpers";
 import { callTool } from "./platformb-helpers";
@@ -125,10 +133,7 @@ async function addRow(api: ApiClient, appId: string, values: Json): Promise<stri
   return asString(asRecord(asRecord(response.json).row).id, "row id");
 }
 
-function expectManagedRefusal(
-  response: { status: number; json: unknown; text: string },
-  label: string,
-) {
+function expectManagedRefusal(response: ApiResponse, label: string) {
   expectStatus(response, [409], label);
   expect(
     asRecord(response.json).code === "managed_by_extension" &&
