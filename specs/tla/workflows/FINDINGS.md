@@ -1825,3 +1825,27 @@ Every verdict comes from the cache (the `.tla`, the configs and tla2tools are un
 their verdicts and distinct-state counts from the #4236 table above, including `Workflows.cfg`
 (`JoinWaitsForBranches` violated, CX20, 209,315 distinct states). `Long.cfg` was not re-run, so it
 has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #4311, #4328 and #4334 (`main` @ `8707762389`)
+
+#4311 adds a third run principal, `{ ok: "extension" }`: `decideWorkflowRunPrincipal` returns it for a
+workflow a principal-mode extension's package manages, after one more read inside the run-start
+transaction. The `swarm-script` executor runs that run's nodes as the extension, the `sub-workflow`
+executor refuses it with a `failed` result before any child start, and the script history row
+records the extension as its actor. #4334 refuses, in `buildInitialRunState`, a run of such a
+workflow whose input names a server reference (a secret or env value); the refusal returns a
+`failed` initial state before the run row exists, exactly like the input resolution failure next to
+it. #4328 only adds `creatorExtensionId` to the `task.created` event `createTaskExtended` emits after
+commit. None adds a run or step write, moves a guard or changes an ordering: the principal and the
+sub-workflow refusal are the `fail` outcome `XRun` already picks, and the start refusal is the
+readiness-style setup failure the model leaves out (its trigger always starts the run). The `.tla`
+and `.cfg` files are unchanged. ACTIONS.md re-pins every shifted line (`engine.ts` +1 / +7 / +17,
+`run-principal.ts` +10 / +16 / +22, `script-step-runs.ts` +1 / +3, `sub-workflow.ts` +7, `db.ts`
++1 / +4 / +5, `storage/workflows.ts` +1 / +3) and notes the three changes in the `IStart` and
+`XChild` rows and the readiness note.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 52 checked configs keep
+their verdicts and distinct-state counts from the #4236 table above, including `Workflows.cfg`
+(`JoinWaitsForBranches` violated, CX20, 209,315 distinct states). `Long.cfg` was not re-run, so it
+has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.
