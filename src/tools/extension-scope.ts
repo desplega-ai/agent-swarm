@@ -90,21 +90,38 @@ export function tooManyActiveRuns(): SwarmToolResult {
   );
 }
 
-/** True when the extension's package manages the live workflow or script. */
+/** True when the extension's package manages the live workflow, script or app. */
 export async function extensionManages(
   extension: ExtensionPrincipal,
-  kind: "workflow" | "script",
+  kind: "workflow" | "script" | "app",
   assetId: string,
 ): Promise<boolean> {
   return (await principalAssetOwner(kind, assetId))?.extensionId === extension.extensionId;
 }
 
-/** The IDs of the workflows that the extension's package manages. */
-export async function managedWorkflowIds(extension: ExtensionPrincipal): Promise<Set<string>> {
+/** The principal-mode extension whose package currently manages `appId`, or null. */
+export async function appOwnerExtensionId(appId: string): Promise<string | null> {
+  return (await principalAssetOwner("app", appId))?.extensionId ?? null;
+}
+
+async function managedAssetIds(
+  extension: ExtensionPrincipal,
+  kind: "workflow" | "app",
+): Promise<Set<string>> {
   const rows = await getStorage().repos.extensions.listAssets(extension.extensionId);
   return new Set(
-    rows.filter((row) => row.kind === "workflow" && row.state === "managed").map((r) => r.assetId),
+    rows.filter((row) => row.kind === kind && row.state === "managed").map((r) => r.assetId),
   );
+}
+
+/** The IDs of the workflows that the extension's package manages. */
+export async function managedWorkflowIds(extension: ExtensionPrincipal): Promise<Set<string>> {
+  return managedAssetIds(extension, "workflow");
+}
+
+/** The IDs of the apps that the extension's package manages. */
+export async function managedAppIds(extension: ExtensionPrincipal): Promise<Set<string>> {
+  return managedAssetIds(extension, "app");
 }
 
 /**

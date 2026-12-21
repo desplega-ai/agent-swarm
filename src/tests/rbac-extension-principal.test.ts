@@ -93,6 +93,62 @@ describe("can() with an extension principal", () => {
     expect(allows(running("cancel-task"), "task.cancel.own", own)).toBe(false);
   });
 
+  test("a granted app tool's app.use check passes only on an app that its package manages", () => {
+    const ownApp: RbacResource = { kind: "app", appId: "app-1", managedByExtensionId: "ext-1" };
+    const otherApp: RbacResource = { kind: "app", appId: "app-2", managedByExtensionId: "ext-2" };
+    const detachedApp: RbacResource = { kind: "app", appId: "app-3", managedByExtensionId: null };
+    const uncheckedApp: RbacResource = { kind: "app", appId: "app-4" };
+    const running = (tool: string, operations: readonly string[] = [tool]) => ({
+      ...extension(operations),
+      tool,
+    });
+    const appUseTools = [
+      "app-get",
+      "app-query",
+      "app-rows-list",
+      "app-row-get",
+      "app-row-create",
+      "app-rows-create",
+      "app-row-patch",
+      "app-row-delete",
+      "app-rows-delete",
+    ];
+    for (const tool of appUseTools) {
+      expect(allows(running(tool), "app.use", ownApp)).toBe(true);
+      expect(allows(running(tool), "app.use", otherApp)).toBe(false);
+      expect(allows(running(tool), "app.use", detachedApp)).toBe(false);
+      expect(allows(running(tool), "app.use", uncheckedApp)).toBe(false);
+      expect(allows(running(tool, []), "app.use", ownApp)).toBe(false);
+      expect(allows(running(tool), "app.manage", ownApp)).toBe(false);
+      expect(
+        allows(running(tool), "task.read.own", {
+          kind: "task",
+          taskId: "t1",
+          creatorAgentId: "extension:ext-1@1",
+        }),
+      ).toBe(false);
+    }
+    // Outside a granted app tool, or inside a non-grantable app tool, app.use fails closed.
+    expect(allows(extension(appUseTools), "app.use", ownApp)).toBe(false);
+    expect(allows(running("app-get", ["app-query"]), "app.use", ownApp)).toBe(false);
+    for (const closed of ["app-action-run", "app-sync", "app-history", "app-diff", "app-upsert"]) {
+      expect(allows(running(closed, [closed, ...appUseTools]), "app.use", ownApp)).toBe(false);
+    }
+    expect(
+      decide({
+        principal: running("app-get"),
+        verb: "app.use",
+        resource: detachedApp,
+        source: "mcp",
+      }),
+    ).toEqual({
+      allow: false,
+      reason:
+        "an extension gets 'app.use' only on an app that its package manages, inside a granted tool",
+      missing: "app.use",
+    });
+  });
+
   test("the KV state operations need no grant, and each call is limited to one namespace", () => {
     for (const op of EXTENSION_STATE_OPERATIONS) {
       expect(allows(extension(), "extension.runtime", operation(op))).toBe(true);

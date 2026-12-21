@@ -65,7 +65,16 @@ export type RbacResource =
   /** Target-agent resources (profile, context, skills-for-agent). */
   | { kind: "agent"; agentId: string }
   | { kind: "kv-namespace"; namespace: string }
-  | { kind: "app"; appId: string }
+  | {
+      kind: "app";
+      appId: string;
+      /**
+       * Principal-mode extension whose package currently manages this app (`extension_assets`
+       * state `managed`). Set only by tools that check app ownership for an extension principal;
+       * absent fails closed in `can()`.
+       */
+      managedByExtensionId?: string | null;
+    }
   /** Skills, mcp-servers, memory entries, scripts. */
   | { kind: "owned"; ownerAgentId?: string | null; scope?: string }
   /** An omitted extensionId denotes a new install; existing rows retain their creator. */
