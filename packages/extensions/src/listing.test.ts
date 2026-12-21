@@ -20,8 +20,8 @@ const SIMPLE_EXAMPLE = {
       detail: "Hook: pre.task.create",
     },
     {
-      id: "pkg",
-      type: "package" as const,
+      id: "ext",
+      type: "extension" as const,
       verb: "Decides",
       detail: "Asks a decision model before it wakes an agent",
     },
@@ -37,8 +37,8 @@ const SIMPLE_EXAMPLE = {
     },
   ],
   edges: [
-    { id: "e-in", source: "event", target: "pkg", tone: "incoming" as const },
-    { id: "e-out", source: "pkg", target: "result", tone: "blocked" as const },
+    { id: "e-in", source: "event", target: "ext", tone: "incoming" as const },
+    { id: "e-out", source: "ext", target: "result", tone: "blocked" as const },
   ],
 };
 
@@ -200,7 +200,7 @@ describe("ExtensionListingSchema (author-written)", () => {
     expect(ExtensionExampleSchema.safeParse({ version: 1.5, scenes: [] }).success).toBe(false);
     expect(ExtensionExampleSchema.safeParse({ version: 1, scenes: [] }).success).toBe(false);
 
-    // Missing package node
+    // Missing extension node (and old "package" node type is rejected)
     expect(
       ExtensionExampleSchema.safeParse({
         ...SIMPLE_EXAMPLE,
@@ -208,6 +208,16 @@ describe("ExtensionListingSchema (author-written)", () => {
           SIMPLE_EXAMPLE.nodes[0],
           SIMPLE_EXAMPLE.nodes[2],
           { ...SIMPLE_EXAMPLE.nodes[2], id: "r2" },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      ExtensionExampleSchema.safeParse({
+        ...SIMPLE_EXAMPLE,
+        nodes: [
+          SIMPLE_EXAMPLE.nodes[0],
+          { id: "ext", type: "package", verb: "Decides" },
+          SIMPLE_EXAMPLE.nodes[2],
         ],
       }).success,
     ).toBe(false);
@@ -230,7 +240,7 @@ describe("ExtensionListingSchema (author-written)", () => {
         ...SIMPLE_EXAMPLE,
         edges: [
           SIMPLE_EXAMPLE.edges[0],
-          { id: "e-bad", source: "pkg", target: "missing", tone: "done" },
+          { id: "e-bad", source: "ext", target: "missing", tone: "done" },
         ],
       }).success,
     ).toBe(false);

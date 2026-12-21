@@ -45,7 +45,7 @@ export function buildExtensionManifestSchema(): string {
     $id: MANIFEST_SCHEMA_ID,
     title: "Agent Swarm extension manifest",
     description:
-      "Manifest for an Agent Swarm extension package (manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`, `workflow`, or `task`), which this schema checks. Zod (`ExtensionManifestSchema` and `isSafeBundlePath`) is the validation authority for refinements not expressible in JSON Schema.",
+      "Manifest for an Agent Swarm extension (manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`, `workflow`, or `task`), which this schema checks. Zod (`ExtensionManifestSchema` and `isSafeBundlePath`) is the validation authority for refinements not expressible in JSON Schema.",
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }

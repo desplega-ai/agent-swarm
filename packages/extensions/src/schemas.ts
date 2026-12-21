@@ -28,7 +28,7 @@ export const ExtensionScriptAssetSchema = z
     name: ExtensionAssetNameSchema.describe(
       "Global script name. Must start with `<extension name>-`.",
     ),
-    file: ExtensionBundlePathSchema.describe("Bundle path of the script source."),
+    file: ExtensionBundlePathSchema.describe("Relative file path of the script source."),
     description: z.string().min(1),
     intent: z.string().min(1).optional().describe("Defaults to `description`."),
   })
@@ -119,7 +119,7 @@ export const ExtensionScheduleAssetSchema = z
       "Target: the `name` of a workflow file declared in `assets.workflows`.",
     ),
     task: ExtensionBundlePathSchema.optional().describe(
-      "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
+      "Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
     ),
     taskType: z
       .string()
@@ -182,7 +182,7 @@ export function scheduleTargetOf(
 export const ExtensionWorkflowAssetSchema = z
   .object({
     file: ExtensionBundlePathSchema.describe(
-      "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`.",
+      "Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`.",
     ),
   })
   .strict();
@@ -191,7 +191,7 @@ export type ExtensionWorkflowAsset = z.infer<typeof ExtensionWorkflowAssetSchema
 export const ExtensionSkillAssetSchema = z
   .object({
     dir: ExtensionBundlePathSchema.describe(
-      "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`.",
+      "Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`.",
     ),
   })
   .strict();
@@ -203,7 +203,7 @@ export const ExtensionAgentProfileAssetSchema = z
       "Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name.",
     ),
     dir: ExtensionBundlePathSchema.describe(
-      "Bundle directory holding the template `config.json` and the files that its `files` map declares.",
+      "Relative directory path holding the template `config.json` and the files that its `files` map declares.",
     ),
   })
   .strict();
@@ -212,7 +212,7 @@ export type ExtensionAgentProfileAsset = z.infer<typeof ExtensionAgentProfileAss
 export const ExtensionAppAssetSchema = z
   .object({
     file: ExtensionBundlePathSchema.describe(
-      "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`.",
+      "Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`.",
     ),
   })
   .strict();
@@ -313,7 +313,7 @@ const ExtensionManifestBaseSchema = z
     assets: z
       .object({
         hooks: ExtensionBundlePathSchema.optional().describe(
-          "Bundle path of the hooks file. Optional: a package can ship only assets.",
+          "Relative file path of the hooks file. Optional: an extension can ship only assets.",
         ),
         // Readonly so a hooks file's `const manifest = {...} as const` satisfies the type.
         scripts: z.array(ExtensionScriptAssetSchema).readonly().optional(),

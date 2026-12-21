@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { bundleContentHash, verifyBundleHash } from "./hashes";
 import {
-  RegistryBundleResponseSchema,
   RegistryErrorResponseSchema,
-  RegistryListPackagesQuerySchema,
-  RegistryPackageDetailSchema,
-  RegistryPackageListResponseSchema,
-  RegistryPackageSummarySchema,
+  RegistryExtensionDetailSchema,
+  RegistryExtensionListResponseSchema,
+  RegistryExtensionSummarySchema,
+  RegistryExtensionVersionResponseSchema,
+  RegistryListExtensionsQuerySchema,
 } from "./registry";
 import { ExtensionManifestSchema } from "./schemas";
 
@@ -76,13 +76,13 @@ const VALID_SUMMARY = {
 };
 
 describe("registry schemas", () => {
-  test("accept valid list, search, detail, bundle, query, and error responses", () => {
-    expect(RegistryPackageListResponseSchema.safeParse({ packages: [VALID_SUMMARY] }).success).toBe(
-      true,
-    );
+  test("accept valid list, search, detail, version, query, and error responses", () => {
     expect(
-      RegistryPackageListResponseSchema.safeParse({
-        packages: [{ ...VALID_SUMMARY, score: 0.91 }],
+      RegistryExtensionListResponseSchema.safeParse({ extensions: [VALID_SUMMARY] }).success,
+    ).toBe(true);
+    expect(
+      RegistryExtensionListResponseSchema.safeParse({
+        extensions: [{ ...VALID_SUMMARY, score: 0.91 }],
       }).success,
     ).toBe(true);
 
@@ -98,39 +98,40 @@ describe("registry schemas", () => {
         },
       ],
     };
-    expect(RegistryPackageDetailSchema.safeParse(detail).success).toBe(true);
+    expect(RegistryExtensionDetailSchema.safeParse(detail).success).toBe(true);
     expect(
-      RegistryPackageDetailSchema.safeParse({ ...detail, readme: null, media: undefined }).success,
+      RegistryExtensionDetailSchema.safeParse({ ...detail, readme: null, media: undefined })
+        .success,
     ).toBe(true);
 
     expect(
-      RegistryBundleResponseSchema.safeParse({
+      RegistryExtensionVersionResponseSchema.safeParse({
         manifest: VALID_MANIFEST,
         files: VALID_FILES,
         contentHash: VALID_HASH,
       }).success,
     ).toBe(true);
 
-    expect(RegistryErrorResponseSchema.safeParse({ error: "Package not found" }).success).toBe(
+    expect(RegistryErrorResponseSchema.safeParse({ error: "Extension not found" }).success).toBe(
       true,
     );
 
     expect(
-      RegistryListPackagesQuerySchema.parse({ q: "slack", category: "Guardrails", limit: "25" }),
+      RegistryListExtensionsQuerySchema.parse({ q: "slack", category: "Guardrails", limit: "25" }),
     ).toEqual({
       q: "slack",
       category: "Guardrails",
       limit: 25,
     });
-    expect(RegistryListPackagesQuerySchema.safeParse({}).success).toBe(true);
-    expect(RegistryListPackagesQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
-    expect(RegistryListPackagesQuerySchema.safeParse({ limit: 101 }).success).toBe(false);
-    expect(RegistryListPackagesQuerySchema.safeParse({ q: "   " }).success).toBe(false);
+    expect(RegistryListExtensionsQuerySchema.safeParse({}).success).toBe(true);
+    expect(RegistryListExtensionsQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(RegistryListExtensionsQuerySchema.safeParse({ limit: 101 }).success).toBe(false);
+    expect(RegistryListExtensionsQuerySchema.safeParse({ q: "   " }).success).toBe(false);
   });
 
   test("forward compatibility accepts unknown fields, operations, events, and asset or need kinds", () => {
     const listWithExtras = {
-      packages: [
+      extensions: [
         {
           ...VALID_SUMMARY,
           events: ["post.task.completed", "future.event.v2"],
@@ -156,9 +157,9 @@ describe("registry schemas", () => {
       ],
       nextCursor: "cursor-2",
     };
-    const parsedList = RegistryPackageListResponseSchema.parse(listWithExtras);
-    expect(parsedList.packages[0]?.example).toEqual({ version: 2, scenes: [] });
-    expect(parsedList.packages[0]?.assets[0]).toEqual({
+    const parsedList = RegistryExtensionListResponseSchema.parse(listWithExtras);
+    expect(parsedList.extensions[0]?.example).toEqual({ version: 2, scenes: [] });
+    expect(parsedList.extensions[0]?.assets[0]).toEqual({
       kind: "schedule",
       name: "demo-daily",
       description: "Run daily",
@@ -178,10 +179,10 @@ describe("registry schemas", () => {
       ],
       changelogUrl: "https://registry.agent-swarm.dev/changelog",
     };
-    expect(RegistryPackageDetailSchema.safeParse(detailWithExtras).success).toBe(true);
+    expect(RegistryExtensionDetailSchema.safeParse(detailWithExtras).success).toBe(true);
 
     expect(
-      RegistryBundleResponseSchema.safeParse({
+      RegistryExtensionVersionResponseSchema.safeParse({
         manifest: VALID_MANIFEST,
         files: VALID_FILES,
         contentHash: VALID_HASH,
@@ -191,43 +192,43 @@ describe("registry schemas", () => {
 
     expect(
       RegistryErrorResponseSchema.safeParse({
-        error: "Package not found",
+        error: "Extension not found",
         code: "not_found",
       }).success,
     ).toBe(true);
   });
 
-  test("reject malformed hashes, unsafe bundle paths, bad URLs, and invalid enums", () => {
+  test("reject malformed hashes, unsafe file paths, bad URLs, and invalid enums", () => {
     expect(
-      RegistryPackageSummarySchema.safeParse({
+      RegistryExtensionSummarySchema.safeParse({
         ...VALID_SUMMARY,
         contentHash: VALID_HASH.toUpperCase(),
       }).success,
     ).toBe(false);
 
     expect(
-      RegistryPackageSummarySchema.safeParse({
+      RegistryExtensionSummarySchema.safeParse({
         ...VALID_SUMMARY,
         contentHash: "short",
       }).success,
     ).toBe(false);
 
     expect(
-      RegistryPackageSummarySchema.safeParse({
+      RegistryExtensionSummarySchema.safeParse({
         ...VALID_SUMMARY,
         pricing: { kind: "enterprise" },
       }).success,
     ).toBe(false);
 
     expect(
-      RegistryPackageSummarySchema.safeParse({
+      RegistryExtensionSummarySchema.safeParse({
         ...VALID_SUMMARY,
         source: "inline",
       }).success,
     ).toBe(false);
 
     expect(
-      RegistryBundleResponseSchema.safeParse({
+      RegistryExtensionVersionResponseSchema.safeParse({
         manifest: VALID_MANIFEST,
         files: { "../escape.ts": "bad" },
         contentHash: VALID_HASH,
@@ -235,7 +236,7 @@ describe("registry schemas", () => {
     ).toBe(false);
 
     expect(
-      RegistryBundleResponseSchema.safeParse({
+      RegistryExtensionVersionResponseSchema.safeParse({
         manifest: VALID_MANIFEST,
         files: { "/abs.ts": "bad" },
         contentHash: VALID_HASH,
@@ -243,7 +244,7 @@ describe("registry schemas", () => {
     ).toBe(false);
 
     expect(
-      RegistryPackageDetailSchema.safeParse({
+      RegistryExtensionDetailSchema.safeParse({
         ...VALID_SUMMARY,
         icon: "javascript:alert(1)",
         manifest: VALID_MANIFEST,
@@ -255,7 +256,7 @@ describe("registry schemas", () => {
 });
 
 describe("verifyBundleHash", () => {
-  test("verifies a valid bundle and normalizes manifest and file key order", () => {
+  test("verifies a valid extension version and normalizes manifest and file key order", () => {
     const reorderedManifest = {
       version: "1.0.0",
       runtime: "api",
@@ -316,7 +317,7 @@ describe("verifyBundleHash", () => {
     }
   });
 
-  test("rejects when expectedHash from the list disagrees with the bundle hash", () => {
+  test("rejects when expectedHash from the list disagrees with the computed hash", () => {
     const otherHash = "0".repeat(64);
     const result = verifyBundleHash(
       {

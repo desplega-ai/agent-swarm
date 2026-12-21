@@ -1,5 +1,5 @@
 /**
- * Generate the OpenAPI 3.1 spec for the remote extension package registry API.
+ * Generate the OpenAPI 3.1 spec for the remote extension registry API.
  *
  * Source: `packages/extensions/src/registry.ts`, `packages/extensions/src/listing.ts`,
  *         and `packages/extensions/src/schemas.ts`
@@ -16,13 +16,13 @@ import {
 } from "@asteasolutions/zod-to-openapi";
 import {
   REGISTRY_API_VERSION,
-  REGISTRY_BUNDLE_PATH_PATTERN,
   REGISTRY_DEFAULT_URL,
-  RegistryBundleResponseSchema,
+  REGISTRY_FILE_PATH_PATTERN,
   RegistryErrorResponseSchema,
-  RegistryListPackagesQuerySchema,
-  RegistryPackageDetailSchema,
-  RegistryPackageListResponseSchema,
+  RegistryExtensionDetailSchema,
+  RegistryExtensionListResponseSchema,
+  RegistryExtensionVersionResponseSchema,
+  RegistryListExtensionsQuerySchema,
 } from "@desplega/extensions/registry";
 import { ExtensionNameSchema, SemverSchema } from "@desplega/extensions/schemas";
 import * as z from "zod";
@@ -44,7 +44,7 @@ export function generateRegistryOpenApiSpec(): string {
     type: "http",
     scheme: "bearer",
     description:
-      "Optional bearer token (`Authorization: Bearer <token>`), reserved for paid packages in a future release and unused in v1.",
+      "Optional bearer token (`Authorization: Bearer <token>`), reserved for paid extensions in a future release and unused in v1.",
   });
 
   // Empty `{}` marks bearer auth optional (reserved and unused in v1).
@@ -54,56 +54,59 @@ export function generateRegistryOpenApiSpec(): string {
 
   registry.registerPath({
     method: "get",
-    path: "/v1/packages",
-    operationId: "registry_list_packages",
-    summary: "List or search extension packages",
+    path: "/v1/extensions",
+    operationId: "registry_list_extensions",
+    summary: "List or search extensions",
     description:
-      "Returns all registry packages or ranked fuzzy search matches. At build time, the registry indexes name, title, description, category, tags, highlights, and asset names with Orama. When `q` is supplied, typo-tolerant matches are returned in score order with `score` set on each item. When `q` is omitted, the full list is returned without `score`.",
-    tags: ["Packages"],
+      "Returns all registry extensions or ranked fuzzy search matches. At build time, the registry indexes name, title, description, category, tags, highlights, and asset names with Orama. When `q` is supplied, typo-tolerant matches are returned in score order with `score` set on each item. When `q` is omitted, the full list is returned without `score`.",
+    tags: ["Extensions"],
     security,
-    request: { query: RegistryListPackagesQuerySchema },
+    request: { query: RegistryListExtensionsQuerySchema },
     responses: {
-      200: jsonResponse("Matching or full list of packages.", RegistryPackageListResponseSchema),
+      200: jsonResponse(
+        "Matching or full list of extensions.",
+        RegistryExtensionListResponseSchema,
+      ),
     },
   });
 
   registry.registerPath({
     method: "get",
-    path: "/v1/packages/{name}",
-    operationId: "registry_get_package",
-    summary: "Get extension package details",
+    path: "/v1/extensions/{name}",
+    operationId: "registry_get_extension",
+    summary: "Get extension details",
     description:
-      "Returns one package with its resolved listing fields, manifest, README, and published versions.",
-    tags: ["Packages"],
+      "Returns one extension with its resolved listing fields, manifest, README, and published versions.",
+    tags: ["Extensions"],
     security,
-    request: { params: z.object({ name: ExtensionNameSchema.describe("Package slug.") }) },
+    request: { params: z.object({ name: ExtensionNameSchema.describe("Extension slug.") }) },
     responses: {
-      200: jsonResponse("Package details.", RegistryPackageDetailSchema),
-      404: res404("Package"),
+      200: jsonResponse("Extension details.", RegistryExtensionDetailSchema),
+      404: res404("Extension"),
     },
   });
 
   registry.registerPath({
     method: "get",
-    path: "/v1/packages/{name}/versions/{version}/bundle",
-    operationId: "registry_get_package_bundle",
-    summary: "Download an extension package bundle",
+    path: "/v1/extensions/{name}/versions/{version}",
+    operationId: "registry_get_extension_version",
+    summary: "Download an extension version",
     description:
-      "Returns `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. Callers parse `manifest` with `ExtensionManifestSchema`, compute `bundleContentHash(manifest, files)`, and refuse install on a hash mismatch.",
-    tags: ["Packages"],
+      "Returns `{ manifest, files, contentHash }` in the format the swarm installer expects. Callers parse `manifest` with `ExtensionManifestSchema`, compute `bundleContentHash(manifest, files)`, and refuse install on a hash mismatch.",
+    tags: ["Extensions"],
     security,
     request: {
       params: z.object({
-        name: ExtensionNameSchema.describe("Package slug."),
-        version: SemverSchema.describe("Semantic version of the package."),
+        name: ExtensionNameSchema.describe("Extension slug."),
+        version: SemverSchema.describe("Semantic version of the extension."),
       }),
     },
     responses: {
       200: jsonResponse(
-        "Package bundle with manifest, files, and content hash.",
-        RegistryBundleResponseSchema,
+        "Extension version with manifest, files, and content hash.",
+        RegistryExtensionVersionResponseSchema,
       ),
-      404: res404("Package or version"),
+      404: res404("Extension or version"),
     },
   });
 
@@ -113,8 +116,8 @@ export function generateRegistryOpenApiSpec(): string {
       title: "Agent Swarm Extension Registry API",
       version: REGISTRY_API_VERSION,
       description:
-        "Read-only contract for the remote Agent Swarm extension package registry. " +
-        "Every package is visible to every swarm in v1 (bearer auth is optional and reserved for paid packages later). " +
+        "Read-only contract for the remote Agent Swarm extension registry. " +
+        "Every extension is visible to every swarm in v1 (bearer auth is optional and reserved for paid extensions later). " +
         "Search runs against a build-time Orama index with typo-tolerant ranking. " +
         "Response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) preserve forward compatibility.",
     },
@@ -122,18 +125,20 @@ export function generateRegistryOpenApiSpec(): string {
   });
 
   // OpenAPI 3.1 / JSON Schema 2020-12 `propertyNames` is not emitted by
-  // zod-to-openapi for z.record(). Attach the bundle-path pattern and 256-char
+  // zod-to-openapi for z.record(). Attach the file-path pattern and 256-char
   // cap here. Zod (`isSafeBundlePath`) remains the validation authority.
-  const bundleSchema = doc.components?.schemas?.RegistryBundleResponse as
+  const versionSchema = doc.components?.schemas?.RegistryExtensionVersionResponse as
     | { properties?: { files?: Record<string, unknown> } }
     | undefined;
-  const filesSchema = bundleSchema?.properties?.files;
-  if (!filesSchema) throw new Error("RegistryBundleResponse schema is missing properties.files");
+  const filesSchema = versionSchema?.properties?.files;
+  if (!filesSchema) {
+    throw new Error("RegistryExtensionVersionResponse schema is missing properties.files");
+  }
   filesSchema.propertyNames = {
     type: "string",
     minLength: 1,
     maxLength: 256,
-    pattern: REGISTRY_BUNDLE_PATH_PATTERN,
+    pattern: REGISTRY_FILE_PATH_PATTERN,
   };
 
   return `${JSON.stringify(doc, null, 2)}\n`;

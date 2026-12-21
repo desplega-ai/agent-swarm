@@ -113,7 +113,7 @@ jobs:
           # load-bearing for this job since the workspace migration. The Dockerfiles
           # feed the Bun version-pin check (check:bun-version); Dockerfile.worker and
           # packages/ui-e2e/package.json feed the Playwright pin check.
-          LINT=$(match '^(src/|packages/(extensions|model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|resource-writes|unit-test-allowlist|test-ports|(boot-transactions|business-use)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema|listing-schema)\.ts$|docs-site/public/schemas/v1/|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
+          LINT=$(match '^(src/|packages/(extensions|model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|resource-writes|unit-test-allowlist|test-ports|(boot-transactions|business-use|builtin-extension-groups)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/(extensions|workflows|schedules)/|scripts/build-extension-(catalog|manifest-schema|listing-schema)\.ts$|docs-site/public/schemas/v1/|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
 
           # tests: src/ + scripts that tests import + lockfile/tsconfig + bunfig ([test]
           # preload + pathIgnorePatterns) + member manifests (root frozen install).
@@ -139,7 +139,7 @@ jobs:
           #   the four scripts        the checkers, generators, and vendor sync
           #   src/be/seed-skills/     seeder + generated manifest
           #   skill-fs-writer.ts      the FS reconcile the tests cover
-          SEED_SKILLS=$(match '^(templates/skills/|templates/ai-toolbox\.manifest\.json$|plugin/skills/|plugin/pi-skills/|plugin/commands/|Dockerfile\.worker$|src/be/seed-skills/|src/utils/skill-fs-writer\.ts$|scripts/(build-seed-skill-files|build-skill-md|check-skill-sources|sync-ai-toolbox-skills|build-docs-index)\.ts$|docs-site/content/docs/|apps/ui/src/lib/integrations-catalog\.ts$)')
+          SEED_SKILLS=$(match '^(templates/skills/|templates/ai-toolbox\.manifest\.json$|plugin/skills/|plugin/pi-skills/|plugin/commands/|Dockerfile\.worker$|src/be/seed-skills/|src/be/extensions/builtin-(groups|catalog)\.ts$|src/utils/skill-fs-writer\.ts$|scripts/(build-seed-skill-files|build-skill-md|check-skill-sources|check-builtin-extension-groups|sync-ai-toolbox-skills|build-docs-index)\.ts$|docs-site/content/docs/|apps/ui/src/lib/integrations-catalog\.ts$)')
 
           # Extension declarations follow transitive TypeScript imports. Provider-only
           # changes can reorder emitted unions without changing the contract source.
@@ -348,6 +348,7 @@ jobs:
           bun run check:extension-schema
           bun run check:extension-listing-schema
           bun run check:import-schema
+          bun run check:builtin-extension-groups
 
       # scripts/vendor/gitleaks/gitleaks.toml is converted to src/utils/secret-rules.generated.ts;
       # the check also verifies the vendored body against its pinned sha256.
@@ -1503,6 +1504,9 @@ jobs:
 
       - name: Check swarm-docs index freshness
         run: bun run check:docs-index
+
+      - name: Check built-in extension groups
+        run: bun run check:builtin-extension-groups
 
       - name: Run skill seeder tests
         # LINT/TEST do not match templates/, so these would not otherwise run for

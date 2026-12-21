@@ -3,7 +3,7 @@
   "info": {
     "title": "Agent Swarm Extension Registry API",
     "version": "1.0.0",
-    "description": "Read-only contract for the remote Agent Swarm extension package registry. Every package is visible to every swarm in v1 (bearer auth is optional and reserved for paid packages later). Search runs against a build-time Orama index with typo-tolerant ranking. Response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) preserve forward compatibility."
+    "description": "Read-only contract for the remote Agent Swarm extension registry. Every extension is visible to every swarm in v1 (bearer auth is optional and reserved for paid extensions later). Search runs against a build-time Orama index with typo-tolerant ranking. Response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) preserve forward compatibility."
   },
   "servers": [
     {
@@ -16,26 +16,26 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Optional bearer token (`Authorization: Bearer <token>`), reserved for paid packages in a future release and unused in v1."
+        "description": "Optional bearer token (`Authorization: Bearer <token>`), reserved for paid extensions in a future release and unused in v1."
       }
     },
     "schemas": {
-      "RegistryPackageListResponse": {
+      "RegistryExtensionListResponse": {
         "type": "object",
         "properties": {
-          "packages": {
+          "extensions": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/RegistryPackageSummary"
+              "$ref": "#/components/schemas/RegistryExtensionSummary"
             },
-            "description": "Matching packages (ranked with `score` when `q` is supplied, or the full list without `score` when `q` is omitted)."
+            "description": "Matching extensions (ranked with `score` when `q` is supplied, or the full list without `score` when `q` is omitted)."
           }
         },
         "required": [
-          "packages"
+          "extensions"
         ]
       },
-      "RegistryPackageSummary": {
+      "RegistryExtensionSummary": {
         "allOf": [
           {
             "$ref": "#/components/schemas/ResolvedExtensionListing"
@@ -149,7 +149,7 @@
                         "type": {
                           "type": "string",
                           "enum": [
-                            "package"
+                            "extension"
                           ]
                         },
                         "verb": {
@@ -341,7 +341,7 @@
                   "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
                 }
               ],
-              "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+              "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
             }
           },
           "video": {
@@ -553,7 +553,7 @@
             "minLength": 1,
             "maxLength": 256,
             "pattern": "^(?:(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)(?:\\/(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)*$",
-            "description": "Bundle file path when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules."
+            "description": "Relative file path inside the extension when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules."
           },
           "preview": {
             "anyOf": [
@@ -569,7 +569,7 @@
                 "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
               }
             ],
-            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
           }
         },
         "required": [
@@ -602,7 +602,7 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "description": "Package slug matching manifest.name."
+            "description": "Extension slug matching manifest.name."
           },
           "title": {
             "type": "string",
@@ -632,7 +632,7 @@
               "maxLength": 200
             },
             "maxItems": 3,
-            "description": "Up to three short lines describing what the package does."
+            "description": "Up to three short lines describing what the extension does."
           },
           "icon": {
             "anyOf": [
@@ -648,7 +648,7 @@
                 "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
               }
             ],
-            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
           },
           "cover": {
             "anyOf": [
@@ -664,7 +664,7 @@
                 "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
               }
             ],
-            "description": "Safe relative POSIX path inside the package folder or an HTTP(S) URL."
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
           },
           "related": {
             "type": "array",
@@ -687,7 +687,7 @@
           },
           "description": {
             "type": "string",
-            "description": "Short description from the package manifest."
+            "description": "Short description from the extension manifest."
           },
           "version": {
             "type": "string",
@@ -709,7 +709,7 @@
               "catalog",
               "registry"
             ],
-            "description": "Origin of this package listing."
+            "description": "Origin of this extension listing."
           },
           "media": {
             "$ref": "#/components/schemas/ExtensionListingMedia"
@@ -741,7 +741,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Hook event names subscribed by package code. Open strings for forward compatibility."
+            "description": "Hook event names subscribed by extension hooks. Open strings for forward compatibility."
           },
           "operations": {
             "type": "array",
@@ -749,14 +749,14 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Runtime operations the package code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility."
+            "description": "Runtime operations the extension code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility."
           },
           "assets": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ExtensionListingAsset"
             },
-            "description": "Bundled assets computed from the manifest and merged with author preview overrides."
+            "description": "Assets computed from the manifest and merged with author preview overrides."
           },
           "accent": {
             "$ref": "#/components/schemas/ExtensionListingAccent"
@@ -787,10 +787,10 @@
           "contentHash"
         ]
       },
-      "RegistryPackageDetail": {
+      "RegistryExtensionDetail": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/RegistryPackageSummary"
+            "$ref": "#/components/schemas/RegistryExtensionSummary"
           },
           {
             "type": "object",
@@ -808,9 +808,9 @@
               "versions": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/RegistryPackageVersion"
+                  "$ref": "#/components/schemas/RegistryExtensionVersion"
                 },
-                "description": "Published versions of this package."
+                "description": "Published versions of this extension."
               }
             },
             "required": [
@@ -852,7 +852,7 @@
               "hooks": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of the hooks file. Optional: a package can ship only assets."
+                "description": "Relative file path of the hooks file. Optional: an extension can ship only assets."
               },
               "scripts": {
                 "type": "array",
@@ -868,7 +868,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of the script source."
+                      "description": "Relative file path of the script source."
                     },
                     "description": {
                       "type": "string",
@@ -918,7 +918,7 @@
                     "task": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
+                      "description": "Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
                     },
                     "taskType": {
                       "type": "string",
@@ -1002,7 +1002,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                      "description": "Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
                     }
                   },
                   "required": [
@@ -1019,7 +1019,7 @@
                     "dir": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                      "description": "Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
                     }
                   },
                   "required": [
@@ -1042,7 +1042,7 @@
                     "dir": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+                      "description": "Relative directory path holding the template `config.json` and the files that its `files` map declares."
                     }
                   },
                   "required": [
@@ -1061,7 +1061,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+                      "description": "Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
                     }
                   },
                   "required": [
@@ -1104,7 +1104,7 @@
         ],
         "additionalProperties": false
       },
-      "RegistryPackageVersion": {
+      "RegistryExtensionVersion": {
         "type": "object",
         "properties": {
           "version": {
@@ -1142,7 +1142,7 @@
           "error"
         ]
       },
-      "RegistryBundleResponse": {
+      "RegistryExtensionVersionResponse": {
         "type": "object",
         "properties": {
           "manifest": {
@@ -1153,7 +1153,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Map of safe relative POSIX bundle paths (no leading slash, backslashes, null bytes, or empty, dot, or parent segments, at most 256 characters) to UTF-8 file text.",
+            "description": "Map of safe relative POSIX file paths (no leading slash, backslashes, null bytes, or empty, dot, or parent segments, at most 256 characters) to UTF-8 file text.",
             "propertyNames": {
               "type": "string",
               "minLength": 1,
@@ -1177,13 +1177,13 @@
     "parameters": {}
   },
   "paths": {
-    "/v1/packages": {
+    "/v1/extensions": {
       "get": {
-        "operationId": "registry_list_packages",
-        "summary": "List or search extension packages",
-        "description": "Returns all registry packages or ranked fuzzy search matches. At build time, the registry indexes name, title, description, category, tags, highlights, and asset names with Orama. When `q` is supplied, typo-tolerant matches are returned in score order with `score` set on each item. When `q` is omitted, the full list is returned without `score`.",
+        "operationId": "registry_list_extensions",
+        "summary": "List or search extensions",
+        "description": "Returns all registry extensions or ranked fuzzy search matches. At build time, the registry indexes name, title, description, category, tags, highlights, and asset names with Orama. When `q` is supplied, typo-tolerant matches are returned in score order with `score` set on each item. When `q` is omitted, the full list is returned without `score`.",
         "tags": [
-          "Packages"
+          "Extensions"
         ],
         "security": [
           {},
@@ -1221,21 +1221,21 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "description": "Optional maximum number of packages to return (1 to 100)."
+              "description": "Optional maximum number of extensions to return (1 to 100)."
             },
             "required": false,
-            "description": "Optional maximum number of packages to return (1 to 100).",
+            "description": "Optional maximum number of extensions to return (1 to 100).",
             "name": "limit",
             "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Matching or full list of packages.",
+            "description": "Matching or full list of extensions.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RegistryPackageListResponse"
+                  "$ref": "#/components/schemas/RegistryExtensionListResponse"
                 }
               }
             }
@@ -1243,13 +1243,13 @@
         }
       }
     },
-    "/v1/packages/{name}": {
+    "/v1/extensions/{name}": {
       "get": {
-        "operationId": "registry_get_package",
-        "summary": "Get extension package details",
-        "description": "Returns one package with its resolved listing fields, manifest, README, and published versions.",
+        "operationId": "registry_get_extension",
+        "summary": "Get extension details",
+        "description": "Returns one extension with its resolved listing fields, manifest, README, and published versions.",
         "tags": [
-          "Packages"
+          "Extensions"
         ],
         "security": [
           {},
@@ -1263,27 +1263,27 @@
               "type": "string",
               "minLength": 1,
               "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-              "description": "Package slug."
+              "description": "Extension slug."
             },
             "required": true,
-            "description": "Package slug.",
+            "description": "Extension slug.",
             "name": "name",
             "in": "path"
           }
         ],
         "responses": {
           "200": {
-            "description": "Package details.",
+            "description": "Extension details.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RegistryPackageDetail"
+                  "$ref": "#/components/schemas/RegistryExtensionDetail"
                 }
               }
             }
           },
           "404": {
-            "description": "Package does not exist.",
+            "description": "Extension does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1295,13 +1295,13 @@
         }
       }
     },
-    "/v1/packages/{name}/versions/{version}/bundle": {
+    "/v1/extensions/{name}/versions/{version}": {
       "get": {
-        "operationId": "registry_get_package_bundle",
-        "summary": "Download an extension package bundle",
-        "description": "Returns `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. Callers parse `manifest` with `ExtensionManifestSchema`, compute `bundleContentHash(manifest, files)`, and refuse install on a hash mismatch.",
+        "operationId": "registry_get_extension_version",
+        "summary": "Download an extension version",
+        "description": "Returns `{ manifest, files, contentHash }` in the format the swarm installer expects. Callers parse `manifest` with `ExtensionManifestSchema`, compute `bundleContentHash(manifest, files)`, and refuse install on a hash mismatch.",
         "tags": [
-          "Packages"
+          "Extensions"
         ],
         "security": [
           {},
@@ -1315,10 +1315,10 @@
               "type": "string",
               "minLength": 1,
               "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-              "description": "Package slug."
+              "description": "Extension slug."
             },
             "required": true,
-            "description": "Package slug.",
+            "description": "Extension slug.",
             "name": "name",
             "in": "path"
           },
@@ -1326,27 +1326,27 @@
             "schema": {
               "type": "string",
               "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
-              "description": "Semantic version of the package."
+              "description": "Semantic version of the extension."
             },
             "required": true,
-            "description": "Semantic version of the package.",
+            "description": "Semantic version of the extension.",
             "name": "version",
             "in": "path"
           }
         ],
         "responses": {
           "200": {
-            "description": "Package bundle with manifest, files, and content hash.",
+            "description": "Extension version with manifest, files, and content hash.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RegistryBundleResponse"
+                  "$ref": "#/components/schemas/RegistryExtensionVersionResponse"
                 }
               }
             }
           },
           "404": {
-            "description": "Package or version does not exist.",
+            "description": "Extension or version does not exist.",
             "content": {
               "application/json": {
                 "schema": {

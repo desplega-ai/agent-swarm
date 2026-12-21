@@ -55,7 +55,7 @@ describe("extension loader", () => {
   test("defensively rejects file traversal before writing bundle files", async () => {
     const input = await installLoadable("minimal");
     input.files["../escape.ts"] = "export default () => {};";
-    await expect(loadExtension(input)).rejects.toThrow("Unsafe bundle file path");
+    await expect(loadExtension(input)).rejects.toThrow("Unsafe extension file path");
     expect((await getExtensionById(input.record.id))?.status).toBe("error");
   });
 });

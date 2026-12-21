@@ -2534,7 +2534,7 @@
               "inline",
               "registry"
             ],
-            "description": "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline bundle. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded."
+            "description": "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded."
           },
           "createdAt": {
             "type": "string"
@@ -2597,7 +2597,7 @@
               "hooks": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of the hooks file. Optional: a package can ship only assets."
+                "description": "Relative file path of the hooks file. Optional: an extension can ship only assets."
               },
               "scripts": {
                 "type": "array",
@@ -2613,7 +2613,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of the script source."
+                      "description": "Relative file path of the script source."
                     },
                     "description": {
                       "type": "string",
@@ -2663,7 +2663,7 @@
                     "task": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
+                      "description": "Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
                     },
                     "taskType": {
                       "type": "string",
@@ -2747,7 +2747,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                      "description": "Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
                     }
                   },
                   "required": [
@@ -2764,7 +2764,7 @@
                     "dir": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                      "description": "Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
                     }
                   },
                   "required": [
@@ -2787,7 +2787,7 @@
                     "dir": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+                      "description": "Relative directory path holding the template `config.json` and the files that its `files` map declares."
                     }
                   },
                   "required": [
@@ -2806,7 +2806,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+                      "description": "Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
                     }
                   },
                   "required": [
@@ -2915,7 +2915,7 @@
                 "$ref": "#/components/schemas/ExtensionManifest"
               },
               {
-                "description": "Inline bundle manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user."
+                "description": "Inline extension manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user."
               }
             ]
           },
@@ -2924,7 +2924,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Inline bundle files keyed by relative path. Requires `manifest`."
+            "description": "Inline extension files keyed by relative path. Requires `manifest`."
           },
           "priority": {
             "type": "integer",
@@ -3029,7 +3029,7 @@
               "hooks": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of the hooks file. Optional: a package can ship only assets."
+                "description": "Relative file path of the hooks file. Optional: an extension can ship only assets."
               },
               "scripts": {
                 "type": "array",
@@ -3045,7 +3045,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of the script source."
+                      "description": "Relative file path of the script source."
                     },
                     "description": {
                       "type": "string",
@@ -3095,7 +3095,7 @@
                     "task": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Target: the bundle path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
+                      "description": "Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates."
                     },
                     "taskType": {
                       "type": "string",
@@ -3180,7 +3180,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                      "description": "Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
                     }
                   },
                   "required": [
@@ -3197,7 +3197,7 @@
                     "dir": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                      "description": "Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
                     }
                   },
                   "required": [
@@ -3220,7 +3220,7 @@
                     "dir": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle directory holding the template `config.json` and the files that its `files` map declares."
+                      "description": "Relative directory path holding the template `config.json` and the files that its `files` map declares."
                     }
                   },
                   "required": [
@@ -3239,7 +3239,7 @@
                     "file": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Bundle path of a Swarm App bundle (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+                      "description": "Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
                     }
                   },
                   "required": [
@@ -3309,7 +3309,7 @@
               "managed",
               "replaced"
             ],
-            "description": "`managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it."
+            "description": "`managed`: the extension owns the extension fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it."
           }
         },
         "required": [
@@ -14838,7 +14838,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -15936,7 +15936,7 @@
             }
           },
           "409": {
-            "description": "Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "Definition needs repair. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -16370,7 +16370,7 @@
             }
           },
           "409": {
-            "description": "Definition needs repair. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "Definition needs repair. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -16448,7 +16448,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -17641,7 +17641,7 @@
             }
           },
           "400": {
-            "description": "Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a package script of a principal-mode extension that cannot run as that extension",
+            "description": "Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a script of a principal-mode extension that cannot run as that extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -17681,7 +17681,7 @@
             }
           },
           "429": {
-            "description": "`code: too_many_runs`: the action runs a package script as its extension, and the extension has no free run slot. Nothing ran: try again later",
+            "description": "`code: too_many_runs`: the action runs an extension script as its extension, and the extension has no free run slot. Nothing ran: try again later",
             "content": {
               "application/json": {
                 "schema": {
@@ -18018,7 +18018,7 @@
             }
           },
           "400": {
-            "description": "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed)",
+            "description": "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21745,7 +21745,7 @@
       "post": {
         "operationId": "assets_detach_from_extension",
         "summary": "Detach an asset from its extension",
-        "description": "Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the package fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
+        "description": "Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
         "tags": [
           "Assets"
         ],
@@ -28669,8 +28669,8 @@
     "/api/extensions/install": {
       "post": {
         "operationId": "extensions_install",
-        "summary": "Install an extension from the catalog or an inline bundle",
-        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+        "summary": "Install an extension from the catalog or inline",
+        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
         "tags": [
           "Extensions"
         ],
@@ -28886,7 +28886,7 @@
             }
           },
           "400": {
-            "description": "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or bundle validation failed",
+            "description": "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or extension validation failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -28896,7 +28896,7 @@
             }
           },
           "403": {
-            "description": "Permission denied, including inline bundles from workers",
+            "description": "Permission denied, including inline installs from workers",
             "content": {
               "application/json": {
                 "schema": {
@@ -29024,7 +29024,7 @@
     "/api/extensions/{id}": {
       "get": {
         "operationId": "extensions_get",
-        "summary": "Get an extension bundle",
+        "summary": "Get an extension",
         "tags": [
           "Extensions"
         ],
@@ -29046,7 +29046,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Extension bundle",
+            "description": "Extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -54928,7 +54928,7 @@
             }
           },
           "409": {
-            "description": "Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -56448,7 +56448,7 @@
             }
           },
           "409": {
-            "description": "Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -56879,7 +56879,7 @@
             }
           },
           "409": {
-            "description": "Duplicate name. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -56946,7 +56946,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -69963,7 +69963,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -70040,7 +70040,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -70276,7 +70276,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -70457,7 +70457,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -70543,7 +70543,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -71635,7 +71635,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -72189,7 +72189,7 @@
             }
           },
           "409": {
-            "description": "Script is referenced by an app definition. An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "Script is referenced by an app definition. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -84765,7 +84765,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -84883,7 +84883,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -84932,7 +84932,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -85103,7 +85103,7 @@
             }
           },
           "409": {
-            "description": "An extension manages the asset, and the write changes a package field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {

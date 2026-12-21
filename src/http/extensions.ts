@@ -91,7 +91,7 @@ const idParamsSchema = z.object({ id: z.string().min(1) });
 class InlineInstallDisabledError extends Error {}
 
 /**
- * Inline bundles run arbitrary code with API-process privileges once enabled, so they stay off
+ * Inline extensions run arbitrary code with API-process privileges once enabled, so they stay off
  * until the operator opts in. Runs before schema validation so a disabled install names the
  * switch instead of reporting manifest errors. Read per request: a `swarm_config` reload applies.
  */
@@ -103,7 +103,7 @@ function gateInlineInstall(body: unknown): unknown {
     !isEnvFlagEnabled("EXTENSION_ALLOW_INLINE_INSTALL", false)
   ) {
     throw new InlineInstallDisabledError(
-      'Inline extension bundles are disabled (EXTENSION_ALLOW_INLINE_INSTALL is off). Install a predefined extension by name: {"template": "<name>"} (see GET /api/extensions/catalog).',
+      'Inline extension installs are disabled (EXTENSION_ALLOW_INLINE_INSTALL is off). Install a predefined extension by name: {"template": "<name>"} (see GET /api/extensions/catalog).',
     );
   }
   return body;
@@ -167,9 +167,9 @@ const installRoute = route({
   path: "/api/extensions/install",
   pattern: ["api", "extensions", "install"],
   operationId: "extensions_install",
-  summary: "Install an extension from the catalog or an inline bundle",
+  summary: "Install an extension from the catalog or inline",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -189,9 +189,9 @@ const installRoute = route({
     },
     400: {
       description:
-        "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or bundle validation failed",
+        "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or extension validation failed",
     },
-    403: { description: "Permission denied, including inline bundles from workers" },
+    403: { description: "Permission denied, including inline installs from workers" },
     404: { description: "Template not found in the catalog" },
     409: {
       description:
@@ -268,7 +268,7 @@ const ExtensionLiveAssetSchema = z
     state: z
       .enum(["managed", "replaced"])
       .describe(
-        "`managed`: the extension owns the package fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.",
+        "`managed`: the extension owns the extension fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.",
       ),
   })
   .openapi("ExtensionLiveAsset");
@@ -278,12 +278,12 @@ const getRoute = route({
   path: "/api/extensions/{id}",
   pattern: ["api", "extensions", null],
   operationId: "extensions_get",
-  summary: "Get an extension bundle",
+  summary: "Get an extension",
   tags: ["Extensions"],
   params: idParamsSchema,
   responses: {
     200: {
-      description: "Extension bundle",
+      description: "Extension",
       schema: z.object({
         extension: ExtensionSchema,
         manifest: StoredExtensionManifestSchema,

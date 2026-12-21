@@ -32,7 +32,10 @@ import {
   setExtensionState,
 } from "../be/extensions/db";
 import {
+  type BuiltinAssetMetadata,
+  type ExtensionInstallPolicy,
   parseStoredExtensionManifest,
+  policyForSource,
   safeParseStoredExtensionManifest,
 } from "../be/extensions/install-policy";
 import type { Extension, ExtensionSource } from "../types";
@@ -257,7 +260,12 @@ export type ActivationGrant = Omit<ConsentedGrant, "consent"> & { callerMayGrant
 export async function activateVersion(
   id: string,
   version: number,
-  opts: { by?: string | null; agentId?: string; force?: boolean } = {},
+  opts: {
+    by?: string | null;
+    agentId?: string;
+    force?: boolean;
+    builtinMeta?: BuiltinAssetMetadata;
+  } = {},
 ): Promise<Extension> {
   return (await activateVersionWithGrants(id, version, opts)).extension;
 }
@@ -288,7 +296,13 @@ function snapshotContentHash(
 export async function activateVersionWithGrants(
   id: string,
   version: number,
-  opts: { by?: string | null; agentId?: string; force?: boolean; grant?: ActivationGrant } = {},
+  opts: {
+    by?: string | null;
+    agentId?: string;
+    force?: boolean;
+    grant?: ActivationGrant;
+    builtinMeta?: BuiltinAssetMetadata;
+  } = {},
 ): Promise<{ extension: Extension; autoGranted: string[]; autoGrantSkipped: string | null }> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
@@ -296,13 +310,15 @@ export async function activateVersionWithGrants(
   if (!snapshot) {
     throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
   }
+  const policy = policyForSource(current.source);
+  const builtinMeta = policy.name === "builtin" ? opts.builtinMeta : undefined;
+  // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
   const runsAsExtension =
     current.identityMode === "principal" || snapshot.identityMode === "principal";
   const plan = await planAssets(
     parseStoredExtensionManifest(current.source, JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
-    // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
-    runsAsExtension,
+    { runsAsExtension, policy, builtinMeta },
   );
   const existingGranted = runsAsExtension
     ? await grantedRuntimeOperations(id, version, snapshot.contentHash)
@@ -416,7 +432,12 @@ export async function activateVersionWithGrants(
         }
         const row = await activateExtensionVersionSnapshot(id, version, opts.by);
         if (!row) return null;
-        refuseInlineScripts(plan, row.identityMode === "principal");
+        const txPolicy = policyForSource(row.source);
+        const txBuiltinMeta = txPolicy.name === "builtin" ? opts.builtinMeta : undefined;
+        refuseInlineScripts(
+          plan,
+          row.identityMode === "principal" && !txPolicy.allowInlineScriptNodes,
+        );
         await carryLegacyState(before, row);
         const agentId = await legacyAgentId(row);
         await reconcileAssets({
@@ -426,6 +447,8 @@ export async function activateVersionWithGrants(
           previousVersion: before?.activeVersion ?? null,
           actor: opts.by,
           actorAgentId: opts.agentId,
+          policy: txPolicy,
+          builtinMeta: txBuiltinMeta,
         });
         return { extension: row, autoGranted, autoGrantSkipped: grantPlan.skipped };
       }),
@@ -457,9 +480,13 @@ async function restoreEnabled(
 async function planAssets(
   manifest: Parameters<typeof preflightAssets>[0],
   files: Record<string, string>,
-  runsAsExtension: boolean,
+  opts: {
+    runsAsExtension: boolean;
+    policy?: ExtensionInstallPolicy;
+    builtinMeta?: BuiltinAssetMetadata;
+  },
 ): Promise<AssetPlan> {
-  const preflight = await preflightAssets(manifest, files, { runsAsExtension });
+  const preflight = await preflightAssets(manifest, files, opts);
   if (!preflight.ok) throw new ExtensionAssetsInvalidError(preflight.diagnostics);
   return preflight.plan;
 }
@@ -491,16 +518,20 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
  * rolls back the install.
  */
 export async function installExtensionWithAssets(
-  args: InstallExtensionArgs & { grant?: InstallGrant },
+  args: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
 ): Promise<InstallWithAssetsResult> {
   const existing = await getExtensionByName(args.manifest.name);
   const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
-  const plan = await planAssets(
-    args.manifest,
-    args.files,
+  const policy = policyForSource(args.source ?? "inline");
+  const builtinMeta = policy.name === "builtin" ? args.builtinMeta : undefined;
+  const plan = await planAssets(args.manifest, args.files, {
     // A new install and new content store a `principal` version.
-    existing?.contentHash !== contentHash || (await contentRunsAsExtension(existing, contentHash)),
-  );
+    runsAsExtension:
+      existing?.contentHash !== contentHash ||
+      (await contentRunsAsExtension(existing, contentHash)),
+    policy,
+    builtinMeta,
+  });
   // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
     getStorage().transaction(async () => {
@@ -511,7 +542,12 @@ export async function installExtensionWithAssets(
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
       const extension = installed.extension;
-      refuseInlineScripts(plan, await contentRunsAsExtension(extension, contentHash));
+      const txPolicy = policyForSource(extension.source);
+      const txBuiltinMeta = txPolicy.name === "builtin" ? args.builtinMeta : undefined;
+      refuseInlineScripts(
+        plan,
+        (await contentRunsAsExtension(extension, contentHash)) && !txPolicy.allowInlineScriptNodes,
+      );
       if (
         before &&
         extension.activeVersion !== before.activeVersion &&
@@ -567,6 +603,8 @@ export async function installExtensionWithAssets(
               previousVersion,
               actor: args.createdBy ?? null,
               actorAgentId: args.agentId,
+              policy: txPolicy,
+              builtinMeta: txBuiltinMeta,
             })
           : null;
       return { ...installed, assets, autoGranted };

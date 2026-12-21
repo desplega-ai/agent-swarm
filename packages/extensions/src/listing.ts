@@ -16,12 +16,12 @@ export const RegistryContentHashSchema = z
  * 256 is emitted alongside this pattern). Zod (`isSafeBundlePath`) is the
  * validation authority.
  */
-export const REGISTRY_BUNDLE_PATH_PATTERN =
+export const REGISTRY_FILE_PATH_PATTERN =
   "^(?:(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)(?:/(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)*$";
 
 /**
- * Safe relative POSIX path for package media files (`icon`, `cover`,
- * `screenshots`, `preview`). Same rules as `REGISTRY_BUNDLE_PATH_PATTERN` plus
+ * Safe relative POSIX path for extension media files (`icon`, `cover`,
+ * `screenshots`, `preview`). Same rules as `REGISTRY_FILE_PATH_PATTERN` plus
  * no colon (`:`) so URI schemes like `javascript:` or `data:` cannot pass as a
  * bare filename. Zod is the validation authority.
  */
@@ -34,7 +34,7 @@ export const REGISTRY_HTTP_URL_PATTERN = "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{6,32}$/;
 
-const BundlePathPatternRe = new RegExp(REGISTRY_BUNDLE_PATH_PATTERN);
+const FilePathPatternRe = new RegExp(REGISTRY_FILE_PATH_PATTERN);
 const MediaPathPatternRe = new RegExp(LISTING_MEDIA_PATH_PATTERN);
 const HttpUrlPatternRe = new RegExp(REGISTRY_HTTP_URL_PATTERN);
 
@@ -47,8 +47,8 @@ export const ExtensionSafePathSchema = z
   .string()
   .min(1)
   .max(256)
-  .regex(BundlePathPatternRe, "must be a safe relative POSIX bundle path")
-  .refine(isSafeBundlePath, "must be a safe relative POSIX bundle path");
+  .regex(FilePathPatternRe, "must be a safe relative POSIX file path")
+  .refine(isSafeBundlePath, "must be a safe relative POSIX file path");
 
 export const ExtensionMediaPathSchema = z
   .string()
@@ -60,10 +60,10 @@ export const ExtensionMediaPathSchema = z
     "must be a safe relative POSIX media path without colons",
   );
 
-/** Either a safe relative path inside the package folder (no colons) or an HTTP(S) URL. */
+/** Either a safe relative path inside the extension folder (no colons) or an HTTP(S) URL. */
 export const ExtensionMediaRefSchema = z
   .union([ExtensionHttpUrlSchema, ExtensionMediaPathSchema])
-  .describe("Safe relative POSIX path inside the package folder or an HTTP(S) URL.");
+  .describe("Safe relative POSIX path inside the extension folder or an HTTP(S) URL.");
 export type ExtensionMediaRef = z.infer<typeof ExtensionMediaRefSchema>;
 
 export const EXTENSION_LISTING_NEED_KINDS = ["secret", "integration", "subscription"] as const;
@@ -173,7 +173,7 @@ export const ResolvedExtensionListingAssetSchema = z
     name: z.string().min(1).max(200),
     description: z.string(),
     path: ExtensionSafePathSchema.optional().describe(
-      "Bundle file path when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules.",
+      "Relative file path inside the extension when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules.",
     ),
     preview: ExtensionMediaRefSchema.optional(),
   })
@@ -204,9 +204,9 @@ const ExampleEventNodeSchema = z.looseObject({
   detail: z.string().min(1).optional(),
 });
 
-const ExamplePackageNodeSchema = z.looseObject({
+const ExampleExtensionNodeSchema = z.looseObject({
   id: z.string().min(1),
-  type: z.literal("package"),
+  type: z.literal("extension"),
   verb: z.string().min(1),
   detail: z.string().min(1).optional(),
 });
@@ -239,7 +239,7 @@ const ExampleResultNodeSchema = z.looseObject({
 
 export const ExtensionExampleNodeSchema = z.discriminatedUnion("type", [
   ExampleEventNodeSchema,
-  ExamplePackageNodeSchema,
+  ExampleExtensionNodeSchema,
   ExampleResultNodeSchema,
 ]);
 
@@ -260,7 +260,7 @@ export const ExtensionExampleV1Schema = z
   .superRefine((graph, ctx) => {
     const nodeIds = new Set<string>();
     let events = 0;
-    let packages = 0;
+    let extensions = 0;
     let results = 0;
     for (const [index, node] of graph.nodes.entries()) {
       if (nodeIds.has(node.id)) {
@@ -272,14 +272,14 @@ export const ExtensionExampleV1Schema = z
       }
       nodeIds.add(node.id);
       if (node.type === "event") events++;
-      else if (node.type === "package") packages++;
+      else if (node.type === "extension") extensions++;
       else if (node.type === "result") results++;
     }
-    if (packages !== 1) {
+    if (extensions !== 1) {
       ctx.addIssue({
         code: "custom",
         path: ["nodes"],
-        message: "example needs exactly one package node",
+        message: "example needs exactly one extension node",
       });
     }
     if (events < 1 || results < 1) {
@@ -333,7 +333,7 @@ const sharedListingFields = {
     .array(z.string().min(1).max(200))
     .max(3)
     .optional()
-    .describe("Up to three short lines describing what the package does."),
+    .describe("Up to three short lines describing what the extension does."),
   icon: ExtensionMediaRefSchema.optional(),
   cover: ExtensionMediaRefSchema.optional(),
   related: z.array(ExtensionNameSchema).max(16).optional(),
@@ -377,20 +377,20 @@ export const ResolvedExtensionListingMediaSchema = z
   .openapi("ExtensionListingMedia");
 
 /**
- * Resolved package listing returned by catalog and registry routes: author
+ * Resolved extension listing returned by catalog and registry routes: author
  * fields merged with build-computed fields (`publisher`, `verified`, `source`,
  * `events`, `operations`, full `assets`, `accent`, `contentHash`, `score`).
  * Non-strict for forward compatibility with older swarms.
  */
 export const ResolvedExtensionListingSchema = z
   .object({
-    name: ExtensionNameSchema.describe("Package slug matching manifest.name."),
+    name: ExtensionNameSchema.describe("Extension slug matching manifest.name."),
     ...sharedListingFields,
-    description: z.string().describe("Short description from the package manifest."),
+    description: z.string().describe("Short description from the extension manifest."),
     version: SemverSchema.describe("Latest published semantic version."),
     publisher: z.string().min(1).describe("Publisher name set by the registry or catalog build."),
     verified: z.boolean().describe("True when verified by the registry or built-in catalog."),
-    source: z.enum(["catalog", "registry"]).describe("Origin of this package listing."),
+    source: z.enum(["catalog", "registry"]).describe("Origin of this extension listing."),
     media: ResolvedExtensionListingMediaSchema.optional(),
     pricing: ResolvedExtensionListingPricingSchema,
     needs: z.array(ResolvedExtensionListingNeedSchema),
@@ -399,18 +399,16 @@ export const ResolvedExtensionListingSchema = z
     events: z
       .array(z.string().min(1))
       .describe(
-        "Hook event names subscribed by package code. Open strings for forward compatibility.",
+        "Hook event names subscribed by extension hooks. Open strings for forward compatibility.",
       ),
     operations: z
       .array(z.string().min(1))
       .describe(
-        "Runtime operations the package code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility.",
+        "Runtime operations the extension code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility.",
       ),
     assets: z
       .array(ResolvedExtensionListingAssetSchema)
-      .describe(
-        "Bundled assets computed from the manifest and merged with author preview overrides.",
-      ),
+      .describe("Assets computed from the manifest and merged with author preview overrides."),
     accent: ExtensionListingAccentSchema.optional(),
     contentHash: RegistryContentHashSchema,
     score: z
