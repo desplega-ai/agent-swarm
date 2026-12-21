@@ -1059,9 +1059,11 @@ definition:
       const burstIds = (burst.ids as string[]) ?? [];
       taskIds.push(...burstIds);
       const withinOneMinute = Date.now() - firstCreatingAt < 50_000;
+      // The node ran just before the burst and takes one place in the shared count, so the burst
+      // stops below 60 however old the earlier calls are. The exact sum holds within the minute.
       expect(
         String(burst.refusal).includes("at most 60") &&
-          burstIds.length <= 60 &&
+          burstIds.length < 60 &&
           (!withinOneMinute || burstIds.length + creating === 60),
         `the limit of creating calls: ${JSON.stringify({ sent: burstIds.length, creating, refusal: burst.refusal })}`,
       );
