@@ -7,7 +7,7 @@ import {
 } from "../be/db";
 import { getScriptById } from "../be/scripts/db";
 import { getSavedScriptOwnerAgentId, runSavedScriptAsAgent } from "../be/scripts/run-saved";
-import { principalAssetOwner } from "../extensions/principal";
+import { appPackageScriptRefusal, EXTENSION_SCRIPT_NOT_RUNNABLE } from "../extensions/principal";
 import { resolveTemplate } from "../prompts/resolver";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { ontologyChain } from "../utils/origin-chain";
@@ -24,7 +24,7 @@ import {
 } from "./definition";
 import { existingRefTargets } from "./row-store";
 import type { AppRecord } from "./store";
-import { runAppSync } from "./sync";
+import { packageScriptSyncRefusal, runAppSync } from "./sync";
 
 /**
  * One `error` string for a sync result, or undefined when every pass succeeded.
@@ -188,21 +188,22 @@ export async function runAppAction({
       };
     }
 
+    // A principal-mode package script runs only as its extension. Checked before the owner: a
+    // script from a legacy installation keeps its `ext:` creator after the move to principal mode.
+    const refusal = await appPackageScriptRefusal(script, "app action");
+    if (refusal) {
+      return {
+        status: 400 as const,
+        body: { error: refusal, code: EXTENSION_SCRIPT_NOT_RUNNABLE },
+      };
+    }
     // Script actions use the owner's bindings. Definition validation checks
     // which scripts an agent can wire into an app.
     const runAsAgentId = getSavedScriptOwnerAgentId(script);
     if (!runAsAgentId) {
-      // A principal-mode extension's package script has no owner: it runs only as its extension,
-      // and no app action runs as an extension yet (src/extensions/principal.ts).
-      const extension = await principalAssetOwner("script", script.id);
       return {
         status: 400 as const,
-        body: extension
-          ? {
-              error: `an app action cannot run a package script of a principal-mode extension yet: script "${script.name}" belongs to extension "${extension.name}"`,
-              code: "extension_script_not_runnable",
-            }
-          : { error: "agentId is required: this script has no owning agent to run as" },
+        body: { error: "agentId is required: this script has no owning agent to run as" },
       };
     }
 
@@ -283,15 +284,21 @@ export async function runAppAction({
 
   if (action.kind === "sync") {
     const startedAt = Date.now();
-    const sync = await runAppSync({
-      appId: app.id,
+    const selection = {
       ...(action.model === undefined ? {} : { model: action.model }),
       ...(action.source === undefined ? {} : { source: action.source }),
-      invokedBy: actor,
-    });
+    };
+    const sync =
+      (await packageScriptSyncRefusal(app, selection)) ??
+      (await runAppSync({ appId: app.id, ...selection, invokedBy: actor }));
     const durationMs = Date.now() - startedAt;
     if (sync.issues && sync.issues.length > 0) {
-      return { status: 400 as const, body: { error: "invalid sync action", issues: sync.issues } };
+      return {
+        status: 400 as const,
+        body: sync.code
+          ? { error: sync.issues[0]!.message, code: sync.code, issues: sync.issues }
+          : { error: "invalid sync action", issues: sync.issues },
+      };
     }
     // Deliberately the SCRIPT-action response shape, minus `taskId`:
     // app-surface.tsx branches on `taskId` first, so omitting it gives the

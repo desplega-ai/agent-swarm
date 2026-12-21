@@ -4629,7 +4629,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Unknown model or source, or no model declares a source */
+                /** @description Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -37639,7 +37639,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -37809,7 +37809,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Enabled extensions cannot be uninstalled */
+            /** @description Enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -38113,7 +38113,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity */
+            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -75,9 +75,14 @@ export function skillHash(spec: SkillSpec, files: SkillFileSpec[]): string {
   });
 }
 
-/** The stored seed hash of an app: its name, description and definition (script names, not IDs). */
+/**
+ * The stored seed hash of an app: its name, description and definition (script names, not IDs).
+ * The definition is hashed as JSON text, not with sorted keys: key order is content (the sidebar
+ * lists pages in definition order, and models, columns, actions, elements and user config fields
+ * keep theirs too), so a reorder-only version is an update.
+ */
 export function appHash(spec: AppSpec): string {
-  return hashOf(packageContent("app", spec));
+  return hashOf({ ...packageContent("app", spec), definition: JSON.stringify(spec.definition) });
 }
 
 /** The stored seed hash of an agent profile: its name, description and payload. */

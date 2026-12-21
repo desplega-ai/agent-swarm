@@ -16,18 +16,25 @@ import { callTool } from "./platformb-helpers";
  * Swarm Apps as an extension asset (`assets.apps`, a `swarm-app-bundle/v1` file with empty rows).
  * On one fixture API (inline installs on) that also holds a legacy installation:
  *
- * - Principal install: the script and four apps are created, and the app action is bound to the
- *   package script by its name (not to an agent's script with the same name). The action run is
- *   refused with a clear 400 and records no script run: package code runs only as its extension.
+ * - Principal install: the script and the apps are created, and the app action is bound to the
+ *   package script by its name (not to an agent's script with the same name). The action run, a
+ *   sync of a user's app bound to the package script, and that app's sync action are refused with
+ *   400 `extension_script_not_runnable` and run nothing: package code runs only as its extension.
+ *   A user's older app renamed to a managed name does not hide the managed app.
  * - The managed lock: every definition write (HTTP PUT, PATCH, rollback, DELETE; MCP app-upsert,
  *   app-patch, app-patch-node, app-rollback) gets `managed_by_extension` and changes nothing. Row
  *   writes still work.
- * - Upgrade: an added column keeps the rows. A version that would drop row data fails before it
- *   changes anything. A version without an app releases the app that holds rows and deletes the
- *   empty one. A detached app edits freely and upgrades skip it. Uninstall keeps the rows.
- * - Preflight: a bundle script that the package does not ship, an action that names a script the
- *   bundle does not list, bundle rows and a name that another app holds change nothing.
- * - Legacy install: its `ext:` agent owns the package script, so the bound action runs it.
+ * - Upgrade: an added column keeps the rows, and a reorder of pages is an update. An activation
+ *   of the older version that would drop a column with values, and a version that would drop row
+ *   data, fail before they change anything. A version without an app releases the app that holds
+ *   rows, a user config or a favorite, and deletes the empty one. A detached app edits freely and
+ *   upgrades skip it. Uninstall keeps the apps with user data. A detached package script fails
+ *   an upgrade of the app that uses it, and the app stays as it was.
+ * - Refused installs: a bundle script that the package does not ship, an action that names a
+ *   script the bundle does not list, bundle rows, a name that another app holds, and (principal
+ *   mode) a sync source on a package script change nothing.
+ * - Legacy install: its `ext:` agent owns the package script, so the bound action runs it. After
+ *   an upgrade moves it to principal mode, the same action is refused and records no run.
  */
 
 type Json = Record<string, unknown>;
@@ -95,6 +102,34 @@ function bundle(name: string, version: string, apps: Record<string, string>) {
   };
 }
 
+/** A model fed by a script sync source, and a sync action for it. */
+function feedDefinition(scriptId: string): Json {
+  return {
+    ...definition({ text: { kind: "string" } }),
+    models: {
+      notes: { columns: { text: { kind: "string" } } },
+      feed: {
+        columns: { key: { kind: "string" } },
+        sources: { pull: { connector: "script", scriptId, joinKey: "key" } },
+      },
+    },
+    actions: { refresh: { kind: "sync", model: "feed" } },
+  };
+}
+
+/** An app whose pages are listed in `order` (the sidebar order). */
+function pagesApp(name: string, order: string[]): string {
+  const page = (title: string) => ({
+    title,
+    root: "root",
+    elements: { root: { type: "Stack", props: {}, children: [] } },
+  });
+  return appFile(`${name}-pages`, {
+    ...definition({ text: { kind: "string" } }),
+    pages: Object.fromEntries(order.map((key) => [key, page(key)])),
+  });
+}
+
 const notesApp = (name: string, columns: Json) =>
   appFile(
     `${name}-notes`,
@@ -133,6 +168,14 @@ async function addRow(api: ApiClient, appId: string, values: Json): Promise<stri
   return asString(asRecord(asRecord(response.json).row).id, "row id");
 }
 
+function expectNotRunnable(response: ApiResponse, label: string) {
+  expectStatus(response, [400], label);
+  expect(
+    asRecord(response.json).code === "extension_script_not_runnable",
+    `${label}: ${response.text.slice(0, 300)}`,
+  );
+}
+
 function expectManagedRefusal(response: ApiResponse, label: string) {
   expectStatus(response, [409], label);
   expect(
@@ -168,12 +211,26 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     "an agent saves a script with the package script name",
   );
 
+  // A user's app, older than every package app. Renamed to a managed name below.
+  const older = await api("POST", "/api/apps", {
+    body: { name: `${name}-older`, definition: definition({ text: { kind: "string" } }) },
+  });
+  expectStatus(older, [201], "a user creates an app");
+  const olderId = asString(asRecord(asRecord(older.json).app).id, "older app id");
+
   // ---------------------------------------------------------------- install
   const v1Apps = {
     "apps/notes.json": notesApp(name, { text: { kind: "string" } }),
     "apps/empty.json": plainApp(name, "empty"),
     "apps/board.json": plainApp(name, "board"),
     "apps/memo.json": plainApp(name, "memo"),
+    "apps/pages.json": pagesApp(name, ["main", "alpha", "beta"]),
+    // User data without rows: a user config, or a favorite. Dropped by version 4, or kept to the
+    // uninstall.
+    "apps/prefs.json": plainApp(name, "prefs"),
+    "apps/starred.json": plainApp(name, "starred"),
+    "apps/keepprefs.json": plainApp(name, "keepprefs"),
+    "apps/keepstar.json": plainApp(name, "keepstar"),
   };
   const installed = await install(api, bundle(name, "1.0.0", v1Apps), "install version 1");
   const extensionId = asString(asRecord(installed.extension).id, "extension id");
@@ -183,10 +240,7 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     JSON.stringify(refs(installed.assets, "created").sort()) ===
       JSON.stringify(
         [
-          `app:${name}-board`,
-          `app:${name}-empty`,
-          `app:${name}-memo`,
-          `app:${name}-notes`,
+          ...Object.keys(v1Apps).map((file) => `app:${name}-${file.slice(5, -5)}`),
           `script:${name}-echo`,
         ].sort(),
       ),
@@ -196,6 +250,37 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
   const boardId = asString(appIdOf("board"), "board app id");
   const memoId = asString(appIdOf("memo"), "memo app id");
   const emptyId = asString(appIdOf("empty"), "empty app id");
+  const pagesId = asString(appIdOf("pages"), "pages app id");
+  const userDataIds = Object.fromEntries(
+    ["prefs", "starred", "keepprefs", "keepstar"].map((app) => [
+      app,
+      asString(appIdOf(app), `${app} app id`),
+    ]),
+  );
+  for (const app of ["prefs", "keepprefs"]) {
+    expectStatus(
+      await api("PUT", `/api/apps/${userDataIds[app]}/user-config`, {
+        body: { values: { $theme: "meadow" } },
+      }),
+      [200],
+      `save a user config on ${app}`,
+    );
+  }
+  for (const app of ["starred", "keepstar"]) {
+    expectStatus(
+      await api("PUT", "/api/favorites", {
+        body: { itemType: "app", itemId: userDataIds[app], favorite: true },
+      }),
+      [200],
+      `favorite ${app}`,
+    );
+  }
+  // The older app takes the name of a managed app: names are not unique.
+  expectStatus(
+    await api("PATCH", `/api/apps/${olderId}`, { body: { name: `${name}-board` } }),
+    [200],
+    "rename the user's older app to a managed app name",
+  );
   const packageScriptId = db.get<{ assetId: string }>(
     sql`SELECT "assetId" FROM extension_assets WHERE "extensionId" = ${extensionId} AND kind = 'script'`,
   )?.assetId;
@@ -231,6 +316,17 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     `principal action refusal: ${ran.text}`,
   );
   expect(runsOf() === 0, "the refused action recorded a script run");
+  // A user's app whose sync source names the package script: the sync and its sync action refuse.
+  const feed = await api("POST", "/api/apps", {
+    body: { name: `${name}-mine-feed`, definition: feedDefinition(packageScriptId!) },
+  });
+  expectStatus(feed, [201], "an operator wires the package script into a sync source");
+  const feedId = asString(asRecord(asRecord(feed.json).app).id, "feed app id");
+  expectNotRunnable(await api("POST", `/api/apps/${feedId}/sync`, { body: {} }), "sync route");
+  expectNotRunnable(
+    await api("POST", `/api/apps/${feedId}/actions/refresh`, { body: { input: {} } }),
+    "sync action",
+  );
 
   // ---------------------------------------------------------------- the managed lock
   const boardRow = await addRow(api, boardId, { text: "board row" });
@@ -248,9 +344,12 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     await api("PUT", `/api/apps/${boardId}`, { body: { definition: newDefinition } }),
     "PUT",
   );
-  expectManagedRefusal(
-    await api("PATCH", `/api/apps/${boardId}`, { body: { name: "renamed" } }),
-    "PATCH",
+  const renamed = await api("PATCH", `/api/apps/${boardId}`, { body: { name: "renamed" } });
+  expectManagedRefusal(renamed, "PATCH");
+  expect(
+    JSON.stringify(asRecord(renamed.json).fields) === '["name"]' &&
+      !String(asRecord(renamed.json).error).includes("operator settings"),
+    `a rename-only refusal names the name only: ${renamed.text.slice(0, 300)}`,
   );
   expectManagedRefusal(
     await api("POST", `/api/apps/${boardId}/rollback`, { body: { version: 1 } }),
@@ -282,6 +381,11 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
       viaTool.isError && viaTool.text.includes("principal-mode extension yet"),
       `app-action-run of a principal package script: ${viaTool.text.slice(0, 300)}`,
     );
+    const syncTool = await callTool(mcp, "app-sync", { appId: feedId });
+    expect(
+      syncTool.isError && syncTool.data.code === "extension_script_not_runnable",
+      `app-sync of a principal package script source: ${syncTool.text.slice(0, 300)}`,
+    );
   } finally {
     await mcp.close();
   }
@@ -294,11 +398,18 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
   const v2Apps = {
     ...v1Apps,
     "apps/notes.json": notesApp(name, { text: { kind: "string" }, tag: { kind: "string" } }),
+    "apps/pages.json": pagesApp(name, ["main", "beta", "alpha"]),
   };
   const v2 = await install(api, bundle(name, "1.1.0", v2Apps), "upgrade with an added column");
   expect(
-    JSON.stringify(refs(v2.assets, "updated")) === JSON.stringify([`app:${name}-notes`]),
-    `only the changed app is updated: ${JSON.stringify(v2.assets)}`,
+    JSON.stringify(refs(v2.assets, "updated").sort()) ===
+      JSON.stringify([`app:${name}-notes`, `app:${name}-pages`]),
+    `only the changed apps are updated: ${JSON.stringify(v2.assets)}`,
+  );
+  const pageOrder = Object.keys(asRecord(asRecord((await readApp(api, pagesId)).definition).pages));
+  expect(
+    JSON.stringify(pageOrder) === JSON.stringify(["main", "beta", "alpha"]),
+    `a reorder-only upgrade stores the new page order: ${JSON.stringify(pageOrder)}`,
   );
   const upgraded = await readApp(api, notesId);
   const columns = asRecord(asRecord(asRecord(asRecord(upgraded.definition).models).notes).columns);
@@ -307,6 +418,34 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
   expect(
     keptRows.length === 1 && keptRows[0]!.id === notesRow && keptRows[0]!.text === "keep me",
     `the upgrade kept the rows: ${JSON.stringify(keptRows)}`,
+  );
+  // Version 1 has no tag column: activating it would drop the value, so it is refused.
+  expectStatus(
+    await api("PATCH", `/api/apps/${notesId}/models/notes/rows/${notesRow}`, {
+      body: { values: { tag: "v2 only" } },
+    }),
+    [200],
+    "fill the column that only version 2 has",
+  );
+  const rollback = await api("POST", `/api/extensions/${extensionId}/activate-version`, {
+    body: { version: 1 },
+  });
+  expectStatus(rollback, [400], "activating version 1 would drop a column with values");
+  expect(
+    asRecord(rollback.json).error === "extension_validation_failed" &&
+      rollback.text.includes("holds values"),
+    `activation refusal: ${rollback.text.slice(0, 300)}`,
+  );
+  const afterRollback = asRecord(
+    asRecord((await api("GET", `/api/extensions/${extensionId}`)).json).extension,
+  );
+  const tagged = await rowsOf(api, notesId);
+  expect(
+    afterRollback.activeVersion === 2 &&
+      afterRollback.enabled === true &&
+      tagged.length === 1 &&
+      tagged[0]!.tag === "v2 only",
+    `the refused activation changed something: ${JSON.stringify({ afterRollback, tagged })}`,
   );
 
   const lossy = await install(
@@ -346,18 +485,28 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     "a detached app edits freely",
   );
 
-  // A version without notes (holds a row) and empty (no row).
+  // A version without notes (a row), prefs (a user config), starred (a favorite) and empty.
   const v4Apps = {
     "apps/board.json": v1Apps["apps/board.json"],
     "apps/memo.json": v1Apps["apps/memo.json"],
+    "apps/pages.json": v2Apps["apps/pages.json"],
+    "apps/keepprefs.json": v1Apps["apps/keepprefs.json"],
+    "apps/keepstar.json": v1Apps["apps/keepstar.json"],
   };
-  const v4 = await install(api, bundle(name, "1.3.0", v4Apps), "a version that drops two apps");
+  const v4 = await install(api, bundle(name, "1.3.0", v4Apps), "a version that drops four apps");
   expect(
     JSON.stringify(refs(v4.assets, "deleted")) === JSON.stringify([`app:${name}-empty`]) &&
-      JSON.stringify(refs(v4.assets, "detached")) === JSON.stringify([`app:${name}-notes`]) &&
+      JSON.stringify(refs(v4.assets, "detached").sort()) ===
+        JSON.stringify([`app:${name}-notes`, `app:${name}-prefs`, `app:${name}-starred`]) &&
       refs(v4.assets, "skipped").includes(`app:${name}-memo`),
     `drop result: ${JSON.stringify(v4.assets)}`,
   );
+  for (const app of ["prefs", "starred"]) {
+    expect(
+      (await readApp(api, userDataIds[app]!)).managedBy === undefined,
+      `the dropped ${app} app is released, not deleted`,
+    );
+  }
   expectStatus(await api("GET", `/api/apps/${emptyId}`), [404], "the empty app is deleted");
   const released = await readApp(api, notesId);
   expect(
@@ -378,9 +527,25 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
   const removedAssets = asRecord(removed.json).assets;
   expect(
     refs(removedAssets, "detached").sort().join() ===
-      [`app:${name}-board`, `app:${name}-memo`].sort().join() &&
-      refs(removedAssets, "deleted").join() === `script:${name}-echo`,
+      [
+        `app:${name}-board`,
+        `app:${name}-keepprefs`,
+        `app:${name}-keepstar`,
+        `app:${name}-memo`,
+      ].join() &&
+      refs(removedAssets, "deleted").sort().join() ===
+        [`app:${name}-pages`, `script:${name}-echo`].join(),
     `uninstall result: ${JSON.stringify(removedAssets)}`,
+  );
+  for (const app of ["keepprefs", "keepstar"]) {
+    expect(
+      (await readApp(api, userDataIds[app]!)).managedBy === undefined,
+      `the uninstall kept ${app}`,
+    );
+  }
+  expect(
+    (await readApp(api, olderId)).name === `${name}-board`,
+    "the uninstall touched the user's app with the same name",
   );
   const board = await readApp(api, boardId);
   const boardRows = await rowsOf(api, boardId);
@@ -453,6 +618,15 @@ async function invalidPackages(sut: FixtureSut, mark: string) {
       { "apps/a.json": plainApp(name, "taken") },
       "already exists and does not belong to this extension",
     ],
+    [
+      "a sync source on a package script",
+      {
+        "apps/a.json": appFile(`${name}-a`, feedDefinition(SCRIPT_REF), [
+          { id: SCRIPT_REF, name: `${name}-echo` },
+        ]),
+      },
+      "extension_script_not_runnable: an app sync source cannot run a package script",
+    ],
   ];
   for (const [label, apps, reason] of cases) {
     const refused = await install(api, bundle(name, "1.0.0", apps), label, 400);
@@ -498,6 +672,79 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
     body.ok === true && asRecord(body.result).echoed === "legacy",
     `legacy action result: ${ran.text.slice(0, 300)}`,
   );
+
+  // A new version moves the installation to principal mode. The script keeps its `ext:` creator.
+  const runs = () =>
+    Number(
+      sut.db.get<{ n: number | string }>(
+        sql`SELECT count(*) AS n FROM script_runs WHERE "scriptName" = ${`${legacy.name}-echo`}`,
+      )?.n,
+    );
+  const before = runs();
+  const upgraded = await install(
+    api,
+    bundle(legacy.name, "1.1.0", {
+      "apps/notes.json": notesApp(legacy.name, {
+        text: { kind: "string" },
+        tag: { kind: "string" },
+      }),
+    }),
+    "upgrade the legacy package to principal mode",
+  );
+  expect(
+    asRecord(upgraded.extension).identityMode === "principal",
+    `the upgrade did not move to principal mode: ${JSON.stringify(upgraded.extension)}`,
+  );
+  expectNotRunnable(
+    await api("POST", `/api/apps/${appId}/actions/echo`, { body: { input: { value: "x" } } }),
+    "the moved package's action",
+  );
+  expect(runs() === before, "the refused action recorded a script run");
+}
+
+/** A detached package script fails the upgrade of an app that uses it, and the app stays. */
+async function detachedScript(sut: FixtureSut, mark: string) {
+  const { api, db } = sut;
+  const name = `e2e-appsdet-${mark}`;
+  const installed = await install(
+    api,
+    bundle(name, "1.0.0", { "apps/notes.json": notesApp(name, { text: { kind: "string" } }) }),
+    "install the detach probe",
+  );
+  const extensionId = asString(asRecord(installed.extension).id, "extension id");
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/enable`), [200], "enable");
+  const scriptId = asString(
+    db.get<{ assetId: string }>(
+      sql`SELECT "assetId" FROM extension_assets WHERE "extensionId" = ${extensionId} AND kind = 'script'`,
+    )?.assetId,
+    "package script id",
+  );
+  const appId = asString(
+    db.get<{ id: string }>(sql`SELECT id FROM apps WHERE name = ${`${name}-notes`}`)?.id,
+    "app id",
+  );
+  expectStatus(
+    await api("POST", `/api/assets/script/${scriptId}/detach`),
+    [200],
+    "detach the package script",
+  );
+  const before = await readApp(api, appId);
+  const refused = await install(
+    api,
+    bundle(name, "1.1.0", {
+      "apps/notes.json": notesApp(name, { text: { kind: "string" }, tag: { kind: "string" } }),
+    }),
+    "an upgrade of an app whose package script is detached",
+    400,
+  );
+  expect(
+    JSON.stringify(refused).includes("is detached from the extension"),
+    `detached script refusal: ${JSON.stringify(refused).slice(0, 400)}`,
+  );
+  expect(
+    JSON.stringify(await readApp(api, appId)) === JSON.stringify(before),
+    "the refused upgrade changed the app",
+  );
 }
 
 export const extensionApps: Scenario = {
@@ -517,6 +764,7 @@ export const extensionApps: Scenario = {
     try {
       await legacyPackage(sut, legacy);
       await invalidPackages(sut, mark);
+      await detachedScript(sut, mark);
       await principalPackage(sut, mark, ctx.log);
     } finally {
       await sut.stop();

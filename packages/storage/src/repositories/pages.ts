@@ -167,6 +167,8 @@ export interface PagesRepository {
   appExists(id: string): Promise<boolean>;
   /** The oldest app with exactly this name (names are not unique), or null. */
   findOldestAppIdByName(name: string): Promise<string | null>;
+  /** A person keeps state on the app: a saved user config (any scope) or a favorite. */
+  appHasUserState(appId: string): Promise<boolean>;
   getAppDefinition(id: string): Promise<string | null>;
   /** The columns a recovery snapshot copies, read raw. */
   getStoredApp(
@@ -368,6 +370,14 @@ export abstract class BasePagesRepository implements PagesRepository {
       sql`SELECT id FROM apps WHERE name = ${name} ORDER BY created_at ASC, id ASC LIMIT 1`,
     );
     return row?.id ?? null;
+  }
+
+  async appHasUserState(appId: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS present WHERE
+        EXISTS (SELECT 1 FROM app_user_config WHERE "appId" = ${appId})
+        OR EXISTS (SELECT 1 FROM user_favorites WHERE "itemType" = 'app' AND "itemId" = ${appId})`);
+    return row !== null;
   }
 
   async getAppDefinition(id: string): Promise<string | null> {

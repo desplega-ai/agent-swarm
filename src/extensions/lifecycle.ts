@@ -326,8 +326,9 @@ export async function activateVersionWithGrants(
   } | null;
   try {
     // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
-    activated = await withTrackedAppLocks(id, plan, () =>
+    activated = await withTrackedAppLocks(id, plan, (assertLocked) =>
       getStorage().transaction(async () => {
+        await assertLocked(id);
         const before = await getExtensionById(id);
         // Before the activation: it keeps the grants of the version that becomes active.
         const autoGranted =
@@ -420,9 +421,10 @@ export async function installExtensionWithAssets(
   const plan = await planAssets(args.manifest, args.files);
   // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   const existing = await getExtensionByName(args.manifest.name);
-  return await withTrackedAppLocks(existing?.id, plan, () =>
+  return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
     getStorage().transaction(async () => {
       const before = await getExtensionByName(args.manifest.name);
+      await assertLocked(before?.id);
       // A new install is in principal mode. An existing legacy installation moves to it only when
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
@@ -495,8 +497,9 @@ export async function uninstallExtension(
   opts: { ownerOnly?: string; agentId?: string | null } = {},
 ): Promise<RemoveResult> {
   // The app locks first: an empty app is deleted inside the transaction (withTrackedAppLocks).
-  return await withTrackedAppLocks(id, null, () =>
+  return await withTrackedAppLocks(id, null, (assertLocked) =>
     getStorage().transaction(async () => {
+      await assertLocked(id);
       const assets = await removeAssets(id, opts.agentId);
       await deleteExtension(id, opts.ownerOnly);
       return assets;

@@ -6,7 +6,11 @@ import {
 } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
-import { ExtensionAssetConflictError, listLiveAssets } from "../be/extensions/assets";
+import {
+  ExtensionAppLocksChangedError,
+  ExtensionAssetConflictError,
+  listLiveAssets,
+} from "../be/extensions/assets";
 import {
   ExtensionOwnershipError,
   getExtensionById,
@@ -183,7 +187,7 @@ const installRoute = route({
     404: { description: "Template not found in the catalog" },
     409: {
       description:
-        "The ext:<name> agent name is held by an agent that is not an extension identity",
+        "The ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
     },
   },
   rbac: { permission: "extension.write" },
@@ -379,7 +383,10 @@ const deleteRoute = route({
     },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
-    409: { description: "Enabled extensions cannot be uninstalled" },
+    409: {
+      description:
+        "Enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
+    },
   },
   rbac: { permission: "extension.write" },
 });
@@ -463,7 +470,7 @@ const activateVersionRoute = route({
     404: { description: "Extension or version not found" },
     409: {
       description:
-        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity",
+        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
       schema: z.object({
         error: z.string(),
         message: z.string().optional(),
@@ -794,7 +801,8 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
   const status =
     error instanceof ExtensionOwnershipError
       ? 403
-      : error instanceof ExtensionIdentityConflictError
+      : error instanceof ExtensionIdentityConflictError ||
+          error instanceof ExtensionAppLocksChangedError
         ? 409
         : error instanceof ExtensionConfigError
           ? 400
@@ -944,7 +952,10 @@ export async function handleExtensions(
         jsonError(res, error.message, error.status);
         return true;
       }
-      if (error instanceof ExtensionIdentityConflictError) {
+      if (
+        error instanceof ExtensionIdentityConflictError ||
+        error instanceof ExtensionAppLocksChangedError
+      ) {
         jsonError(res, error.message, 409);
         return true;
       }

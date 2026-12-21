@@ -90,6 +90,7 @@ export const registerAppPatchTool = (server: McpServer) => {
             migration: input.migration,
             forceElementBreak: input.forceElementBreak,
             dryRun: input.dryRun,
+            touchesDefinition: input.definition !== undefined || input.ops !== undefined,
           },
           { source: "mcp", writer: { agentId: requestInfo.agentId } },
         ),

@@ -235,11 +235,17 @@ export async function replaceAppFor(
 /** Patch the stored definition (PATCH, `app-patch`, `app-patch-node`). */
 export async function patchAppFor(
   principal: RbacPrincipal,
-  input: Omit<AppDefinitionWriteInput, "writerAgentId" | "writerIsUser">,
+  {
+    touchesDefinition = true,
+    ...input
+  }: Omit<AppDefinitionWriteInput, "writerAgentId" | "writerIsUser"> & {
+    /** False when the request patches only the name or description (the managed lock names the fields). */
+    touchesDefinition?: boolean;
+  },
   { source, writer }: WriteContext,
 ): Promise<AppDefinitionWriteResult> {
   recheck(principal, input.appId, source);
-  if (!input.dryRun) await lockManagedApp(input.appId, namedFields(input, true));
+  if (!input.dryRun) await lockManagedApp(input.appId, namedFields(input, touchesDefinition));
   return commitAppDefinitionWrite({
     ...input,
     writerAgentId: writer.agentId,
@@ -377,16 +383,19 @@ export async function updateManagedApp(
 }
 
 /**
- * The managed app holds data: an entry in its row namespace (rows, their index or sync state).
- * The installer then releases it to the user instead of deleting it. The caller holds the
- * app's locks, so no row write lands between this check and `deleteManagedApp`.
+ * The managed app holds user data: an entry in its row namespace (rows, their index or sync
+ * state), a saved user config of any person, or a favorite. A delete would lose them (the
+ * config and the versions go by ON DELETE CASCADE), so the installer releases the app to the
+ * user instead. The caller holds the app's locks, so no row write lands between this check and
+ * `deleteManagedApp`.
  */
-export async function managedAppHoldsRows(appId: string): Promise<boolean> {
-  const kv = getStorage().repos.kv;
-  return (await kv.countLiveEntries(appsNamespace(appId), Date.now(), {})) > 0;
+export async function managedAppHoldsUserData(appId: string): Promise<boolean> {
+  const { kv, pages } = getStorage().repos;
+  if ((await kv.countLiveEntries(appsNamespace(appId), Date.now(), {})) > 0) return true;
+  return await pages.appHasUserState(appId);
 }
 
-/** Delete a managed app that holds no data (`managedAppHoldsRows`), and then its presence rooms. */
+/** Delete a managed app that holds no user data (`managedAppHoldsUserData`), then its presence rooms. */
 export async function deleteManagedApp(appId: string): Promise<void> {
   await deleteApp(appId);
   getStorage().afterCommit(() => purgeAppPresenceRooms(appId));

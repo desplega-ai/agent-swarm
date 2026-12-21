@@ -71,6 +71,26 @@ export function pagesContract(engine: ContractEngine): void {
       expect(await repo.findOldestAppIdByName("du")).toBeNull();
     });
 
+    test("appHasUserState sees a user config or a favorite of the app", async () => {
+      await app("a", "alpha", T0);
+      await app("b", "beta", T0);
+      expect(await repo.appHasUserState("a")).toBe(false);
+      await storage.repos.users.upsertAppUserConfigValues({
+        id: "c1",
+        appId: "a",
+        scope: "operator",
+        values: "{}",
+        now: T0,
+      });
+      expect(await repo.appHasUserState("a")).toBe(true);
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES (${"u1"}, ${"u1"})`);
+      await storage.executor.run(sql`
+        INSERT INTO user_favorites (id, "favoriteScope", "userId", "itemType", "itemId", "createdAt")
+        VALUES (${"f1"}, ${"user:u1"}, ${"u1"}, 'app', ${"b"}, ${T0})`);
+      expect(await repo.appHasUserState("b")).toBe(true);
+      expect(await repo.appHasUserState("missing")).toBe(false);
+    });
+
     test("apps: update, raw reads, favorites and delete", async () => {
       await app("a", "alpha", T0);
       expect(

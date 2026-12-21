@@ -5,6 +5,7 @@ import { buildScriptCredentialBindingsWithFailures } from "../be/script-credenti
 import { getScriptById } from "../be/scripts/db";
 import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { getStorage } from "../be/storage";
+import { appPackageScriptRefusal, EXTENSION_SCRIPT_NOT_RUNNABLE } from "../extensions/principal";
 import { withSpan } from "../otel";
 import { type AgentTask, AgentTaskStatusSchema } from "../types";
 import { createSweepScrubber, scrubObject, scrubSecrets } from "../utils/secret-scrubber";
@@ -28,7 +29,7 @@ import {
   withMutationLock,
   yieldToEventLoop,
 } from "./row-store";
-import { appDefinitionNeedsRepair, getApp } from "./store";
+import { type AppRecord, appDefinitionNeedsRepair, getApp } from "./store";
 import { resolveSyncRunAs } from "./sync-run-as";
 
 /** One record a source pull produced: an identity plus its raw field bag. */
@@ -70,6 +71,11 @@ export type AppSyncResult = {
   ok: boolean;
   passes: SyncPassResult[];
   issues?: AppValidationIssue[];
+  /**
+   * `extension_script_not_runnable`: a selected source names a principal-mode package script
+   * (`appPackageScriptRefusal`). No pass ran.
+   */
+  code?: typeof EXTENSION_SCRIPT_NOT_RUNNABLE;
 };
 
 /** Last-pass state per pair. No history — the current state is the whole story. */
@@ -274,6 +280,9 @@ async function pullFromScript(args: {
   // pass spends its time before the script itself runs.
   const script = await withSpan("app.sync.getScript", () => getScriptById(source.scriptId));
   if (!script) throw new SyncPassError(`script "${source.scriptId}" not found`);
+  // Before the run identity: package code never runs as the Lead or the script's old creator.
+  const refusal = await appPackageScriptRefusal(script, "sync source");
+  if (refusal) throw new SyncPassError(`${EXTENSION_SCRIPT_NOT_RUNNABLE}: ${refusal}`);
   const agentId = await withSpan("app.sync.resolveRunAs", () => resolveSyncRunAs(script));
 
   // Re-run the definition-time connection check at runtime: a connection
@@ -1082,6 +1091,42 @@ function sharedCredentialBuilder(): typeof buildScriptCredentialBindingsWithFail
  * `SYNC_PASS_CONCURRENCY` at a time. Each pass
  * pulls outside the per-(app, model) mutation lock and reconciles inside it.
  */
+/** The (model, source) pairs a sync call selects. */
+function selectedPairs(
+  models: AppDefinition["models"],
+  input: { model?: string; source?: string },
+): Array<{ model: string; sourceName: string; source: SourceDef }> {
+  return (input.model !== undefined ? [input.model] : Object.keys(models)).flatMap((model) =>
+    Object.entries(models[model]?.sources ?? {})
+      .filter(([sourceName]) => input.source === undefined || sourceName === input.source)
+      .map(([sourceName, source]) => ({ model, sourceName, source })),
+  );
+}
+
+/**
+ * The refusal of a sync call that selects a source on a principal-mode package script
+ * (`appPackageScriptRefusal`): `code` and one issue per such source. The doors (the HTTP route,
+ * the sync action and `app-sync`, which scheduled syncs call) answer it before `runAppSync`,
+ * so no pass starts. A pass that reaches such a source anyway fails in `pullFromScript`, before
+ * any run identity. Null when nothing is refused.
+ */
+export async function packageScriptSyncRefusal(
+  app: AppRecord,
+  input: { model?: string; source?: string },
+): Promise<(AppSyncResult & { issues: AppValidationIssue[] }) | null> {
+  if (appDefinitionNeedsRepair(app)) return null;
+  const issues: AppValidationIssue[] = [];
+  for (const { model, sourceName, source } of selectedPairs(app.definition.models, input)) {
+    if (source.connector !== "script") continue;
+    const script = await getScriptById(source.scriptId);
+    const refusal = script ? await appPackageScriptRefusal(script, "sync source") : null;
+    if (refusal) issues.push({ path: `models.${model}.sources.${sourceName}`, message: refusal });
+  }
+  return issues.length > 0
+    ? { ok: false, passes: [], issues, code: EXTENSION_SCRIPT_NOT_RUNNABLE }
+    : null;
+}
+
 export async function runAppSync(input: {
   appId: string;
   model?: string;
@@ -1112,11 +1157,7 @@ export async function runAppSync(input: {
     };
   }
 
-  const pairs = (input.model !== undefined ? [input.model] : Object.keys(models)).flatMap((model) =>
-    Object.entries(models[model]?.sources ?? {})
-      .filter(([sourceName]) => input.source === undefined || sourceName === input.source)
-      .map(([sourceName, source]) => ({ model, sourceName, source })),
-  );
+  const pairs = selectedPairs(models, input);
   if (pairs.length === 0) {
     return { ok: false, passes: [], issues: [noPairIssue(input)] };
   }

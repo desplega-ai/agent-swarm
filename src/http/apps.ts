@@ -54,7 +54,7 @@ import {
 } from "../apps/schema-migrate";
 import { appWriteTypesWarnings } from "../apps/script-types";
 import { appDefinitionNeedsRepair, getApp, listApps } from "../apps/store";
-import { collectAppSyncStatus, runAppSync } from "../apps/sync";
+import { collectAppSyncStatus, packageScriptSyncRefusal, runAppSync } from "../apps/sync";
 import {
   getAppUserConfigValues,
   isReservedUserConfigKey,
@@ -883,7 +883,10 @@ const syncAppRoute = route({
       description: "Sync passes",
       schema: z.object({ ok: z.boolean(), passes: z.array(SyncPassResultSchema) }),
     },
-    400: { description: "Unknown model or source, or no model declares a source" },
+    400: {
+      description:
+        "Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension",
+    },
     403: { description: "Permission denied" },
     409: { description: "App definition needs repair" },
     404: { description: "App not found" },
@@ -1984,14 +1987,21 @@ export async function handleApps(
     }
     if (definitionNeedsRepair(res, app)) return true;
 
-    const sync = await runAppSync({
-      appId: app.id,
+    const selection = {
       ...(parsed.body.model === undefined ? {} : { model: parsed.body.model }),
       ...(parsed.body.source === undefined ? {} : { source: parsed.body.source }),
-      invokedBy: actor,
-    });
+    };
+    const sync =
+      (await packageScriptSyncRefusal(app, selection)) ??
+      (await runAppSync({ appId: app.id, ...selection, invokedBy: actor }));
     if (sync.issues && sync.issues.length > 0) {
-      json(res, { error: "nothing to sync", issues: sync.issues }, 400);
+      json(
+        res,
+        sync.code
+          ? { error: sync.issues[0]!.message, code: sync.code, issues: sync.issues }
+          : { error: "nothing to sync", issues: sync.issues },
+        400,
+      );
       return true;
     }
     syncAppRoute.respond(res, 200, scrubObject({ ok: sync.ok, passes: sync.passes }));
@@ -2021,6 +2031,7 @@ export async function handleApps(
                 : applyAppDefinitionPatch(stored, definition ?? {}),
           migration: parsed.body.migration,
           forceElementBreak: parsed.body.forceElementBreak,
+          touchesDefinition: definition !== undefined || ops !== undefined,
         },
         { source: "http", writer: manager.writer },
       ),

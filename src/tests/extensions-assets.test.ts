@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { AppDefinition } from "../apps/definition";
+import { createApp } from "../apps/store";
+import { runAppSync } from "../apps/sync";
 import {
   closeDb,
   createAgent,
@@ -15,10 +18,16 @@ import {
   updateSkill,
   updateWorkflow,
 } from "../be/db";
-import { ExtensionAssetConflictError } from "../be/extensions/assets";
+import {
+  type AssetPlan,
+  assertAppLocksCover,
+  ExtensionAppLocksChangedError,
+  ExtensionAssetConflictError,
+} from "../be/extensions/assets";
 import { getExtensionById, getExtensionByName } from "../be/extensions/db";
 import { deleteScript, getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import * as runSaved from "../be/scripts/run-saved";
 import { dispatchPre, listRegistered } from "../extensions/dispatcher";
 import {
   activateVersion,
@@ -836,6 +845,92 @@ describe("extension assets", () => {
       expect(fired.task?.creatorAgentId).toBeFalsy();
     } finally {
       trigger.mockRestore();
+    }
+  });
+  // The lock set of a lifecycle call is read before its locks and its transaction. Another
+  // install, upgrade or uninstall can commit in between; e2e cannot order two such calls, so
+  // this calls the in-transaction check with stale sets.
+  test("the app lock re-check refuses a lock set that misses an app or a model", async () => {
+    const definition = {
+      models: { notes: { columns: { text: { kind: "string" } } } },
+      queries: {},
+      actions: {},
+      pages: {
+        main: { root: "root", elements: { root: { type: "Stack", props: {}, children: [] } } },
+      },
+      defaultPage: "main",
+    };
+    const app = JSON.stringify({
+      format: "swarm-app-bundle/v1",
+      app: { id: crypto.randomUUID(), name: "applock-board", definition },
+      rows: {},
+      scripts: [],
+    });
+    const { extension } = await install({
+      manifest: {
+        name: "applock",
+        description: "App lock probe",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: { "apps/board.json": app },
+    });
+    const appId = (
+      await getDbClient().get<{ assetId: string }>(
+        "SELECT assetId FROM extension_assets WHERE extensionId = ? AND kind = 'app'",
+        [extension.id],
+      )
+    )?.assetId;
+    expect(appId).toBeString();
+    const full = new Map([[appId!, new Set(["notes"])]]);
+    await assertAppLocksCover(extension.id, null, full);
+    await expect(assertAppLocksCover(extension.id, null, new Map())).rejects.toBeInstanceOf(
+      ExtensionAppLocksChangedError,
+    );
+    await expect(
+      assertAppLocksCover(extension.id, null, new Map([[appId!, new Set<string>()]])),
+    ).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+    // A plan model the locks miss: an upgrade that adds a model must lock it too.
+    const plan = { apps: [{ name: "applock-board", definition: { models: { tags: {} } } }] };
+    await expect(
+      assertAppLocksCover(extension.id, plan as unknown as AssetPlan, full),
+    ).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+  });
+
+  // The e2e sees the 400 of each door; only a spy sees that the engine runs no package code under
+  // any identity (the Lead is the fallback run-as identity of an owner-less script).
+  test("a sync of a principal package script source refuses before any run", async () => {
+    const { extension } = await install();
+    expect(extension.identityMode).toBe("principal");
+    await createAgent({ name: "sync-lead", isLead: true, status: "idle" });
+    const script = (await getScript({ name: "digest-collect", scope: "global" }))!;
+    const app = await createApp({
+      name: "user-feed",
+      definition: {
+        models: {
+          feed: {
+            columns: { key: { kind: "string" } },
+            sources: { pull: { connector: "script", scriptId: script.id, joinKey: "key" } },
+          },
+        },
+        queries: {},
+        actions: {},
+        pages: {
+          main: { root: "root", elements: { root: { type: "Stack", props: {}, children: [] } } },
+        },
+        defaultPage: "main",
+      } as unknown as AppDefinition,
+    });
+    const run = spyOn(runSaved, "runSavedScriptAsAgent");
+    try {
+      // The engine itself, below the doors that answer 400: the pass fails before any run.
+      const result = await runAppSync({ appId: app.id });
+      expect(result.ok).toBe(false);
+      expect(result.passes[0]?.error).toContain("extension_script_not_runnable");
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
     }
   });
 });
