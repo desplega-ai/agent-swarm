@@ -30,6 +30,8 @@ import { registerAppDiffTool } from "../tools/app-diff";
 import { registerAppGetTool, registerAppQueryTool } from "../tools/app-get";
 import { registerAppHistoryTool } from "../tools/app-history";
 import { registerAppPatchTool } from "../tools/app-patch";
+import { registerAppPatchNodeTool } from "../tools/app-patch-node";
+import { registerAppUpsertTool } from "../tools/app-upsert";
 import { signPageSession } from "../utils/page-session";
 import { setRequestAuth } from "../utils/request-auth-context";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
@@ -64,6 +66,8 @@ let userToken = "";
 let agentToken = "";
 let appId = "";
 let tools: Record<string, RegisteredTool>;
+/** The `rbac` each tool declares at registration; the MCP SDK drops it from the stored tool. */
+const declaredRbac: Record<string, unknown> = {};
 
 function headers(principal: Principal): HeadersInit {
   if (principal === "operator") return { Authorization: `Bearer ${API_KEY}` };
@@ -142,11 +146,18 @@ async function expectDeniedHttpCheck(
 
 function registeredTools(): Record<string, RegisteredTool> {
   const toolServer = new McpServer({ name: "apps-rbac-test", version: "1.0.0" });
+  const registerTool = toolServer.registerTool.bind(toolServer);
+  toolServer.registerTool = ((name: string, config: { rbac?: unknown }, cb: never) => {
+    declaredRbac[name] = config.rbac;
+    return registerTool(name, config, cb);
+  }) as typeof toolServer.registerTool;
   registerAppGetTool(toolServer);
   registerAppQueryTool(toolServer);
   registerAppHistoryTool(toolServer);
   registerAppDiffTool(toolServer);
   registerAppPatchTool(toolServer);
+  registerAppPatchNodeTool(toolServer);
+  registerAppUpsertTool(toolServer);
   return (toolServer as unknown as { _registeredTools: Record<string, RegisteredTool> })
     ._registeredTools;
 }
@@ -319,6 +330,21 @@ describe("app.use and app.manage plumbing", () => {
     for (const check of manageChecks) {
       expect(check.source).toBe("mcp");
       expect(check.resource).toEqual({ kind: "app", appId });
+    }
+
+    // Each write tool declares the verb its run-time check uses, on both app-upsert paths.
+    const writes: [string, Record<string, unknown>][] = [
+      ["app-patch", { appId, definition: {} }],
+      ["app-patch-node", { appId, page: "main", nodeId: "root", props: {} }],
+      ["app-upsert", { appId, name: "Notes", definition }],
+      ["app-upsert", { name: "New notes", definition }],
+    ];
+    for (const [name, args] of writes) {
+      checks.length = 0;
+      await callTool(name, args);
+      expect(declaredRbac[name]).toEqual({ permission: "app.manage" });
+      expect(checks.length).toBeGreaterThan(0);
+      expect(checks.every((check) => check.verb === "app.manage")).toBe(true);
     }
   });
 });
