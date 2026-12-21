@@ -137,6 +137,11 @@ describe("registry schemas", () => {
           operations: ["db-query", "future-operation-v2", "kv-namespace:ext:shared"],
           assets: [
             {
+              kind: "schedule",
+              name: "demo-daily",
+              description: "Run daily",
+            },
+            {
               kind: "future-asset-kind",
               name: "task-digest-future",
               description: "Future",
@@ -145,12 +150,19 @@ describe("registry schemas", () => {
             },
           ],
           needs: [{ kind: "secret-vault", label: "ACME key", required: true }],
+          example: { version: 2, scenes: [] },
           downloads: 42,
         },
       ],
       nextCursor: "cursor-2",
     };
-    expect(RegistryPackageListResponseSchema.safeParse(listWithExtras).success).toBe(true);
+    const parsedList = RegistryPackageListResponseSchema.parse(listWithExtras);
+    expect(parsedList.packages[0]?.example).toEqual({ version: 2, scenes: [] });
+    expect(parsedList.packages[0]?.assets[0]).toEqual({
+      kind: "schedule",
+      name: "demo-daily",
+      description: "Run daily",
+    });
 
     const detailWithExtras = {
       ...VALID_SUMMARY,

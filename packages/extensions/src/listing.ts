@@ -172,7 +172,9 @@ export const ResolvedExtensionListingAssetSchema = z
       ),
     name: z.string().min(1).max(200),
     description: z.string(),
-    path: ExtensionSafePathSchema,
+    path: ExtensionSafePathSchema.optional().describe(
+      "Bundle file path when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules.",
+    ),
     preview: ExtensionMediaRefSchema.optional(),
   })
   .openapi("ExtensionListingAsset");
@@ -186,9 +188,10 @@ export const ExtensionListingAccentSchema = z
   .openapi("ExtensionListingAccent");
 export type ExtensionListingAccent = z.infer<typeof ExtensionListingAccentSchema>;
 
-// Example graph (v1): intentionally non-strict on the root, nodes, and edges,
-// and open string on `resultKind`, because the marketplace UI may evolve it.
-const ExampleEventNodeSchema = z.object({
+// Example graph: v1 validates the node/edge graph while preserving unknown
+// fields (`z.looseObject`), and integer versions >= 2 stay open so older swarms
+// pass future example formats through unchanged.
+const ExampleEventNodeSchema = z.looseObject({
   id: z.string().min(1),
   type: z.literal("event"),
   eventKind: z.enum(["slack", "github", "task", "schedule", "tool"]),
@@ -201,14 +204,14 @@ const ExampleEventNodeSchema = z.object({
   detail: z.string().min(1).optional(),
 });
 
-const ExamplePackageNodeSchema = z.object({
+const ExamplePackageNodeSchema = z.looseObject({
   id: z.string().min(1),
   type: z.literal("package"),
   verb: z.string().min(1),
   detail: z.string().min(1).optional(),
 });
 
-const ExampleResultNodeSchema = z.object({
+const ExampleResultNodeSchema = z.looseObject({
   id: z.string().min(1),
   type: z.literal("result"),
   resultKind: z
@@ -225,7 +228,10 @@ const ExampleResultNodeSchema = z.object({
   diff: z.string().min(1).optional(),
   metrics: z
     .array(
-      z.object({ label: z.string().min(1), tone: z.enum(["ok", "error", "neutral"]).optional() }),
+      z.looseObject({
+        label: z.string().min(1),
+        tone: z.enum(["ok", "error", "neutral"]).optional(),
+      }),
     )
     .optional(),
   detail: z.string().min(1).optional(),
@@ -237,7 +243,7 @@ export const ExtensionExampleNodeSchema = z.discriminatedUnion("type", [
   ExampleResultNodeSchema,
 ]);
 
-export const ExtensionExampleEdgeSchema = z.object({
+export const ExtensionExampleEdgeSchema = z.looseObject({
   id: z.string().min(1),
   source: z.string().min(1),
   target: z.string().min(1),
@@ -245,9 +251,9 @@ export const ExtensionExampleEdgeSchema = z.object({
   label: z.string().min(1).optional(),
 });
 
-export const ExtensionExampleSchema = z
-  .object({
-    version: z.number().int().min(1).describe("Example graph schema version (1 in v1)."),
+export const ExtensionExampleV1Schema = z
+  .looseObject({
+    version: z.literal(1).describe("Example graph schema version 1."),
     nodes: z.array(ExtensionExampleNodeSchema).min(3),
     edges: z.array(ExtensionExampleEdgeSchema).min(2),
   })
@@ -308,7 +314,14 @@ export const ExtensionExampleSchema = z
         });
       }
     }
-  })
+  });
+
+const ExtensionExampleFutureSchema = z.looseObject({
+  version: z.number().int().min(2).describe("Future example format version accepted as open JSON."),
+});
+
+export const ExtensionExampleSchema = z
+  .union([ExtensionExampleV1Schema, ExtensionExampleFutureSchema])
   .openapi("ExtensionExample");
 export type ExtensionExample = z.infer<typeof ExtensionExampleSchema>;
 

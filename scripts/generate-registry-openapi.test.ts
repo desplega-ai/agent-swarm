@@ -66,10 +66,20 @@ type GeneratedOpenApi = {
         };
       };
       ExtensionListingAsset: {
+        required?: string[];
         properties: {
           path: StringSchema;
           preview: UnionStringSchema;
         };
+      };
+      ExtensionExample: {
+        anyOf?: Array<{
+          required?: string[];
+          additionalProperties?: unknown;
+          properties?: {
+            version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
+          };
+        }>;
       };
       ExtensionListingAccent: {
         properties: {
@@ -91,6 +101,15 @@ type GeneratedListingJsonSchema = {
   additionalProperties: boolean;
   required: string[];
   properties: {
+    example: {
+      anyOf?: Array<{
+        required?: string[];
+        additionalProperties?: unknown;
+        properties?: {
+          version?: { const?: number; enum?: number[]; minimum?: number; type?: string };
+        };
+      }>;
+    };
     icon: UnionStringSchema;
     cover: UnionStringSchema;
     media: {
@@ -160,6 +179,23 @@ describe("published extension schemas and OpenAPI parity with Zod", () => {
     expect(
       Object.keys(spec.paths["/v1/packages/{name}/versions/{version}/bundle"].get.responses),
     ).toEqual(["200", "404"]);
+
+    // Resolved assets[].path is optional (inline script-backed schedules have no file).
+    expect(spec.components.schemas.ExtensionListingAsset.required).not.toContain("path");
+
+    // ExtensionExample has a v1 graph branch (additionalProperties allowed) and a v2+ open branch.
+    for (const exampleSchema of [
+      spec.components.schemas.ExtensionExample,
+      listingJson.properties.example,
+    ]) {
+      expect(exampleSchema.anyOf?.length).toBe(2);
+      const [v1Branch, futureBranch] = exampleSchema.anyOf!;
+      expect(v1Branch?.required).toEqual(["version", "nodes", "edges"]);
+      expect(v1Branch?.additionalProperties).toEqual({});
+      expect(futureBranch?.required).toEqual(["version"]);
+      expect(futureBranch?.properties?.version?.minimum).toBe(2);
+      expect(futureBranch?.additionalProperties).toEqual({});
+    }
   });
 
   test("bundle path patterns (files propertyNames and assets[].path) match Zod", () => {

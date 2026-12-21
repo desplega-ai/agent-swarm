@@ -172,9 +172,9 @@ describe("ExtensionListingSchema (author-written)", () => {
     }
   });
 
-  test("example graph accepts unknown fields and unknown resultKind, and enforces graph invariants", () => {
-    const forwardCompatible = {
-      version: 2,
+  test("example graph round-trips unknown fields in v1, accepts v2+ open JSON, and enforces v1 invariants", () => {
+    const v1WithExtras = {
+      version: 1 as const,
       layoutHint: "compact",
       nodes: [
         { ...SIMPLE_EXAMPLE.nodes[0], customEventField: true },
@@ -183,7 +183,22 @@ describe("ExtensionListingSchema (author-written)", () => {
       ],
       edges: [{ ...SIMPLE_EXAMPLE.edges[0], animated: true }, SIMPLE_EXAMPLE.edges[1]],
     };
-    expect(ExtensionExampleSchema.safeParse(forwardCompatible).success).toBe(true);
+    const parsedV1 = ExtensionExampleSchema.parse(v1WithExtras);
+    expect(parsedV1).toEqual(v1WithExtras);
+    expect(ExtensionListingSchema.parse({ title: "Demo", example: v1WithExtras }).example).toEqual(
+      v1WithExtras,
+    );
+
+    const v2Example = { version: 2, scenes: [{ id: "intro", steps: [] }] };
+    expect(ExtensionExampleSchema.parse(v2Example)).toEqual(v2Example);
+    expect(ExtensionListingSchema.parse({ title: "Demo", example: v2Example }).example).toEqual(
+      v2Example,
+    );
+
+    // Non-positive or non-integer versions fail; v1 without nodes/edges fails.
+    expect(ExtensionExampleSchema.safeParse({ version: 0, scenes: [] }).success).toBe(false);
+    expect(ExtensionExampleSchema.safeParse({ version: 1.5, scenes: [] }).success).toBe(false);
+    expect(ExtensionExampleSchema.safeParse({ version: 1, scenes: [] }).success).toBe(false);
 
     // Missing package node
     expect(
@@ -237,6 +252,11 @@ describe("ResolvedExtensionListingSchema", () => {
       events: ["pre.task.create", "future.event.v2"],
       operations: ["system-one-decide", "future-op-v2"],
       assets: [
+        {
+          kind: "schedule",
+          name: "demo-daily",
+          description: "Run daily",
+        },
         {
           kind: "future-asset-kind",
           name: "slack-reply-gate-hooks",

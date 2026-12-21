@@ -83,239 +83,263 @@
       "maximum": 9007199254740991
     },
     "example": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "Example graph schema version (1 in v1)."
-        },
-        "nodes": {
-          "minItems": 3,
-          "type": "array",
-          "items": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "const": 1,
+              "description": "Example graph schema version 1."
+            },
+            "nodes": {
+              "minItems": 3,
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "event"
+                      },
+                      "eventKind": {
+                        "type": "string",
+                        "enum": [
+                          "slack",
+                          "github",
+                          "task",
+                          "schedule",
+                          "tool"
+                        ]
+                      },
+                      "header": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "meta": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "body": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "code": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "taskState": {
+                        "type": "string",
+                        "enum": [
+                          "new",
+                          "completed",
+                          "failed"
+                        ]
+                      },
+                      "origin": {
+                        "type": "string",
+                        "enum": [
+                          "slack",
+                          "github"
+                        ]
+                      },
+                      "detail": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "eventKind",
+                      "header",
+                      "body"
+                    ],
+                    "additionalProperties": {}
                   },
-                  "type": {
-                    "type": "string",
-                    "const": "event"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "package"
+                      },
+                      "verb": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "detail": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "verb"
+                    ],
+                    "additionalProperties": {}
                   },
-                  "eventKind": {
-                    "type": "string",
-                    "enum": [
-                      "slack",
-                      "github",
-                      "task",
-                      "schedule",
-                      "tool"
-                    ]
-                  },
-                  "header": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "meta": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "body": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "code": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "taskState": {
-                    "type": "string",
-                    "enum": [
-                      "new",
-                      "completed",
-                      "failed"
-                    ]
-                  },
-                  "origin": {
-                    "type": "string",
-                    "enum": [
-                      "slack",
-                      "github"
-                    ]
-                  },
-                  "detail": {
-                    "type": "string",
-                    "minLength": 1
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "result"
+                      },
+                      "resultKind": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility."
+                      },
+                      "tone": {
+                        "type": "string",
+                        "enum": [
+                          "blocked",
+                          "allowed",
+                          "done"
+                        ]
+                      },
+                      "badge": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "tag": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "body": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "preview": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "diff": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "metrics": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "ok",
+                                "error",
+                                "neutral"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "detail": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "resultKind",
+                      "tone",
+                      "badge",
+                      "body"
+                    ],
+                    "additionalProperties": {}
                   }
-                },
-                "required": [
-                  "id",
-                  "type",
-                  "eventKind",
-                  "header",
-                  "body"
                 ]
-              },
-              {
+              }
+            },
+            "edges": {
+              "minItems": 2,
+              "type": "array",
+              "items": {
                 "type": "object",
                 "properties": {
                   "id": {
                     "type": "string",
                     "minLength": 1
                   },
-                  "type": {
-                    "type": "string",
-                    "const": "package"
-                  },
-                  "verb": {
+                  "source": {
                     "type": "string",
                     "minLength": 1
                   },
-                  "detail": {
+                  "target": {
                     "type": "string",
                     "minLength": 1
-                  }
-                },
-                "required": [
-                  "id",
-                  "type",
-                  "verb"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "type": {
-                    "type": "string",
-                    "const": "result"
-                  },
-                  "resultKind": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility."
                   },
                   "tone": {
                     "type": "string",
                     "enum": [
+                      "incoming",
                       "blocked",
                       "allowed",
                       "done"
                     ]
                   },
-                  "badge": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "tag": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "body": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "preview": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "diff": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "metrics": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "label": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "tone": {
-                          "type": "string",
-                          "enum": [
-                            "ok",
-                            "error",
-                            "neutral"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "label"
-                      ]
-                    }
-                  },
-                  "detail": {
+                  "label": {
                     "type": "string",
                     "minLength": 1
                   }
                 },
                 "required": [
                   "id",
-                  "type",
-                  "resultKind",
-                  "tone",
-                  "badge",
-                  "body"
-                ]
+                  "source",
+                  "target",
+                  "tone"
+                ],
+                "additionalProperties": {}
               }
-            ]
-          }
+            }
+          },
+          "required": [
+            "version",
+            "nodes",
+            "edges"
+          ],
+          "additionalProperties": {}
         },
-        "edges": {
-          "minItems": 2,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "source": {
-                "type": "string",
-                "minLength": 1
-              },
-              "target": {
-                "type": "string",
-                "minLength": 1
-              },
-              "tone": {
-                "type": "string",
-                "enum": [
-                  "incoming",
-                  "blocked",
-                  "allowed",
-                  "done"
-                ]
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "id",
-              "source",
-              "target",
-              "tone"
-            ]
-          }
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 9007199254740991,
+              "description": "Future example format version accepted as open JSON."
+            }
+          },
+          "required": [
+            "version"
+          ],
+          "additionalProperties": {}
         }
-      },
-      "required": [
-        "version",
-        "nodes",
-        "edges"
       ]
     },
     "media": {
