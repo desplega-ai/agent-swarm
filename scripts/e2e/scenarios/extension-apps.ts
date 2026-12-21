@@ -119,7 +119,12 @@ function feedDefinition(scriptId: string, withTasks = false, connection?: string
       feed: {
         columns: { key: { kind: "string" } },
         sources: {
-          pull: { connector: "script", scriptId, joinKey: "key", ...(connection ? { connection } : {}) },
+          pull: {
+            connector: "script",
+            scriptId,
+            joinKey: "key",
+            ...(connection ? { connection } : {}),
+          },
         },
       },
       ...(withTasks
@@ -855,7 +860,9 @@ async function appScripts(sut: FixtureSut, mark: string, workerId: string) {
     return asRecord(last.json).value;
   };
   const probe = async (value: string) => {
-    const ran = await api("POST", `/api/apps/${appId}/actions/probe`, { body: { input: { value } } });
+    const ran = await api("POST", `/api/apps/${appId}/actions/probe`, {
+      body: { input: { value } },
+    });
     expectStatus(ran, [200], `the probe action (${value})`);
     const body = asRecord(ran.json);
     const run = db.get<{ agentId: string; status: string }>(

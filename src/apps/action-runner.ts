@@ -17,13 +17,13 @@ import { scrubObject } from "../utils/secret-scrubber";
 import { checkOrigin } from "../workflows/origin-guard";
 import { matchesFilter } from "../workflows/wait-filter";
 import type { AppActionCaller } from "./action-caller";
-import { runAppScriptAsExtension } from "./extension-script";
 import {
   type ActionParamDef,
   type AppValidationIssue,
   isValidColumnValue,
   SWARM_TASK_REF,
 } from "./definition";
+import { runAppScriptAsExtension } from "./extension-script";
 import { existingRefTargets } from "./row-store";
 import type { AppRecord } from "./store";
 import { packageScriptSyncRefusal, runAppSync } from "./sync";
