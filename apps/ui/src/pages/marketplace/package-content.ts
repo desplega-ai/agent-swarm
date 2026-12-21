@@ -42,6 +42,8 @@ export interface PackageHook {
   event: string;
   file: string;
   source: string;
+  /** The code is the hook file that this release ships under this name. */
+  bundled: boolean;
 }
 
 export type PackageItem = { name: string; description: string } & (
@@ -96,16 +98,21 @@ export const UNKNOWN_HOOK_EVENT = "";
  * The events that the hook code subscribes to, in the order of the code. A hook file with no
  * readable event still gives one entry, so that its code stays open to inspection.
  */
-export function packageHooks({ manifest, files }: PackageFiles): PackageHook[] {
+export function packageHooks(
+  { manifest, files }: PackageFiles,
+  release?: PackageFiles | null,
+): PackageHook[] {
   const file = manifest.assets.hooks;
   const source = file ? files[file] : undefined;
   if (!file || !source) return [];
+  const releaseFile = release?.manifest.assets.hooks;
+  const bundled = releaseFile !== undefined && release?.files[releaseFile] === source;
   // The parameter of the extension function has any name: `api.on(...)`, `hooks.on(...)`.
   const events = [...source.matchAll(/\.on\(\s*["'`]((?:pre|post)\.[\w.]+)["'`]/g)].map(
     (match) => match[1] ?? UNKNOWN_HOOK_EVENT,
   );
   const unique = events.length > 0 ? [...new Set(events)] : [UNKNOWN_HOOK_EVENT];
-  return unique.map((event) => ({ event, file, source }));
+  return unique.map((event) => ({ event, file, source, bundled }));
 }
 
 /** What the extension adds to the swarm, read from its manifest and its files. */
@@ -207,15 +214,18 @@ export interface PackageDetailData {
  */
 export function usePackageContent(pkg: MarketplacePackage | undefined): PackageDetailData {
   const installed = useExtension(pkg?.installed?.id);
-  const bundled = useBundledFiles(pkg && !pkg.installed ? pkg.name : undefined);
+  // The files of this release also say whether installed hook code is the code that it ships.
+  const bundled = useBundledFiles(pkg?.name);
   const failed = Boolean(pkg?.installed) && installed.isError && !installed.data;
   const source = pkg?.installed ? (failed ? null : installed.data) : bundled;
   const current =
     source && !pkg?.installed && source.manifest.version !== pkg?.version ? null : source;
-  const content = useMemo(
-    () => current && { hooks: packageHooks(current), items: packageItems(current) },
-    [current],
-  );
+  const content = useMemo(() => {
+    if (!current) return current;
+    // The hook examples depend on the release files: the content waits for them.
+    if (bundled === undefined) return undefined;
+    return { hooks: packageHooks(current, bundled), items: packageItems(current) };
+  }, [current, bundled]);
   const grants = !pkg?.installed
     ? undefined
     : installed.data

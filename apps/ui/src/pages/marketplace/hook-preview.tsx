@@ -25,21 +25,59 @@ interface HookEventInfo {
   capabilities: CapabilityTone[];
 }
 
+const BOTH: CapabilityTone[] = ["block", "change"];
+
+/** What the server lets a hook do on each event (`SwarmEventMap` and its dispatch sites). */
 const HOOK_EVENTS: Record<string, HookEventInfo> = {
   "pre.slack.route": {
     when: "When a Slack message is routed",
     can: "Can block the message or change the agent",
-    capabilities: ["block", "change"],
+    capabilities: BOTH,
+  },
+  "pre.chat.route": {
+    when: "When a chat message is routed",
+    can: "Can block the message or change its route",
+    capabilities: BOTH,
   },
   "pre.task.create": {
     when: "Before a task is created",
     can: "Can block or change it",
-    capabilities: ["block", "change"],
+    capabilities: BOTH,
+  },
+  "pre.task.followUp": {
+    when: "Before a follow-up task is created",
+    can: "Can block or change it",
+    capabilities: BOTH,
+  },
+  "pre.task.steer": {
+    when: "Before a message steers a running task",
+    can: "Can block or change it",
+    capabilities: BOTH,
   },
   "pre.tool.call": {
     when: "Before an agent calls a tool",
     can: "Can block the call or change its arguments",
-    capabilities: ["block", "change"],
+    capabilities: BOTH,
+  },
+  "pre.heartbeat.remediate": {
+    when: "Before the heartbeat repairs a stalled task",
+    can: "Can block or change the repair",
+    capabilities: BOTH,
+  },
+  "pre.schedule.fire": {
+    when: "Before a schedule fires",
+    can: "Can block it, cannot change it",
+    capabilities: ["block"],
+  },
+  "pre.memory.write": {
+    when: "Before a memory is written",
+    can: "Can block it, cannot change it",
+    capabilities: ["block"],
+  },
+  "pre.credential.select": {
+    when: "When a credential is selected for an agent",
+    can: "Can remove candidates, cannot block",
+    capabilities: ["change"],
   },
   "post.task.completed": {
     when: "After a task completes",
@@ -66,7 +104,8 @@ export function hookEventInfo(event: string): HookEventInfo {
     (Object.hasOwn(HOOK_EVENTS, event) ? HOOK_EVENTS[event] : undefined) ??
     (event.startsWith("post.")
       ? { when: event, can: "Cannot block", capabilities: ["observe"] }
-      : { when: event, can: "Runs before the event and can block it", capabilities: ["block"] })
+      : // A `pre` event that this dashboard does not know: it claims nothing about it.
+        { when: event, can: "Runs before the event", capabilities: [] })
   );
 }
 
@@ -150,10 +189,9 @@ function ExampleCodeBlock({
 function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePackage }) {
   const touch = useOverlayKind() === "drawer";
   const info = hookEventInfo(hook.event);
-  // An example describes the code of one version. It shows only next to that code: the catalog
-  // version that this dashboard knows, with no older installed version under it.
-  const verified = pkg.origin === "built-in" && pkg.operations !== null && !pkg.update;
-  const example = verified ? hookExample(pkg.name, hook.event) : undefined;
+  // An example describes the hook code of this release. It shows only next to that code.
+  const example =
+    pkg.origin === "built-in" && hook.bundled ? hookExample(pkg.name, hook.event) : undefined;
   const known = hook.event !== UNKNOWN_HOOK_EVENT;
 
   return (

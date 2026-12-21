@@ -78,7 +78,14 @@ function facts(pkg: MarketplacePackage): [string, ReactNode][] {
   return [
     ["Version", shownVersion(pkg)],
     ["Publisher", <PublisherMark key="publisher" pkg={pkg} check />],
-    ["Source", builtIn ? "Shipped with this server" : "Installed on this swarm only"],
+    [
+      "Source",
+      !builtIn
+        ? "Installed on this swarm only"
+        : pkg.installed && !pkg.installed.confirmed
+          ? "Installed before sources were recorded"
+          : "Shipped with this server",
+    ],
     ["Category", pkg.category],
     ["Updates", builtIn ? "With the server version" : "Manual"],
   ];

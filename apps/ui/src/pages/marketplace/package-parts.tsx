@@ -16,7 +16,7 @@ import {
   Plug,
   ShieldCheck,
 } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { api, ExtensionInstallError } from "@/api/client";
@@ -462,7 +462,11 @@ export function EnableSwitch({
 }
 
 /** The state and the calls of one install: settings, the enable choice, the two API calls. */
-function useInstallFlow(pkg: MarketplacePackage, onInstalled?: () => void) {
+function useInstallFlow(
+  pkg: MarketplacePackage,
+  onInstalled?: () => void,
+  onBusyChange?: (busy: boolean) => void,
+) {
   const queryClient = useQueryClient();
   const install = useInstallExtension();
   // Off by default when the operator must do something first.
@@ -475,6 +479,10 @@ function useInstallFlow(pkg: MarketplacePackage, onInstalled?: () => void) {
   const [step, setStep] = useState<"install" | "enable" | null>(null);
   // Set when the install passed and the activation failed: a retry only activates.
   const [installedId, setInstalledId] = useState<string | null>(null);
+
+  // The dialog stays open while a call runs: a new dialog would start a second install.
+  const busy = step !== null;
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
 
   const settings = pkg.settings;
   const required = settings.filter((setting) => setting.required);
@@ -549,7 +557,10 @@ function useInstallFlow(pkg: MarketplacePackage, onInstalled?: () => void) {
     unknown,
     /** The install passed, the activation did not. */
     installed: installedId !== null,
-    blocked: unknown || step !== null || (!installedId && missing),
+    busy,
+    /** The inputs are fixed: a call runs with them, or the install has stored them. */
+    frozen: busy || installedId !== null,
+    blocked: unknown || busy || (!installedId && missing),
     submitLabel:
       step === "install"
         ? "Installing"
@@ -591,6 +602,7 @@ function InstallFields({
                 id={`${id}-${setting.key}`}
                 value={flow.values[setting.key] ?? ""}
                 placeholder={setting.placeholder}
+                disabled={flow.frozen}
                 onChange={(event) =>
                   flow.setValues((prev) => ({ ...prev, [setting.key]: event.target.value }))
                 }
@@ -599,7 +611,11 @@ function InstallFields({
               <p className="text-xs text-muted-foreground">{setting.hint}</p>
             </div>
           ))}
-          {pkg.settings.length > flow.required.length || pkg.moreSettings ? (
+          {flow.installed ? (
+            <p className="text-xs text-muted-foreground">
+              The install stored these settings. Change them in Manage.
+            </p>
+          ) : pkg.settings.length > flow.required.length || pkg.moreSettings ? (
             <p className="text-xs text-muted-foreground">
               The other settings have defaults. You can change them after the install.
             </p>
@@ -613,7 +629,7 @@ function InstallFields({
         <Checkbox
           id={`${id}-enable`}
           checked={flow.enable}
-          disabled={flow.installed}
+          disabled={flow.frozen}
           onCheckedChange={(checked) => flow.setEnable(checked === true)}
           className="mt-0.5"
         />
@@ -643,23 +659,46 @@ export function InstallDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  // While an install or an activation runs, the dialog does not close: its state holds the
+  // guard against a second submit, and a closed dialog loses it.
+  const [busy, setBusy] = useState(false);
   return (
-    <ResponsiveOverlay desktop="dialog" open={open} onOpenChange={onOpenChange}>
+    <ResponsiveOverlay
+      desktop="dialog"
+      open={open}
+      onOpenChange={(next) => {
+        if (next || !busy) onOpenChange(next);
+      }}
+    >
       <ResponsiveOverlayContent className="max-h-[90dvh] gap-0 overflow-hidden p-0 sm:max-w-lg">
-        {open ? <InstallBody pkg={pkg} onDone={() => onOpenChange(false)} /> : null}
+        {open ? (
+          <InstallBody pkg={pkg} onBusyChange={setBusy} onDone={() => onOpenChange(false)} />
+        ) : null}
       </ResponsiveOverlayContent>
     </ResponsiveOverlay>
   );
 }
 
-function InstallBody({ pkg, onDone }: { pkg: MarketplacePackage; onDone: () => void }) {
+function InstallBody({
+  pkg,
+  onDone,
+  onBusyChange,
+}: {
+  pkg: MarketplacePackage;
+  onDone: () => void;
+  onBusyChange: (busy: boolean) => void;
+}) {
   const touch = useOverlayKind() === "drawer";
   const navigate = useNavigate();
   const linkState = usePackageLinkState();
-  const flow = useInstallFlow(pkg, () => {
-    onDone();
-    void navigate(packageHref(pkg.name), { state: linkState });
-  });
+  const flow = useInstallFlow(
+    pkg,
+    () => {
+      onDone();
+      void navigate(packageHref(pkg.name), { state: linkState });
+    },
+    onBusyChange,
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DialogHeader className={cn("gap-3 text-left", !touch && "px-6 pt-6")}>
@@ -736,6 +775,7 @@ function InstallBody({ pkg, onDone }: { pkg: MarketplacePackage; onDone: () => v
           type="button"
           variant="ghost"
           onClick={onDone}
+          disabled={flow.busy}
           className={cn(touch && "h-11 flex-1")}
         >
           Cancel

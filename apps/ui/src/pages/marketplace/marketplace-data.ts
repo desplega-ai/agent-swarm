@@ -20,6 +20,11 @@ export interface InstalledPackage {
   legacy: boolean;
   /** A stored version above the active one: a staged version, or what a rollback left. */
   pendingVersion: boolean;
+  /**
+   * The server recorded that this installation came from its catalog. False for an install from
+   * before it recorded sources: the name says what it is, and nothing proves its content.
+   */
+  confirmed: boolean;
 }
 
 /** A newer catalog version than the installed one. */
@@ -88,6 +93,7 @@ function installedOf(row: Extension): InstalledPackage {
     enabled: row.enabled,
     legacy: row.identityMode === "legacy",
     pendingVersion: row.version > row.activeVersion,
+    confirmed: row.source === "catalog" || row.source === "builtin",
   };
 }
 
@@ -100,9 +106,18 @@ function updateOf(row: Extension, catalogVersion: string): PackageUpdate | null 
   return from && compareSemver(from, catalogVersion) < 0 ? { from } : null;
 }
 
-/** Content that is not the catalog entry of its name: an inline or a registry install. */
-function isForeign(row: Extension): boolean {
-  return row.source === "inline" || row.source === "registry";
+/**
+ * Content that is not the catalog entry of its name. An inline or a registry install is never
+ * it. An install with no recorded source (from before the server recorded them, which is every
+ * older install of a catalog extension) keeps the catalog entry only while its version is not
+ * above the catalog version. The page then claims nothing about its content: it shows the
+ * permissions that the server gives, and the hook examples only next to the code of this release.
+ */
+function isForeign(row: Extension, catalogVersion: string): boolean {
+  if (row.source === "inline" || row.source === "registry") return true;
+  if (row.source === "catalog" || row.source === "builtin") return false;
+  const version = manifestOf(row)?.version;
+  return !version || compareSemver(version, catalogVersion) > 0;
 }
 
 function describe(name: string, listing: PackageListing | undefined) {
@@ -143,6 +158,7 @@ export function catalogPackage(
             enabled: item.installed.enabled,
             legacy: false,
             pendingVersion: false,
+            confirmed: false,
           }
         : null,
     update: row ? updateOf(row, item.version) : null,
@@ -186,7 +202,7 @@ export function useMarketplace() {
     for (const item of catalog.data ?? []) {
       const row = rows.get(item.name);
       // Other content under a catalog name is not ours: it shows as a custom extension.
-      if (row && isForeign(row)) continue;
+      if (row && isForeign(row, item.version)) continue;
       rows.delete(item.name);
       builtIn.push(catalogPackage(item, row));
     }
@@ -209,7 +225,12 @@ export function useMarketplace() {
      * Both lists are here. Until then the pages offer no action: an install over an
      * installation that the page does not see replaces its settings.
      */
-    ready: catalog.data !== undefined && extensions.data !== undefined,
+    ready:
+      catalog.data !== undefined &&
+      extensions.data !== undefined &&
+      // A failed refresh leaves old lists: an install or a removal after them does not show.
+      !catalog.isError &&
+      !extensions.isError,
     error: catalog.error ?? extensions.error,
     retry: () => {
       void catalog.refetch();
@@ -220,7 +241,8 @@ export function useMarketplace() {
 
 export function accessSummary(pkg: MarketplacePackage): string {
   if (pkg.installed?.legacy) return "Runs with Lead rights";
-  if (!pkg.operations) return "See its permissions";
+  // The listing describes the catalog content. Nothing proves that this install is that content.
+  if (!pkg.operations || (pkg.installed && !pkg.installed.confirmed)) return "See its permissions";
   const count = pkg.operations.length;
   if (count === 0) return "No permission needed";
   return `${count} permission${count === 1 ? "" : "s"}`;

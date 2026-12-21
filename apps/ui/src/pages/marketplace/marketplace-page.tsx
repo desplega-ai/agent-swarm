@@ -4,7 +4,6 @@ import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { SearchBox } from "@/components/shared/search-box";
-import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -162,12 +161,6 @@ function MarketplaceBrowse() {
       </div>
 
       <div className="flex flex-col gap-8 pt-3 pb-6">
-        {error ? (
-          <AlertCallout tone="error">
-            {error instanceof Error ? error.message : "The catalog did not load"}
-          </AlertCallout>
-        ) : null}
-
         {featured.length > 0 ? (
           <FeaturedBanner packages={featured} onInstall={setInstalling} />
         ) : null}
@@ -182,9 +175,12 @@ function MarketplaceBrowse() {
                 type="button"
                 size="sm"
                 variant="outline"
-                // One write of the URL. The search box follows the URL, and that drops a
-                // write that it still had to do.
-                onClick={() => setParams({ q: "", tab: "all" }, { defaultValues: { tab: "all" } })}
+                // The search box may still hold a write of its text: an empty text replaces
+                // it. Then one write of the URL clears the query and the filter.
+                onClick={() => {
+                  setQuery("");
+                  setParams({ q: "", tab: "all" }, { defaultValues: { tab: "all" } });
+                }}
               >
                 Show all extensions
               </Button>
