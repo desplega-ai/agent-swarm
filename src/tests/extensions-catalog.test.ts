@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
+import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import { ResolvedExtensionListingSchema } from "@desplega/extensions/listing";
 import { validateBundle } from "../be/extensions/validate";
 import { getCatalogEntry, getExtensionCatalog } from "../extensions/catalog";
+import { scanRuntimeOperations } from "../extensions/runtime-grants";
 import { ExtensionManifestSchema } from "../types";
 
 const tempDirs: string[] = [];
@@ -38,6 +41,14 @@ describe("predefined extension catalog", () => {
         expect(entry).toBeDefined();
         expect(entry!.manifest.name).toBe(name);
         expect(ExtensionManifestSchema.safeParse(entry!.manifest).success).toBe(true);
+        expect(ResolvedExtensionListingSchema.safeParse(entry!.listing).success).toBe(true);
+        expect(entry!.listing.publisher).toBe("Desplega");
+        expect(entry!.listing.verified).toBe(true);
+        expect(entry!.listing.source).toBe("catalog");
+        expect(entry!.listing.contentHash).toBe(
+          bundleContentHash(entry!.manifest, canonicalFiles(entry!.files)),
+        );
+        expect(entry!.listing.operations).toEqual(scanRuntimeOperations(entry!.files).used);
         const result = await validateBundle({ manifest: entry!.manifest, files: entry!.files });
         expect(result).toMatchObject({ ok: true });
         expect(getCatalogEntry("task-digest")?.manifestFile).toBe("manifest.yaml");

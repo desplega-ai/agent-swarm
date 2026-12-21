@@ -33,7 +33,7 @@ import type {
   BuiltinSkillMeta,
 } from "./install-policy";
 
-export type BuiltinCatalogEntry = ExtensionCatalogEntry & {
+export type BuiltinCatalogEntry = Omit<ExtensionCatalogEntry, "listing"> & {
   readonly required: boolean;
   readonly metadata: BuiltinAssetMetadata;
   readonly externalPrerequisites: readonly BuiltinExternalPrerequisite[];

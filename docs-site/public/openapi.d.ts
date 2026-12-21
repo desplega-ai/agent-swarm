@@ -9789,6 +9789,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/extensions/catalog/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one predefined extension from the catalog
+         * @description Returns one predefined catalog extension with its resolved listing, manifest, files, README, and installed state.
+         */
+        get: operations["extensions_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/extensions": {
         parameters: {
             query?: never;
@@ -35935,6 +35955,196 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+            listing: components["schemas"]["ResolvedExtensionListing"];
+        };
+        ResolvedExtensionListing: {
+            /** @description Extension slug matching manifest.name. */
+            name: string;
+            /** @description Display title shown in the marketplace. */
+            title: string;
+            category?: string;
+            tags?: string[];
+            /** @description Up to three short lines describing what the extension does. */
+            highlights?: string[];
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            icon?: string;
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            cover?: string;
+            related?: string[];
+            featured?: boolean;
+            featuredRank?: number;
+            /** @description What an administrator must know before enabling the extension. The marketplace install dialog shows it and leaves enable unchecked. */
+            enableWarning?: string;
+            example?: components["schemas"]["ExtensionExample"];
+            /** @description Short description from the extension manifest. */
+            description: string;
+            /** @description Latest published semantic version. */
+            version: string;
+            /** @description Publisher name set by the registry or catalog build. */
+            publisher: string;
+            /** @description True when verified by the registry or built-in catalog. */
+            verified: boolean;
+            /**
+             * @description Origin of this extension listing.
+             * @enum {string}
+             */
+            source: "catalog" | "registry";
+            media?: components["schemas"]["ExtensionListingMedia"];
+            pricing: components["schemas"]["ExtensionListingPricing"];
+            needs: components["schemas"]["ExtensionListingNeed"][];
+            settings?: components["schemas"]["ExtensionListingSetting"][];
+            hooks?: components["schemas"]["ExtensionListingHook"][];
+            /** @description Hook event names subscribed by extension hooks. Open strings for forward compatibility. */
+            events: string[];
+            /** @description Runtime operations the extension code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility. */
+            operations: string[];
+            /** @description Assets computed from the manifest and merged with author preview overrides. */
+            assets: components["schemas"]["ExtensionListingAsset"][];
+            accent?: components["schemas"]["ExtensionListingAccent"];
+            /** @description Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting. */
+            contentHash: string;
+            /** @description Fuzzy search relevance score. Present only when query `q` is supplied. */
+            score?: number;
+        };
+        ExtensionExample: ({
+            /**
+             * @description Example graph schema version 1.
+             * @enum {number}
+             */
+            version: 1;
+            nodes: (({
+                id: string;
+                /** @enum {string} */
+                type: "event";
+                /** @enum {string} */
+                eventKind: "slack" | "github" | "task" | "schedule" | "tool";
+                header: string;
+                meta?: string;
+                body: string;
+                code?: string;
+                /** @enum {string} */
+                taskState?: "new" | "completed" | "failed";
+                /** @enum {string} */
+                origin?: "slack" | "github";
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                id: string;
+                /** @enum {string} */
+                type: "extension";
+                verb: string;
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                id: string;
+                /** @enum {string} */
+                type: "result";
+                /** @description Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility. */
+                resultKind: string;
+                /** @enum {string} */
+                tone: "blocked" | "allowed" | "done";
+                badge: string;
+                tag?: string;
+                body: string;
+                preview?: string;
+                diff?: string;
+                metrics?: ({
+                    label: string;
+                    /** @enum {string} */
+                    tone?: "ok" | "error" | "neutral";
+                } & {
+                    [key: string]: unknown;
+                })[];
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }))[];
+            edges: ({
+                id: string;
+                source: string;
+                target: string;
+                /** @enum {string} */
+                tone: "incoming" | "blocked" | "allowed" | "done";
+                label?: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+        } & {
+            [key: string]: unknown;
+        }) | ({
+            /** @description Future example format version accepted as open JSON. */
+            version: number;
+        } & {
+            [key: string]: unknown;
+        });
+        ExtensionListingMedia: {
+            screenshots?: (string)[];
+            video?: {
+                /** Format: uri */
+                url: string;
+            } | {
+                youtube: {
+                    id: string;
+                    start?: number;
+                };
+            };
+        };
+        ExtensionListingPricing: {
+            /** @enum {string} */
+            kind: "free" | "paid";
+            label?: string;
+        };
+        ExtensionListingNeed: {
+            /** @description Requirement kind (v1 values: secret, integration, subscription). Open string for forward compatibility. */
+            kind: string;
+            label: string;
+            note?: string;
+            integration?: string;
+            keys?: string[];
+        };
+        ExtensionListingSetting: {
+            key: string;
+            hint: string;
+            /** @enum {string} */
+            type: "text" | "number" | "boolean";
+            required?: boolean;
+            placeholder?: string;
+            default?: string | number | boolean;
+            advanced?: boolean;
+        };
+        ExtensionListingHook: {
+            event: string;
+            summary?: string;
+            example?: {
+                input: {
+                    [key: string]: unknown;
+                };
+                decision: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        ExtensionListingAsset: {
+            /** @description Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility. */
+            kind: string;
+            name: string;
+            description: string;
+            /** @description Relative file path inside the extension when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules. */
+            path?: string;
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            preview?: string;
+        };
+        ExtensionListingAccent: {
+            background: string;
+            object: string;
+        };
+        ExtensionCatalogDetail: components["schemas"]["ExtensionCatalogItem"] & {
+            manifest: components["schemas"]["ExtensionManifest"];
+            files: {
+                [key: string]: string;
+            };
         };
         StoredExtensionManifest: {
             $schema?: string;
@@ -37766,7 +37976,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Predefined extensions with their installed state */
+            /** @description Predefined extensions with their installed state and resolved listing */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -37775,6 +37985,37 @@ export interface operations {
                     "application/json": {
                         extensions: components["schemas"]["ExtensionCatalogItem"][];
                     };
+                };
+            };
+        };
+    };
+    extensions_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Predefined catalog extension details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionCatalogDetail"];
+                };
+            };
+            /** @description Catalog extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

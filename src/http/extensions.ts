@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import { ResolvedExtensionListingSchema } from "@desplega/extensions/listing";
 import {
   EXTENSION_RUNTIME_OPERATIONS,
   MAX_RUNTIME_GRANTS,
@@ -26,7 +27,12 @@ import {
 import { parseStoredExtensionManifest } from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
 import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
-import { getCatalogEntry, getExtensionCatalog, isCatalogContent } from "../extensions/catalog";
+import {
+  type ExtensionCatalogEntry,
+  getCatalogEntry,
+  getExtensionCatalog,
+  isCatalogContent,
+} from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
 import {
@@ -210,8 +216,14 @@ const ExtensionCatalogItemSchema = z
     installed: z
       .object({ id: z.string(), version: z.number().int(), enabled: z.boolean() })
       .nullable(),
+    listing: ResolvedExtensionListingSchema,
   })
   .openapi("ExtensionCatalogItem");
+
+const ExtensionCatalogDetailSchema = ExtensionCatalogItemSchema.extend({
+  manifest: ExtensionManifestSchema,
+  files: z.record(z.string(), z.string()),
+}).openapi("ExtensionCatalogDetail");
 
 const catalogRoute = route({
   method: "get",
@@ -222,9 +234,28 @@ const catalogRoute = route({
   tags: ["Extensions"],
   responses: {
     200: {
-      description: "Predefined extensions with their installed state",
+      description: "Predefined extensions with their installed state and resolved listing",
       schema: z.object({ extensions: z.array(ExtensionCatalogItemSchema) }),
     },
+  },
+});
+
+const catalogDetailRoute = route({
+  method: "get",
+  path: "/api/extensions/catalog/{name}",
+  pattern: ["api", "extensions", "catalog", null],
+  operationId: "extensions_catalog_get",
+  summary: "Get one predefined extension from the catalog",
+  description:
+    "Returns one predefined catalog extension with its resolved listing, manifest, files, README, and installed state.",
+  tags: ["Extensions"],
+  params: z.object({ name: z.string().min(1) }),
+  responses: {
+    200: {
+      description: "Predefined catalog extension details",
+      schema: ExtensionCatalogDetailSchema,
+    },
+    404: { description: "Catalog extension not found" },
   },
 });
 
@@ -672,6 +703,22 @@ function redactExtension<T extends { configJson: string }>(extension: T): T {
   return { ...extension, configJson: scrubSecrets(extension.configJson) };
 }
 
+function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | undefined) {
+  const { hooks: _hooks, ...declared } = entry.manifest.assets;
+  return {
+    name: entry.manifest.name,
+    description: entry.manifest.description,
+    version: entry.manifest.version,
+    manifestFile: entry.manifestFile,
+    assets: Object.fromEntries(
+      Object.entries(declared).map(([kind, list]) => [kind, list?.length ?? 0]),
+    ),
+    readme: entry.readme,
+    installed: row ? { id: row.id, version: row.version, enabled: row.enabled } : null,
+    listing: entry.listing,
+  };
+}
+
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
 // structural pattern names (`github_token`, `sk-ant`).
 const REDACTED_CONFIG_VALUE = /^\[REDACTED:[A-Za-z0-9_.:-]+\]$/;
@@ -1043,22 +1090,27 @@ export async function handleExtensions(
     const parsed = await catalogRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const installed = new Map((await listExtensions()).map((row) => [row.name, row]));
-    const extensions = Object.values(getExtensionCatalog()).map((entry) => {
-      const row = installed.get(entry.manifest.name);
-      const { hooks: _hooks, ...declared } = entry.manifest.assets;
-      return {
-        name: entry.manifest.name,
-        description: entry.manifest.description,
-        version: entry.manifest.version,
-        manifestFile: entry.manifestFile,
-        assets: Object.fromEntries(
-          Object.entries(declared).map(([kind, list]) => [kind, list?.length ?? 0]),
-        ),
-        readme: entry.readme,
-        installed: row ? { id: row.id, version: row.version, enabled: row.enabled } : null,
-      };
-    });
+    const extensions = Object.values(getExtensionCatalog()).map((entry) =>
+      catalogItemResponse(entry, installed.get(entry.manifest.name)),
+    );
     catalogRoute.respond(res, 200, { extensions });
+    return true;
+  }
+
+  if (catalogDetailRoute.match(req.method, pathSegments)) {
+    const parsed = await catalogDetailRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const entry = getCatalogEntry(parsed.params.name);
+    if (!entry) {
+      jsonError(res, "Catalog extension not found", 404);
+      return true;
+    }
+    const row = (await getExtensionByName(entry.manifest.name)) ?? undefined;
+    catalogDetailRoute.respond(res, 200, {
+      ...catalogItemResponse(entry, row),
+      manifest: entry.manifest,
+      files: entry.files,
+    });
     return true;
   }
 
