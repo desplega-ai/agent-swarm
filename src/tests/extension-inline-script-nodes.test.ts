@@ -1,17 +1,22 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   closeDb,
+  createAgent,
+  createChannel,
   createWorkflow,
+  createWorkflowRun,
+  getChannelMessages,
   getDbClient,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
   initDb,
   listWorkflows,
 } from "../be/db";
-import { getExtensionById, getExtensionByName, installExtension } from "../be/extensions/db";
+import * as extensionsDb from "../be/extensions/db";
+import { getExtensionById, installExtension } from "../be/extensions/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import {
   activateVersion,
@@ -27,6 +32,7 @@ import {
   inlineScriptNodeIds,
 } from "../workflows/extension-inline-script";
 import { getExecutorRegistry } from "../workflows/index";
+import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
 import { markLegacyInstallation } from "./fixtures/extensions/load";
 import { waitUntil } from "./workflow-wait";
 
@@ -170,42 +176,24 @@ describe("inline script nodes in a package that runs as its extension", () => {
     await client.run("DELETE FROM workflows");
   });
 
-  test("install and upgrade refuse it and name each node", async () => {
-    const nodes = [
-      { ...topLevel("/x"), next: "fan" },
-      { ...foreachBody("/x"), next: "checked" },
-      validator("/x"),
-    ];
-    const install = installExtensionWithAssets({ ...bundle("fresh", "1.0.0", nodes) });
-    await expect(install).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
-    await expect(install).rejects.toThrow(
-      'workflow fresh-flow: node "shell", "fan", "checked" runs an inline script',
-    );
-    await expect(install).rejects.toThrow("run it from a swarm-script node");
-    expect(await getExtensionByName("fresh")).toBeNull();
-
-    const ops = await installPackage("ops");
-    const upgrade = installExtensionWithAssets({
-      ...bundle("ops", "2.0.0", [validator("/x")]),
-      activate: true,
-    });
-    await expect(upgrade).rejects.toThrow(
-      'workflow ops-flow: node "checked" runs an inline script',
-    );
-    expect(await getExtensionById(ops.id)).toMatchObject({ version: 1, activeVersion: 1 });
-  });
-
   test("activation refuses a stored version, also a legacy one on a principal installation", async () => {
     const ops = await installPackage("ops");
+    const lead = await createAgent({ name: "inline-script-lead", isLead: true, status: "idle" });
     const principalVersion = await storeVersion("ops", "2.0.0", [foreachBody("/x")]);
-    await expect(activateVersion(ops.id, principalVersion)).rejects.toThrow(
+    await expect(activateVersion(ops.id, principalVersion, { agentId: lead.id })).rejects.toThrow(
       'workflow ops-flow: node "fan" runs an inline script',
     );
     // A rollback of a principal installation to a legacy version runs it as the extension too.
     const legacyVersion = await storeVersion("ops", "3.0.0", [topLevel("/x")], true);
-    await expect(activateVersion(ops.id, legacyVersion)).rejects.toBeInstanceOf(
-      ExtensionAssetsInvalidError,
+    await expect(
+      activateVersion(ops.id, legacyVersion, { agentId: lead.id }),
+    ).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
+    // Refused before the activation starts: no request and no disable of the running version.
+    const requests = await getDbClient().get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM extension_runs WHERE extensionId = ? AND event LIKE 'lifecycle.%'",
+      [ops.id],
     );
+    expect(requests?.n).toBe(0);
     expect(await getExtensionById(ops.id)).toMatchObject({
       identityMode: "principal",
       activeVersion: 1,
@@ -231,6 +219,33 @@ describe("inline script nodes in a package that runs as its extension", () => {
     }
   });
 
+  test("a refused required validator fails the run once and never reruns the step", async () => {
+    await installPackage("pre");
+    const channel = await createChannel(`inline-script-${process.pid}`);
+    const path = marker("retry");
+    const tell: Node = {
+      id: "tell",
+      type: "notify",
+      config: { channel: "swarm", target: channel.id, template: "hello" },
+      validation: {
+        executor: "script",
+        config: touch(path),
+        mustPass: true,
+        retry: { maxRetries: 2, strategy: "static", baseDelayMs: 0, maxDelayMs: 0 },
+      },
+    };
+    const wf = await plant(await workflow("pre-flow"), [tell]);
+    startRetryPoller(getExecutorRegistry(), 10);
+    try {
+      expect((await run(wf)).status).toBe("failed");
+      await Bun.sleep(100);
+    } finally {
+      stopRetryPoller();
+    }
+    expect(await getChannelMessages(channel.id)).toHaveLength(1);
+    expect(existsSync(path)).toBe(false);
+  });
+
   test("a legacy installation, a detached workflow and a person's workflow run it as before", async () => {
     // Legacy: a rollback to a legacy version, its reinstall, and its run.
     const legacy = await installPackage("old");
@@ -247,6 +262,11 @@ describe("inline script nodes in a package that runs as its extension", () => {
     await installExtensionWithAssets({ ...bundle("old", "2.0.0", legacyNodes) });
     expect(await run(await workflow("old-flow"))).toMatchObject({ status: "completed" });
     expect(existsSync(legacyPath)).toBe(true);
+    // New content stores a `principal` version, so the legacy installation gets the refusal.
+    await expect(
+      installExtensionWithAssets({ ...bundle("old", "3.0.0", [topLevel("/x")]) }),
+    ).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
+    expect(await getExtensionById(legacy.id)).toMatchObject({ identityMode: "legacy", version });
 
     // Detached: the workflow is the person's now, so its next run runs the node.
     const pre = await installPackage("pre");
@@ -259,14 +279,106 @@ describe("inline script nodes in a package that runs as its extension", () => {
     expect(await run(wf)).toMatchObject({ status: "completed" });
     expect(existsSync(detachedPath)).toBe(true);
 
-    // A person's workflow.
-    const personPath = marker("person");
-    const own = await createWorkflow({
-      name: "person-flow",
-      definition: { nodes: [topLevel(personPath)] } as Workflow["definition"],
+    // A person's workflow, with the node and with a script validator.
+    const paths = [legacyPath, detachedPath];
+    for (const [tag, node] of [
+      ["person", topLevel],
+      ["person-validator", validator],
+    ] as const) {
+      const path = marker(tag);
+      paths.push(path);
+      const own = await createWorkflow({
+        name: `${tag}-flow`,
+        definition: { nodes: [node(path)] } as Workflow["definition"],
+      });
+      expect(await run(own)).toMatchObject({ status: "completed" });
+      expect(existsSync(path)).toBe(true);
+    }
+    for (const path of paths) rmSync(path, { force: true });
+  });
+
+  test("install and activation decide again inside their transaction", async () => {
+    const legacy = await installPackage("old");
+    await markLegacyInstallation(legacy.id);
+    await getDbClient().run(
+      "UPDATE extension_versions SET identityMode = 'legacy' WHERE extensionId = ?",
+      [legacy.id],
+    );
+    const inline = [topLevel(marker("race"))];
+    const inlineVersion = await storeVersion("old", "2.0.0", inline, true);
+    await activateVersion(legacy.id, inlineVersion);
+
+    // An install of other content commits after the install of the active content read the row.
+    const readByName = extensionsDb.getExtensionByName;
+    const byName = spyOn(extensionsDb, "getExtensionByName").mockImplementationOnce(
+      async (name) => {
+        const stale = await readByName(name);
+        await installExtension({ ...bundle("old", "3.0.0", [PASS]), activate: false });
+        return stale;
+      },
+    );
+    try {
+      await expect(
+        installExtensionWithAssets({ ...bundle("old", "2.0.0", inline), activate: true }),
+      ).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
+    } finally {
+      byName.mockRestore();
+    }
+    expect(await getExtensionById(legacy.id)).toMatchObject({
+      identityMode: "legacy",
+      activeVersion: inlineVersion,
+      version: 3,
     });
-    expect(await run(own)).toMatchObject({ status: "completed" });
-    expect(existsSync(personPath)).toBe(true);
-    for (const path of [legacyPath, detachedPath, personPath]) rmSync(path, { force: true });
+
+    // An activation of a principal version commits after the activation of a legacy one read it.
+    await activateVersion(legacy.id, 1);
+    const principalVersion = await storeVersion("old", "4.0.0", [PASS]);
+    const readById = extensionsDb.getExtensionById;
+    const byId = spyOn(extensionsDb, "getExtensionById").mockImplementationOnce(async (id) => {
+      const stale = await readById(id);
+      await activateVersion(id, principalVersion);
+      return stale;
+    });
+    try {
+      await expect(activateVersion(legacy.id, inlineVersion)).rejects.toBeInstanceOf(
+        ExtensionAssetsInvalidError,
+      );
+    } finally {
+      byId.mockRestore();
+    }
+    expect(await getExtensionById(legacy.id)).toMatchObject({
+      identityMode: "principal",
+      activeVersion: principalVersion,
+    });
+  });
+
+  test("an unreadable stored principal fails closed", async () => {
+    const own = await createWorkflow({
+      name: "stored-flow",
+      definition: { nodes: [topLevel("/x")] } as Workflow["definition"],
+    });
+    const script = getExecutorRegistry().get("script");
+    for (const [principal, refused] of [
+      ["{not json", true],
+      [JSON.stringify({ ok: false, error: "edited by another agent" }), false],
+    ] as const) {
+      const runId = crypto.randomUUID();
+      await createWorkflowRun({ id: runId, workflowId: own.id, principal });
+      const path = marker(`stored-${refused}`);
+      const result = await script.run({
+        config: touch(path),
+        context: {},
+        meta: {
+          runId,
+          stepId: crypto.randomUUID(),
+          nodeId: "shell",
+          workflowId: own.id,
+          dryRun: false,
+        },
+      });
+      expect(result.error === EXTENSION_INLINE_SCRIPT_REFUSED).toBe(refused);
+      expect(existsSync(path)).toBe(!refused);
+      rmSync(path, { force: true });
+    }
   });
 });

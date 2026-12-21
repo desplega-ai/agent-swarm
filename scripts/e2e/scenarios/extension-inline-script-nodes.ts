@@ -16,7 +16,8 @@ import { getRunDetail, outputOf, stepOf, waitForRun } from "./workflow-helpers";
  * - an activation of a stored version with such a node fails the same way, and the active version
  *   stays;
  * - a package installed before this check (planted in the fixture) runs the workflow, and the
- *   node fails with a clear error and starts no process.
+ *   node fails with a clear error and no script output (the unit test
+ *   src/tests/extension-inline-script-nodes.test.ts proves that no process starts).
  * Controls run the node as before: the same workflow after a detach, a legacy installation (its
  * reinstall adds the asset and is not refused), and a person's workflow.
  */
@@ -52,15 +53,18 @@ const validator: Node = {
   },
 };
 
-/** A package of one workflow, `<name>-flow`, with `nodes`. No hooks. */
-function bundle(name: string, version: string, nodes: Node[]) {
+/** A package of one workflow, `<name>-flow`, with `nodes`, and `schedules`. No hooks. */
+function bundle(name: string, version: string, nodes: Node[], schedules: Json[] = []) {
   return {
     manifest: {
       name,
       description: "Inline script node probe",
       version,
       runtime: "api",
-      assets: { workflows: [{ file: "workflows/flow.json" }] },
+      assets: {
+        workflows: [{ file: "workflows/flow.json" }],
+        ...(schedules.length > 0 ? { schedules } : {}),
+      },
     },
     files: {
       "workflows/flow.json": JSON.stringify({ name: `${name}-flow`, definition: { nodes } }),
@@ -144,11 +148,12 @@ function expectRefused(response: Awaited<ReturnType<ApiClient>>, nodes: string, 
   expectStatus(response, [400], label);
   const body = asRecord(response.json);
   const diagnostics = Array.isArray(body.diagnostics) ? body.diagnostics.map(String) : [];
+  // One diagnostic: a schedule that targets the refused workflow adds no second one.
   expect(
     body.error === "extension_validation_failed" &&
-      diagnostics.some(
-        (line) => line.includes(`node ${nodes} runs an inline script`) && line.includes(FIX),
-      ),
+      diagnostics.length === 1 &&
+      diagnostics[0]!.includes(`node ${nodes} runs an inline script`) &&
+      diagnostics[0]!.includes(FIX),
     `${label}: ${response.text.slice(0, 600)}`,
   );
 }
@@ -198,11 +203,12 @@ export const extensionInlineScriptNodes: Scenario = {
       const fresh = `e2e-${mark}-fresh`;
       expectRefused(
         await sut.api("POST", "/api/extensions/install", {
-          body: bundle(fresh, "1.0.0", [
-            { ...echo("top"), next: "fan" },
-            { ...foreachBody, next: "checked" },
-            validator,
-          ]),
+          body: bundle(
+            fresh,
+            "1.0.0",
+            [{ ...echo("top"), next: "fan" }, { ...foreachBody, next: "checked" }, validator],
+            [{ name: `${fresh}-tick`, workflow: `${fresh}-flow`, cronExpression: "0 3 1 1 *" }],
+          ),
         }),
         '"shell", "fan", "checked"',
         "install a package with inline script nodes",

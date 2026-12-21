@@ -1,4 +1,4 @@
-import { resolveWorkflowRunPrincipal } from "./run-principal";
+import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
 
 /**
  * Inline `script` nodes in a workflow that acts as an extension (a principal-mode package
@@ -47,10 +47,18 @@ export function inlineScriptDiagnostic(workflow: string, nodeIds: readonly strin
 export const EXTENSION_INLINE_SCRIPT_REFUSED = `a workflow that runs as an extension cannot run an inline script node, so no process was started. ${FIX}`;
 
 /**
- * True when the run acts as an extension: its stored principal (decided at run start, see
- * run-principal.ts). One read of the run row. A run with no stored principal is from before
- * migration 367, long before principal mode, so it never acts as an extension.
+ * True when the run acts as an extension, from its stored principal (decided at run start, see
+ * run-principal.ts). One read of the run row. It fails closed: only a readable agent or person
+ * principal keeps the old path. A run with no stored principal is from before migration 367,
+ * long before principal mode, so it never acts as an extension.
  */
 export async function runActsAsExtension(runId: string): Promise<boolean> {
-  return (await resolveWorkflowRunPrincipal(null, runId)).ok === "extension";
+  const row = await getWorkflowRunPrincipalRow(runId);
+  if (!row?.principal) return false;
+  try {
+    const stored = JSON.parse(row.principal) as { ok?: unknown; error?: unknown };
+    return !(stored.ok === true || (stored.ok === false && typeof stored.error === "string"));
+  } catch {
+    return true;
+  }
 }

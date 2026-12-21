@@ -28,6 +28,7 @@ import {
 import type { Extension } from "../types";
 import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { inlineScriptDiagnostic, inlineScriptNodeIds } from "../workflows/extension-inline-script";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
 import { deactivateExtensionAgent, ensureExtensionAgent } from "./identity";
 import {
@@ -345,6 +346,7 @@ export async function activateVersionWithGrants(
             : [];
         const row = await activateExtensionVersionSnapshot(id, version, opts.by);
         if (!row) return null;
+        refuseInlineScripts(plan, row.identityMode === "principal");
         await carryLegacyState(before, row);
         const agentId = await legacyAgentId(row);
         await reconcileAssets({
@@ -422,10 +424,12 @@ export async function installExtensionWithAssets(
   args: InstallExtensionArgs & { grant?: InstallGrant },
 ): Promise<InstallWithAssetsResult> {
   const existing = await getExtensionByName(args.manifest.name);
+  const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
   const plan = await planAssets(
     args.manifest,
     args.files,
-    await installRunsAsExtension(existing, args.manifest, args.files),
+    // A new install and new content store a `principal` version.
+    existing?.contentHash !== contentHash || (await contentRunsAsExtension(existing, contentHash)),
   );
   // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
   return await withTrackedAppLocks(existing?.id, plan, (assertLocked) =>
@@ -436,7 +440,7 @@ export async function installExtensionWithAssets(
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
       const extension = installed.extension;
-      const contentHash = bundleContentHash(args.manifest, canonicalFiles(args.files));
+      refuseInlineScripts(plan, await contentRunsAsExtension(extension, contentHash));
       const target = args.grant ? await storedVersionWithContent(extension, contentHash) : null;
       const autoGranted =
         args.grant && target !== null
@@ -468,20 +472,28 @@ export async function installExtensionWithAssets(
 }
 
 /**
- * Does the version that an install stores or reuses run as the extension? Yes for a new install,
- * a principal installation and new content (a version stored now is `principal`). A legacy
- * installation that gets the content of a stored legacy version again stays legacy.
+ * Does the stored version that holds `contentHash` run as the extension? Yes in a principal
+ * installation, and for a `principal` version (its activation moves a legacy installation). Only
+ * a `legacy` version of a legacy installation stays legacy.
  */
-async function installRunsAsExtension(
-  existing: Extension | null,
-  manifest: InstallExtensionArgs["manifest"],
-  files: Record<string, string>,
-): Promise<boolean> {
-  const contentHash = bundleContentHash(manifest, canonicalFiles(files));
-  if (existing?.identityMode !== "legacy" || existing.contentHash !== contentHash) return true;
-  const version = await storedVersionWithContent(existing, contentHash);
+async function contentRunsAsExtension(extension: Extension, contentHash: string): Promise<boolean> {
+  if (extension.identityMode !== "legacy") return true;
+  const version = await storedVersionWithContent(extension, contentHash);
   if (version === null) return true;
-  return (await getExtensionVersion(existing.id, version))?.identityMode !== "legacy";
+  return (await getExtensionVersion(extension.id, version))?.identityMode !== "legacy";
+}
+
+/**
+ * The inline script check again, inside the write transaction, from the rows written there: the
+ * mode read before the transaction can be stale (a concurrent install or activation).
+ */
+function refuseInlineScripts(plan: AssetPlan, runsAsExtension: boolean): void {
+  if (!runsAsExtension) return;
+  const diagnostics = plan.workflows.flatMap((workflow) => {
+    const nodes = inlineScriptNodeIds(workflow.spec.definition);
+    return nodes.length > 0 ? [inlineScriptDiagnostic(workflow.name, nodes)] : [];
+  });
+  if (diagnostics.length > 0) throw new ExtensionAssetsInvalidError(diagnostics);
 }
 
 /**

@@ -469,7 +469,7 @@
       "scenarios": ["extension-runtime-ops"]
     },
     "extension-inline-script-nodes": {
-      "description": "A package that runs as its extension cannot ship an inline script workflow node: an install and an upgrade with one (top level, foreach body or validation executor) fail with 400 extension_validation_failed that names each node, an activation of a stored version with one fails the same way and keeps the active version, and a package installed before the check fails the node at run time with no process started; the same node runs after a detach, in a legacy installation (its reinstall is not refused) and in a person's workflow",
+      "description": "A package that runs as its extension cannot ship an inline script workflow node: an install and an upgrade with one (top level, foreach body or validation executor) fail with 400 extension_validation_failed that names each node, an activation of a stored version with one fails the same way and keeps the active version, a schedule that targets the refused workflow adds no second diagnostic, and a package installed before the check fails the node at run time with the refusal error and no script output; the same node runs after a detach, in a legacy installation (its reinstall is not refused) and in a person's workflow",
       "scenarios": ["extension-inline-script-nodes"]
     },
     "extension-reboot-retry-creator": {

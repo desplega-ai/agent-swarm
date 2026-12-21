@@ -491,10 +491,10 @@ export async function preflightAssets(
       diagnostics.push(`workflow ${parsed.name}: ${validation.errors.join("; ")}`);
       continue;
     }
+    // No `continue`: the workflow keeps its name for the schedule target check below.
     const inlineScripts = opts.runsAsExtension ? inlineScriptNodeIds(parsed.definition) : [];
     if (inlineScripts.length > 0) {
       diagnostics.push(inlineScriptDiagnostic(parsed.name, inlineScripts));
-      continue;
     }
     const spec = workflowSpecOf(parsed);
     workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });

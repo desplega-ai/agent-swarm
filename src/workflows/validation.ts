@@ -121,7 +121,9 @@ export async function runStepValidation(
 
   // Validation failed
   if (validation.mustPass) {
-    if (validation.retry) {
+    // A validator that no retry can change (for example a refused inline script) halts the step:
+    // a rerun would repeat the step's side effects for nothing.
+    if (validation.retry && result.retryable !== false) {
       return {
         outcome: "retry",
         passed: false,
