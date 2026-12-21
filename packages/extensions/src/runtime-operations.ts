@@ -12,7 +12,9 @@
  * - `send-task` creates a task with the extension as its creator, and `get-task-details` reads
  *   only a task that the extension created.
  * - The workflow tools read only a workflow that the extension's package manages, and its runs.
- *   An extension cannot start or retry a workflow run yet.
+ *   `trigger-workflow` starts a run of such a workflow, and `retry-workflow-run` retries a run
+ *   that the running version started. Only from a hook, and the run executes only the nodes of
+ *   EXTENSION_RUN_NODE_TYPES (src/workflows/extension-run-nodes.ts).
  * - `script-run` runs only an unchanged script that the extension's package manages.
  */
 export const EXTENSION_RUNTIME_OPERATIONS = [
@@ -27,6 +29,8 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "get-workflow", // ctx.swarm.workflow_get
   "list-workflow-runs", // ctx.swarm.workflow_listRuns
   "get-workflow-run", // ctx.swarm.workflow_getRun
+  "trigger-workflow", // ctx.swarm.workflow_trigger
+  "retry-workflow-run", // ctx.swarm.workflow_retryRun
   "script-run", // ctx.swarm.script_run
 ] as const;
 
@@ -47,16 +51,24 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "get-workflow": "Read a workflow of its own package",
   "list-workflow-runs": "List the runs of the workflows of its own package",
   "get-workflow-run": "Read a run of a workflow of its own package, with its trigger data",
+  "trigger-workflow":
+    "Start a run of a workflow of its own package from a hook. The run acts as the extension and runs only its scripts and control flow.",
+  "retry-workflow-run":
+    "Retry a failed run of a workflow of its own package that its running version started, from a hook",
   "script-run":
     "Run the scripts of its own package from a hook, with all the grants of the extension",
 };
 
 /**
- * The calls that start new work. One installation may make at most this many per minute. The
- * `agent-task` nodes of a workflow that acts as the extension count too (src/extensions/
- * extension-task.ts): a run can loop.
+ * The calls that start new work. One installation may make at most this many per minute, all of
+ * them together. The `agent-task` nodes of a workflow that acts as the extension count too
+ * (src/extensions/extension-task.ts): a run can loop.
  */
-export const EXTENSION_CREATE_OPERATIONS = ["send-task"] as const;
+export const EXTENSION_CREATE_OPERATIONS = [
+  "send-task",
+  "trigger-workflow",
+  "retry-workflow-run",
+] as const;
 
 /** The most creating calls (EXTENSION_CREATE_OPERATIONS) one installation may make per minute. */
 export const EXTENSION_CREATE_CALLS_PER_MINUTE = 60;

@@ -1,6 +1,6 @@
 import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { recordInlineScriptRun } from "@/be/db";
-import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
+import { getWorkflowRunPrincipalRow, getWorkflowRunSummary } from "@/be/db/workflow-runs";
 import { getScript } from "@/be/scripts/db";
 import { runScriptAsExtensionWithRunCredential } from "@/be/scripts/run-credential";
 import { getStorage } from "@/be/storage";
@@ -26,6 +26,19 @@ export function outOfScope(kind: string, id: string): SwarmToolResult {
   });
 }
 
+/**
+ * The refusal of a call that starts a run (`trigger-workflow`, `retry-workflow-run`) from inside a
+ * script run of the extension, or null from a hook. A run never starts another run, so a package
+ * workflow cannot start itself in a loop. Its hooks share the creating-call count instead.
+ */
+export function extensionRunRefusal(): SwarmToolResult | null {
+  return getCurrentRunProvenance()
+    ? toolErr("Forbidden: an extension starts or retries a workflow run only from a hook.", {
+        data: { code: "forbidden" },
+      })
+    : null;
+}
+
 /** True when the extension's package manages the live workflow or script. */
 export async function extensionManages(
   extension: ExtensionPrincipal,
@@ -45,17 +58,26 @@ export async function managedWorkflowIds(extension: ExtensionPrincipal): Promise
 
 /**
  * A run of a workflow that the extension manages, whose stored principal is that extension. A run
- * that a person, a schedule or a webhook starts on such a workflow pins the package's extension
- * (`decideWorkflowRunPrincipal`). An extension cannot start a run itself.
+ * that a person, a schedule, a webhook or the extension starts on such a workflow pins the
+ * package's extension (`decideWorkflowRunPrincipal`). With `startedByIt`, only a run that the
+ * running version itself started and that acts as that version: a retry never takes over the run
+ * of a person, and never runs the steps of an older version.
  */
 export async function extensionOwnsRun(
   extension: ExtensionPrincipal,
   runId: string,
+  startedByIt = false,
 ): Promise<boolean> {
   const run = await getWorkflowRunSummary(runId);
   if (!run || !(await extensionManages(extension, "workflow", run.workflowId))) return false;
   const principal = await resolveWorkflowRunPrincipal(null, runId);
-  return principal.ok === "extension" && principal.extensionId === extension.extensionId;
+  if (principal.ok !== "extension" || principal.extensionId !== extension.extensionId) return false;
+  if (!startedByIt) return true;
+  const row = await getWorkflowRunPrincipalRow(runId);
+  return (
+    principal.version === extension.version &&
+    row?.triggeredByAgentId === extensionActorId(extension)
+  );
 }
 
 type ScriptRunArgs = {

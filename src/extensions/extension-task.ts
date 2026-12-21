@@ -92,8 +92,9 @@ export function extensionTaskText(
 
 /**
  * Creating calls per installation in the last minute, per API process (each replica counts its
- * own): `send-task` calls and the `agent-task` nodes of its workflow runs. A package schedule
- * does not count: the operator sets its timing.
+ * own): the EXTENSION_CREATE_OPERATIONS calls (`send-task`, `trigger-workflow`,
+ * `retry-workflow-run`) and the `agent-task` nodes of its workflow runs. A package schedule does
+ * not count: the operator sets its timing.
  */
 export const extensionTaskCreates = createCallLimiter();
 

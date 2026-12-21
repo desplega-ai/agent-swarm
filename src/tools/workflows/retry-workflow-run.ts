@@ -1,8 +1,18 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { getWorkflowRun } from "@/be/db";
 import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionOwnsRun, extensionRunRefusal, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getExecutorRegistry, retryFailedRun } from "@/workflows";
+import { extensionStartRefusal } from "@/workflows/extension-run-nodes";
+import { getRenderedRunWorkflow } from "@/workflows/run-definition";
 
 export const registerRetryWorkflowRunTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -17,8 +27,22 @@ export const registerRetryWorkflowRunTool = (server: McpServer) => {
       }),
       outputSchema: swarmToolOutputSchema(),
     },
-    async ({ runId }) => {
+    async ({ runId }, requestInfo) => {
       try {
+        // An extension retries only a run that its running version started, from a hook.
+        const extension = requestExtension(requestInfo);
+        if (extension) {
+          const refused = extensionRunRefusal();
+          if (refused) return refused;
+          if (!(await extensionOwnsRun(extension, runId, true))) {
+            return outOfScope("workflow run", runId);
+          }
+          // The run's own definition: the executor refuses such nodes again.
+          const run = await getWorkflowRun(runId);
+          const workflow = run && (await getRenderedRunWorkflow(run));
+          const blocked = workflow && extensionStartRefusal(workflow);
+          if (blocked) return toolErr(`Forbidden: ${blocked}.`, { data: { code: "forbidden" } });
+        }
         if (!(await getWorkflowRunSummary(runId)))
           return toolErr(`Workflow run not found: ${runId}`);
         await retryFailedRun(runId, getExecutorRegistry());

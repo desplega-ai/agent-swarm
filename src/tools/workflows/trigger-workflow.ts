@@ -9,10 +9,19 @@ import {
   type WorkflowIdempotencyClaim,
   workflowRequestFingerprint,
 } from "@/be/db/workflow-idempotency";
+import { extensionActorId } from "@/extensions/principal";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/http/idempotency-key";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionManages, extensionRunRefusal, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getExecutorRegistry, startWorkflowExecution } from "@/workflows";
 import { TriggerSchemaError } from "@/workflows/engine";
+import { extensionStartRefusal } from "@/workflows/extension-run-nodes";
 
 /**
  * Answer from the run already accepted under this key, or null when there is
@@ -82,14 +91,24 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
     },
     async ({ id, triggerData, wait, idempotencyKey }, requestInfo) => {
       try {
-        if (idempotencyKey !== undefined && !requestInfo.agentId) {
+        // An extension starts only a workflow of its own package, from a hook. The run acts as it.
+        const extension = requestExtension(requestInfo);
+        if (extension) {
+          const refused = extensionRunRefusal();
+          if (refused) return refused;
+          if (!(await extensionManages(extension, "workflow", id))) {
+            return outOfScope("workflow", id);
+          }
+        } else if (idempotencyKey !== undefined && !requestInfo.agentId) {
           return toolErr("idempotencyKey needs an identified caller (X-Agent-ID).");
         }
         const claim: WorkflowIdempotencyClaim | undefined =
           idempotencyKey === undefined
             ? undefined
             : {
-                principal: `agent:${requestInfo.agentId}`,
+                principal: extension
+                  ? `extension:${extension.extensionId}`
+                  : `agent:${requestInfo.agentId}`,
                 key: idempotencyKey,
                 operation: "workflow.trigger",
                 targetId: id,
@@ -109,15 +128,21 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
         if (!workflow.enabled) {
           return toolErr(`Workflow "${workflow.name}" is disabled.`);
         }
+        // The executor refuses such nodes too: the definition can change after this check.
+        const refused = extension && extensionStartRefusal(workflow);
+        if (refused) return toolErr(`Forbidden: ${refused}.`, { data: { code: "forbidden" } });
         let accepted: { runId: string; skipped: boolean } | undefined;
         let runId: string;
         try {
           runId = await startWorkflowExecution(workflow, triggerData ?? {}, getExecutorRegistry(), {
             triggerType: "manual",
-            triggeredByAgentId: requestInfo.agentId,
-            requestedByUserId:
-              (await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
-              undefined,
+            triggeredByAgentId: extension ? extensionActorId(extension) : requestInfo.agentId,
+            triggeredByExtensionId: extension?.extensionId,
+            // An extension names no person: the run records only the extension.
+            requestedByUserId: extension
+              ? undefined
+              : ((await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ??
+                undefined),
             detach: wait === false,
             // Recorded in the run's own transaction: the key exists if and
             // only if the run committed.

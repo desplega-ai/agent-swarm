@@ -22,6 +22,26 @@ export async function adminToken(api: ApiClient, name: string) {
 }
 
 /**
+ * Install an inline bundle with the operator key and return the answer. A config write of
+ * EXTENSION_ALLOW_INLINE_INSTALL reloads the API's env on a short debounce: retry until it lands.
+ */
+export async function installInline(api: ApiClient, body: Record<string, unknown>) {
+  const install = () => api("POST", "/api/extensions/install", { body });
+  let installed = await install();
+  const deadline = Date.now() + 15_000;
+  while (
+    installed.status === 400 &&
+    asRecord(installed.json).error === "inline_install_disabled" &&
+    Date.now() < deadline
+  ) {
+    await Bun.sleep(500);
+    installed = await install();
+  }
+  expectStatus(installed, [200], `install ${String(asRecord(body.manifest).name)}`);
+  return asRecord(installed.json);
+}
+
+/**
  * Grant `operations` to the active version of an extension, as an admin. A new install runs as
  * the extension itself. Without consent at install (an admin caller, or catalog content of this
  * image) it gets no runtime operation until an admin grants it.
