@@ -19,7 +19,7 @@ import {
 } from "../be/db";
 import { applyPreTaskCreate } from "../extensions/apply-task-create";
 import type { TaskCreateEvent, TaskCreateOrigin } from "../extensions/contract";
-import { type RequestInfo, requestExtension } from "../tools/utils";
+import type { RequestInfo } from "../tools/utils";
 import type { AgentTask } from "../types";
 import { TaskCreationBlockedError } from "./errors";
 import {
@@ -152,15 +152,10 @@ export async function withSiblingAwareness(
  * first. Use this from every ingress that has a `contextKey` so cross-ingress
  * sibling coordination is uniform without duplicating the wrapper boilerplate.
  */
-/**
- * Final description and options after extension pre-hooks and sibling wiring.
- * `creatorExtensionId`: the principal-mode extension that creates the task (its
- * `requestInfo`), for `createTaskExtended`.
- */
+/** Final description and options after extension pre-hooks and sibling wiring. */
 export type PreparedTaskCreate = {
   description: string;
   options: CreateTaskOptions;
-  creatorExtensionId?: string;
 };
 
 /**
@@ -192,9 +187,7 @@ export async function prepareTaskWithSiblingAwareness(
   if (preCreate.kind === "blocked") {
     throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
   }
-  const prepared = await withSiblingAwareness(preCreate.description, preCreate.options);
-  const creatorExtensionId = args.requestInfo && requestExtension(args.requestInfo)?.extensionId;
-  return creatorExtensionId ? { ...prepared, creatorExtensionId } : prepared;
+  return await withSiblingAwareness(preCreate.description, preCreate.options);
 }
 
 export async function createTaskWithSiblingAwareness(

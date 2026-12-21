@@ -1,4 +1,4 @@
-import { extensionSenderLine, isExtensionActor } from "@desplega/extensions/runtime-operations";
+import { withExtensionSenderLine } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { isGroupKey, isResourceGroupPrefix } from "@/assets/key";
@@ -23,6 +23,7 @@ import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
+import { extensionTaskRefusal } from "@/extensions/extension-task";
 import { extensionActorId } from "@/extensions/principal";
 import { can } from "@/rbac";
 import { TaskDependencyValidationError } from "@/tasks/errors";
@@ -316,37 +317,6 @@ async function transferTrackerSyncToResumeChild(args: {
   }
 }
 
-/**
- * The `send-task` fields a principal-mode extension may set. It may not set a requester, Slack
- * routing, a session, Lead-only work, an offer, a follow-up, `metadata`, `allowRedelegation`, or
- * `taskType`: the server gives many types special behavior (`resume` inherits the parent's
- * follow-up and metadata, continuation types skip a clean checkout, review types change the prompt).
- */
-const EXTENSION_SEND_TASK_FIELDS = new Set([
-  "task",
-  "agentId",
-  "routingReason",
-  "routingNote",
-  "key",
-  "status",
-  "tags",
-  "requiredCapabilities",
-  "priority",
-  "dependsOn",
-  "onDependencyFailed",
-  "parentTaskId",
-  "dir",
-  "vcsRepo",
-  "model",
-  "modelTier",
-  "allowCustomModel",
-  "effort",
-  "profile",
-  "modelGroup",
-  "allowDuplicate",
-  "outputSchema",
-]);
-
 export async function sendTaskHandler(ctx: ToolCtx, args: SendTaskArgs): Promise<SwarmToolResult> {
   const {
     agentId,
@@ -419,25 +389,8 @@ export async function sendTaskHandler(ctx: ToolCtx, args: SendTaskArgs): Promise
   // EXTENSION_SEND_TASK_FIELDS, and a parent or a dependency must be its own task.
   const extension =
     ctx.kind === "owner" && ctx.requestInfo ? requestExtension(ctx.requestInfo) : undefined;
-  if (extension) {
-    const refused = Object.entries(args)
-      .filter(([, value]) => value !== undefined && value !== false)
-      .map(([field]) => field)
-      .filter((field) => !EXTENSION_SEND_TASK_FIELDS.has(field));
-    const foreign = [];
-    for (const id of new Set(dependsOn ?? [])) {
-      const dependency = await getTaskById(id);
-      if (!isExtensionActor(dependency?.creatorAgentId, extension.extensionId)) foreign.push(id);
-    }
-    if (refused.length > 0 || foreign.length > 0) {
-      return toolErr(
-        refused.length > 0
-          ? `Forbidden: an extension cannot set ${refused.join(", ")}.`
-          : `Forbidden: an extension can depend only on its own tasks, not ${foreign.join(", ")}.`,
-        { data: { code: "forbidden" } },
-      );
-    }
-  }
+  const refusal = extension && (await extensionTaskRefusal(extension.extensionId, args));
+  if (refusal) return toolErr(refusal, { data: { code: "forbidden" } });
   if (ctx.kind === "owner" && !ctx.agentId && !extension) {
     return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.', {
       data: { yourAgentId: ctx.agentId },
@@ -725,7 +678,7 @@ export async function sendTaskHandler(ctx: ToolCtx, args: SendTaskArgs): Promise
   }
   // The assignee sees who sent the task, in a first line that the extension cannot remove.
   const taskDescription = extension
-    ? `${extensionSenderLine(extension)}\n\n${preCreate.description}`
+    ? withExtensionSenderLine(extension, preCreate.description)
     : preCreate.description;
   const taskOptions = preCreate.options;
   if (

@@ -13,10 +13,11 @@ import {
 
 /**
  * Runs that a principal-mode extension's package starts on its own (src/extensions/principal.ts):
- * a scheduled script, a script node of its workflow, the agent task of its agent-task schedule,
- * and the workflow run of its workflow-target schedule. The run acts as the extension only when
- * the schedule or workflow, and the script it runs, are pristine package content of that
- * installation, so the extension's identity never applies to content that a user changed.
+ * a scheduled script, a script node of its workflow, the agent task of its agent-task schedule or
+ * of an agent-task node of its workflow, and the workflow run of its workflow-target schedule. The
+ * run acts as the extension only when the schedule or workflow, and the script it runs, are
+ * pristine package content of that installation, so the extension's identity never applies to
+ * content that a user changed.
  *
  * The scheduler and the script executor import this module lazily: the asset module already
  * imports the scheduler.
@@ -117,24 +118,36 @@ export async function workflowScriptBinding(
 }
 
 /**
- * The principal-mode installation whose package manages this schedule, checked for a run as that
- * installation: enabled, and the schedule is pristine package content. Null when no
+ * The principal-mode installation whose package manages this schedule or workflow, checked for a
+ * run as that installation: enabled, and the asset is pristine package content. Null when no
  * principal-mode installation manages it: then it runs as before.
  */
-async function verifiedScheduleOwner(
-  schedule: { id: string; name: string },
+async function verifiedAssetOwner(
+  kind: "schedule" | "workflow",
+  asset: { id: string },
   refuse: (owner: PrincipalAssetOwner, reason: string) => Error,
 ): Promise<PrincipalAssetOwner | null> {
-  const owner = await principalAssetOwner("schedule", schedule.id);
+  const owner = await principalAssetOwner(kind, asset.id);
   if (!owner) return null;
   const fail = (reason: string) => refuse(owner, reason);
   if (!owner.record.enabled) throw fail("the extension is disabled");
   const row = (await getStorage().repos.extensions.listAssets(owner.extensionId)).find(
-    (asset) => asset.kind === "schedule" && asset.assetId === schedule.id,
+    (row) => row.kind === kind && row.assetId === asset.id,
   );
-  if (!row) throw fail("the schedule is not an asset of the extension");
+  if (!row) throw fail(`the ${kind} is not an asset of the extension`);
   await requirePristine(row, fail);
   return owner;
+}
+
+/** The principal of the active version of `owner`. Throws when that version is not active. */
+async function activePrincipal(
+  owner: PrincipalAssetOwner,
+  refuse: (owner: PrincipalAssetOwner, reason: string) => Error,
+): Promise<ExtensionPrincipal> {
+  const binding = await activeRunBinding(owner.record);
+  const principal = binding ? await resolveExtensionPrincipal(binding) : null;
+  if (!principal) throw refuse(owner, `version ${owner.record.activeVersion} is not active`);
+  return principal;
 }
 
 function scheduleRefusal(schedule: { name: string }) {
@@ -153,12 +166,33 @@ export async function scheduledTaskExtension(schedule: {
   name: string;
 }): Promise<ExtensionPrincipal | null> {
   const refuse = scheduleRefusal(schedule);
-  const owner = await verifiedScheduleOwner(schedule, refuse);
-  if (!owner) return null;
-  const binding = await activeRunBinding(owner.record);
-  const principal = binding ? await resolveExtensionPrincipal(binding) : null;
-  if (!principal) throw refuse(owner, `version ${owner.record.activeVersion} is not active`);
-  return principal;
+  const owner = await verifiedAssetOwner("schedule", schedule, refuse);
+  return owner && (await activePrincipal(owner, refuse));
+}
+
+/**
+ * The extension principal that creates the task of an `agent-task` node in a run of its
+ * workflow (src/extensions/extension-task.ts). The run pinned the extension and version when it
+ * started: a disable, an upgrade, an edit or a lost ownership since then refuses the node, so the
+ * task is never created with another identity. Throws when the run cannot be verified.
+ */
+export async function workflowTaskExtension(
+  workflow: { id: string; name: string },
+  pinned: { extensionId: string; version: number },
+): Promise<ExtensionPrincipal> {
+  const refuse = (_owner: unknown, reason: string) =>
+    new Error(`workflow "${workflow.name}" of an extension did not create its task: ${reason}`);
+  const owner = await verifiedAssetOwner("workflow", workflow, refuse);
+  if (owner?.extensionId !== pinned.extensionId) {
+    throw refuse(owner, "the workflow no longer belongs to the extension that started the run");
+  }
+  if (owner.record.activeVersion !== pinned.version) {
+    throw refuse(
+      owner,
+      `the extension activated version ${owner.record.activeVersion} after the run started with version ${pinned.version}`,
+    );
+  }
+  return await activePrincipal(owner, refuse);
 }
 
 /**
@@ -174,7 +208,7 @@ export async function scheduledWorkflowExtension(
   workflow: Pick<Workflow, "id" | "name">,
 ): Promise<PrincipalAssetOwner | null> {
   const refuse = scheduleRefusal(schedule);
-  const owner = await verifiedScheduleOwner(schedule, refuse);
+  const owner = await verifiedAssetOwner("schedule", schedule, refuse);
   if (!owner) return null;
   const target = await principalAssetOwner("workflow", workflow.id);
   if (target?.extensionId !== owner.extensionId) {
