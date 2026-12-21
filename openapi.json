@@ -2986,6 +2986,9 @@
               "version",
               "enabled"
             ]
+          },
+          "listing": {
+            "$ref": "#/components/schemas/ResolvedExtensionListing"
           }
         },
         "required": [
@@ -2995,7 +2998,765 @@
           "manifestFile",
           "assets",
           "readme",
-          "installed"
+          "installed",
+          "listing"
+        ]
+      },
+      "ResolvedExtensionListing": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Extension slug matching manifest.name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Display title shown in the marketplace."
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "maxItems": 20
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "maxItems": 3,
+            "description": "Up to three short lines describing what the extension does."
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+              }
+            ],
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+              }
+            ],
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "maxItems": 16
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "featuredRank": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "example": {
+            "$ref": "#/components/schemas/ExtensionExample"
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description from the extension manifest."
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+            "description": "Latest published semantic version."
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Publisher name set by the registry or catalog build."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "True when verified by the registry or built-in catalog."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "registry"
+            ],
+            "description": "Origin of this extension listing."
+          },
+          "media": {
+            "$ref": "#/components/schemas/ExtensionListingMedia"
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/ExtensionListingPricing"
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingNeed"
+            }
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingSetting"
+            }
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingHook"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Hook event names subscribed by extension hooks. Open strings for forward compatibility."
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Runtime operations the extension code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility."
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionListingAsset"
+            },
+            "description": "Assets computed from the manifest and merged with author preview overrides."
+          },
+          "accent": {
+            "$ref": "#/components/schemas/ExtensionListingAccent"
+          },
+          "contentHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting."
+          },
+          "score": {
+            "type": "number",
+            "description": "Fuzzy search relevance score. Present only when query `q` is supplied."
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "version",
+          "publisher",
+          "verified",
+          "source",
+          "pricing",
+          "needs",
+          "events",
+          "operations",
+          "assets",
+          "contentHash"
+        ]
+      },
+      "ExtensionExample": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "number",
+                "enum": [
+                  1
+                ],
+                "description": "Example graph schema version 1."
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "event"
+                          ]
+                        },
+                        "eventKind": {
+                          "type": "string",
+                          "enum": [
+                            "slack",
+                            "github",
+                            "task",
+                            "schedule",
+                            "tool"
+                          ]
+                        },
+                        "header": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "meta": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "body": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "code": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "taskState": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "completed",
+                            "failed"
+                          ]
+                        },
+                        "origin": {
+                          "type": "string",
+                          "enum": [
+                            "slack",
+                            "github"
+                          ]
+                        },
+                        "detail": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "eventKind",
+                        "header",
+                        "body"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "extension"
+                          ]
+                        },
+                        "verb": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "detail": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "verb"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "result"
+                          ]
+                        },
+                        "resultKind": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility."
+                        },
+                        "tone": {
+                          "type": "string",
+                          "enum": [
+                            "blocked",
+                            "allowed",
+                            "done"
+                          ]
+                        },
+                        "badge": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "tag": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "body": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "preview": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "diff": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "metrics": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "ok",
+                                  "error",
+                                  "neutral"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "detail": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "resultKind",
+                        "tone",
+                        "badge",
+                        "body"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  ]
+                },
+                "minItems": 3
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "target": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tone": {
+                      "type": "string",
+                      "enum": [
+                        "incoming",
+                        "blocked",
+                        "allowed",
+                        "done"
+                      ]
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "source",
+                    "target",
+                    "tone"
+                  ],
+                  "additionalProperties": {}
+                },
+                "minItems": 2
+              }
+            },
+            "required": [
+              "version",
+              "nodes",
+              "edges"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 2,
+                "description": "Future example format version accepted as open JSON."
+              }
+            },
+            "required": [
+              "version"
+            ],
+            "additionalProperties": {}
+          }
+        ]
+      },
+      "ExtensionListingMedia": {
+        "type": "object",
+        "properties": {
+          "screenshots": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+                }
+              ],
+              "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
+            }
+          },
+          "video": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+                  }
+                },
+                "required": [
+                  "url"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "youtube": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{6,32}$"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ]
+                  }
+                },
+                "required": [
+                  "youtube"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "ExtensionListingPricing": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "free",
+              "paid"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "ExtensionListingNeed": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Requirement kind (v1 values: secret, integration, subscription). Open string for forward compatibility."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "integration": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ]
+      },
+      "ExtensionListingSetting": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "boolean"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "placeholder": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "advanced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "hint",
+          "type"
+        ]
+      },
+      "ExtensionListingHook": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "example": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "decision": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "input",
+              "decision"
+            ]
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "ExtensionListingAsset": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^(?:(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)(?:\\/(?:[^./\\\\\\u0000]|\\.[^./\\\\\\u0000]|\\.\\.[^/\\\\\\u0000])[^/\\\\\\u0000]*)*$",
+            "description": "Relative file path inside the extension when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules."
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*$"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?:(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)(?:\\/(?:[^./:\\\\\\u0000]|\\.[^./:\\\\\\u0000]|\\.\\.[^/:\\\\\\u0000])[^/:\\\\\\u0000]*)*$"
+              }
+            ],
+            "description": "Safe relative POSIX path inside the extension folder or an HTTP(S) URL."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "description"
+        ]
+      },
+      "ExtensionListingAccent": {
+        "type": "object",
+        "properties": {
+          "background": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "object": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "required": [
+          "background",
+          "object"
+        ]
+      },
+      "ExtensionCatalogDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExtensionCatalogItem"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "manifest": {
+                "$ref": "#/components/schemas/ExtensionManifest"
+              },
+              "files": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "manifest",
+              "files"
+            ]
+          }
         ]
       },
       "StoredExtensionManifest": {
@@ -28942,7 +29703,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Predefined extensions with their installed state",
+            "description": "Predefined extensions with their installed state and resolved listing",
             "content": {
               "application/json": {
                 "schema": {
@@ -28958,6 +29719,54 @@
                   "required": [
                     "extensions"
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/extensions/catalog/{name}": {
+      "get": {
+        "operationId": "extensions_catalog_get",
+        "summary": "Get one predefined extension from the catalog",
+        "description": "Returns one predefined catalog extension with its resolved listing, manifest, files, README, and installed state.",
+        "tags": [
+          "Extensions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "name",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Predefined catalog extension details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionCatalogDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Catalog extension not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }

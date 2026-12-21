@@ -4,6 +4,7 @@ import {
   type ExtensionCatalogEntry,
   setExtensionCatalogForTests,
 } from "../../../extensions/catalog";
+import { resolveCatalogListing } from "../../../extensions/catalog-build";
 import type { ExtensionManifest } from "../../../types";
 
 export type BundleFixture = { manifest: ExtensionManifest; files: Record<string, string> };
@@ -25,12 +26,21 @@ export async function loadBundleFixture(name: string): Promise<BundleFixture> {
   return { manifest, files };
 }
 
-export function catalogEntry(bundle: BundleFixture): ExtensionCatalogEntry {
+export function catalogEntry(
+  bundle: BundleFixture,
+  rawListing: Record<string, unknown> = { title: bundle.manifest.name },
+): ExtensionCatalogEntry {
   return {
     manifestFile: "manifest.json",
     manifest: bundle.manifest,
     files: bundle.files,
     readme: null,
+    listing: resolveCatalogListing({
+      manifest: bundle.manifest,
+      files: bundle.files,
+      rawListing,
+      label: `fixture/${bundle.manifest.name}`,
+    }),
   };
 }
 
