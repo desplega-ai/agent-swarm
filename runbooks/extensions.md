@@ -602,6 +602,8 @@ The actor ID is a security identity, so only the principal path writes it (`clai
 
 With that, the dispatcher skips the creating extension as it does for a legacy `ext:` agent (`extensionIdForCreator`): on the post events of its own tasks and on `pre.heartbeat.remediate` for them. Other skips still read only legacy agents.
 
+A copy of a task that an extension created keeps the extension as its creator (`extensionCreatorOf` in `src/extensions/dispatcher.ts`): the reboot retry, the HITL follow-up, the Lead follow-up of a finished task and the budget refusal follow-up. The resume, the reroute decision and the pool starvation decision already kept it. So a `get-task-details` grant also reads these copies, with the Lead's output, logs and attachment pointers on the follow-ups. The package does not receive the post events of these copies (the self-skip above), and their text never becomes memory. Taras approved this on 2026-12-21.
+
 An extension cannot start or retry a workflow run yet. `trigger-workflow` and `retry-workflow-run` are on neither list, so a grant row for them opens nothing. A later PR opens them, with limits on the resources of a run.
 
 A principal-mode package must take secrets from its operator settings, not from workflow input. A workflow input value `secret.NAME` or `${ENV_VAR}` is resolved with the server's authority, and an extension cannot hold `config.read.secrets`. So a run that acts as an extension (its package manages the workflow, whoever starts it: a person, a schedule or a webhook) fails at start when its stored input holds such a value (`serverRefInputKeys`). Legacy-mode packages and other workflows resolve it as before. Trigger data is never resolved as a server reference.

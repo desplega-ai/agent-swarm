@@ -122,26 +122,23 @@ async function budgetFollowUpOf(creatorAgentId: string): Promise<AgentTask | und
   return (await getTaskById(row!.id)) ?? undefined;
 }
 
+// The assignee proves that each copy is a real task of its path, not a stray row.
 describe.each([
-  ["reboot retry", rebootRetryOf],
-  ["HITL follow-up", hitlFollowUpOf],
-  ["Lead follow-up of a failed task", workerFollowUpOf],
-  ["budget refusal follow-up", budgetFollowUpOf],
-] as const)("%s", (_name, copyOf) => {
+  ["reboot retry", rebootRetryOf, () => workerId],
+  ["HITL follow-up", hitlFollowUpOf, () => workerId],
+  ["Lead follow-up of a failed task", workerFollowUpOf, () => leadId],
+  ["budget refusal follow-up", budgetFollowUpOf, () => leadId],
+] as const)("%s", (_name, copyOf, assignee) => {
   test("of an extension's task keeps the extension creator", async () => {
-    expectExtensionCopy(await copyOf(EXTENSION_CREATOR));
+    const copy = await copyOf(EXTENSION_CREATOR);
+    expect(copy?.agentId).toBe(assignee());
+    expectExtensionCopy(copy);
   });
 
   test("of an agent's task has no creator, as before", async () => {
     const copy = await copyOf(agentCreatorId);
-    expect(copy).toBeTruthy();
+    expect(copy?.agentId).toBe(assignee());
     expect(copy?.creatorAgentId).toBeUndefined();
     expect(extensionIdForCreator(copy?.creatorAgentId)).toBeUndefined();
   });
-});
-
-test("every copy path above assigns the copy to the expected agent", async () => {
-  // Guards the fixtures: each copy is a real task of its path, not a stray row.
-  expect((await rebootRetryOf(EXTENSION_CREATOR))?.task).toBe(`work from ${EXTENSION_CREATOR}`);
-  expect((await workerFollowUpOf(EXTENSION_CREATOR))?.agentId).toBe(leadId);
 });

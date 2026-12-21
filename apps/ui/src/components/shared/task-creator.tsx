@@ -8,7 +8,7 @@ import { AgentLink } from "./agent-link";
 /**
  * The extension that created a task, or null for an agent creator. The label has the
  * extension's name when the viewer may open the extension page, else its short ID. `href` is
- * null when the viewer may not open that page.
+ * null when the viewer may not open that page, or when the extension is no longer installed.
  */
 export function useExtensionCreator(
   creatorAgentId: string | null | undefined,
@@ -20,10 +20,12 @@ export function useExtensionCreator(
   // One cached list for every creator on the page (the settings page shares it).
   const { data: extensions } = useExtensions({ enabled: visible });
   if (!extensionId) return null;
-  const name = extensions?.find((extension) => extension.id === extensionId)?.name;
+  // A disabled query keeps its cache: read it only while the viewer may see extensions.
+  const installed = visible ? extensions?.find((extension) => extension.id === extensionId) : null;
   return {
-    label: `extension ${name ?? `${extensionId.slice(0, 8)}\u2026`}`,
-    href: visible ? href : null,
+    label: `extension ${installed?.name ?? `${extensionId.slice(0, 8)}\u2026`}`,
+    // An uninstalled extension has no page: its old tasks show plain text.
+    href: installed ? href : null,
   };
 }
 

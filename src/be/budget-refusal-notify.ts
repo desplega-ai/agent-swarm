@@ -28,14 +28,11 @@ export interface BudgetRefusalContext {
   /** The task that was refused (provides Slack context, description). */
   task: Pick<
     AgentTask,
-    | "id"
-    | "task"
-    | "requestedByUserId"
-    | "slackChannelId"
-    | "slackThreadTs"
-    | "slackUserId"
-    | "creatorAgentId"
-  >;
+    "id" | "task" | "requestedByUserId" | "slackChannelId" | "slackThreadTs" | "slackUserId"
+  > & {
+    /** Required, so each refusal site must pass it: an extension creator carries to the follow-up. */
+    creatorAgentId: string | undefined;
+  };
   /** Refusing agent id. */
   agentId: string;
   /** UTC date `YYYY-MM-DD` used as the dedup key alongside `task.id`. */
