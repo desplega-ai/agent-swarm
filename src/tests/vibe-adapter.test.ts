@@ -1,5 +1,14 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,19 +66,30 @@ async function startTokenStub(): Promise<{ server: Server; apiUrl: string }> {
   return { server, apiUrl: `http://127.0.0.1:${port}` };
 }
 
+/** The adapter removes VIBE_HOME after the session settles, not before. */
+async function waitFor(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(20);
+  expect(check()).toBe(true);
+}
+
 /**
  * A fake `vibe-acp`: a shell wrapper around a bun ACP agent. Like the real
  * one, it exits at once when its stdout is a file. It records the
  * credential env, the files in VIBE_HOME and the config options it is given
- * into `capture.json` in its cwd. `out-of-allowance` fails the prompt the
- * way vibe-acp 3.2.7 reports a Mistral 402 (`UsageLimitError`, code -31001).
+ * into `capture.json` in its cwd, and leaves a read-only plugin checkout in
+ * VIBE_HOME like vibe-acp 3.2.7 does. `out-of-allowance` fails the prompt the
+ * way 3.2.7 reports a Mistral 402 (`UsageLimitError`, code -31001),
+ * `no-session` fails `session/new`, and `home-gone` deletes VIBE_HOME itself.
  */
-function writeFakeVibe(dir: string, mode: "ok" | "out-of-allowance"): string {
+function writeFakeVibe(
+  dir: string,
+  mode: "ok" | "out-of-allowance" | "no-session" | "home-gone",
+): string {
   const agentPath = join(dir, "fake-vibe-agent.ts");
   writeFileSync(
     agentPath,
     `
-import { existsSync, fstatSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { PROTOCOL_VERSION, RequestError, agent, methods, ndJsonStream } from "${ACP_SDK_PATH}";
@@ -96,6 +116,17 @@ class FakeVibe {
   }
   async newSession() {
     save();
+    if (${JSON.stringify(mode)} === "home-gone") {
+      rmSync(home, { recursive: true });
+    } else {
+      const checkout = join(home, "logs/session/plugins/packages/0a");
+      mkdirSync(join(checkout, "skills"), { recursive: true });
+      writeFileSync(join(checkout, "skills", "SKILL.md"), "builtin");
+      symlinkSync(process.cwd(), join(checkout, "cwd"));
+      chmodSync(join(checkout, "skills"), 0o500);
+      chmodSync(checkout, 0o500);
+    }
+    if (${JSON.stringify(mode)} === "no-session") throw new RequestError(-32000, "no session");
     return {
       sessionId: "vibe-session-1",
       configOptions: CONFIG_OPTIONS,
@@ -174,6 +205,9 @@ describe("VibeAdapter", () => {
           XAI_API_KEY: "must-not-leak",
         },
       });
+      // The fake links its cwd into VIBE_HOME; cleanup must not reach through the link.
+      const linkedDir = join(config.cwd, "read-only");
+      mkdirSync(linkedDir, { mode: 0o500 });
       const session = await new VibeAdapter().createSession(config);
       const result = await session.waitForCompletion();
 
@@ -192,10 +226,55 @@ describe("VibeAdapter", () => {
       expect(capture.configToml).toBe(buildVibeConfigToml(home));
       expect(capture.configToml).toContain(join(home, ".claude", "skills"));
       expect(capture.options).toEqual({ mode: "auto-approve", model: "devstral-2" });
-      // The per-session home is removed once the session ends.
-      await Bun.sleep(50);
+      // The per-session home is removed once the session ends, read-only dirs included.
+      await waitFor(() => !existsSync(capture.vibeHome));
+      expect(statSync(linkedDir).mode & 0o777).toBe(0o500);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("a failed session/new reports its own error and removes the read-only VIBE_HOME", async () => {
+    const { server, apiUrl } = await startTokenStub();
+    try {
+      const config = baseConfig({
+        apiUrl,
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: makeTempDir(),
+          VIBE_BINARY: writeFakeVibe(makeTempDir(), "no-session"),
+          MISTRAL_API_KEY: "mistral-test-key",
+        },
+      });
+      await expect(new VibeAdapter().createSession(config)).rejects.toThrow(
+        "ACP target failed during startup: no session",
+      );
+      const capture = JSON.parse(readFileSync(join(config.cwd, "capture.json"), "utf8"));
       expect(existsSync(capture.vibeHome)).toBe(false);
     } finally {
+      server.close();
+    }
+  });
+
+  test("a failed VIBE_HOME cleanup is logged and never rejects", async () => {
+    const { server, apiUrl } = await startTokenStub();
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const session = await new VibeAdapter().createSession(
+        baseConfig({
+          apiUrl,
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: makeTempDir(),
+            VIBE_BINARY: writeFakeVibe(makeTempDir(), "home-gone"),
+            MISTRAL_API_KEY: "mistral-test-key",
+          },
+        }),
+      );
+      expect((await session.waitForCompletion()).isError).toBe(false);
+      await waitFor(() => warn.mock.calls.flat().join().includes("VIBE_HOME cleanup failed"));
+    } finally {
+      warn.mockRestore();
       server.close();
     }
   });
