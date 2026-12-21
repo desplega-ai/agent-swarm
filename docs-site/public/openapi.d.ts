@@ -4064,6 +4064,8 @@ export interface paths {
                                     durationMs: number;
                                     invokedBy?: string;
                                     error?: string;
+                                    /** @enum {string} */
+                                    code?: "too_many_runs";
                                     /** @enum {boolean} */
                                     skipped?: true;
                                     /** @enum {boolean} */
@@ -4075,7 +4077,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid action input, stale script reference, or parentTaskId on a non-task action */
+                /** @description Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a package script of a principal-mode extension that cannot run as that extension */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -4104,6 +4106,15 @@ export interface paths {
                 };
                 /** @description App definition needs repair, or the origin guard refused the call (the action is already in the caller's origin chain, or the chain is at its hop limit) */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description `code: too_many_runs`: the action runs a package script as its extension, and the extension has no free run slot. Nothing ran: try again later */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4257,6 +4268,8 @@ export interface paths {
                                 durationMs: number;
                                 invokedBy?: string;
                                 error?: string;
+                                /** @enum {string} */
+                                code?: "too_many_runs";
                                 /** @enum {boolean} */
                                 skipped?: true;
                                 /** @enum {boolean} */
@@ -4265,7 +4278,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension */
+                /** @description Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a package script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed) */
                 400: {
                     headers: {
                         [name: string]: unknown;

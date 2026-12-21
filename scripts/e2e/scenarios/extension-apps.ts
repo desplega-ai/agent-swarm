@@ -7,9 +7,10 @@ import {
   asString,
   expect,
   expectStatus,
+  pollUntil,
 } from "../http";
 import type { FixtureSut, Scenario } from "../run";
-import { legacyExtensionsFixture } from "./extension-helpers";
+import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool } from "./platformb-helpers";
 
 /**
@@ -17,10 +18,15 @@ import { callTool } from "./platformb-helpers";
  * On one fixture API (inline installs on) that also holds a legacy installation:
  *
  * - Principal install: the script and the apps are created, and the app action is bound to the
- *   package script by its name (not to an agent's script with the same name). The action run, a
- *   sync of a user's app bound to the package script, and that app's sync action are refused with
- *   400 `extension_script_not_runnable` and run nothing: package code runs only as its extension.
+ *   package script by its name (not to an agent's script with the same name). The action runs the
+ *   package script as the extension (HTTP and MCP). A sync of a user's app bound to the package
+ *   script, and that app's sync action, are refused with 400 `extension_script_not_runnable` and
+ *   run nothing: package code runs only as its extension, from its own apps.
  *   A user's older app renamed to a managed name does not hide the managed app.
+ * - Run as the extension: a package app's action, sync route, sync action, `app-action-run` and
+ *   `app-sync` run the package script with the extension as the actor and only its grants (a
+ *   read without the grant is denied, with it the read works), writing the extension's own state.
+ *   A disabled installation refuses them.
  * - The managed lock: every definition write (HTTP PUT, PATCH, rollback, DELETE; MCP app-upsert,
  *   app-patch, app-patch-node, app-rollback) gets `managed_by_extension` and changes nothing. Row
  *   writes still work.
@@ -32,9 +38,11 @@ import { callTool } from "./platformb-helpers";
  *   an upgrade of the app that uses it, and the app stays as it was.
  * - Refused installs: a bundle script that the package does not ship, an action that names a
  *   script the bundle does not list, bundle rows, a name that another app holds, and (principal
- *   mode) a sync source on a package script change nothing.
- * - Legacy install: its `ext:` agent owns the package script, so the bound action runs it. After
- *   an upgrade moves it to principal mode, the same action is refused and records no run.
+ *   mode) a sync source with a connection change nothing.
+ * - Legacy install: its `ext:` agent owns the package script, so the bound action runs it, and a
+ *   sync source with a connection syncs. After an upgrade moves it to principal mode, the same
+ *   action runs it as the extension, and that unchanged sync source fails before any run: an
+ *   extension holds no connection. A detached package app cannot run the package script.
  */
 
 type Json = Record<string, unknown>;
@@ -43,7 +51,9 @@ type Json = Record<string, unknown>;
 const SCRIPT_REF = "8c1d4a8e-2f4b-4c35-9a51-6f7d2a1b9c00";
 const OTHER_REF = "4f0b9c0e-7f61-4a7e-8d3c-2b6e5a1c9d11";
 
-const ECHO = `export default async function echo(args: { value?: string }) {
+/** Echoes an action's value. A sync pass (it gets \`model\`) pulls one row. */
+const ECHO = `export default async function echo(args: { value?: string; model?: string }) {
+  if (args.model) return [{ key: "echo-row", fields: {} }];
   return { echoed: args.value ?? null };
 }
 `;
@@ -106,14 +116,21 @@ function bundle(name: string, version: string, apps: Record<string, string>) {
  * A model fed by a script sync source, a sync action for it, and (`withTasks`) a second model fed
  * by the swarm-tasks connector, which runs no script.
  */
-function feedDefinition(scriptId: string, withTasks = false): Json {
+function feedDefinition(scriptId: string, withTasks = false, connection?: string): Json {
   return {
     ...definition({ text: { kind: "string" } }),
     models: {
       notes: { columns: { text: { kind: "string" } } },
       feed: {
         columns: { key: { kind: "string" } },
-        sources: { pull: { connector: "script", scriptId, joinKey: "key" } },
+        sources: {
+          pull: {
+            connector: "script",
+            scriptId,
+            joinKey: "key",
+            ...(connection ? { connection } : {}),
+          },
+        },
       },
       ...(withTasks
         ? {
@@ -319,16 +336,19 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
         sql`SELECT count(*) AS n FROM script_runs WHERE "scriptName" = ${`${name}-echo`}`,
       )?.n,
     );
-  const ran = await api("POST", `/api/apps/${notesId}/actions/echo`, { body: { input: {} } });
-  expectStatus(ran, [400], "a principal package script action is refused");
-  expect(
-    asRecord(ran.json).code === "extension_script_not_runnable" &&
-      String(asRecord(ran.json).error).includes(
-        "an app action cannot run a package script of a principal-mode extension yet",
-      ),
-    `principal action refusal: ${ran.text}`,
+  const actor = `extension:${extensionId}@1`;
+  const ran = await api("POST", `/api/apps/${notesId}/actions/echo`, {
+    body: { input: { value: "principal" } },
+  });
+  expectStatus(ran, [200], "a principal package script action runs as the extension");
+  const ranRun = db.get<{ agentId: string }>(
+    sql`SELECT "agentId" FROM script_runs WHERE id = ${asString(asRecord(asRecord(ran.json).run).id, "run id")}`,
   );
-  expect(runsOf() === 0, "the refused action recorded a script run");
+  expect(
+    asRecord(asRecord(ran.json).result).echoed === "principal" && ranRun?.agentId === actor,
+    `principal action run: ${ran.text.slice(0, 300)} ${JSON.stringify(ranRun)}`,
+  );
+  expect(runsOf() === 1, `the action recorded ${runsOf()} script runs`);
   // A user's app whose sync source names the package script: the sync and its sync action refuse.
   const feed = await api("POST", "/api/apps", {
     body: { name: `${name}-mine-feed`, definition: feedDefinition(packageScriptId!, true) },
@@ -371,7 +391,7 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
       warnings.some(
         (warning) =>
           warning.startsWith(`${path}: `) &&
-          warning.includes("cannot run a package script of a principal-mode extension yet"),
+          warning.includes("only in an app that the same extension manages"),
       ),
       `import warnings of the ${label} app: ${JSON.stringify(warnings)}`,
     );
@@ -430,7 +450,7 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     }
     const viaTool = await callTool(mcp, "app-action-run", { appId: notesId, action: "echo" });
     expect(
-      viaTool.isError && viaTool.text.includes("principal-mode extension yet"),
+      !viaTool.isError && runsOf() === 2,
       `app-action-run of a principal package script: ${viaTool.text.slice(0, 300)}`,
     );
     const syncTool = await callTool(mcp, "app-sync", { appId: feedId, model: "feed" });
@@ -614,6 +634,7 @@ async function principalPackage(sut: FixtureSut, mark: string, log: (line: strin
     `the uninstall kept the board app and its row: ${JSON.stringify(boardRows)}`,
   );
   log("extension-apps: principal package apps install, lock, migrate, release and uninstall");
+  return workerId;
 }
 
 async function invalidPackages(sut: FixtureSut, mark: string) {
@@ -677,13 +698,13 @@ async function invalidPackages(sut: FixtureSut, mark: string) {
       "already exists and does not belong to this extension",
     ],
     [
-      "a sync source on a package script",
+      "a sync source with a connection",
       {
-        "apps/a.json": appFile(`${name}-a`, feedDefinition(SCRIPT_REF), [
+        "apps/a.json": appFile(`${name}-a`, feedDefinition(SCRIPT_REF, false, "github"), [
           { id: SCRIPT_REF, name: `${name}-echo` },
         ]),
       },
-      "extension_script_not_runnable: an app sync source cannot run a package script",
+      "which holds no script connection",
     ],
   ];
   for (const [label, apps, reason] of cases) {
@@ -703,8 +724,32 @@ async function invalidPackages(sut: FixtureSut, mark: string) {
   );
 }
 
-async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string; body: Json }) {
+async function legacyPackage(
+  sut: FixtureSut,
+  legacy: { id: string; name: string; body: Json; feed: string; connection: string },
+) {
   const { api } = sut;
+  // A connection that every agent reaches, so the legacy `ext:` agent may sync with it.
+  const connection = await api("POST", "/api/script-connections", {
+    body: {
+      kind: "openapi",
+      slug: legacy.connection,
+      displayName: "E2E apps connection",
+      openapiSpecJson: JSON.stringify({
+        openapi: "3.0.0",
+        info: { title: "E2E apps", version: "1.0.0" },
+        servers: [{ url: "https://api.example.com/v1" }],
+        paths: {
+          "/ping": { get: { operationId: "ping", responses: { "200": { description: "ok" } } } },
+        },
+      }),
+    },
+  });
+  expectStatus(connection, [200], "create a script connection");
+  expect(
+    asRecord(asRecord(connection.json).connection).slug === legacy.connection,
+    `connection slug: ${connection.text.slice(0, 300)}`,
+  );
   const record = await api("GET", `/api/extensions/${legacy.id}`);
   expectStatus(record, [200], "read the legacy installation");
   expect(
@@ -730,6 +775,17 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
     body.ok === true && asRecord(body.result).echoed === "legacy",
     `legacy action result: ${ran.text.slice(0, 300)}`,
   );
+  const feedId = asString(
+    sut.db.get<{ id: string }>(sql`SELECT id FROM apps WHERE name = ${`${legacy.name}-feed`}`)?.id,
+    "legacy feed app id",
+  );
+  const syncFeed = async (label: string) => {
+    const synced = await api("POST", `/api/apps/${feedId}/sync`, { body: { model: "feed" } });
+    expectStatus(synced, [200], label);
+    return asRecord(synced.json);
+  };
+  const legacySync = await syncFeed("sync the legacy source with a connection");
+  expect(legacySync.ok === true, `legacy sync: ${JSON.stringify(legacySync).slice(0, 400)}`);
 
   // A new version moves the installation to principal mode. The script keeps its `ext:` creator.
   const runs = () =>
@@ -746,6 +802,8 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
         text: { kind: "string" },
         tag: { kind: "string" },
       }),
+      // Unchanged, so the upgrade does not write it again: its connection stays.
+      "apps/feed.json": legacy.feed,
     }),
     "upgrade the legacy package to principal mode",
   );
@@ -753,11 +811,300 @@ async function legacyPackage(sut: FixtureSut, legacy: { id: string; name: string
     asRecord(upgraded.extension).identityMode === "principal",
     `the upgrade did not move to principal mode: ${JSON.stringify(upgraded.extension)}`,
   );
-  expectNotRunnable(
-    await api("POST", `/api/apps/${appId}/actions/echo`, { body: { input: { value: "x" } } }),
-    "the moved package's action",
+  const moved = await api("POST", `/api/apps/${appId}/actions/echo`, {
+    body: { input: { value: "moved" } },
+  });
+  expectStatus(moved, [200], "the moved package's action runs as the extension");
+  const movedRun = sut.db.get<{ agentId: string }>(
+    sql`SELECT "agentId" FROM script_runs WHERE id = ${asString(asRecord(asRecord(moved.json).run).id, "run id")}`,
   );
-  expect(runs() === before, "the refused action recorded a script run");
+  const version = asRecord(upgraded.extension).activeVersion;
+  expect(
+    asRecord(asRecord(moved.json).result).echoed === "moved" &&
+      movedRun?.agentId === `extension:${legacy.id}@${String(version)}` &&
+      runs() === before + 1,
+    `the moved package's action run: ${moved.text.slice(0, 300)} ${JSON.stringify(movedRun)}`,
+  );
+  // The extension holds no connection: the source fails before its script starts.
+  const movedSync = await syncFeed("sync the moved source with a connection");
+  const pass = asRecords(movedSync, "passes")[0];
+  expect(
+    movedSync.ok === false &&
+      String(pass?.error).includes(`connection "${legacy.connection}"`) &&
+      runs() === before + 1,
+    `the moved sync with a connection: ${JSON.stringify(movedSync).slice(0, 400)}`,
+  );
+}
+
+/** Reads the swarm database with its grant, and writes its own state (no grant needed). */
+const PROBE = `import type { ScriptContext } from "swarm-sdk";
+
+export default async function probe(
+  args: { value?: string; model?: string; holdMs?: number },
+  ctx: ScriptContext,
+) {
+  // Hold the run slot: mark the start, then wait for the release key, at most holdMs.
+  if (args.holdMs) {
+    await ctx.swarm.kv_set({ key: \`started-\${args.value}\`, value: true });
+    const deadline = Date.now() + args.holdMs;
+    while (Date.now() < deadline && !(await ctx.swarm.kv_getOrNull({ key: "release" }))) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return { held: args.value ?? null };
+  }
+  let read = false;
+  try {
+    const result = (await ctx.swarm.db_query({ sql: "SELECT 1 AS one" })) as { success?: boolean };
+    read = result?.success === true;
+  } catch {
+    read = false;
+  }
+  await ctx.swarm.kv_set({ key: "last", value: args.model ?? args.value ?? "none" });
+  if (args.model) return [{ key: \`read-\${read}\`, fields: {} }];
+  return { read, value: args.value ?? null };
+}
+`;
+
+/**
+ * A package app whose script action, sync action and sync source run the package script as the
+ * extension, with its grants only. Another installation's app cannot name the script: no API
+ * writes such a definition (bundle references and the managed lock), so a unit test covers it.
+ */
+async function appScripts(sut: FixtureSut, mark: string, workerId: string) {
+  const { api, db } = sut;
+  const name = `e2e-appsrun-${mark}`;
+  const installed = await install(
+    api,
+    {
+      manifest: {
+        name,
+        description: "App script runs",
+        version: "1.0.0",
+        runtime: "api",
+        assets: {
+          scripts: [{ name: `${name}-probe`, file: "scripts/probe.ts", description: "Probe" }],
+          apps: [{ file: "apps/feed.json" }],
+        },
+      },
+      files: {
+        "scripts/probe.ts": PROBE,
+        "apps/feed.json": appFile(
+          `${name}-feed`,
+          {
+            ...feedDefinition(SCRIPT_REF),
+            actions: {
+              refresh: { kind: "sync", model: "feed" },
+              probe: { kind: "script", scriptId: SCRIPT_REF },
+            },
+          },
+          [{ id: SCRIPT_REF, name: `${name}-probe` }],
+        ),
+      },
+    },
+    "install a package whose app runs its script",
+  );
+  const extensionId = asString(asRecord(installed.extension).id, "extension id");
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/enable`), [200], "enable");
+  const actor = `extension:${extensionId}@1`;
+  const appId = asString(
+    db.get<{ id: string }>(sql`SELECT id FROM apps WHERE name = ${`${name}-feed`}`)?.id,
+    "app id",
+  );
+  const actors = () =>
+    db.query<{ agentId: string }>(
+      sql`SELECT "agentId" FROM script_runs WHERE "scriptName" = ${`${name}-probe`}`,
+    );
+  const lastState = async () => {
+    const last = await api(
+      "GET",
+      `/api/kv/_/${encodeURIComponent(`extension:${extensionId}`)}/${encodeURIComponent("last")}`,
+    );
+    expectStatus(last, [200], "read the extension's own state");
+    return asRecord(last.json).value;
+  };
+  const probe = async (value: string) => {
+    const ran = await api("POST", `/api/apps/${appId}/actions/probe`, {
+      body: { input: { value } },
+    });
+    expectStatus(ran, [200], `the probe action (${value})`);
+    const body = asRecord(ran.json);
+    const run = db.get<{ agentId: string; status: string }>(
+      sql`SELECT "agentId", status FROM script_runs WHERE id = ${asString(asRecord(body.run).id, "run id")}`,
+    );
+    expect(
+      body.ok === true && run?.agentId === actor && run.status === "completed",
+      `the probe action (${value}): ${ran.text.slice(0, 300)} ${JSON.stringify(run)}`,
+    );
+    expect((await lastState()) === value, `the action did not write the extension's state`);
+    return asRecord(body.result);
+  };
+
+  // With RBAC on, the operator key is no consent: the install granted nothing.
+  expect((await probe("denied")).read === false, "the read ran without its grant");
+  const admin = await adminToken(api, `Apps admin ${mark}`);
+  try {
+    await grantActiveVersion(api, admin, extensionId, ["db-query"]);
+  } finally {
+    // People cannot be deleted: leave the extra admin without admin rights.
+    await api("PUT", `/api/users/${admin.userId}/roles`, { body: { roles: ["viewer"] } });
+  }
+  expect((await probe("granted")).read === true, "the read failed with its grant");
+
+  // The sync route, the sync action and app-sync run the same script as the extension.
+  const synced = await api("POST", `/api/apps/${appId}/sync`, { body: { model: "feed" } });
+  expectStatus(synced, [200], "sync the package app");
+  expect(asRecord(synced.json).ok === true, `sync passes: ${synced.text.slice(0, 400)}`);
+  const feedRows = await api("GET", `/api/apps/${appId}/models/feed/rows`);
+  expectStatus(feedRows, [200], "list the synced rows");
+  expect(
+    JSON.stringify(asRecords(asRecord(feedRows.json), "rows").map((row) => row.key)) ===
+      '["read-true"]',
+    `synced rows: ${feedRows.text.slice(0, 300)}`,
+  );
+  expect((await lastState()) === "feed", "the sync did not write the extension's state");
+  const refresh = await api("POST", `/api/apps/${appId}/actions/refresh`, { body: { input: {} } });
+  expectStatus(refresh, [200], "the sync action");
+  expect(asRecord(refresh.json).ok === true, `sync action: ${refresh.text.slice(0, 300)}`);
+  const mcp = await sut.connectMcp(workerId);
+  try {
+    const viaTool = await callTool(mcp, "app-sync", { appId, model: "feed" });
+    expect(!viaTool.isError, `app-sync of a package app: ${viaTool.text.slice(0, 300)}`);
+    const action = await callTool(mcp, "app-action-run", { appId, action: "probe" });
+    expect(!action.isError, `app-action-run of a package app: ${action.text.slice(0, 300)}`);
+  } finally {
+    await mcp.close();
+  }
+  const recorded = actors();
+  expect(
+    recorded.length === 6 && recorded.every((row) => row.agentId === actor),
+    `the runs record the extension as their actor: ${JSON.stringify(recorded)}`,
+  );
+
+  // App runs hold at most 4 of the 8 run slots and never wait. Four held actions take them.
+  const namespace = encodeURIComponent(`extension:${extensionId}`);
+  const lead = await api("POST", "/api/agents", {
+    body: { name: `e2e-appsrun-lead-${mark}`, role: "lead", isLead: true, status: "online" },
+  });
+  expectStatus(lead, [201], "register a lead");
+  const leadId = asString(asRecord(lead.json).id, "lead id");
+  const held = [1, 2, 3, 4].map((n) =>
+    api("POST", `/api/apps/${appId}/actions/probe`, {
+      body: { input: { value: `held-${n}`, holdMs: 25_000 } },
+    }),
+  );
+  const started = async () => {
+    for (const n of [1, 2, 3, 4]) {
+      const marker = await api(
+        "GET",
+        `/api/kv/_/${namespace}/${encodeURIComponent(`started-held-${n}`)}`,
+      );
+      if (marker.status !== 200) return false;
+    }
+    return true;
+  };
+  try {
+    expect(await pollUntil(started, 20_000, 200), "the four held actions did not start");
+    const heldRows = actors().length;
+    // A fifth action is refused at once with 429, and writes no run row.
+    const busy = await api("POST", `/api/apps/${appId}/actions/probe`, {
+      body: { input: { value: "busy" } },
+    });
+    expectStatus(busy, [429], "an action while the app slots are taken");
+    expect(
+      asRecord(busy.json).code === "too_many_runs" && actors().length === heldRows,
+      `busy action: ${busy.text.slice(0, 300)} rows ${actors().length}`,
+    );
+    // A sync pass fails at once with the code, and does not wait for a slot.
+    const syncStart = Date.now();
+    const busySync = await api("POST", `/api/apps/${appId}/sync`, { body: { model: "feed" } });
+    expectStatus(busySync, [200], "a sync while the app slots are taken");
+    const busyPass = asRecords(asRecord(busySync.json), "passes")[0];
+    expect(
+      busyPass?.code === "too_many_runs" &&
+        String(busyPass.error).startsWith("too_many_runs: ") &&
+        Date.now() - syncStart < 5_000,
+      `busy sync: ${busySync.text.slice(0, 400)}`,
+    );
+    // A timer fire of an app-sync-run schedule skips: no count toward auto-disable.
+    const scheduled = await api("POST", "/api/schedules", {
+      agentId: workerId,
+      body: {
+        name: `${name}-busy-sync`,
+        intervalMs: 1_000,
+        targetType: "script",
+        scriptName: "app-sync-run",
+        scriptArgs: { appId, model: "feed" },
+      },
+    });
+    expectStatus(scheduled, [201], "create a scheduled sync");
+    const scheduleId = asString(asRecord(scheduled.json).id, "schedule id");
+    try {
+      const fired = () =>
+        db.get<{ error: string | null }>(
+          sql`SELECT error FROM script_runs WHERE "scheduleId" = ${scheduleId} AND status = 'failed'`,
+        );
+      expect(await pollUntil(() => fired() !== undefined, 15_000, 200), "the schedule never fired");
+      // The scheduler records the outcome after the fire's run row: wait for it.
+      const readSchedule = async () => {
+        const read = asRecord((await api("GET", `/api/schedules/${scheduleId}`)).json);
+        return asRecord(read.schedule ?? read);
+      };
+      expect(
+        await pollUntil(async () => Boolean((await readSchedule()).lastErrorAt), 10_000, 200),
+        "the schedule recorded no outcome of its fire",
+      );
+      const row = await readSchedule();
+      const shown = { ...row, scriptArgs: undefined, key: undefined };
+      expect(
+        String(fired()?.error).includes("too_many_runs") &&
+          row.enabled === true &&
+          (row.consecutiveErrors ?? 0) === 0 &&
+          String(row.lastErrorMessage).includes("too_many_runs"),
+        `the busy scheduled sync counted as an error: ${fired()?.error} ${JSON.stringify(shown)}`,
+      );
+    } finally {
+      await api("DELETE", `/api/schedules/${scheduleId}`);
+    }
+  } finally {
+    // Ends the holds. Only the Lead may write the extension's own namespace.
+    const released = await api("PUT", `/api/kv/_/${namespace}/release`, {
+      agentId: leadId,
+      body: { value: true },
+    });
+    expectStatus(released, [200], "release the held actions");
+  }
+  const releasedAt = Date.now();
+  const done = await Promise.all(held);
+  expect(
+    done.every((response) => response.status === 200) &&
+      actors().length === 10 &&
+      Date.now() - releasedAt < 5_000,
+    `the held actions: ${done.map((response) => response.status).join(",")} rows ${actors().length}`,
+  );
+
+  // A disabled installation runs nothing.
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/disable`), [200], "disable");
+  const disabled = await api("POST", `/api/apps/${appId}/actions/probe`, { body: { input: {} } });
+  expectNotRunnable(disabled, "the action of a disabled installation");
+  expect(
+    disabled.text.includes("the extension is disabled") && actors().length === 10,
+    `disabled refusal: ${disabled.text.slice(0, 300)}`,
+  );
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/enable`), [200], "enable again");
+
+  // A detached app is the user's: it cannot run the package script.
+  expectStatus(await api("POST", `/api/assets/app/${appId}/detach`), [200], "detach the app");
+  expectNotRunnable(
+    await api("POST", `/api/apps/${appId}/actions/probe`, { body: { input: {} } }),
+    "the action of a detached package app",
+  );
+  expectNotRunnable(
+    await api("POST", `/api/apps/${appId}/sync`, { body: { model: "feed" } }),
+    "a sync of a detached package app",
+  );
+  expect(actors().length === 10, `the detached app ran the script: ${JSON.stringify(actors())}`);
+  expectStatus(await api("POST", `/api/extensions/${extensionId}/disable`), [200], "disable");
+  expectStatus(await api("DELETE", `/api/extensions/${extensionId}`), [200], "uninstall");
 }
 
 /** A detached package script fails the upgrade of an app that uses it, and the app stays. */
@@ -811,19 +1158,36 @@ export const extensionApps: Scenario = {
   async run(ctx) {
     const mark = markOf(ctx.nonce);
     const legacyName = `e2e-appslegacy-${mark}`;
+    // Lowercase letters and digits: the slug a connection keeps as it is.
+    const connection = `appsfeed${mark}`;
+    const feed = appFile(`${legacyName}-feed`, feedDefinition(SCRIPT_REF, false, connection), [
+      { id: SCRIPT_REF, name: `${legacyName}-echo` },
+    ]);
     const legacyBundle = bundle(legacyName, "1.0.0", {
       "apps/notes.json": notesApp(legacyName, { text: { kind: "string" } }),
+      "apps/feed.json": feed,
     });
-    const legacy = { id: `apps-legacy-${mark}`, name: legacyName, body: legacyBundle };
+    const legacy = {
+      id: `apps-legacy-${mark}`,
+      name: legacyName,
+      body: legacyBundle,
+      feed,
+      connection,
+    };
     const fixture = await legacyExtensionsFixture(`extension-apps-${mark}`, [
       { id: legacy.id, name: legacyName, ...legacyBundle, enabled: true },
     ]);
-    const sut = await ctx.startFixtureSut(fixture, { EXTENSION_ALLOW_INLINE_INSTALL: "true" });
+    // A 1 s scheduler tick, so a schedule fires while four actions hold the app slots.
+    const sut = await ctx.startFixtureSut(fixture, {
+      EXTENSION_ALLOW_INLINE_INSTALL: "true",
+      SCHEDULER_INTERVAL_MS: "1000",
+    });
     try {
       await legacyPackage(sut, legacy);
       await invalidPackages(sut, mark);
       await detachedScript(sut, mark);
-      await principalPackage(sut, mark, ctx.log);
+      const workerId = await principalPackage(sut, mark, ctx.log);
+      await appScripts(sut, mark, workerId);
     } finally {
       await sut.stop();
     }

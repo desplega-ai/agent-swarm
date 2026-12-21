@@ -1,3 +1,4 @@
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { normalizeAssetKey } from "../assets/key";
 import {
   getLeadAgent,
@@ -7,11 +8,11 @@ import {
 } from "../be/db";
 import { getScriptById } from "../be/scripts/db";
 import { getSavedScriptOwnerAgentId, runSavedScriptAsAgent } from "../be/scripts/run-saved";
-import { appPackageScriptRefusal, EXTENSION_SCRIPT_NOT_RUNNABLE } from "../extensions/principal";
+import { EXTENSION_SCRIPT_NOT_RUNNABLE, extensionActorId } from "../extensions/principal";
 import { resolveTemplate } from "../prompts/resolver";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { ontologyChain } from "../utils/origin-chain";
-import { getCurrentRunProvenance } from "../utils/request-auth-context";
+import { getCurrentRunProvenance, type ScriptRunProvenance } from "../utils/request-auth-context";
 import { scrubObject } from "../utils/secret-scrubber";
 import { checkOrigin } from "../workflows/origin-guard";
 import { matchesFilter } from "../workflows/wait-filter";
@@ -22,6 +23,7 @@ import {
   isValidColumnValue,
   SWARM_TASK_REF,
 } from "./definition";
+import { runAppScriptAsExtension } from "./extension-script";
 import { existingRefTargets } from "./row-store";
 import type { AppRecord } from "./store";
 import { packageScriptSyncRefusal, runAppSync } from "./sync";
@@ -188,18 +190,23 @@ export async function runAppAction({
       };
     }
 
-    // A principal-mode package script runs only as its extension. Checked before the owner: a
-    // script from a legacy installation keeps its `ext:` creator after the move to principal mode.
-    const refusal = await appPackageScriptRefusal(script, "app action");
-    if (refusal) {
+    // A principal-mode package script runs only as its extension, from an app that the same
+    // installation manages. Checked before the owner: a script from a legacy installation keeps
+    // its `ext:` creator after the move to principal mode. Lazy: the managed-run module imports
+    // the asset module, which imports the scheduler and the app sync.
+    const { appScriptBinding } = await import("../extensions/managed-run");
+    const extension = await appScriptBinding(app.id, script, "app action");
+    if (extension && "refusal" in extension) {
       return {
         status: 400 as const,
-        body: { error: refusal, code: EXTENSION_SCRIPT_NOT_RUNNABLE },
+        body: { error: extension.refusal, code: EXTENSION_SCRIPT_NOT_RUNNABLE },
       };
     }
     // Script actions use the owner's bindings. Definition validation checks
     // which scripts an agent can wire into an app.
-    const runAsAgentId = getSavedScriptOwnerAgentId(script);
+    const runAsAgentId = extension
+      ? extensionActorId(extension.binding)
+      : getSavedScriptOwnerAgentId(script);
     if (!runAsAgentId) {
       return {
         status: 400 as const,
@@ -216,21 +223,30 @@ export async function runAppAction({
     // action's response already carries the result and the detailed error.
     const runId = crypto.randomUUID();
     const scriptInput = { ...action.args, ...input, app: { id: app.id }, caller };
+    // The chain makes rows the script writes carry this action. An untracked
+    // run gets no sourceScriptRunId, so no child points at a missing parent.
+    const provenance: ScriptRunProvenance = {
+      objectChain: [...callerChain, self],
+      depth: (getCurrentRunProvenance()?.depth ?? 0) + 1,
+    };
     let recorded = false;
-    try {
-      await recordInlineScriptRun({
-        id: runId,
-        agentId: runAsAgentId,
-        source: script.source,
-        args: { app: { id: app.id }, action: name },
-        scriptName: script.name,
-        status: "running",
-        startedAt: new Date().toISOString(),
-      });
-      recorded = true;
-    } catch {
-      // swallow: the row is observability and the wait handle; the action still runs, untracked.
-    }
+    const record = async () => {
+      try {
+        await recordInlineScriptRun({
+          id: runId,
+          agentId: runAsAgentId,
+          source: script.source,
+          args: { app: { id: app.id }, action: name },
+          scriptName: script.name,
+          status: "running",
+          startedAt: new Date().toISOString(),
+        });
+        recorded = true;
+        provenance.sourceScriptRunId = runId;
+      } catch {
+        // swallow: the row is observability and the wait handle; the action still runs, untracked.
+      }
+    };
     const finish = async (status: "completed" | "failed") => {
       if (!recorded) return;
       try {
@@ -246,20 +262,25 @@ export async function runAppAction({
     };
     let output: Awaited<ReturnType<typeof runSavedScriptAsAgent>>;
     try {
-      output = await runSavedScriptAsAgent({
-        script,
-        input: scriptInput,
-        agentId: runAsAgentId,
-        // The chain makes rows the script writes carry this action. An untracked
-        // run gets no sourceScriptRunId, so no child points at a missing parent.
-        provenance: {
-          ...(recorded ? { sourceScriptRunId: runId } : {}),
-          objectChain: [...callerChain, self],
-          depth: (getCurrentRunProvenance()?.depth ?? 0) + 1,
-        },
-      });
+      if (extension) {
+        // The row is written in the run slot, before the credential: a call that the run limit
+        // refuses writes no row.
+        output = await runAppScriptAsExtension(extension, script, scriptInput, provenance, record);
+      } else {
+        await record();
+        output = await runSavedScriptAsAgent({
+          script,
+          input: scriptInput,
+          agentId: runAsAgentId,
+          provenance,
+        });
+      }
     } catch (err) {
       await finish("failed");
+      // The extension has no free run slot: the caller may try again, nothing ran.
+      if (err instanceof TooManyScriptRunsError) {
+        return { status: 429 as const, body: { error: err.message, code: err.code } };
+      }
       throw err;
     }
     const ok = output.exitCode === 0 && !output.error && !output.runtimeError;

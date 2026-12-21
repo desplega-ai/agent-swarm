@@ -302,6 +302,12 @@ export function RuntimeAccessCard({
               </>
             )}
           </p>
+          {(activeApplies || (staged !== null && stagedApplies)) && (
+            <p className="text-xs text-muted-foreground" data-testid="app-grants-note">
+              People and agents who can use this extension&apos;s apps can use these grants through
+              app actions and syncs.
+            </p>
+          )}
         </div>
 
         {activeMissing.length > 0 && (

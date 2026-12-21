@@ -593,7 +593,13 @@ An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. 
 - Install creates the app. An upgrade migrates its definition and keeps its rows. An upgrade that would drop row data (for example, a removed column that holds values) fails, and nothing changes.
 - While the extension manages the app, every definition write is refused with 409 `managed_by_extension`: `PUT`, `PATCH`, rollback and delete, and the `app-upsert`, `app-patch`, `app-patch-node` and `app-rollback` tools. Rows, your own settings and action runs stay open. Detach the app to edit its definition: `POST /api/assets/app/{id}/detach`. The app page shows the managed notice with a **Detach** button.
 - Uninstall, or a version that drops the app, deletes the app only when it holds no user data: no rows, no saved settings of any person, no favorite. Any other app stays as yours, with its data, and the result lists it under `detached`.
-- Known gap: an extension installed in the current (principal) mode cannot run its package scripts from an app action or a sync source yet. The action and a sync of that source answer 400 `extension_script_not_runnable` (a sync of more sources runs the others), and such an install refuses a sync source on a package script. A later release adds it.
+- In the current (principal) install mode, a script action or a sync source of the package's own app runs its package script as the extension: with the extension's runtime grants only, and with no agent, secrets, connections or agent-fs. Anyone who may use the app can start it, so grant only what the package needs. The extension must be enabled, and the script must be unchanged since install.
+- Your own app (for example an imported copy), or another extension's app, cannot run the package script: the action and a sync of that source answer 400 `extension_script_not_runnable` (a sync of more sources runs the others).
+- A sync source of such a package cannot use a `connection`: the extension holds none, so the install refuses it.
+- An action script that runs as the extension cannot write the app's rows: no app row operation can be granted. A sync pass writes the rows that its script returns.
+- App runs do not count toward the 60 `script-run` calls per minute of the extension.
+- If you detach the package script, a managed app that names it runs it as before: a sync runs it as its owner, which is the Lead for a script with no creator. To avoid that, detach the app too and remove the sync source or name another script.
+- App actions and syncs use at most 4 of the extension's 8 run slots. When none is free, they never wait: an action answers 429 `too_many_runs`, and a sync pass fails with an error that starts with `too_many_runs`. A scheduled sync that only this refused skips the fire, with no count toward auto-disable.
 
 ## Example hooks
 

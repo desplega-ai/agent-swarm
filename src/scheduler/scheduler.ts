@@ -1,6 +1,7 @@
 import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
+import type { SyncPassResult } from "@/apps/sync";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
 import {
   getAutomationSetupStates,
@@ -182,6 +183,15 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         }),
         deadline,
       ]).finally(() => clearTimeout(timer));
+      // A pass that only an extension's run limit refused is no error of the schedule: it skips
+      // this fire like a refused script fire (below), with no count toward auto-disable. The
+      // pass sets `code` itself, so no script output can claim it.
+      const failed = (result.data?.passes as SyncPassResult[] | undefined)?.filter(
+        (pass) => pass.error !== undefined,
+      );
+      if (!result.ok && failed?.length && failed.every((pass) => pass.code === "too_many_runs")) {
+        throw new TooManyScriptRunsError(`app sync skipped: ${failed[0]!.error}`);
+      }
       // Same text the script throws, so schedule error accounting is unchanged.
       if (!result.ok) throw new Error(`app sync failed: ${result.message}`);
       await recordScheduleScriptRun({

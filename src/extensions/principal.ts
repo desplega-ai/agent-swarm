@@ -320,15 +320,21 @@ export async function principalAssetOwner(
   return { extensionId: record.id, name: record.name, record };
 }
 
-/** The code of `appPackageScriptRefusal`: HTTP 400, MCP and sync results carry it. */
+/** The code of an app script refusal: HTTP 400, MCP and sync results carry it. */
 export const EXTENSION_SCRIPT_NOT_RUNNABLE = "extension_script_not_runnable";
 
+export function appPackageScriptRefusalText(
+  scriptName: string,
+  extensionName: string,
+  use: "app action" | "sync source",
+): string {
+  return `an ${use === "app action" ? "app action" : "app sync source"} runs a package script of a principal-mode extension only in an app that the same extension manages: script "${scriptName}" belongs to extension "${extensionName}"`;
+}
+
 /**
- * The refusal of an app action or a sync source that names a principal-mode extension's package
- * script. That code runs only as its extension, and no app path runs as an extension yet. Null for
- * any other script. Call it before the run identity is resolved and before a run row is written:
- * a script created by a legacy installation keeps its `ext:` creator after the move to principal
- * mode, so the creator says nothing.
+ * The refusal of an app action or a sync source of an app that no extension manages (an
+ * imported copy) that names a principal-mode extension's package script. Null for any other
+ * script. A managed app decides with `appScriptBinding` (src/extensions/managed-run.ts).
  */
 export async function appPackageScriptRefusal(
   script: { id: string; name: string },
@@ -336,14 +342,14 @@ export async function appPackageScriptRefusal(
 ): Promise<string | null> {
   const owner = await principalAssetOwner("script", script.id);
   if (!owner) return null;
-  return `an ${use === "app action" ? "app action" : "app sync source"} cannot run a package script of a principal-mode extension yet: script "${script.name}" belongs to extension "${owner.name}"`;
+  return appPackageScriptRefusalText(script.name, owner.name, use);
 }
 
 /**
  * The refusal for a run of a principal-mode extension's script that no person chose at that
- * moment, from anywhere but a schedule or workflow of the same installation
+ * moment, from anywhere but a schedule, workflow or app of the same installation
  * (src/extensions/managed-run.ts): a schedule or workflow that a person made or detached, a
- * gate, an app sync or a script endpoint. Package code runs only as the extension, never as an
+ * gate, an app of a person or a script endpoint. Package code runs only as the extension, never as an
  * agent, the Lead or the operator key. Null when the script is not such a script: a detached
  * script is the user's content and runs as before.
  */
@@ -355,7 +361,7 @@ export async function principalScriptRefusal(script: {
   if (!owner) return null;
   return (
     `script "${script.name}" belongs to extension "${owner.name}" and runs only as that extension, ` +
-    "from a schedule or workflow of the extension that nobody changed. " +
+    "from a schedule or workflow of the extension that nobody changed, or from an app action or sync source of an app that the extension manages. " +
     "Detach the script from the extension too, or use another script here."
   );
 }

@@ -1,13 +1,22 @@
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import * as z from "zod";
-import { deleteKv, getAllTasks, getKv, type TaskFilters, upsertKv } from "../be/db";
+import {
+  deleteKv,
+  getAllTasks,
+  getKv,
+  recordInlineScriptRun,
+  type TaskFilters,
+  upsertKv,
+} from "../be/db";
 import { isScriptConnectionReachable } from "../be/script-connections";
 import { buildScriptCredentialBindingsWithFailures } from "../be/script-credential-broker";
 import { getScriptById } from "../be/scripts/db";
 import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { getStorage } from "../be/storage";
-import { appPackageScriptRefusal, EXTENSION_SCRIPT_NOT_RUNNABLE } from "../extensions/principal";
+import type { VerifiedScriptRun } from "../extensions/managed-run";
+import { EXTENSION_SCRIPT_NOT_RUNNABLE, extensionActorId } from "../extensions/principal";
 import { withSpan } from "../otel";
-import { type AgentTask, AgentTaskStatusSchema } from "../types";
+import { type AgentTask, AgentTaskStatusSchema, type ScriptRecord } from "../types";
 import { createSweepScrubber, scrubObject, scrubSecrets } from "../utils/secret-scrubber";
 import {
   type AppDefinition,
@@ -18,6 +27,7 @@ import {
   type SourceDef,
   type SourceTransform,
 } from "./definition";
+import { runAppScriptAsExtension } from "./extension-script";
 import {
   type AppRow,
   type AppRowPatch,
@@ -57,6 +67,11 @@ export type SyncPassResult = {
   durationMs: number;
   invokedBy?: string;
   error?: string;
+  /**
+   * `too_many_runs`: the extension had no free run slot, so the package script did not start.
+   * Set only by the pass itself, never from script output.
+   */
+  code?: "too_many_runs";
   /** Set together when single-flight short-circuited this trigger — no pull, no writes. */
   skipped?: true;
   alreadyRunning?: true;
@@ -73,7 +88,7 @@ export type AppSyncResult = {
   issues?: AppValidationIssue[];
   /**
    * `extension_script_not_runnable`: a selected source names a principal-mode package script
-   * (`appPackageScriptRefusal`). No pass ran.
+   * that cannot run as its extension (`appScriptBinding`). No pass ran.
    */
   code?: typeof EXTENSION_SCRIPT_NOT_RUNNABLE;
 };
@@ -99,7 +114,10 @@ const MAX_ERROR_DETAIL_CHARS = 500;
 
 /** A pass failure with a message meant for an operator; never carries row churn. */
 class SyncPassError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code?: SyncPassResult["code"],
+  ) {
     super(message);
     this.name = "SyncPassError";
   }
@@ -280,9 +298,21 @@ async function pullFromScript(args: {
   // pass spends its time before the script itself runs.
   const script = await withSpan("app.sync.getScript", () => getScriptById(source.scriptId));
   if (!script) throw new SyncPassError(`script "${source.scriptId}" not found`);
+  const input = {
+    ...source.args,
+    app: { id: args.appId },
+    model: args.model,
+    source: args.sourceName,
+    ...(source.connection ? { connection: source.connection } : {}),
+  };
   // Before the run identity: package code never runs as the Lead or the script's old creator.
-  const refusal = await appPackageScriptRefusal(script, "sync source");
-  if (refusal) throw new SyncPassError(`${EXTENSION_SCRIPT_NOT_RUNNABLE}: ${refusal}`);
+  // Lazy: the managed-run module imports the asset module, which imports the scheduler.
+  const { appScriptBinding } = await import("../extensions/managed-run");
+  const extension = await appScriptBinding(args.appId, script, "sync source");
+  if (extension && "refusal" in extension) {
+    throw new SyncPassError(`${EXTENSION_SCRIPT_NOT_RUNNABLE}: ${extension.refusal}`);
+  }
+  if (extension) return await pullAsExtension(extension, script, source, input, args.appId);
   const agentId = await withSpan("app.sync.resolveRunAs", () => resolveSyncRunAs(script));
 
   // Re-run the definition-time connection check at runtime: a connection
@@ -299,22 +329,59 @@ async function pullFromScript(args: {
   // ctx.api.<slug> and ctx.mcp.<slug> for this identity. The engine never
   // reads, resolves, or forwards secret material.
   const output = await runSavedScriptAsAgent(
-    {
-      script,
-      agentId,
-      input: {
-        ...source.args,
-        app: { id: args.appId },
-        model: args.model,
-        source: args.sourceName,
-        ...(source.connection ? { connection: source.connection } : {}),
-      },
-    },
+    { script, agentId, input },
     args.buildCredentials ? { buildCredentials: args.buildCredentials } : {},
   );
   const failure = scriptFailure(output);
   if (failure) throw new SyncPassError(failure);
   return parsePullPayload(output.result, warnings);
+}
+
+/**
+ * A pull of a package script that its extension runs (`appScriptBinding`). The pass never waits
+ * for a run slot: a scheduled sync runs in the scheduler's serial poller, which every schedule
+ * shares, so a full extension fails the pass at once, with an error that starts with
+ * `too_many_runs`. The run is recorded with the extension as its actor, as a scheduled run is.
+ */
+async function pullAsExtension(
+  verified: VerifiedScriptRun,
+  script: ScriptRecord,
+  source: Extract<SourceDef, { connector: "script" }>,
+  input: Record<string, unknown>,
+  appId: string,
+): Promise<PullResult> {
+  // An extension holds no script connection: its runs get none (install refuses this source).
+  if (source.connection !== undefined) {
+    throw new SyncPassError(
+      `connection "${source.connection}": a sync source that runs a package script as its extension cannot use a connection`,
+    );
+  }
+  const runId = crypto.randomUUID();
+  const startedAt = new Date().toISOString();
+  let output: Awaited<ReturnType<typeof runAppScriptAsExtension>>;
+  try {
+    output = await runAppScriptAsExtension(verified, script, input, { sourceScriptRunId: runId });
+  } catch (error) {
+    if (error instanceof TooManyScriptRunsError) {
+      throw new SyncPassError(`${error.code}: ${error.message}`, "too_many_runs");
+    }
+    throw error;
+  }
+  const failure = scriptFailure(output);
+  // Observability only: a failed write never changes the pass.
+  await recordInlineScriptRun({
+    id: runId,
+    agentId: extensionActorId(verified.binding),
+    scriptName: script.name,
+    source: `// Sync run of '${script.name}' v${script.version} (global, contentHash ${script.contentHash}) by its extension.\n`,
+    args: { app: { id: appId }, model: input.model, source: input.source },
+    status: failure ? "failed" : "completed",
+    ...(failure ? { error: scrubSecrets(failure) } : {}),
+    startedAt,
+    finishedAt: new Date().toISOString(),
+  }).catch(() => {});
+  if (failure) throw new SyncPassError(failure);
+  return parsePullPayload(output.result, []);
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,7 +1078,8 @@ async function executePass(args: {
         : error instanceof Error
           ? `${error.name}: ${error.message}`
           : String(error);
-    return finish({ ...base, ...counts, pulled, error: message });
+    const code = error instanceof SyncPassError ? error.code : undefined;
+    return finish({ ...base, ...counts, pulled, error: message, ...(code ? { code } : {}) });
   }
 }
 
@@ -1105,10 +1173,11 @@ function selectedPairs(
 
 /**
  * The refusal of a sync call whose selection is one pair, on a principal-mode package script
- * (`appPackageScriptRefusal`): `code` and the issue. The doors (the HTTP route, the sync action
- * and `app-sync`, which scheduled syncs call) answer it before `runAppSync`. A selection of more
- * pairs runs: the other pairs sync, and the pass of such a source fails in `pullFromScript`,
- * before any run identity, with an error that starts with the code. Null otherwise.
+ * that cannot run as its extension (`appScriptBinding`): `code` and the issue. The doors (the
+ * HTTP route, the sync action and `app-sync`, which scheduled syncs call) answer it before
+ * `runAppSync`. A selection of more pairs runs: the other pairs sync, and the pass of such a
+ * source fails in `pullFromScript`, before any run identity, with an error that starts with the
+ * code. Null otherwise.
  */
 export async function packageScriptSyncRefusal(
   app: AppRecord,
@@ -1121,8 +1190,11 @@ export async function packageScriptSyncRefusal(
   for (const { model, sourceName, source } of pairs) {
     if (source.connector !== "script") continue;
     const script = await getScriptById(source.scriptId);
-    const refusal = script ? await appPackageScriptRefusal(script, "sync source") : null;
-    if (refusal) issues.push({ path: `models.${model}.sources.${sourceName}`, message: refusal });
+    const { appScriptBinding } = await import("../extensions/managed-run");
+    const decision = script ? await appScriptBinding(app.id, script, "sync source") : null;
+    if (decision && "refusal" in decision) {
+      issues.push({ path: `models.${model}.sources.${sourceName}`, message: decision.refusal });
+    }
   }
   return issues.length > 0
     ? { ok: false, passes: [], issues, code: EXTENSION_SCRIPT_NOT_RUNNABLE }

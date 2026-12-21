@@ -1230,20 +1230,23 @@ async function appInput(plan: AppPlan, extensionId: string): Promise<ManagedAppI
 }
 
 /**
- * A principal-mode installation (no `ext:` agent) refuses an app whose sync source runs a package
- * script: package code runs only as its extension, and no sync runs as an extension yet
- * (`appPackageScriptRefusal`). A legacy installation's sources run as its `ext:` agent.
+ * A principal-mode installation (no `ext:` agent) refuses an app whose sync source names a
+ * connection. Its sources run the package script as the extension (`appScriptBinding`), and an
+ * extension holds no script connection. A legacy installation's sources run as its `ext:` agent.
  */
 function refuseScriptSources(plan: AppPlan, agentId: string | null): void {
   if (agentId !== null) return;
-  const sources = [...collectScriptReferences(plan.definition).values()]
-    .flat()
-    .filter((path) => path.startsWith("models."));
+  const models = (plan.definition.models ?? {}) as Record<string, { sources?: object }>;
+  const sources = Object.entries(models).flatMap(([model, def]) =>
+    Object.entries(def?.sources ?? {})
+      .filter(([, source]) => (source as { connection?: unknown })?.connection !== undefined)
+      .map(([source]) => `models.${model}.sources.${source}`),
+  );
   if (sources.length === 0) return;
   throw new ExtensionAssetConflictError(
     sources.map(
       (path) =>
-        `app "${plan.name}": ${path}: ${EXTENSION_SCRIPT_NOT_RUNNABLE}: an app sync source cannot run a package script of a principal-mode extension yet`,
+        `app "${plan.name}": ${path}: ${EXTENSION_SCRIPT_NOT_RUNNABLE}: a sync source of a principal-mode extension runs its package script as the extension, which holds no script connection. Remove "connection"`,
     ),
   );
 }
