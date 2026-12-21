@@ -38,19 +38,24 @@ export default function AppDetailPage() {
   // the SAME app keeps the polled query data warm. The json-render STATE is no
   // longer tied to this mount at all — it lives in the dashboard-global store
   // and survives leaving the app entirely (cross-app-warm by design).
-  const surface = <AppSurface key={data.app.id} app={data.app} mode={mode} pageName={page} />;
-  // An app that an extension installed: its definition is locked until a detach. The full and
-  // chromeless views stay bare.
-  if (!data.app.managedBy || mode !== "default") return surface;
+  // An app that an extension installed: its definition is locked until a detach. The notice
+  // is one icon in the header row, so it takes no space above the app. The full and
+  // chromeless views have no header row and stay bare.
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-3">
-      <ManagedNotice
-        kind="app"
-        id={data.app.id}
-        name={data.app.name}
-        managedBy={data.app.managedBy}
-      />
-      {surface}
-    </div>
+    <AppSurface
+      key={data.app.id}
+      app={data.app}
+      mode={mode}
+      pageName={page}
+      hostActions={
+        <ManagedNotice
+          compact
+          kind="app"
+          id={data.app.id}
+          name={data.app.name}
+          managedBy={data.app.managedBy}
+        />
+      }
+    />
   );
 }
