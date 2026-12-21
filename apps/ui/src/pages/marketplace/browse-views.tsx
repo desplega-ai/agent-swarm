@@ -297,6 +297,7 @@ function GridCard({
               "size-3.5 shrink-0",
               pkg.operations?.length === 0 &&
                 !pkg.installed?.legacy &&
+                (!pkg.installed || pkg.installed.confirmed) &&
                 "text-status-success-strong",
             )}
           />

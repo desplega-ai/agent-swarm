@@ -242,6 +242,7 @@ test("the browse page searches, filters, resets and keeps its state on return", 
 
     // A text with no result, on the Available tab. The reset shows all, and stays so.
     await page.getByRole("radio", { name: /^Available/ }).click();
+    await expect(page).toHaveURL(/tab=available/);
     await page.getByLabel("Search extensions").fill("no-such-extension");
     await expect(page.getByText("No extension matches")).toBeVisible();
     await expect(page).toHaveURL(/q=no-such-extension/);
@@ -272,12 +273,17 @@ test("the browse page searches, filters, resets and keeps its state on return", 
     await expect(page.getByLabel("Search extensions")).toHaveValue("");
     expect(new URL(page.url()).search).toBe("?view=grid");
     await page.getByRole("radio", { name: "List" }).click();
+    await expect(page).toHaveURL(/view=list/);
 
     // Search, tab and view go to the URL, and Back from an extension returns to them.
+    // Each step waits for its URL: a click in the instant of the delayed write of the search
+    // text can lose one of the two.
     await page.getByLabel("Search extensions").fill("digest");
-    await page.getByRole("radio", { name: /^Available/ }).click();
-    await page.getByRole("radio", { name: "Grid" }).click();
     await expect(page).toHaveURL(/q=digest/);
+    await page.getByRole("radio", { name: /^Available/ }).click();
+    await expect(page).toHaveURL(/tab=available/);
+    await page.getByRole("radio", { name: "Grid" }).click();
+    await expect(page).toHaveURL(/view=grid/);
     await expect(page.getByRole("link", { name: /Task digest/ })).toHaveCount(1);
     await page.getByRole("link", { name: /Task digest/ }).click();
     await expect(page.getByRole("heading", { name: "Task digest", level: 1 })).toBeVisible();
