@@ -4064,6 +4064,8 @@ export interface paths {
                                     durationMs: number;
                                     invokedBy?: string;
                                     error?: string;
+                                    /** @enum {string} */
+                                    code?: "too_many_runs";
                                     /** @enum {boolean} */
                                     skipped?: true;
                                     /** @enum {boolean} */
@@ -4266,6 +4268,8 @@ export interface paths {
                                 durationMs: number;
                                 invokedBy?: string;
                                 error?: string;
+                                /** @enum {string} */
+                                code?: "too_many_runs";
                                 /** @enum {boolean} */
                                 skipped?: true;
                                 /** @enum {boolean} */

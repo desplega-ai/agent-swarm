@@ -17287,6 +17287,12 @@
                                   "error": {
                                     "type": "string"
                                   },
+                                  "code": {
+                                    "type": "string",
+                                    "enum": [
+                                      "too_many_runs"
+                                    ]
+                                  },
                                   "skipped": {
                                     "type": "boolean",
                                     "enum": [
@@ -17671,6 +17677,12 @@
                           },
                           "error": {
                             "type": "string"
+                          },
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "too_many_runs"
+                            ]
                           },
                           "skipped": {
                             "type": "boolean",
