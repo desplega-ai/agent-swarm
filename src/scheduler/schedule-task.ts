@@ -1,9 +1,9 @@
-import { extensionActorId, withExtensionSenderLine } from "@desplega/extensions/runtime-operations";
+import { extensionActorId, isExtensionActor } from "@desplega/extensions/runtime-operations";
 import { createTaskExtended, getAgentById, getTaskById } from "@/be/db";
 import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { carryUnhandledSteering } from "@/be/steering";
 import { getStorage } from "@/be/storage";
-import { isOwnTask } from "@/extensions/extension-task";
+import { BLANK_EXTENSION_TASK, extensionTaskText } from "@/extensions/extension-task";
 import type { ExtensionPrincipal } from "@/rbac/types";
 import { chatThreadOfContextKey, scheduleContextKey } from "@/tasks/context-key";
 import {
@@ -103,17 +103,28 @@ export async function prepareStandaloneScheduleTask(
       inheritParentFollowUpConfig: schedule.taskType === "deferred" && !!schedule.parentTaskId,
       inheritParentMetadata: schedule.taskType === "deferred" && !!schedule.parentTaskId,
     },
-    { origin: "schedule", ...(extension ? { requestInfo: extensionRequestInfo(extension) } : {}) },
+    {
+      origin: "schedule",
+      // Only tasks that the extension created: another task under the schedule's key (a person's
+      // question, a delegation or a Lead follow-up of an earlier fire) never becomes the parent,
+      // and its text never enters the extension's task, which the extension can read.
+      ...(extension
+        ? {
+            requestInfo: extensionRequestInfo(extension),
+            siblings: (task: AgentTask) =>
+              isExtensionActor(task.creatorAgentId, extension.extensionId),
+          }
+        : {}),
+    },
   );
   if (!extension) return prepared;
-  // Sibling awareness can wire a person's open task under the schedule's key as the parent. The
-  // task would take its session and Slack thread: only a task the extension created stays.
-  const parentTaskId = prepared.options.parentTaskId;
-  const ownParent = !!parentTaskId && (await isOwnTask(extension.extensionId, parentTaskId));
-  return {
-    description: withExtensionSenderLine(extension, prepared.description),
-    options: { ...prepared.options, parentTaskId: ownParent ? parentTaskId : undefined },
-  };
+  const description = extensionTaskText(extension, prepared.description);
+  if (description === null) {
+    throw new Error(
+      `Schedule "${schedule.name}" of extension "${extension.name}" did not run: ${BLANK_EXTENSION_TASK}`,
+    );
+  }
+  return { ...prepared, description };
 }
 
 /**

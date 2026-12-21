@@ -3,6 +3,7 @@ import {
   EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_CREATE_OPERATIONS,
   isExtensionActor,
+  withExtensionSenderLine,
 } from "@desplega/extensions/runtime-operations";
 import { getTaskById } from "../be/db";
 
@@ -48,7 +49,7 @@ export const EXTENSION_SEND_TASK_FIELDS = new Set([
 ]);
 
 /** True when the extension created the task (`extensionActorId` of any of its versions). */
-export async function isOwnTask(extensionId: string, taskId: string): Promise<boolean> {
+async function isOwnTask(extensionId: string, taskId: string): Promise<boolean> {
   return isExtensionActor((await getTaskById(taskId))?.creatorAgentId, extensionId);
 }
 
@@ -72,6 +73,21 @@ export async function extensionTaskRefusal(
   return foreign.length > 0
     ? `Forbidden: an extension can build only on its own tasks, not ${foreign.join(", ")}.`
     : null;
+}
+
+export const BLANK_EXTENSION_TASK =
+  "the task text is empty: an extension's task needs instructions after its sender line";
+
+/**
+ * The stored text of a task that the extension creates: its sender line, then `text`. Null when
+ * `text` is blank, because the sender line alone would pass the non-empty check of
+ * `createTaskExtended` and give the assignee no instructions. Call it after the hooks.
+ */
+export function extensionTaskText(
+  sender: Parameters<typeof withExtensionSenderLine>[0],
+  text: string,
+): string | null {
+  return text.trim() ? withExtensionSenderLine(sender, text) : null;
 }
 
 /**

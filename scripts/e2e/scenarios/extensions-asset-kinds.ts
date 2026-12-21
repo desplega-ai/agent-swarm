@@ -13,8 +13,8 @@ import { createWorkflow, deleteWorkflowQuietly, waitForRun } from "./workflow-he
  * A package declares a script-target schedule, a workflow-target schedule, an agent-task
  * schedule with a placeholder (its prompt is a Markdown file of the bundle), and a workflow
  * with `requires` and `placeholders`. A bad entry fails the install and writes nothing: two
- * targets, a field of another target, a model selector on a script target, a missing prompt
- * file, an undeclared workflow, or a prompt that holds a secret.
+ * targets, a field of another target, a model selector on a script target, a task type outside
+ * the allowlist, a missing prompt file, an undeclared workflow, or a prompt that holds a secret.
  *
  * The install resolves the workflow target to the installed workflow's ID. Extension enable
  * turns on the assets that need no setup; the ones with placeholders or requires stay off.
@@ -130,7 +130,7 @@ function bundle(name: string, mark: string, v: Variant) {
       ? { workflow: `${prefix}-report` }
       : {
           task: "prompts/weekly.md",
-          taskType: "weekly-review",
+          taskType: "report",
           ...(v.weeklyTier ? { modelTier: v.weeklyTier } : {}),
         };
   const files: Record<string, string> = {
@@ -335,6 +335,14 @@ export const extensionsAssetKinds: Scenario = {
             return entries;
           }),
           `workflow "${name}-nowhere" is not a workflow of this bundle`,
+        ],
+        [
+          "a task type that the swarm gives a meaning",
+          withSchedules((entries) => {
+            entries[digestIndex] = { ...entries[digestIndex], taskType: "lead-session" };
+            return entries;
+          }),
+          'task type "lead-session" is not one that an extension may declare',
         ],
         [
           "a missing prompt file",
@@ -563,6 +571,8 @@ export const extensionsAssetKinds: Scenario = {
       taskIds.push(asString(pinnedTask.id, "pinned task id"));
       expect(
         !pinnedTask.parentTaskId &&
+          // Its sibling block names no task that the extension did not create.
+          !String(pinnedTask.task).includes(askedId) &&
           pinnedTask.agentId === workerId &&
           !pinnedTask.requestedByUserId &&
           pinnedTask.creatorAgentId === `extension:${extensionId}@1`,
@@ -575,7 +585,9 @@ export const extensionsAssetKinds: Scenario = {
       const continuedTask = asRecord(asRecord(continued.json).task);
       taskIds.push(asString(continuedTask.id, "second pinned task id"));
       expect(
-        continuedTask.parentTaskId === pinnedTask.id,
+        continuedTask.parentTaskId === pinnedTask.id &&
+          String(continuedTask.task).includes(`task:${String(pinnedTask.id)}`) &&
+          !String(continuedTask.task).includes(askedId),
         `the extension's task under its own sibling: ${json(continuedTask)}`,
       );
       await putSchedule("digest", { targetAgentId: null }, "operator unpins the digest");
@@ -696,7 +708,7 @@ export const extensionsAssetKinds: Scenario = {
       expect(
         weekly2.targetType === "agent-task" &&
           weekly2.taskTemplate === `Weekly review (${mark}).\n` &&
-          weekly2.taskType === "weekly-review" &&
+          weekly2.taskType === "report" &&
           weekly2.workflowId === undefined,
         `workflow target moved to a task: ${json(weekly2)}`,
       );

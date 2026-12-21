@@ -64,6 +64,27 @@ export const RESERVED_TASK_TYPES: readonly string[] = [
   "kapso-inbound",
 ];
 
+/**
+ * The task types that the agent-task schedule of a package may declare: plain labels that no
+ * server code treats in a special way. An extension creates the task as itself, and `send-task`
+ * refuses every task type for it. The special types live in many places (the runner's
+ * continuation types, review prompts, the memory filters, the follow-up relays, `lead-session`),
+ * so the rule is an allowlist: a type that a later release gives a meaning cannot slip in. The
+ * install, the activation and each fire check it (src/be/extensions/assets.ts,
+ * src/extensions/managed-run.ts). The schema keeps the slug rule, so stored manifests still parse.
+ */
+export const EXTENSION_TASK_TYPES: readonly string[] = [
+  "audit",
+  "check",
+  "cleanup",
+  "digest",
+  "maintenance",
+  "reminder",
+  "report",
+  "summary",
+  "triage",
+];
+
 /** A required parameter name, as `{{NAME}}` renders it. */
 export const ExtensionPlaceholderNameSchema = z
   .string()
@@ -104,7 +125,9 @@ export const ExtensionScheduleAssetSchema = z
       .string()
       .regex(/^[a-z][a-z0-9-]{0,49}$/, "must be a lowercase slug of at most 50 characters")
       .optional()
-      .describe("`task` targets only: the type of the task the schedule creates."),
+      .describe(
+        "`task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage.",
+      ),
     tags: z
       .array(z.string().min(1).max(100))
       .max(20)

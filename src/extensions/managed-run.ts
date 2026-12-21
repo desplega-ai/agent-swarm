@@ -1,3 +1,4 @@
+import { EXTENSION_TASK_TYPES } from "@desplega/extensions/schemas";
 import type { ExtensionAssetRow } from "@desplega/storage";
 import { isPristine, trackedAssetLive } from "../be/extensions/assets";
 import { getStorage } from "../be/storage";
@@ -164,10 +165,19 @@ function scheduleRefusal(schedule: { name: string }) {
 export async function scheduledTaskExtension(schedule: {
   id: string;
   name: string;
+  taskType?: string | null;
 }): Promise<ExtensionPrincipal | null> {
   const refuse = scheduleRefusal(schedule);
   const owner = await verifiedAssetOwner("schedule", schedule, refuse);
-  return owner && (await activePrincipal(owner, refuse));
+  if (!owner) return null;
+  // Install and activation refuse it. A version stored before that check still holds it.
+  if (schedule.taskType && !EXTENSION_TASK_TYPES.includes(schedule.taskType)) {
+    throw refuse(
+      owner,
+      `its task type "${schedule.taskType}" is not one that an extension may declare`,
+    );
+  }
+  return await activePrincipal(owner, refuse);
 }
 
 /**

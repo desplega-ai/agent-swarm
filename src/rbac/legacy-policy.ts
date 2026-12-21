@@ -205,6 +205,22 @@ const requesterOwnsTask: LegacyRule = {
 // ── Composites (verified against HEAD) ───────────────────────────────────────
 
 /**
+ * task.read.own: the requester, or the person who started the run of a package workflow whose
+ * `agent-task` node created the task as the extension (no requester, src/extensions/
+ * extension-task.ts). Read only: the other `.own` verbs keep requester-owns-task.
+ */
+const requesterOrRunStarter: LegacyRule = {
+  name: "requester-or-run-starter",
+  denyReason: requesterOwnsTask.denyReason,
+  evaluate: (principal, resource) =>
+    requesterOwnsTask.evaluate(principal, resource) ||
+    (principal.kind === "user" &&
+      resource?.kind === "task" &&
+      !!resource.runStarterUserId &&
+      resource.runStarterUserId === principal.userId),
+};
+
+/**
  * memory.delete.any — operator or user; the lead for its own or swarm-scoped
  * memories; any other agent for its own agent-scoped memories only. Swarm-scoped
  * memories are shared, so a worker cannot remove one, even one it wrote.
@@ -297,7 +313,7 @@ export const LEGACY_POLICY = {
   "task.create.own": anyAuthenticated,
   "task.slack.thread.bind": operatorOnly,
   "task.requester.assign": leadOrOperatorOrUser,
-  "task.read.own": requesterOwnsTask,
+  "task.read.own": requesterOrRunStarter,
   "task.cancel.own": requesterOwnsTask,
   "task.steer.own": requesterOwnsTask,
   "task.action.own": requesterOwnsTask,

@@ -1,4 +1,4 @@
-import { extensionActorId, withExtensionSenderLine } from "@desplega/extensions/runtime-operations";
+import { extensionActorId } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import {
   modelGroupRefError,
@@ -8,8 +8,10 @@ import {
 import { explicitModelErrorForAgent } from "../../be/model-validation";
 import { applyPreTaskCreate } from "../../extensions/apply-task-create";
 import {
+  BLANK_EXTENSION_TASK,
   extensionTaskCreates,
   extensionTaskRefusal,
+  extensionTaskText,
   TOO_MANY_EXTENSION_TASKS,
 } from "../../extensions/extension-task";
 import type { ExtensionPrincipal } from "../../rbac/types";
@@ -190,8 +192,11 @@ export class AgentTaskExecutor extends BaseExecutor<
     // a sibling's task with its own report. It would also wire parentTaskId to
     // a concurrent same-agent sibling's session.
     const description = extension
-      ? withExtensionSenderLine(extension, preCreate.description)
+      ? extensionTaskText(extension, preCreate.description)
       : preCreate.description;
+    if (description === null) {
+      return { status: "failed", error: `agent-task: ${BLANK_EXTENSION_TASK}` };
+    }
     let task: Awaited<ReturnType<typeof db.createTaskExtended>>;
     try {
       task = await db.createTaskExtended(description, preCreate.options);

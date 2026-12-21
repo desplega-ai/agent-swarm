@@ -1,4 +1,3 @@
-import { withExtensionSenderLine } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { isGroupKey, isResourceGroupPrefix } from "@/assets/key";
@@ -23,7 +22,11 @@ import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
-import { extensionTaskRefusal } from "@/extensions/extension-task";
+import {
+  BLANK_EXTENSION_TASK,
+  extensionTaskRefusal,
+  extensionTaskText,
+} from "@/extensions/extension-task";
 import { extensionActorId } from "@/extensions/principal";
 import { can } from "@/rbac";
 import { TaskDependencyValidationError } from "@/tasks/errors";
@@ -678,8 +681,13 @@ export async function sendTaskHandler(ctx: ToolCtx, args: SendTaskArgs): Promise
   }
   // The assignee sees who sent the task, in a first line that the extension cannot remove.
   const taskDescription = extension
-    ? withExtensionSenderLine(extension, preCreate.description)
+    ? extensionTaskText(extension, preCreate.description)
     : preCreate.description;
+  if (taskDescription === null) {
+    return toolErr(`Invalid task: ${BLANK_EXTENSION_TASK}.`, {
+      data: { yourAgentId: creatorAgentId },
+    });
+  }
   const taskOptions = preCreate.options;
   if (
     ctx.kind === "user" &&

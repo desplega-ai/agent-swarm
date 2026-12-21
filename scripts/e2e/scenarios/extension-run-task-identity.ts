@@ -16,7 +16,9 @@ import { createWorkflow, deleteWorkflowQuietly, stepOf, waitForRun } from "./wor
  * - A parent from trigger data must be a task that the extension created: a foreign parent fails
  *   the step and creates no task, the extension's own task is accepted.
  * - A node config that sets a requester fails the step, also with a value from trigger data.
+ * - A blank task text, an offer and a follow-up fail the step and create no task.
  * - The extension's own `post.task.created` hook skips its task and hears the person's task.
+ * - The person who started the run reads its task over /mcp-user; another person cannot.
  * - Control: the same nodes in a person's workflow create the task as before, with the
  *   requester from trigger data and no creator.
  */
@@ -35,7 +37,7 @@ export default extension;
 `;
 
 /** A workflow of one `agent-task` node, with `extra` config lines that read trigger data. */
-function workflowFile(name: string, extra = ""): string {
+function workflowFile(name: string, extra = "", template = "Handle {{trigger.text}}"): string {
   return `name: ${name}
 description: Ask an agent
 definition:
@@ -43,7 +45,7 @@ definition:
     - id: ask
       type: agent-task
       config:
-        template: "Handle {{trigger.text}}"
+        template: "${template}"
 ${extra}`;
 }
 
@@ -60,6 +62,8 @@ function bundle(name: string) {
           { file: "workflows/route.yaml" },
           { file: "workflows/follow.yaml" },
           { file: "workflows/ask-as.yaml" },
+          { file: "workflows/echo.yaml" },
+          { file: "workflows/shape.yaml" },
         ],
       },
     },
@@ -73,6 +77,13 @@ function bundle(name: string) {
       "workflows/ask-as.yaml": workflowFile(
         `${name}-ask-as`,
         '        requestedByUserId: "{{trigger.requester}}"\n',
+      ),
+      // The task text is the trigger text alone.
+      "workflows/echo.yaml": workflowFile(`${name}-echo`, "", "{{trigger.text}}"),
+      // An offer and a follow-up: fields that send-task refuses to an extension.
+      "workflows/shape.yaml": workflowFile(
+        `${name}-shape`,
+        "        offerMode: true\n        followUpConfig:\n          disabled: true\n",
       ),
     },
   };
@@ -92,6 +103,23 @@ async function sendInstall(ctx: ScenarioContext, body: Json, apiKey: string) {
     installed = await send();
   }
   return installed;
+}
+
+/** A person with the seeded roles that trigger workflows and read their own tasks, no admin. */
+async function scopedUser(ctx: ScenarioContext, name: string) {
+  const created = await ctx.api("POST", "/api/users", { body: { name } });
+  expectStatus(created, [200], `create ${name}`);
+  const userId = asString(asRecord(asRecord(created.json).user).id, `${name} id`);
+  expectStatus(
+    await ctx.api("PUT", `/api/users/${userId}/roles`, {
+      body: { roles: ["requester", "obs-lite-integration"] },
+    }),
+    [200],
+    `give ${name} the requester and integration roles`,
+  );
+  const minted = await ctx.api("POST", `/api/users/${userId}/mcp-tokens`, { body: {} });
+  expectStatus(minted, [200], `mint a token for ${name}`);
+  return { userId, token: asString(asRecord(minted.json).plaintext, `${name} token`) };
 }
 
 type TaskRow = {
@@ -115,6 +143,7 @@ export const extensionRunTaskIdentity: Scenario = {
     let admin: { userId: string; token: string } | undefined;
     let personWorkflowId: string | undefined;
     const taskIds: string[] = [];
+    const people: string[] = [];
 
     const workflowId = (suffix: string) =>
       asString(
@@ -128,11 +157,11 @@ export const extensionRunTaskIdentity: Scenario = {
         sql`SELECT id, task, "creatorAgentId", "requestedByUserId", "parentTaskId", "taskType", metadata
             FROM agent_tasks WHERE "workflowRunId" = ${runId}`,
       );
-    /** Start `workflow` as the person, and wait until its node waits for a task or fails. */
-    const run = async (workflow: string, trigger: Json) => {
+    /** Start `workflow` as a person, and wait until its node waits for a task or fails. */
+    const run = async (workflow: string, trigger: Json, apiKey = admin?.token) => {
       const started = await ctx.api("POST", `/api/workflows/${workflow}/trigger`, {
         body: trigger,
-        apiKey: admin?.token,
+        apiKey,
       });
       expectStatus(started, [201], `the person starts workflow ${workflow}`);
       const runId = asString(asRecord(started.json).runId, "run id");
@@ -229,16 +258,63 @@ export const extensionRunTaskIdentity: Scenario = {
         `a requester from trigger data: ${json(asked)}`,
       );
 
+      // ---------------------------------------------------------------- refused shapes
+      for (const text of ["", "   "]) {
+        const blank = await run(workflowId("echo"), { text });
+        expect(
+          blank.detail.run.status === "failed" &&
+            String(blank.step.error).includes("the task text is empty") &&
+            !blank.task,
+          `blank task text ${json(text)}: ${json(blank)}`,
+        );
+      }
+      const shaped = await run(workflowId("shape"), { text: "offered" });
+      expect(
+        shaped.detail.run.status === "failed" &&
+          String(shaped.step.error).includes("an extension cannot set") &&
+          String(shaped.step.error).includes("offerMode") &&
+          String(shaped.step.error).includes("followUpConfig") &&
+          !shaped.task,
+        `an offer and a follow-up: ${json(shaped)}`,
+      );
+
       // ---------------------------------------------------------------- its own hook skips its task
       expect(
         await pollUntil(() => heard(foreignId) === 1, 10_000),
         "the extension's post.task.created hook did not hear the person's task",
       );
+      // A late event would still arrive: wait for one that must not come.
       expect(
-        await pollUntil(() => heard(String(ownParent.task?.id)) === 0, 1_000),
+        !(await pollUntil(
+          () => heard(String(ownParent.task?.id)) + heard(String(task?.id)) > 0,
+          2_000,
+          250,
+        )),
         "the extension heard its own task",
       );
-      expect(heard(String(task?.id)) === 0, "the extension heard its own first task");
+
+      // ---------------------------------------------------------------- the starter reads the task
+      // No requester, so requester-owns-task denies everyone but admins. The person who started
+      // the run still reads the task over /mcp-user (read only); another person does not.
+      const starter = await scopedUser(ctx, `${name}-starter`);
+      const other = await scopedUser(ctx, `${name}-other`);
+      people.push(starter.userId, other.userId);
+      const started = await run(workflowId("route"), { text: "my run" }, starter.token);
+      const startedId = asString(started.task?.id, "the starter's task id");
+      const readAs = async (token: string) => {
+        const session = await ctx.connectMcp("", { path: "/mcp-user", apiKey: token });
+        try {
+          return await session.callTool("get-task-details", { taskId: startedId });
+        } finally {
+          await session.close();
+        }
+      };
+      const own = await readAs(starter.token);
+      const foreign = await readAs(other.token);
+      expect(
+        own.isError !== true && foreign.isError === true && json(foreign).includes("not yours"),
+        `get-task-details: starter ${json(own).slice(0, 300)} other ${json(foreign).slice(0, 300)}`,
+      );
 
       // ---------------------------------------------------------------- control: a person's workflow
       personWorkflowId = await createWorkflow(
@@ -278,9 +354,9 @@ export const extensionRunTaskIdentity: Scenario = {
       ))
         await ctx.api("DELETE", `/api/workflows/${row.id}`);
       if (configId) await ctx.api("DELETE", `/api/config/${configId}`);
-      // People cannot be deleted: leave the person without admin rights.
-      if (admin) {
-        await ctx.api("PUT", `/api/users/${admin.userId}/roles`, { body: { roles: ["viewer"] } });
+      // People cannot be deleted: leave each person with no more than viewer rights.
+      for (const userId of [...(admin ? [admin.userId] : []), ...people]) {
+        await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["viewer"] } });
       }
     }
   },

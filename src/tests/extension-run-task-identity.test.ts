@@ -15,9 +15,13 @@ import {
   listWorkflows,
   updateScheduledTask,
 } from "../be/db";
+import { trackedAssetLive } from "../be/extensions/assets";
+import { getExtensionById } from "../be/extensions/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
-import { extensionTaskCreates } from "../extensions/extension-task";
+import { getStorage } from "../be/storage";
+import { extensionTaskCreates, extensionTaskText } from "../extensions/extension-task";
 import {
+  ExtensionAssetsInvalidError,
   enableExtension,
   installExtensionWithAssets,
   stopExtensionRuntime,
@@ -50,7 +54,7 @@ export default extension;
  * black-box cases (trigger data, parents, requesters) are in
  * scripts/e2e/scenarios/extension-run-task-identity.ts.
  */
-async function installPackage(name: string, opts: { legacy?: boolean } = {}): Promise<Extension> {
+function packageBundle(name: string, taskType = "digest", version = "1.0.0") {
   const files: Record<string, string> = {
     "hooks.ts": HEARS,
     "prompts/ask.md": "Summarize the queue.\n",
@@ -64,11 +68,11 @@ definition:
         template: "Handle {{trigger.text}}"
 `,
   };
-  const { extension } = await installExtensionWithAssets({
+  return {
     manifest: {
       name,
       description: name,
-      version: "1.0.0",
+      version,
       runtime: "api",
       assets: {
         hooks: "hooks.ts",
@@ -76,7 +80,7 @@ definition:
           {
             name: `${name}-ask`,
             task: "prompts/ask.md",
-            taskType: "digest",
+            taskType,
             tags: ["ops"],
             cronExpression: "0 9 * * *",
           },
@@ -85,6 +89,12 @@ definition:
       },
     },
     files,
+  };
+}
+
+async function installPackage(name: string, opts: { legacy?: boolean } = {}): Promise<Extension> {
+  const { extension } = await installExtensionWithAssets({
+    ...packageBundle(name),
     activate: false,
   });
   if (opts.legacy) await markLegacyInstallation(extension.id);
@@ -199,6 +209,47 @@ describe("tasks that a principal-mode package creates are created as the extensi
     expect(task).toMatchObject({ source: "schedule", taskType: "digest", priority: 70 });
     expect(task!.tags).toEqual(expect.arrayContaining(["ops", "operator", "scheduled"]));
     await expectSkippedOnlyBy(ops, peer, task!.id);
+  });
+
+  test("a task type that the swarm gives a meaning is refused at install and fails a fire", async () => {
+    // A legacy installation that upgrades with such a schedule: refused, the old version runs.
+    const old = await installPackage("old", { legacy: true });
+    const upgrade = installExtensionWithAssets({
+      ...packageBundle("old", "lead-session", "2.0.0"),
+      activate: true,
+    });
+    await expect(upgrade).rejects.toBeInstanceOf(ExtensionAssetsInvalidError);
+    await expect(upgrade).rejects.toThrow(
+      'schedule old-ask: task type "lead-session" is not one that an extension may declare',
+    );
+    expect(await getExtensionById(old.id)).toMatchObject({
+      identityMode: "legacy",
+      activeVersion: 1,
+      enabled: true,
+    });
+
+    // A version stored before the check: its pristine schedule holds the type. The fire fails.
+    const ops = await installPackage("ops");
+    const schedule = (await getScheduledTaskByName("ops-ask"))!;
+    await getDbClient().run("UPDATE scheduled_tasks SET taskType = 'review' WHERE id = ?", [
+      schedule.id,
+    ]);
+    const row = (await getStorage().repos.extensions.listAssets(ops.id)).find(
+      (asset) => asset.kind === "schedule",
+    )!;
+    await getDbClient().run("UPDATE extension_assets SET seededHash = ? WHERE id = ?", [
+      (await trackedAssetLive(row))!.hash,
+      row.id,
+    ]);
+    await expect(
+      dispatchScheduleTarget((await getScheduledTaskByName("ops-ask"))!),
+    ).rejects.toThrow('its task type "review" is not one that an extension may declare');
+  });
+
+  test("an extension's task text is never only its sender line", () => {
+    const sender = { name: "ops", extensionId: "x", version: 1 };
+    for (const blank of ["", "   ", "\n\t"]) expect(extensionTaskText(sender, blank)).toBeNull();
+    expect(extensionTaskText(sender, "Do it")).toBe(`${extensionSenderLine(sender)}\n\nDo it`);
   });
 
   test("agent-task nodes count toward the creating-call limit that send-task uses", async () => {

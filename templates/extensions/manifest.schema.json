@@ -101,7 +101,7 @@
                 "minLength": 1
               },
               "taskType": {
-                "description": "`task` targets only: the type of the task the schedule creates.",
+                "description": "`task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage.",
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,49}$"
               },

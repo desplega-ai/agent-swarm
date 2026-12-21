@@ -38,6 +38,8 @@ export type ApplySiblingAwarenessInput = {
   currentAgentId?: string | null;
   // Optional override for "now" — used by tests for deterministic output.
   now?: number;
+  // The siblings to consider, when not every task under the key (a task created as an extension).
+  keep?: (task: AgentTask) => boolean;
 };
 
 export type ApplySiblingAwarenessResult = {
@@ -96,7 +98,9 @@ export async function applySiblingAwareness(
     return { description, siblings: [] };
   }
 
-  const tasks = await getInProgressTasksByContextKey(contextKey);
+  const tasks = (await getInProgressTasksByContextKey(contextKey)).filter(
+    (task) => input.keep?.(task) ?? true,
+  );
   if (tasks.length === 0) {
     return { description, siblings: [] };
   }
@@ -128,6 +132,7 @@ export async function applySiblingAwareness(
 export async function withSiblingAwareness(
   description: string,
   options: CreateTaskOptions,
+  keep?: ApplySiblingAwarenessInput["keep"],
 ): Promise<{ description: string; options: CreateTaskOptions }> {
   const contextKey = options.contextKey;
   if (!contextKey) {
@@ -137,6 +142,7 @@ export async function withSiblingAwareness(
     description,
     contextKey,
     currentAgentId: options.agentId ?? null,
+    keep,
   });
   return {
     description: result.description,
@@ -173,6 +179,8 @@ export async function prepareTaskWithSiblingAwareness(
     slack?: TaskCreateEvent["slack"];
     /** The caller, when the server creates the task for a principal-mode extension. */
     requestInfo?: RequestInfo;
+    /** The siblings to show and to resume: see `ApplySiblingAwarenessInput.keep`. */
+    siblings?: ApplySiblingAwarenessInput["keep"];
   } = {},
 ): Promise<PreparedTaskCreate> {
   const preCreate = await applyPreTaskCreate({
@@ -187,7 +195,7 @@ export async function prepareTaskWithSiblingAwareness(
   if (preCreate.kind === "blocked") {
     throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
   }
-  return await withSiblingAwareness(preCreate.description, preCreate.options);
+  return await withSiblingAwareness(preCreate.description, preCreate.options, args.siblings);
 }
 
 export async function createTaskWithSiblingAwareness(
