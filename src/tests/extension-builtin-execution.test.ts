@@ -33,7 +33,7 @@ import {
   installExtensionWithAssets,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
-import { appScriptBinding } from "../extensions/managed-run";
+import * as managedRun from "../extensions/managed-run";
 import { extensionCredentialBinding } from "../extensions/principal";
 import { defaultChecklistGateRunner } from "../heartbeat/heartbeat";
 import { dispatchScheduleTarget } from "../scheduler/scheduler";
@@ -166,7 +166,11 @@ async function observe() {
       type: "event",
       eventName: "swarm:task.updated",
     }),
-    userApp: await appScriptBinding("user-app", await script("dreaming-gather"), "app action"),
+    userApp: await managedRun.appScriptBinding(
+      "user-app",
+      await script("dreaming-gather"),
+      "app action",
+    ),
   };
 }
 
@@ -310,7 +314,11 @@ for (const engine of [sqlite(), postgres()])
       expect(await runs(() => trigger(leadId))).toEqual([]);
       expect(await lastRunError()).toContain("did not run its script");
       expect(
-        await appScriptBinding("user-app", await script("dreaming-gather"), "app action"),
+        await managedRun.appScriptBinding(
+          "user-app",
+          await script("dreaming-gather"),
+          "app action",
+        ),
       ).toMatchObject({ refusal: expect.stringContaining("belongs to extension") });
       expect(
         await ontologyTriggerSaveError(await workflow(), {
@@ -348,6 +356,16 @@ for (const engine of [sqlite(), postgres()])
       await expectRestricted();
       await expect(runs(fireDreaming)).rejects.toThrow("will not run as the lead");
       await expect(runs(fireSync)).rejects.toThrow('built-in extension "swarm-dreaming"');
+    }, 60_000);
+
+    test("a caller that holds an edited read of an unedited workflow gets no built-in rules", async () => {
+      const read = await workflow();
+      read.definition.nodes[0]!.name = "Edited";
+      expect(await managedRun.builtinWorkflowRunsAsLead(await workflow())).toBe(true);
+      expect(await managedRun.builtinWorkflowRunsAsLead(read)).toBe(false);
+      const start = () =>
+        startWorkflowExecution(read, {}, getExecutorRegistry(), { triggeredByAgentId: leadId });
+      expect(await runs(start)).toEqual(["extension"]);
     }, 60_000);
 
     test("an edited schedule is refused, although its script and workflow are unedited", async () => {

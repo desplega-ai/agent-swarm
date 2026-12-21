@@ -190,11 +190,18 @@ export const extensionBuiltinExecution: Scenario = {
     const { fixture, result: planted } = editDbFixture(
       await loadDbFixture("base-db"),
       `extension-builtin-execution-${mark}`,
-      (db) => ({
-        builtin: plant(db, `${mark}-core`, { source: "builtin", inline: true }),
-        edited: plant(db, `${mark}-edited`, { source: "builtin", edited: true }),
-        ordinary: plant(db, `${mark}-ordinary`, { source: "catalog" }),
-      }),
+      (db) => {
+        // The one-time hash conversion ran on every swarm since migration 461. Here it would turn
+        // the edited assets into the user's own (`replaced`) before the scenario reads them.
+        db.run(
+          `INSERT OR REPLACE INTO seed_state (kind, key, seededHash) VALUES ('maintenance', 'extension-asset-hash-v2', 'complete')`,
+        );
+        return {
+          builtin: plant(db, `${mark}-core`, { source: "builtin", inline: true }),
+          edited: plant(db, `${mark}-edited`, { source: "builtin", edited: true }),
+          ordinary: plant(db, `${mark}-ordinary`, { source: "catalog" }),
+        };
+      },
       { migrate: true },
     );
     const { builtin, edited, ordinary } = planted;

@@ -203,6 +203,24 @@ Six extension names are reserved for built-in extensions in `src/be/extensions/i
 - Optional built-in extensions can be disabled and re-enabled over HTTP and MCP. Required `swarm-core` refuses `POST /api/extensions/{id}/disable` with 409.
 - Read routes stay open and unchanged. `GET /api/extensions` and `GET /api/extensions/{id}` report `source`. `GET /api/extensions/catalog`, versions, runs, and `GET /runtime-grants` do not carry it: read `source` from the extension itself. No HTTP or MCP caller can set `source: "builtin"`.
 
+### Execution rules of built-in assets
+
+An unedited asset of a built-in extension runs with the rules of a seeded asset that no extension owns. `restrictedAssetOwner` (`src/extensions/principal.ts`) decides this at each run. The proof comes only from stored state (`isVerifiedBuiltinAsset`, `src/extensions/managed-run.ts`):
+
+1. The extension has `source: "builtin"` and is enabled.
+2. Its tracking row manages this asset ID and name.
+3. The live content is what the installer wrote.
+4. The active version ships that content, and the caller runs that content.
+
+| Asset | With the proof | Without the proof |
+|---|---|---|
+| Script (`app-sync-run`, the heartbeat gate, a workflow node, an app, a script API) | runs as its caller. A scheduled `app-sync-run` syncs in-process | refused |
+| Schedule | fires as a creator-less schedule | the rules of an ordinary extension: refused when edited |
+| Workflow, started by an agent or a person | runs as the agent that started it, inline script nodes included | runs as the extension, so an edited workflow cannot run a script |
+| Workflow, fired by a creator-less schedule | runs as the Lead, while it has no install params | does not fire |
+
+A `replaced` asset is the user's own content and follows the rules for user content. An ordinary extension (`legacy`, `catalog`, `inline`, `registry`) never gets these rules, whatever its names or content.
+
 ### Assets
 
 `src/be/extensions/assets.ts` owns asset writes.
