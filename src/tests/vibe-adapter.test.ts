@@ -4,10 +4,15 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyRateLimitOutcome } from "../commands/rate-limit-outcome";
-import { vibeTargetProfile } from "../providers/acp-targets";
+import { vibeTargetProfile, vibeUpdateCost } from "../providers/acp-targets";
 import { createProviderAdapter } from "../providers/index";
 import type { ProviderSessionConfig } from "../providers/types";
-import { buildVibeConfigToml, checkVibeCredentials, VibeAdapter } from "../providers/vibe-adapter";
+import {
+  buildVibeConfigToml,
+  checkVibeCredentials,
+  removeVibeHome,
+  VibeAdapter,
+} from "../providers/vibe-adapter";
 import { ACP_SDK_PATH, serveFakeAcpAgent } from "./acp-fake-agent";
 
 const tmpDirs: string[] = [];
@@ -69,7 +74,7 @@ function writeFakeVibe(dir: string, mode: "ok" | "out-of-allowance"): string {
   writeFileSync(
     agentPath,
     `
-import { existsSync, fstatSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { PROTOCOL_VERSION, RequestError, agent, methods, ndJsonStream } from "${ACP_SDK_PATH}";
@@ -110,7 +115,15 @@ class FakeVibe {
     if (${JSON.stringify(mode)} === "out-of-allowance") {
       throw new RequestError(-31001, "You're out of Vibe allowance. It resets on December 1, 2026.", { reason: "usage_limit" });
     }
+    // Like vibe-acp 3.2.7, unpack the bundled plugin read-only under VIBE_HOME.
+    const pkg = join(home, "logs", "session", "plugins", "packages", "0a", "0ad0c0");
+    const skill = join(pkg, "skills", "vibe");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "vibe", { mode: 0o400 });
+    for (const dir of [skill, join(pkg, "skills"), pkg]) chmodSync(dir, 0o500);
     await this.connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "3 agents" } } });
+    // The session's running totals, as vibe-acp 3.2.7 sent them in a live task.
+    await this.connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: "usage_update", used: 29490, size: 400000, _meta: { steps: 6, promptTokens: 210289, completionTokens: 1434, cachedTokens: 182784, totalTokens: 211723, tokensPerSecond: 0, lastTurnDuration: 0, lastTurnTotalTokens: 29490 } } });
     return { stopReason: "end_turn" };
   }
   async cancel() {}
@@ -180,7 +193,14 @@ describe("VibeAdapter", () => {
       // The fake exits with code 3 when stdout is a file, as vibe-acp refuses to start.
       expect(result.isError).toBe(false);
       expect(result.output).toBe("3 agents");
-      expect(result.cost).toMatchObject({ provider: "vibe" });
+      // Token counts come from the last usage_update; promptTokens includes cache reads.
+      expect(result.cost).toMatchObject({
+        provider: "vibe",
+        inputTokens: 210289 - 182784,
+        cacheReadTokens: 182784,
+        outputTokens: 1434,
+        numTurns: 6,
+      });
 
       const capture = JSON.parse(readFileSync(join(config.cwd, "capture.json"), "utf8"));
       expect(capture.env).toEqual({
@@ -192,8 +212,8 @@ describe("VibeAdapter", () => {
       expect(capture.configToml).toBe(buildVibeConfigToml(home));
       expect(capture.configToml).toContain(join(home, ".claude", "skills"));
       expect(capture.options).toEqual({ mode: "auto-approve", model: "devstral-2" });
-      // The per-session home is removed once the session ends.
-      await Bun.sleep(50);
+      // The per-session home is removed once the session ends, read-only plugin dirs included.
+      await Bun.sleep(100);
       expect(existsSync(capture.vibeHome)).toBe(false);
     } finally {
       server.close();
@@ -232,6 +252,42 @@ describe("VibeAdapter", () => {
     } finally {
       server.close();
     }
+  });
+
+  test("removing VIBE_HOME never throws: a missing dir is fine, a failure is logged", async () => {
+    await expect(removeVibeHome(join(makeTempDir(), "gone"))).resolves.toBeUndefined();
+    const warn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (message: string) => warnings.push(message);
+    try {
+      // A path whose parent is a file: chmod fails with ENOTDIR, which must not reject.
+      const file = join(makeTempDir(), "file");
+      writeFileSync(file, "x");
+      await expect(removeVibeHome(join(file, "home"))).resolves.toBeUndefined();
+    } finally {
+      console.warn = warn;
+    }
+    expect(warnings.join("\n")).toContain("[vibe] Could not remove");
+  });
+
+  test("usage_update _meta becomes the swarm's token counts; other updates carry none", () => {
+    expect(
+      vibeUpdateCost({
+        sessionUpdate: "usage_update",
+        used: 100,
+        size: 400000,
+        _meta: { steps: 2, promptTokens: 1000, completionTokens: 50, cachedTokens: 800 },
+      } as never),
+    ).toEqual({ inputTokens: 200, cacheReadTokens: 800, outputTokens: 50, numTurns: 2 });
+    expect(
+      vibeUpdateCost({ sessionUpdate: "usage_update", used: 100, size: 400000 } as never),
+    ).toBeUndefined();
+    expect(
+      vibeUpdateCost({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "hi" },
+      } as never),
+    ).toBeUndefined();
   });
 
   test("the target profile runs vibe-acp unless VIBE_BINARY names another executable", () => {

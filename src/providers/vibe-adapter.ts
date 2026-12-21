@@ -1,5 +1,5 @@
 // Bun has no temp-dir or recursive-delete API; file reads and writes use Bun.file/Bun.write.
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerVolatileSecret } from "../utils/secret-scrubber";
@@ -42,6 +42,31 @@ export function buildVibeConfigToml(home: string | undefined): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** Gives the owner write access to `dir` and every directory under it; symlinks are not followed. */
+async function makeDirsWritable(dir: string): Promise<void> {
+  await chmod(dir, 0o700);
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) await makeDirsWritable(join(dir, entry.name));
+  }
+}
+
+/**
+ * Removes a session's `VIBE_HOME`. vibe-acp 3.2.7 unpacks its bundled plugin
+ * under `logs/session/plugins/packages/` with read-only directories, which a
+ * plain recursive `rm` cannot empty (EACCES). A failure is logged, never
+ * thrown: it runs after the task has finished and must not stop the worker.
+ */
+export async function removeVibeHome(vibeHome: string): Promise<void> {
+  try {
+    await makeDirsWritable(vibeHome);
+    await rm(vibeHome, { recursive: true, force: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[vibe] Could not remove ${vibeHome}: ${message}`);
+  }
+}
+
 export class VibeAdapter implements ProviderAdapter {
   readonly name = "vibe";
 
@@ -80,10 +105,11 @@ export class VibeAdapter implements ProviderAdapter {
       });
       void session
         .waitForCompletion()
-        .finally(() => rm(vibeHome, { recursive: true, force: true }));
+        .catch(() => {})
+        .then(() => removeVibeHome(vibeHome));
       return session;
     } catch (error) {
-      await rm(vibeHome, { recursive: true, force: true });
+      await removeVibeHome(vibeHome);
       throw error;
     }
   }
