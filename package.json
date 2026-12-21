@@ -192,6 +192,8 @@
     "e2e:otel:jaeger": "bun scripts/e2e-otel-jaeger.ts",
     "docs:mcp": "bun scripts/generate-mcp-docs.ts",
     "docs:openapi": "bun scripts/generate-openapi.ts",
+    "docs:registry-openapi": "bun scripts/generate-registry-openapi.ts",
+    "check:registry-openapi": "bun scripts/generate-registry-openapi.ts --check",
     "docs:business-use": "bun scripts/generate-business-use-docs.ts",
     "seed": "bun scripts/seed.ts",
     "seed:clean": "bun scripts/seed.ts --clean",
