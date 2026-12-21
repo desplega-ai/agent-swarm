@@ -49,8 +49,8 @@ export const RETIRED_TIER_SEEDS: Partial<
 > = {
   "claude-managed": {
     smol: ["claude-haiku-4-5"],
-    regular: ["claude-sonnet-5"],
-    smart: ["claude-opus-4-8"],
+    regular: ["claude-sonnet-5", "claude-sonnet-5-5"],
+    smart: ["claude-opus-4-8", "claude-opus-5-5"],
     ultra: ["claude-fable-5", "claude-fable-5-1"],
   },
   codex: {

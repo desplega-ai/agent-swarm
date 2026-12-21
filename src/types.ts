@@ -134,8 +134,8 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
   },
   "claude-managed": {
     smol: "claude-haiku-5-5",
-    regular: "claude-sonnet-5-5",
-    smart: "claude-opus-5-5",
+    regular: "claude-sonnet-5-6",
+    smart: "claude-opus-5-6",
     ultra: "claude-fable-5-2",
   },
   // The newest model of each GPT family (luna, terra, sol, astra) in the
