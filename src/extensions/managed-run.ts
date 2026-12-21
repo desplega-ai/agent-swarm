@@ -126,7 +126,8 @@ async function verifiedScriptBinding(
 
 /**
  * The verified run of a scheduled script, or null when no principal-mode installation manages
- * the schedule, or it is unedited built-in content: then it runs as before. Throws when the run cannot be verified.
+ * the schedule, or it is unedited built-in content: then it runs as before. Throws when the run
+ * cannot be verified.
  */
 export async function scheduledScriptBinding(schedule: {
   id: string;
@@ -305,8 +306,9 @@ export async function ownScriptBinding(
 /**
  * Who runs the script that an app action or a sync source names. Null when no principal-mode
  * installation manages the script, or it is an unedited built-in script: it runs as before (a
- * legacy installation's script through its `ext:` agent). Such a script runs only as its extension, and only from an app that the same
- * installation manages: then the verified run (`ownScriptBinding`), else the refusal.
+ * legacy installation's script through its `ext:` agent). Any other such script runs only as its
+ * extension, and only from an app that the same installation manages: then the verified run
+ * (`ownScriptBinding`), else the refusal.
  */
 export async function appScriptBinding(
   appId: string,
