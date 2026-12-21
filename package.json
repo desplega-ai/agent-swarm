@@ -54,7 +54,7 @@
   "config": {
     "name": "agent-swarm"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "apps/ui",
     "apps/templates-ui",
@@ -192,6 +192,8 @@
     "e2e:otel:jaeger": "bun scripts/e2e-otel-jaeger.ts",
     "docs:mcp": "bun scripts/generate-mcp-docs.ts",
     "docs:openapi": "bun scripts/generate-openapi.ts",
+    "docs:registry-openapi": "bun scripts/generate-registry-openapi.ts",
+    "check:registry-openapi": "bun scripts/generate-registry-openapi.ts --check",
     "docs:business-use": "bun scripts/generate-business-use-docs.ts",
     "seed": "bun scripts/seed.ts",
     "seed:clean": "bun scripts/seed.ts --clean",
@@ -232,8 +234,8 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
     "@ai-sdk/openai": "^3.0.148",
-    "@anthropic-ai/claude-agent-sdk": "0.3.353",
-    "@anthropic-ai/sdk": "^1.23.0",
+    "@anthropic-ai/claude-agent-sdk": "0.3.354",
+    "@anthropic-ai/sdk": "^1.24.0",
     "@asteasolutions/zod-to-openapi": "^8.5.0",
     "@aws-sdk/client-bedrock": "3.1187.0",
     "@boxd-sh/sdk": "0.3.9",
@@ -245,9 +247,9 @@
     "@cursor/sdk": "1.6.1",
     "@desplega.ai/agent-fs-just-bash": "0.18.56",
     "@desplega.ai/business-use": "^0.4.3",
-    "@earendil-works/pi-agent-core": "^1.9.1",
-    "@earendil-works/pi-ai": "^1.9.1",
-    "@earendil-works/pi-coding-agent": "^1.9.1",
+    "@earendil-works/pi-agent-core": "^1.10.0",
+    "@earendil-works/pi-ai": "^1.10.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
     "@inkjs/ui": "^2.0.0",
     "@ironcalc/wasm": "0.9.1",
     "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",

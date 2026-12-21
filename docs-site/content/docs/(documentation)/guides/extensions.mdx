@@ -372,6 +372,8 @@ The task requester is never consent, because a lead can name any requester on a 
 | `trigger-workflow` | `ctx.swarm.workflow_trigger` on a workflow of its own package, from a hook only. The run acts as the extension and records it as the starter. `wait` defaults to false for an extension. A workflow that needs setup is refused, with no run. |
 | `retry-workflow-run` | `ctx.swarm.workflow_retryRun` on a failed run that its running version started, from a hook only. |
 | `script-run` | `ctx.swarm.script_run` with the `name` of an unchanged script of its own package, from a hook only. No inline source, and a script run cannot start another one. |
+| `app-list`, `app-get`, `app-query` | Reads of the apps that the extension's own package currently manages, and their named queries. Detached or replaced apps are refused. |
+| `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete` | Read and write rows in apps that the extension's own package currently manages, recording the extension as the actor. |
 | `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` calls on that one exact namespace |
 
 An extension may make at most 60 creating calls per minute, per API process: its `send-task`, `trigger-workflow` and `retry-workflow-run` calls and the `agent-task` nodes of its workflow runs. It does not hear the task events of the tasks it sends.

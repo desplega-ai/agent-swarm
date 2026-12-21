@@ -1,4 +1,5 @@
-import { sql } from "../db";
+import { bundleContentHash, canonicalFiles, computeContentHash } from "@desplega/extensions/hashes";
+import { editDbFixture, loadDbFixture, sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { Cleanup } from "./platformb-helpers";
@@ -182,12 +183,25 @@ export const extensionHooksOptional: Scenario = {
       const v1 = await install(ctx, bundle(name, "1.0.0", "v1"), "install version 1, no hooks");
       extensionId = asString(asRecord(v1.extension).id, "extension id");
       expect(
+        asRecord(v1.extension).source === "inline",
+        `inline install did not record source inline: ${JSON.stringify(v1.extension)}`,
+      );
+      expect(
         !("hooks" in asRecord(asRecord(v1.manifest).assets)),
         `version 1 manifest: ${JSON.stringify(v1.manifest)}`,
       );
       expect(
         asRecord(v1.extension).status === "disabled" && !scheduleEnabled(),
         `version 1 after install: ${JSON.stringify(v1.extension)}`,
+      );
+      // Metadata updates preserve source.
+      const patchedInline = await ctx.api("PATCH", `/api/extensions/${extensionId}`, {
+        body: { priority: 120 },
+      });
+      expectStatus(patchedInline, [200], "patch inline extension metadata");
+      expect(
+        asRecord(asRecord(patchedInline.json).extension).source === "inline",
+        `patch changed inline extension source: ${JSON.stringify(patchedInline.json)}`,
       );
 
       // Enable turns the assets on. Nothing loads, no agent exists, the script runs.
@@ -261,6 +275,316 @@ export const extensionHooksOptional: Scenario = {
         !ctx.db.get(sql`SELECT id FROM extensions WHERE name = ${`${name}-empty`}`),
         "the refused manifest was stored",
       );
+
+      // External installs cannot set source or pass built-in-only fields or unprefixed names.
+      const sourceOverride = await ctx.api("POST", "/api/extensions/install", {
+        body: { template: "require-ticket-ref", source: "builtin" },
+      });
+      expectStatus(sourceOverride, [400], "reject source override on install");
+
+      const probeBase = bundle(`${name}-policy`, "1.0.0", "v1");
+      const rejectedBodies: Array<[string, Record<string, unknown>]> = [
+        [
+          "manifest holding retired",
+          {
+            manifest: { ...probeBase.manifest, retired: ["old-skill"] },
+            files: probeBase.files,
+          },
+        ],
+        [
+          "skill holding systemDefault",
+          {
+            manifest: {
+              ...probeBase.manifest,
+              assets: {
+                skills: [{ dir: "skills/guide", systemDefault: true }],
+              },
+            },
+            files: {
+              "skills/guide/SKILL.md": `---\nname: ${name}-policy-guide\ndescription: Guide\n---\n`,
+            },
+          },
+        ],
+        [
+          "schedule holding autoEnableCandidate",
+          {
+            manifest: {
+              ...probeBase.manifest,
+              assets: {
+                scripts: probeBase.manifest.assets.scripts,
+                schedules: [
+                  {
+                    ...probeBase.manifest.assets.schedules[0],
+                    autoEnableCandidate: true,
+                  },
+                ],
+              },
+            },
+            files: probeBase.files,
+          },
+        ],
+        [
+          "unprefixed inline assets",
+          {
+            manifest: {
+              name: `${name}-unprefixed`,
+              description: "Unprefixed probe",
+              version: "1.0.0",
+              runtime: "api",
+              assets: {
+                scripts: [{ name: "plain-helper", file: "scripts/helper.ts", description: "Help" }],
+              },
+            },
+            files: { "scripts/helper.ts": script("v1") },
+          },
+        ],
+      ];
+      for (const [label, body] of rejectedBodies) {
+        expectStatus(
+          await ctx.api("POST", "/api/extensions/install", { body }),
+          [400],
+          `reject ${label}`,
+        );
+      }
+
+      // Stored built-in extension with unprefixed assets: boot load, detail, enable/disable,
+      // and list work with no ext: agent, while external install over its name returns 409
+      // leaving content and source untouched. A pre-467 row stays source legacy across PATCH.
+      const builtinId = `e2e-builtin-${ctx.nonce}`;
+      const builtinName = `e2e-builtin-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      const legacyId = `e2e-legacy-${ctx.nonce}`;
+      const legacyName = `e2e-legacy-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      const registryId = `e2e-registry-${ctx.nonce}`;
+      const registryName = `e2e-registry-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      const builtinManifest = {
+        name: builtinName,
+        description: "Built-in policy probe",
+        version: "1.0.0",
+        runtime: "api" as const,
+        assets: {
+          scripts: [{ name: "unprefixed-helper", file: "scripts/helper.ts", description: "Help" }],
+          schedules: [
+            {
+              name: "daily-unprefixed-check",
+              script: "unprefixed-helper",
+              cronExpression: CRON,
+              taskType: "Daily Unprefixed Check",
+              tags: ["ops"],
+            },
+          ],
+        },
+      };
+      const builtinFiles = canonicalFiles({ "scripts/helper.ts": script("builtin-v1") });
+      const builtinHash = bundleContentHash(builtinManifest, builtinFiles);
+      const legacyManifest = {
+        name: legacyName,
+        description: "Pre-467 legacy probe",
+        version: "1.0.0",
+        runtime: "api" as const,
+        assets: {
+          scripts: [
+            { name: `${legacyName}-helper`, file: "scripts/helper.ts", description: "Help" },
+          ],
+        },
+      };
+      const legacyFiles = canonicalFiles({ "scripts/helper.ts": script("legacy-v1") });
+      const legacyHash = bundleContentHash(legacyManifest, legacyFiles);
+      const registryManifest = {
+        name: registryName,
+        description: "Rollback-safe registry probe",
+        version: "1.0.0",
+        runtime: "api" as const,
+        assets: {
+          scripts: [
+            { name: `${registryName}-helper`, file: "scripts/helper.ts", description: "Help" },
+          ],
+        },
+      };
+      const registryFiles = canonicalFiles({ "scripts/helper.ts": script("registry-v1") });
+      const registryHash = bundleContentHash(registryManifest, registryFiles);
+      const now = "2026-12-21T00:00:00.000Z";
+      const { fixture: builtinFixture } = editDbFixture(
+        await loadDbFixture("base-db"),
+        `ext-builtin-policy-${ctx.nonce}`,
+        (db) => {
+          db.run(
+            `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, identityMode, source, createdAt, updatedAt)
+             VALUES (?, ?, ?, 'api', ?, ?, 1, 1, 1, 100, '{}', 'enabled', 0, 'principal', 'builtin', ?, ?)`,
+            [
+              builtinId,
+              builtinName,
+              builtinManifest.description,
+              JSON.stringify(builtinManifest),
+              builtinHash,
+              now,
+              now,
+            ],
+          );
+          db.run(
+            `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt, identityMode)
+             VALUES (?, ?, 1, ?, ?, ?, ?, 'principal')`,
+            [
+              `${builtinId}-v1`,
+              builtinId,
+              JSON.stringify(builtinManifest),
+              JSON.stringify(builtinFiles),
+              builtinHash,
+              now,
+            ],
+          );
+          for (const [filePath, fileContent] of Object.entries(builtinFiles)) {
+            db.run(
+              `INSERT INTO extension_files (id, extensionId, path, content, contentHash)
+               VALUES (?, ?, ?, ?, ?)`,
+              [
+                `${builtinId}-${filePath}`,
+                builtinId,
+                filePath,
+                fileContent,
+                computeContentHash(fileContent),
+              ],
+            );
+          }
+          // Pre-467 row omits source: column default supplies legacy.
+          db.run(
+            `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, identityMode, createdAt, updatedAt)
+             VALUES (?, ?, ?, 'api', ?, ?, 1, 1, 0, 100, '{}', 'disabled', 0, 'principal', ?, ?)`,
+            [
+              legacyId,
+              legacyName,
+              legacyManifest.description,
+              JSON.stringify(legacyManifest),
+              legacyHash,
+              now,
+              now,
+            ],
+          );
+          db.run(
+            `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt, identityMode)
+             VALUES (?, ?, 1, ?, ?, ?, ?, 'principal')`,
+            [
+              `${legacyId}-v1`,
+              legacyId,
+              JSON.stringify(legacyManifest),
+              JSON.stringify(legacyFiles),
+              legacyHash,
+              now,
+            ],
+          );
+          // Future registry row: this release must still read and preserve source registry.
+          db.run(
+            `INSERT INTO extensions (id, name, description, runtime, manifestJson, contentHash, version, activeVersion, enabled, priority, configJson, status, consecutiveFailures, identityMode, source, createdAt, updatedAt)
+             VALUES (?, ?, ?, 'api', ?, ?, 1, 1, 0, 100, '{}', 'disabled', 0, 'principal', 'registry', ?, ?)`,
+            [
+              registryId,
+              registryName,
+              registryManifest.description,
+              JSON.stringify(registryManifest),
+              registryHash,
+              now,
+              now,
+            ],
+          );
+          db.run(
+            `INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash, changedAt, identityMode)
+             VALUES (?, ?, 1, ?, ?, ?, ?, 'principal')`,
+            [
+              `${registryId}-v1`,
+              registryId,
+              JSON.stringify(registryManifest),
+              JSON.stringify(registryFiles),
+              registryHash,
+              now,
+            ],
+          );
+        },
+        { migrate: true },
+      );
+
+      const fixtureSut = await ctx.startFixtureSut(builtinFixture, {
+        EXTENSION_ALLOW_INLINE_INSTALL: "true",
+      });
+      try {
+        const listed = await fixtureSut.api("GET", "/api/extensions");
+        expectStatus(listed, [200], "list extensions in builtin fixture");
+        const listedBuiltin = asRecords(listed.json, "extensions").find(
+          (row) => row.id === builtinId,
+        );
+        expect(
+          listedBuiltin?.source === "builtin" &&
+            listedBuiltin.enabled === true &&
+            listedBuiltin.agentId === null,
+          `listed built-in extension: ${JSON.stringify(listedBuiltin)}`,
+        );
+
+        const detail = await fixtureSut.api("GET", `/api/extensions/${builtinId}`);
+        expectStatus(detail, [200], "read unprefixed built-in extension detail");
+        expect(
+          asRecord(asRecord(detail.json).extension).source === "builtin" &&
+            asRecord(asRecord(detail.json).manifest).name === builtinName,
+          `built-in detail: ${JSON.stringify(detail.json)}`,
+        );
+
+        // Disable and re-enable the hookless unprefixed built-in; still no ext: agent.
+        expectStatus(
+          await fixtureSut.api("POST", `/api/extensions/${builtinId}/disable`),
+          [200],
+          "disable built-in probe",
+        );
+        expectStatus(
+          await fixtureSut.api("POST", `/api/extensions/${builtinId}/enable`),
+          [200],
+          "enable built-in probe",
+        );
+        const builtinAgents = Number(
+          fixtureSut.db.get<{ n: number | string }>(
+            sql`SELECT count(*) AS n FROM agents WHERE name = ${`ext:${builtinName}`}`,
+          )?.n,
+        );
+        expect(builtinAgents === 0, `built-in probe created ${builtinAgents} ext: agent rows`);
+
+        // External inline install attempting to claim the built-in name returns 409 and changes nothing.
+        const collide = await fixtureSut.api("POST", "/api/extensions/install", {
+          body: bundle(builtinName, "2.0.0", "hostile"),
+        });
+        expectStatus(collide, [409], "refuse inline overwrite of built-in extension");
+        const afterCollide = await fixtureSut.api("GET", `/api/extensions/${builtinId}`);
+        expectStatus(afterCollide, [200], "read built-in after 409 collision");
+        expect(
+          asRecord(asRecord(afterCollide.json).extension).source === "builtin" &&
+            asRecord(asRecord(afterCollide.json).extension).contentHash === builtinHash &&
+            asRecord(asRecord(afterCollide.json).extension).version === 1,
+          `built-in changed after 409: ${JSON.stringify(afterCollide.json)}`,
+        );
+
+        // Pre-467 legacy row keeps source legacy across PATCH.
+        const patchedLegacy = await fixtureSut.api("PATCH", `/api/extensions/${legacyId}`, {
+          body: { priority: 55 },
+        });
+        expectStatus(patchedLegacy, [200], "patch pre-467 legacy extension");
+        expect(
+          asRecord(asRecord(patchedLegacy.json).extension).source === "legacy",
+          `legacy source changed on PATCH: ${JSON.stringify(patchedLegacy.json)}`,
+        );
+
+        // Stored registry row reads cleanly and keeps source registry across PATCH.
+        const registryDetail = await fixtureSut.api("GET", `/api/extensions/${registryId}`);
+        expectStatus(registryDetail, [200], "read stored registry extension detail");
+        expect(
+          asRecord(asRecord(registryDetail.json).extension).source === "registry",
+          `registry detail source: ${JSON.stringify(registryDetail.json)}`,
+        );
+        const patchedRegistry = await fixtureSut.api("PATCH", `/api/extensions/${registryId}`, {
+          body: { priority: 66 },
+        });
+        expectStatus(patchedRegistry, [200], "patch stored registry extension");
+        expect(
+          asRecord(asRecord(patchedRegistry.json).extension).source === "registry",
+          `registry source changed on PATCH: ${JSON.stringify(patchedRegistry.json)}`,
+        );
+      } finally {
+        await fixtureSut.stop();
+      }
 
       // Disable turns the schedule off; uninstall removes the script and the schedule.
       expectStatus(

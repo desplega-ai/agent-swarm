@@ -208,5 +208,6 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [CLI Reference](https://docs.agent-swarm.dev/docs/reference/cli)
 - [The `x` command](https://docs.agent-swarm.dev/docs/reference/x-command)
 - [Telemetry](https://docs.agent-swarm.dev/docs/reference/telemetry)
+- [Extension registry API](https://docs.agent-swarm.dev/docs/reference/extension-registry-api)
 - [Contributing](https://docs.agent-swarm.dev/docs/contributing)
 <!-- docs-index:end -->

@@ -120,9 +120,9 @@ describe("the live catalog wins over the bundled snapshot", () => {
   });
 
   test("dialPrice reads the live price", () => {
-    const priced = live({ anthropic: { "claude-opus-5-5": { cost: { input: 1, output: 2 } } } });
+    const priced = live({ anthropic: { "claude-opus-5-6": { cost: { input: 1, output: 2 } } } });
     const setting = dialSetting("claude", "optimal", { openrouter: false, tiers: tierRows() });
-    expect(setting?.model).toBe("claude-opus-5-5");
+    expect(setting?.model).toBe("claude-opus-5-6");
     expect(dialPrice(setting as NonNullable<typeof setting>, priced)).toEqual({
       input: 1,
       output: 2,

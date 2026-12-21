@@ -25,8 +25,11 @@ import {
   pruneExtensionRuns,
   setExtensionState,
 } from "../be/extensions/db";
-import type { Extension } from "../types";
-import { ExtensionManifestSchema } from "../types";
+import {
+  parseStoredExtensionManifest,
+  safeParseStoredExtensionManifest,
+} from "../be/extensions/install-policy";
+import type { Extension, ExtensionSource } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { inlineScriptDiagnostic, inlineScriptNodeIds } from "../workflows/extension-inline-script";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
@@ -110,7 +113,7 @@ async function loadableExtension(record: Extension): Promise<LoadableExtension> 
       manifestJson: version.manifestJson,
       contentHash: version.contentHash,
     },
-    manifest: ExtensionManifestSchema.parse(JSON.parse(version.manifestJson)),
+    manifest: parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson)),
     files: JSON.parse(version.filesJson) as Record<string, string>,
   };
 }
@@ -249,12 +252,15 @@ export async function activateVersion(
 }
 
 /** The content hash of a stored snapshot, computed from its manifest and files. Null when it does not match the stored hash. */
-function snapshotContentHash(snapshot: {
-  manifestJson: string;
-  filesJson: string;
-  contentHash: string;
-}): string | null {
-  const manifest = ExtensionManifestSchema.safeParse(JSON.parse(snapshot.manifestJson));
+function snapshotContentHash(
+  source: ExtensionSource,
+  snapshot: {
+    manifestJson: string;
+    filesJson: string;
+    contentHash: string;
+  },
+): string | null {
+  const manifest = safeParseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
   if (!manifest.success) return null;
   const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
   const computed = bundleContentHash(manifest.data, canonicalFiles(files));
@@ -280,7 +286,7 @@ export async function activateVersionWithGrants(
     throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
   }
   const plan = await planAssets(
-    ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
+    parseStoredExtensionManifest(current.source, JSON.parse(snapshot.manifestJson)),
     JSON.parse(snapshot.filesJson) as Record<string, string>,
     // As `missingRuntimeGrants`: only a legacy version of a legacy installation stays legacy.
     current.identityMode === "principal" || snapshot.identityMode === "principal",
@@ -293,7 +299,11 @@ export async function activateVersionWithGrants(
   // The catalog check reads the content itself, not only the hash stored next to it.
   const consent =
     opts.grant && ungranted.length > 0
-      ? grantConsent(current.name, snapshotContentHash(snapshot), opts.grant.callerMayGrant)
+      ? grantConsent(
+          current.name,
+          snapshotContentHash(current.source, snapshot),
+          opts.grant.callerMayGrant,
+        )
       : null;
   const grantPlan = consent
     ? plannedRuntimeGrants(

@@ -1,17 +1,26 @@
 import { parseAgentProfile } from "./agent-profiles";
 import { isSafeBundlePath } from "./bundle-path";
 import { agentProfileDirs, referencedBundlePaths, skillDirs } from "./manifest-format";
-import { type ExtensionManifest, ExtensionManifestSchema } from "./schemas";
+import {
+  type ExtensionManifest,
+  type ManifestParseOptions,
+  parseExtensionManifest,
+} from "./schemas";
+
+export type BundleValidationOptions = ManifestParseOptions;
 
 export type BundleValidationResult =
   | { ok: true; manifest: ExtensionManifest }
   | { ok: false; diagnostics: string[] };
 
-export function validateBundleStructure(input: {
-  manifest: unknown;
-  files: Record<string, string>;
-}): BundleValidationResult {
-  const parsedManifest = ExtensionManifestSchema.safeParse(input.manifest);
+export function validateBundleStructure(
+  input: {
+    manifest: unknown;
+    files: Record<string, string>;
+  },
+  options?: BundleValidationOptions,
+): BundleValidationResult {
+  const parsedManifest = parseExtensionManifest(input.manifest, options);
   const pathDiagnostics = Object.keys(input.files)
     .filter((path) => !isSafeBundlePath(path))
     .map((path) => `Unsafe bundle file path: ${JSON.stringify(path)}`);

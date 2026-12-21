@@ -1,0 +1,33 @@
+---
+title: Extension registry API
+description: Read-only OpenAPI 3.1 contract for fetching remote Agent Swarm extension packages.
+---
+
+The extension registry is a read-only HTTP JSON API at `https://registry.agent-swarm.dev`.
+It serves remote extension packages in the same bundle format as `templates/extensions/` (see the [Extensions guide](/docs/guides/extensions)).
+
+## OpenAPI specification
+
+- Published spec: [registry.openapi.json](/ext/registry.openapi.json) (`https://docs.agent-swarm.dev/ext/registry.openapi.json`)
+- Source in repository: `registry.openapi.json`, generated from `packages/extensions/src/registry.ts` with `bun run docs:registry-openapi`
+
+The Zod schemas in `@desplega/extensions/registry` (including `isSafeBundlePath`) are the validation authority. The JSON Schema patterns in the OpenAPI spec approximate those rules for schema validators and generated clients.
+
+## Routes
+
+All routes use `GET` under `/v1` and accept an optional `Authorization: Bearer <token>` header.
+Each bearer token identifies one customer.
+Error responses return `401` or `404` with `{ "error": "..." }`.
+
+| Route | Returns |
+| --- | --- |
+| `GET /v1/packages` | Public packages for every caller. With a valid bearer token, also private packages for that customer. |
+| `GET /v1/packages/{name}` | Package summary fields plus `manifest`, `readme`, `versions`, and optional `media` URLs (`icon`, `screenshots`, `video`). |
+| `GET /v1/packages/{name}/versions/{version}/bundle` | `{ manifest, files, contentHash }` in the bundle format the swarm installer expects. |
+
+## Security and install rules
+
+- **Private packages answer `404`:** A private package that the caller's token may not see returns `404`, never `403`. The registry never confirms that a private package name exists.
+- **Content hash verification:** Before installing a registry bundle, the swarm parses `manifest` with `ExtensionManifestSchema`, computes `bundleContentHash(manifest, files)`, and checks that it matches `contentHash` and the hash approved from the package list. A mismatch refuses the install.
+- **Administrator-only installs:** Only an administrator can install a registry package. Agents (including the Lead) cannot install registry packages directly.
+- **Forward compatibility:** Response objects are non-strict and `operations` accepts unknown operation names so older swarm versions keep parsing responses from newer registry releases.

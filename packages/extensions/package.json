@@ -9,6 +9,7 @@
     "./hashes": "./src/hashes.ts",
     "./manifest-format": "./src/manifest-format.ts",
     "./operator-fields": "./src/operator-fields.ts",
+    "./registry": "./src/registry.ts",
     "./runtime-operations": "./src/runtime-operations.ts",
     "./schemas": "./src/schemas.ts",
     "./skill-parser": "./src/skill-parser.ts",

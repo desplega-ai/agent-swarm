@@ -13,6 +13,7 @@ import {
 } from "../be/extensions/assets";
 import {
   ExtensionOwnershipError,
+  ExtensionSourceConflictError,
   getExtensionById,
   getExtensionByName,
   getExtensionFiles,
@@ -22,6 +23,7 @@ import {
   listExtensionVersions,
   updateExtensionMeta,
 } from "../be/extensions/db";
+import { parseStoredExtensionManifest } from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
 import { getCatalogEntry, getExtensionCatalog, isCatalogContent } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
@@ -71,6 +73,7 @@ import {
   ExtensionRunSchema,
   ExtensionSchema,
   ExtensionVersionSchema,
+  StoredExtensionManifestSchema,
 } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -187,7 +190,7 @@ const installRoute = route({
     404: { description: "Template not found in the catalog" },
     409: {
       description:
-        "The ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+        "The name belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
     },
   },
   rbac: { permission: "extension.write" },
@@ -278,7 +281,7 @@ const getRoute = route({
       description: "Extension bundle",
       schema: z.object({
         extension: ExtensionSchema,
-        manifest: ExtensionManifestSchema,
+        manifest: StoredExtensionManifestSchema,
         files: z.record(z.string(), z.string()),
         assets: z
           .array(ExtensionLiveAssetSchema)
@@ -802,7 +805,8 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
     error instanceof ExtensionOwnershipError
       ? 403
       : error instanceof ExtensionIdentityConflictError ||
-          error instanceof ExtensionAppLocksChangedError
+          error instanceof ExtensionAppLocksChangedError ||
+          error instanceof ExtensionSourceConflictError
         ? 409
         : error instanceof ExtensionConfigError
           ? 400
@@ -833,10 +837,12 @@ export async function handleExtensions(
     if (await refuseRestrictedWrite(req, res, agentId, "workflow.write.any")) return true;
     const { template: templateName, manifest: inlineManifest, files: inlineFiles } = parsed.body;
     let source: { manifest: ExtensionManifest; files: Record<string, string> };
+    let installSource: "catalog" | "inline";
     if (inlineManifest !== undefined && inlineFiles !== undefined) {
       // The flag was checked while parsing; the caller's role is checked here.
       if (!(await requirePermission(req, res, agentId, "extension.install.inline"))) return true;
       source = { manifest: inlineManifest, files: inlineFiles };
+      installSource = "inline";
     } else {
       // The body schema guarantees a template here.
       const template = getCatalogEntry(templateName ?? "");
@@ -852,6 +858,7 @@ export async function handleExtensions(
         return true;
       }
       source = { manifest: template.manifest, files: template.files };
+      installSource = "catalog";
     }
     const existing = await getExtensionByName(source.manifest.name);
     const extensionResource: RbacResource = {
@@ -867,6 +874,14 @@ export async function handleExtensions(
       extensionResource,
     );
     if (!principal) return true;
+    if (existing?.source === "builtin") {
+      jsonError(
+        res,
+        `Extension "${existing.name}" is a built-in extension and cannot be overwritten by a ${installSource} install`,
+        409,
+      );
+      return true;
+    }
     const validation = await validateBundle(source);
     if (!validation.ok) {
       json(res, { error: "extension_validation_failed", diagnostics: validation.diagnostics }, 400);
@@ -929,6 +944,7 @@ export async function handleExtensions(
       result = await installExtensionWithAssets({
         manifest: validation.manifest,
         files: source.files,
+        source: installSource,
         priority: parsed.body.priority,
         config: parsed.body.config,
         agentId: writerAgentId,
@@ -954,7 +970,8 @@ export async function handleExtensions(
       }
       if (
         error instanceof ExtensionIdentityConflictError ||
-        error instanceof ExtensionAppLocksChangedError
+        error instanceof ExtensionAppLocksChangedError ||
+        error instanceof ExtensionSourceConflictError
       ) {
         jsonError(res, error.message, 409);
         return true;
@@ -1062,7 +1079,7 @@ export async function handleExtensions(
     }
     getRoute.respond(res, 200, {
       extension: redactExtension(extension),
-      manifest: ExtensionManifestSchema.parse(JSON.parse(extension.manifestJson)),
+      manifest: parseStoredExtensionManifest(extension.source, JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
       runtimeOperations: await extensionRuntimeOperations(extension),

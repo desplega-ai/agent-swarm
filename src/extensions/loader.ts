@@ -4,9 +4,9 @@ import { pathToFileURL } from "node:url";
 import { isSafeBundlePath } from "@desplega/extensions/bundle-path";
 import type { z } from "zod";
 import { insertExtensionRun, setExtensionState } from "../be/extensions/db";
+import { parseStoredExtensionManifest } from "../be/extensions/install-policy";
 import { writeBareImportShim } from "../scripts-runtime/executors/native";
 import type { Extension, ExtensionManifest } from "../types";
-import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ApiCtx, ExtensionApi, HooksModule, SwarmEventMap } from "./contract";
 
@@ -211,5 +211,5 @@ export async function loadExtension(input: LoadableExtension): Promise<LoadedExt
 }
 
 export function parseStoredManifest(record: Extension): ExtensionManifest {
-  return ExtensionManifestSchema.parse(JSON.parse(record.manifestJson));
+  return parseStoredExtensionManifest(record.source, JSON.parse(record.manifestJson));
 }

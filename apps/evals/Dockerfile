@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.4.4
+FROM oven/bun:1.5.0
 
 WORKDIR /app
 
