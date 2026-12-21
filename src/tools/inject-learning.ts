@@ -1,3 +1,4 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
@@ -35,6 +36,9 @@ export const registerInjectLearningTool = (server: McpServer) => {
     async ({ agentId: targetAgentId, learning, category }, requestInfo, _meta) => {
       if (!requestInfo.agentId) {
         return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.');
+      }
+      if (claimsExtensionActor(targetAgentId)) {
+        return toolErr('Forbidden: target agentId cannot use the reserved "extension:" prefix.');
       }
 
       // Validate caller is the lead agent

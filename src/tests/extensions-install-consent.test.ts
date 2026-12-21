@@ -309,6 +309,30 @@ await foo.kv_set({ namespace: "ext:other-receiver", key: "k", value: 1 });
     ).toEqual({ used: ["db-query"], unsupported: [] });
   });
 
+  test("memory calls map own operations and swarm search scope separately, and memory_rate stays unsupported", () => {
+    expect(
+      scan(`await ctx.swarm.memory_search({ query: "own" });
+await ctx.swarm.memory_get({ id: "m1" });
+await ctx.swarm.memory_store({ content: "c", name: "n" });
+await ctx.swarm.memory_edit({ memoryId: "m1", content: "c2", intent: "i" });
+await ctx.swarm.memory_delete({ id: "m1" });
+await ctx.swarm.memory_rate({ id: "m1", useful: true });`),
+    ).toEqual({
+      used: ["memory-delete", "memory-edit", "memory-get", "memory-search", "memory-store"],
+      unsupported: ["memory_rate"],
+    });
+    expect(scan(`await ctx.swarm.memory_search({ query: "q", scope: "swarm" });`)).toEqual({
+      used: ["memory-read-swarm"],
+      unsupported: [],
+    });
+    expect(
+      scan(`const scope = "all";\nawait ctx.swarm.memory_search({ query: "q", scope });`),
+    ).toEqual({
+      used: ["memory-read-swarm", "memory-search"],
+      unsupported: [],
+    });
+  });
+
   test("a namespace identifier means the const that the KV call sees, not one of another scope", () => {
     // A const of the same name in an unrelated function grants nothing.
     expect(

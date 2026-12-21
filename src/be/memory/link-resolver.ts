@@ -194,16 +194,18 @@ export function resolveLinks(content: string): ResolvedLink[] {
 export async function resolveWikilinksToMemoryIds(
   agentId: string,
   links: ResolvedLink[],
+  options?: { includeSwarm?: boolean },
 ): Promise<ResolvedLink[]> {
   const repo = getStorage().repos.memory;
   const resolved: ResolvedLink[] = [];
+  const includeSwarm = options?.includeSwarm ?? true;
 
   for (const link of links) {
     if (link.linkType !== "wikilink") {
       resolved.push(link);
       continue;
     }
-    const id = await repo.findIdByNameVisible(link.targetId, agentId);
+    const id = await repo.findIdByNameVisible(link.targetId, agentId, includeSwarm);
     resolved.push(id ? { ...link, targetId: id } : link);
   }
 
@@ -229,11 +231,12 @@ export async function storeLinks(
   memoryId: string,
   agentId: string,
   content: string,
+  options?: { includeSwarm?: boolean },
 ): Promise<void> {
   const links = resolveLinks(content);
   if (links.length === 0) return;
 
-  const resolved = await resolveWikilinksToMemoryIds(agentId, links);
+  const resolved = await resolveWikilinksToMemoryIds(agentId, links, options);
   const now = new Date().toISOString();
 
   const storage = getStorage();
@@ -269,8 +272,9 @@ export async function refreshLinks(
   memoryId: string,
   agentId: string,
   content: string,
+  options?: { includeSwarm?: boolean },
 ): Promise<void> {
-  const resolved = await resolveWikilinksToMemoryIds(agentId, resolveLinks(content));
+  const resolved = await resolveWikilinksToMemoryIds(agentId, resolveLinks(content), options);
   const nextIdentities = new Set(resolved.map((link) => linkIdentity(link)));
 
   const now = new Date().toISOString();

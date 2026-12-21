@@ -101,6 +101,21 @@ describe("API pool key probes", () => {
     ).toMatchObject({ ok: true });
   });
 
+  test("checks a Mistral key with GET /v1/models and reports Mistral's 401", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      // The body api.mistral.ai returned for a bogus key (2026-12-21).
+      return new Response('{"detail":"Invalid API Key"}', { status: 401 });
+    }) as unknown as typeof fetch;
+    const result = await checkProviderPoolKey("MISTRAL_API_KEY", "fake-abcde", {});
+    expect(result).toMatchObject({ ok: false, httpStatus: 401 });
+    expect(result.error).toContain("Invalid API Key");
+    expect(calls.map((call) => call.url)).toEqual(["https://api.mistral.ai/v1/models"]);
+    expect(calls[0]?.init?.method).toBe("GET");
+    expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe("Bearer fake-abcde");
+  });
+
   test("an Anthropic key stays on api.anthropic.com when the gateway uses ANTHROPIC_AUTH_TOKEN", async () => {
     const urls: string[] = [];
     globalThis.fetch = mock(async (url: string | URL | Request) => {

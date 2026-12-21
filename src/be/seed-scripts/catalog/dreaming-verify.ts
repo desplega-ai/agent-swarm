@@ -741,14 +741,14 @@ export default async function (args: unknown, ctx: ScriptContext) {
       else concurrentOrMismatch(it, s);
     } else if (it.kind === "memory-store") {
       claimedMemoryNames.add(String(it.target?.name));
-      const r = await q("storeClaim", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [it.target?.name]);
+      const r = await q("storeClaim", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [it.target?.name]);
       if (Number(r[0]?.n) === 1) confirmed.push({ actionId: it.actionId, lane: "memory" });
       else claimMismatch.push({ actionId: it.actionId, lane: "memory", detail: `COUNT(name)=${r[0]?.n}` });
     } else if (it.kind === "memory-rename") {
       claimedMemoryNames.add(String(it.target?.name));
       const ids: string[] = it.target?.memoryIds ?? [];
       ids.forEach((x) => claimedMemoryIds.add(x));
-      const n = await q("renameClaim", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0`, [it.target?.name]);
+      const n = await q("renameClaim", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [it.target?.name]);
       const o = ids.length ? await q("renameOld", `SELECT COUNT(*) n FROM agent_memory WHERE id IN (${inList(ids.length)})`, ids) : [];
       if (Number(n[0]?.n) === 1 && Number(o[0]?.n ?? 0) === 0) confirmed.push({ actionId: it.actionId, lane: "memory" });
       else claimMismatch.push({ actionId: it.actionId, lane: "memory", detail: `rename: new name rows ${n[0]?.n}, old rows ${o[0]?.n}` });
@@ -787,8 +787,8 @@ export default async function (args: unknown, ctx: ScriptContext) {
           const nr = await q(
             "editRenamed",
             {
-              sqlite: `SELECT id, content, hex(CAST(content AS BLOB)) AS hx FROM agent_memory WHERE name = $1 ORDER BY "chunkIndex" NULLS FIRST`,
-              postgres: `SELECT id, content, encode(convert_to(content, 'UTF8'), 'hex') AS hx FROM agent_memory WHERE name = $1 ORDER BY "chunkIndex" NULLS FIRST`,
+              sqlite: `SELECT id, content, hex(CAST(content AS BLOB)) AS hx FROM agent_memory WHERE name = $1 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:' ORDER BY "chunkIndex" NULLS FIRST`,
+              postgres: `SELECT id, content, encode(convert_to(content, 'UTF8'), 'hex') AS hx FROM agent_memory WHERE name = $1 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:' ORDER BY "chunkIndex" NULLS FIRST`,
             },
             [String(ren.target?.name ?? "")],
           );
@@ -948,10 +948,12 @@ export default async function (args: unknown, ctx: ScriptContext) {
         sql: {
           sqlite: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
      WHERE (("createdAt" >= $1 AND "createdAt" <= $2) OR ("updatedAt" >= $1 AND "updatedAt" <= $2))
+       AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
        AND ((tags GLOB '*"dreaming-v2"*') ${memTaskClause})${cursorClause}
      ORDER BY "createdAt", id`,
           postgres: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
      WHERE (("createdAt" >= $1 AND "createdAt" <= $2) OR ("updatedAt" >= $1 AND "updatedAt" <= $2))
+       AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
        AND ((CAST(tags AS text) LIKE '%"dreaming-v2"%') ${memTaskClause})${cursorClause}
      ORDER BY "createdAt", id`,
         },
@@ -1056,7 +1058,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
             env.trimmedBy = await findTrim(it, String(it.target?.agentId), field);
           }
         } else if (it.kind === "memory-store") {
-          const r = await q("survivalStore", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [it.target?.name]);
+          const r = await q("survivalStore", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [it.target?.name]);
           env = { ...env, exists: Number(r[0]?.n) > 0, present: Number(r[0]?.n) === 1 };
         } else if (it.kind === "memory-delete") {
           // The preimage of a delete is the rows existing: any of them back is a revert.
@@ -1067,7 +1069,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
         } else if (it.kind === "memory-rename") {
           // v4 had no branch here, so every rename landed in reverted. Preimage = the old ids existing.
           const ids: string[] = it.target?.memoryIds ?? [];
-          const n = await q("survivalRename", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0`, [it.target?.name]);
+          const n = await q("survivalRename", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [it.target?.name]);
           const o = ids.length ? await q("survivalRenameOld", `SELECT COUNT(*) n FROM agent_memory WHERE id IN (${inList(ids.length)})`, ids) : [];
           const oldBack = Number(o[0]?.n ?? 0) > 0;
           env = { ...env, exists: Number(n[0]?.n) > 0, present: Number(n[0]?.n) === 1 && !oldBack, currentSha: oldBack ? "old-present" : "old-absent", preimageSha: "old-present" };
@@ -1076,7 +1078,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
           // v11: renamed in the same run: the edit lives on while the rename's new name does (its own item checks the rows).
           const ren = r.length ? null : renamedBy(String(it.target?.memoryIds?.[0] ?? ""), items);
           if (ren) {
-            const n = await q("survivalEditRenamed", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0`, [ren.target?.name]);
+            const n = await q("survivalEditRenamed", `SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [ren.target?.name]);
             env = { ...env, exists: Number(n[0]?.n) > 0, present: Number(n[0]?.n) === 1 };
             const cls = classifySurvival(env);
             if (cls === "survived") out.survived++;

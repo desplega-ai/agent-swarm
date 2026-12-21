@@ -147,6 +147,18 @@ export async function checkXaiApiKey(
   };
 }
 
+/** `GET /v1/models` on Mistral's API, where vibe-acp sends the key; it runs no inference. */
+export function checkMistralApiKey(
+  apiKey: string,
+  options: ProbeOptions = {},
+): Promise<LiveValidationResult> {
+  return checkBearerGet(
+    "https://api.mistral.ai/v1/models",
+    { headers: { Authorization: `Bearer ${apiKey}` } },
+    options,
+  );
+}
+
 /** Fetch a key-authenticated GET and normalize it into a `LiveValidationResult`. */
 async function checkBearerGet(
   url: string,
@@ -328,6 +340,8 @@ export async function checkProviderPoolKey(
         return await checkXaiApiKey(apiKey, options);
       case "GEMINI_API_KEY":
         return await checkGeminiApiKey(apiKey, options);
+      case "MISTRAL_API_KEY":
+        return await checkMistralApiKey(apiKey, options);
       case "CLAUDE_CODE_OAUTH_TOKEN": {
         const tokenEnv = { CLAUDE_CODE_OAUTH_TOKEN: apiKey };
         return await checkRoute(deriveDefaultRoute("claude", tokenEnv)!, tokenEnv);

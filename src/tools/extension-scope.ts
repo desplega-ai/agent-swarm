@@ -1,5 +1,8 @@
 import {
   EXTENSION_ACTIVE_RUNS,
+  EXTENSION_MEMORY_CONTENT_MAX_BYTES,
+  extensionMemoryOwner,
+  isGrantableRuntimeOperation,
   TooManyScriptRunsError,
 } from "@desplega/extensions/runtime-operations";
 import { recordInlineScriptRun } from "@/be/db";
@@ -8,12 +11,15 @@ import {
   getWorkflowRunPrincipalRow,
   getWorkflowRunSummary,
 } from "@/be/db/workflow-runs";
+import { isKeyUnderRoot, LEARNINGS_ROOT, LONGTERM_ROOT } from "@/be/memory/key-paths";
 import { getScript } from "@/be/scripts/db";
 import { runScriptAsExtensionWithRunCredential } from "@/be/scripts/run-credential";
 import { getStorage } from "@/be/storage";
 import { ownScriptBinding } from "@/extensions/managed-run";
 import { extensionActorId, principalAssetOwner } from "@/extensions/principal";
+import { can } from "@/rbac";
 import type { ExtensionPrincipal } from "@/rbac/types";
+import type { AgentMemory } from "@/types";
 import { getCurrentRunProvenance } from "@/utils/request-auth-context";
 import { scrubObjectWithSweep, scrubSecrets } from "@/utils/secret-scrubber";
 import { resolveWorkflowRunPrincipal } from "@/workflows/run-principal";
@@ -244,5 +250,105 @@ export async function runOwnScript(
     body,
     { ok: true, status: 200 },
     { successMessage: () => "Script run completed.", successDetails },
+  );
+}
+
+/** True when `extension` holds a grant for `operation` and that operation is grantable. */
+export function extensionHasOperation(extension: ExtensionPrincipal, operation: string): boolean {
+  return isGrantableRuntimeOperation(operation) && extension.operations.includes(operation);
+}
+
+/**
+ * Resolve the effective `memory-search` scope for a principal-mode extension.
+ * An omitted scope defaults to what the extension is granted. An explicit scope outside its
+ * grants is refused with `code: "forbidden"`.
+ */
+export function extensionMemorySearchScope(
+  extension: ExtensionPrincipal,
+  requestedScope: "agent" | "swarm" | "all" | undefined,
+): { ok: true; scope: "agent" | "swarm" | "all" } | { ok: false; error: SwarmToolResult } {
+  const own = extensionHasOperation(extension, "memory-search");
+  const swarm = extensionHasOperation(extension, "memory-read-swarm");
+  const deny = (operation: string, label: string) => {
+    can({
+      principal: extension,
+      verb: "extension.runtime",
+      resource: { kind: "extension-operation", operation },
+      source: "mcp",
+    });
+    return {
+      ok: false as const,
+      error: toolErr(`Forbidden: reading ${label} requires the "${operation}" runtime grant.`, {
+        data: { code: "forbidden" },
+      }),
+    };
+  };
+  if (requestedScope === undefined) {
+    if (own && swarm) return { ok: true, scope: "all" };
+    if (own) return { ok: true, scope: "agent" };
+    if (swarm) return { ok: true, scope: "swarm" };
+    return deny("memory-search", "extension memories");
+  }
+  if (requestedScope === "agent") {
+    return own ? { ok: true, scope: "agent" } : deny("memory-search", "extension memories");
+  }
+  if (requestedScope === "swarm") {
+    return swarm
+      ? { ok: true, scope: "swarm" }
+      : deny("memory-read-swarm", "shared swarm memories");
+  }
+  if (!own) return deny("memory-search", "extension memories");
+  if (!swarm) return deny("memory-read-swarm", "shared swarm memories");
+  return { ok: true, scope: "all" };
+}
+
+/**
+ * True when `extension` may read `memory` through `memory-get`.
+ * Own memories (`scope: "agent"` and `agentId === extension:<id>`) need `"memory-get"`.
+ * Shared swarm memories (`scope: "swarm"`) need `"memory-read-swarm"`.
+ * Private memories of any agent or other extension are never readable.
+ */
+export function extensionCanReadMemory(
+  extension: ExtensionPrincipal,
+  memory: Pick<AgentMemory, "scope" | "agentId">,
+): boolean {
+  if (memory.scope === "agent" && memory.agentId === extensionMemoryOwner(extension.extensionId)) {
+    return extensionHasOperation(extension, "memory-get");
+  }
+  if (memory.scope === "swarm") {
+    return extensionHasOperation(extension, "memory-read-swarm");
+  }
+  return false;
+}
+
+/**
+ * Refuse memory keys or names under `/longterm` or `/learnings` for an extension: automated
+ * curation and dreaming pipelines read those prefixes across scopes.
+ */
+export function extensionForbiddenMemoryKey(
+  key: string | null | undefined,
+  name?: string | null,
+): SwarmToolResult | null {
+  const blocked = [key, name].find(
+    (value) =>
+      !!value && (isKeyUnderRoot(value, LONGTERM_ROOT) || isKeyUnderRoot(value, LEARNINGS_ROOT)),
+  );
+  if (!blocked) return null;
+  return toolErr(
+    `Forbidden: an extension cannot write memories under ${LONGTERM_ROOT} or ${LEARNINGS_ROOT}.`,
+    { data: { code: "forbidden" } },
+  );
+}
+
+/**
+ * Refuse memory content larger than EXTENSION_MEMORY_CONTENT_MAX_BYTES (16 KB) for an extension,
+ * bounding chunk count and background embedding calls.
+ */
+export function extensionMemoryContentTooLarge(content: string): SwarmToolResult | null {
+  const bytes = Buffer.byteLength(content, "utf8");
+  if (bytes <= EXTENSION_MEMORY_CONTENT_MAX_BYTES) return null;
+  return toolErr(
+    `Forbidden: extension memory content is ${bytes} bytes, above the ${EXTENSION_MEMORY_CONTENT_MAX_BYTES}-byte (16 KB) limit.`,
+    { data: { code: "forbidden" } },
   );
 }

@@ -264,7 +264,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       # bun.lock must stay deduped. A removable duplicate ships two copies of the
       # same dep (Biome, zod and openai were the last offenders), so the version a
@@ -806,7 +806,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       # Static checks run once, on the first shard.
       - name: Check E2E boundary
@@ -959,7 +959,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Install the PostgreSQL 18 client
         run: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
@@ -1047,7 +1047,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Schema parity (SQLite chain vs Postgres chain)
         run: bun run check:schema-parity
@@ -1230,7 +1230,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       # The per-file durations resolved once by restore-timings (see that job for
       # why every shard must read the SAME files). Each shard writes only its own
@@ -1455,7 +1455,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Rebuild pi-skills and check for drift
         run: |
@@ -1486,7 +1486,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Check skill source-of-truth invariants
         run: bun run check:skill-sources
@@ -1527,7 +1527,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Rebuild script SDK types and check for drift
         run: bun run check:script-types
@@ -1548,7 +1548,7 @@ jobs:
         with:
           bun-version-file: package.json
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
       - name: Rebuild OpenAPI spec and check for drift
         run: |
           bun run docs:openapi
@@ -1602,7 +1602,7 @@ jobs:
         with:
           bun-version-file: package.json
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
       - name: Check vendored OpenAPI determinism
         run: bun run check:vendored-openapi
 
@@ -1852,7 +1852,7 @@ jobs:
       # ui is now a Bun workspace member; the root install hoists its deps. Run the
       # ui-scoped scripts from the apps/ui/ directory against that shared node_modules.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Check design tokens (no raw color literals)
         id: ui-tokens
@@ -1964,7 +1964,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Validate workflow templates
         run: bun run scripts/validate-template-workflows.ts
@@ -2036,7 +2036,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Check e2e scenario orders
         env:

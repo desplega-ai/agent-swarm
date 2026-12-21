@@ -168,6 +168,8 @@ describe("bounded codemode", () => {
       getSettings: () => ({}),
       getAllTools: () => [],
       appendEntry: () => {},
+      // pi 1.10 codemode reads pending namespaces on every execute.
+      getPendingNamespaces: () => [],
       // pi 1.9 codemode adds its prompt section from a before_agent_start hook.
       on: () => {},
     } as unknown as ExtensionAPI;

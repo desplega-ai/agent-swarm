@@ -365,13 +365,14 @@ async function runScript(args: unknown, ctx: ScriptContext) {
     );
     return r.length ? decodeHex(r[0].hx) : null;
   };
+  const NOT_EXT = `substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`;
   // v9 (2026-10-18): a rename refused after memory_store deletes every row under the new name (COUNT(name)=0 held
   // before the store), so the old document stays the only copy. Run 2026-10-18 A22 left 3 new rows beside the 2 old.
   const rollbackRename = async (name: string, oldIds: string[]) => {
     try {
-      const nr = await q(`SELECT id FROM agent_memory WHERE name = $1`, [name]);
+      const nr = await q(`SELECT id FROM agent_memory WHERE name = $1 AND ${NOT_EXT}`, [name]);
       for (const r of nr) await ctx.swarm.memory_delete({ id: r.id });
-      const left = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [name]);
+      const left = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND ${NOT_EXT}`, [name]);
       const old = await q(`SELECT COUNT(*) n FROM agent_memory WHERE id IN (${marks(1, oldIds.length)})`, oldIds);
       return { deleted: nr.length, newNameRows: Number(left[0]?.n), oldRows: Number(old[0]?.n), ok: Number(left[0]?.n) === 0 && Number(old[0]?.n) === oldIds.length };
     } catch (e: any) {
@@ -601,6 +602,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
           const h = await q(`SELECT id, name, "agentId", scope, source, "totalChunks", "createdAt" FROM agent_memory WHERE id = $1`, [mid]);
           if (!h.length) { bad.push(`${mid}: missing`); continue; }
           const m = h[0];
+          if (String(m.agentId ?? "").startsWith("extension:")) { bad.push(`${mid}: extension-owned`); continue; }
           if (m.source !== "manual") { bad.push(`${mid}: source ${m.source}`); continue; }
           const all = await q(
             // Chunks of one document: written within a minute of each other.
@@ -628,7 +630,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         const { docs, bad } = await expandDocs(ids);
         if (bad.length) { refuse(bad.join("; ")); continue; }
         if (docs.length !== 1) { refuse(`memory-rename takes one document, got ${docs.length}`); continue; }
-        const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [name]);
+        const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND ${NOT_EXT}`, [name]);
         if (Number(c[0]?.n) > 0) { refuse("new name already exists"); continue; }
         if (await kvGet(appliedKey)) { out.alreadyApplied.push(id); continue; }
         used.edit++;
@@ -647,7 +649,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         if (dry) { out.wouldApply.push({ actionId: id, kind: op, target, netChars: 0, contentChars: content.length, expectedChunks: expectedChunks(content).length }); continue; }
         await kvSet(preKey, { kind: op, rows: doc.rows.map(storedRow) });
         await ctx.swarm.memory_store({ name, content, scope: doc.scope === "agent" ? "agent" : "swarm", tags: [...tags, "dreaming-v2", runId], intent: `dreaming-v2 ${runId} ${id}: rename of "${String(doc.name).slice(0, 80)}"` });
-        const n1 = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0`, [name]);
+        const n1 = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0 AND ${NOT_EXT}`, [name]);
         if (Number(n1[0]?.n) !== 1) {
           out.refusedSilently.push({ actionId: id, detail: `COUNT(new name chunk0)=${n1[0]?.n}; old rows kept`, rollback: await rollbackRename(name, oldIds) });
           continue;
@@ -655,8 +657,8 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         // Re-read the new document via hex; old rows go only when every row equals the chunk memory_store must write.
         const nr = await q(
           {
-            sqlite: `SELECT id, "chunkIndex", hex(CAST(content AS BLOB)) AS hx FROM agent_memory WHERE name = $1 ORDER BY "chunkIndex"`,
-            postgres: `SELECT id, "chunkIndex", upper(encode(convert_to(content, 'UTF8'), 'hex')) AS hx FROM agent_memory WHERE name = $1 ORDER BY "chunkIndex" NULLS FIRST`,
+            sqlite: `SELECT id, "chunkIndex", hex(CAST(content AS BLOB)) AS hx FROM agent_memory WHERE name = $1 AND ${NOT_EXT} ORDER BY "chunkIndex"`,
+            postgres: `SELECT id, "chunkIndex", upper(encode(convert_to(content, 'UTF8'), 'hex')) AS hx FROM agent_memory WHERE name = $1 AND ${NOT_EXT} ORDER BY "chunkIndex" NULLS FIRST`,
           },
           [name],
         );
@@ -679,7 +681,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         if (used.store >= caps.memoryStore) { refuse("cap: memoryStore"); continue; }
         if (!/^[a-z0-9-]{3,90}$/.test(name)) { refuse("name fails ^[a-z0-9-]{3,90}$"); continue; }
         if (!content.trim()) { refuse("content empty"); continue; }
-        const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [name]);
+        const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND ${NOT_EXT}`, [name]);
         if (Number(c[0]?.n) > 0) { refuse("name already exists"); continue; }
         if (await kvGet(appliedKey)) { out.alreadyApplied.push(id); continue; }
         used.store++;
@@ -687,7 +689,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         if (dry) { out.wouldApply.push({ actionId: id, kind: "memory-store", target, netChars: content.length }); continue; }
         await kvSet(preKey, { kind: "memory-store", name });
         await ctx.swarm.memory_store({ name, content, scope: "swarm", tags: ["dreaming-v2", runId], intent: `dreaming-v2 ${runId} ${id}` });
-        const c2 = await q(`SELECT id FROM agent_memory WHERE name = $1`, [name]);
+        const c2 = await q(`SELECT id FROM agent_memory WHERE name = $1 AND ${NOT_EXT}`, [name]);
         if (c2.length === 1) {
           await kvSet(appliedKey, { at: new Date().toISOString(), memoryId: c2[0].id });
           out.applied.push({ actionId: id, kind: "memory-store", target: { name, memoryId: c2[0].id }, netChars: content.length, preimageKey: preKey, verifiedBy: "COUNT(name)=1" });
@@ -720,6 +722,7 @@ async function runScript(args: unknown, ctx: ScriptContext) {
           .map((mid) => {
             const m = found.find((x: any) => x.id === mid);
             if (!m) return `${mid}: missing`;
+            if (String(m.agentId ?? "").startsWith("extension:")) return `${mid}: extension-owned`;
             if (op === "memory-edit" && Number(m.totalChunks ?? 1) > 1) return `${mid}: multi-chunk (edit)`;
             if (m.source !== "manual") return `${mid}: source ${m.source}`;
             return null;

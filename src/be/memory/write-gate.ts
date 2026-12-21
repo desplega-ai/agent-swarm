@@ -1,7 +1,7 @@
 import { getMemoryStore } from "@/be/memory";
 import type { JudgedMemoryRow } from "@/be/memory/write-conflict";
 import type { MemoryWriteEvent, MemoryWriteTarget } from "@/extensions/contract";
-import { dispatchPre, extensionIdForAgent, hasHandlers } from "@/extensions/dispatcher";
+import { dispatchPre, extensionIdForCreator, hasHandlers } from "@/extensions/dispatcher";
 import type { AgentMemory } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 
@@ -93,7 +93,7 @@ export async function gateMemoryWrite(
     writeId: crypto.randomUUID(),
   };
   const result = await dispatchPre("pre.memory.write", event, {
-    skipExtensionId: extensionIdForAgent(input.writer.agentId),
+    skipExtensionId: extensionIdForCreator(input.writer.agentId),
     timeoutMs: MEMORY_WRITE_HOOK_TIMEOUT_MS,
     isolatePayload: true,
     validateModify: () => ({

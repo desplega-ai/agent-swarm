@@ -110,14 +110,14 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
     id: "nightly-canary",
     label: "Nightly canary",
     description:
-      "Opus 5.5 + Codex 6 luna on the 9 public single-run scenarios and the 3 lead-rule scenarios, 3 repeats, $5.50 metered cap.",
+      "Opus 5.6 + Codex 6 luna on the 9 public single-run scenarios and the 3 lead-rule scenarios, 3 repeats, $5.50 metered cap.",
     // 72 attempts. Measured on run-202610101239-cf30b8 (2026-10-10, codex metered on
     // the deploy): $0.0685 metered per attempt (E2B + judge + luna tokens), so the 54
     // public attempts are ~$3.70. The 18 lead-rule attempts (no judge, subscription
     // tokens) are E2B only: ~$0.41 per config measured on Opus 5.5 (2026-12-09 pilot;
     // the busy-worker scenario holds 3 sandboxes ~8 min), ~$0.82 a night. Cap = that
     // total plus ~20%. The old $2 cap stopped the 2026-10-10 run at 31/54.
-    configIds: ["claude-opus-5.5", "codex-6-luna"],
+    configIds: ["claude-opus-5.6", "codex-6-luna"],
     runDefaults: { attemptsPerCell: 3, maxMeteredUsd: 5.5 },
     scenarioSet: "canary",
   },
@@ -125,7 +125,7 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
     id: "weekly-matrix",
     label: "Weekly matrix",
     description:
-      "Canary configs + Sonnet 5.5 + Codex 6.2 sol + Codex 6.3 astra + DeepSeek V4.1 Flash 1017 on the whole suite (solo baselines and held-out included), 5 repeats, $32 metered cap.",
+      "Canary configs + Sonnet 5.6 + Codex 6.2 sol + Codex 6.3 astra + DeepSeek V4.1 Flash 1214 on the whole suite (solo baselines and held-out included), 5 repeats, $32 metered cap.",
     // Claude and Codex run on subscription, so the cap is mostly E2B time and the
     // judge. Weekly metered $ per config (mean of the 2026-11-22 and 2026-11-29
     // matrices; 6.2 sol taken as 6.1 sol, astra as sol x 1.04 from the 2026-10-25
@@ -136,12 +136,12 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
     // alone exceed it and this cap stops the run early. Keep the pins on the
     // newest snapshot release of each family: registry.test.ts fails otherwise.
     configIds: [
-      "claude-opus-5.5",
-      "claude-sonnet-5.5",
+      "claude-opus-5.6",
+      "claude-sonnet-5.6",
       "codex-6.2-sol",
       "codex-6.3-astra",
       "codex-6-luna",
-      "pi-deepseek-v4.1-flash-1017",
+      "pi-deepseek-v4.1-flash-1214",
     ],
     runDefaults: { attemptsPerCell: 5, maxMeteredUsd: 32 },
   },
