@@ -3,7 +3,7 @@ import type { RuntimeProvider, RuntimeProviderKind, RuntimeTargetConfig } from "
 export type * from "./types";
 
 export function canProvisionKind(kind: RuntimeProviderKind): boolean {
-  return kind === "docker" || kind === "e2b" || kind === "boxd" || kind === "k8s";
+  return kind === "docker" || kind === "e2b" || kind === "boxd" || kind === "kosa8" || kind === "k8s";
 }
 
 /**
@@ -19,6 +19,8 @@ export async function createRuntimeProvider(
       const { StaticRuntimeProvider } = await import("./static");
       return new StaticRuntimeProvider();
     }
+    case "kosa8": {
+      const { Kosa8RuntimeProvider } = await import("./kosa8");
     case "docker": {
       const { DockerRuntimeProvider } = await import("./docker");
       return new DockerRuntimeProvider();
@@ -37,7 +39,7 @@ export async function createRuntimeProvider(
     }
     default:
       throw new Error(
-        `Unknown runtime provider: "${kind}". Supported: static, docker, e2b, boxd, k8s`,
+        `Unknown runtime provider: "${kind}". Supported: static, docker, e2b, boxd, kosa8, k8s`,
       );
   }
 }

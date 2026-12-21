@@ -251,6 +251,7 @@
     "@inkjs/ui": "^2.0.0",
     "@ironcalc/wasm": "0.9.1",
     "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "@kosa8/sdk": "0.4.0",
     "@json-render/chat": "0.23.2",
     "@json-render/core": "0.23.2",
     "@linear/sdk": "^77.0.0",

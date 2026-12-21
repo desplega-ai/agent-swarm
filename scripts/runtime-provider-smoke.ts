@@ -15,6 +15,7 @@
  *   bun scripts/runtime-provider-smoke.ts --provider docker \
  *     --api http://localhost:3913 --worker-api http://host.docker.internal:3913 \
  *     --image ghcr.io/desplega-ai/agent-swarm-worker:slim
+ *   KOSA8_API_KEY=k8c_live_... bun scripts/runtime-provider-smoke.ts --provider kosa8 \
  *   bun scripts/runtime-provider-smoke.ts --provider e2b \
  *     --api http://localhost:3913 --worker-api https://<ngrok-host> \
  *     --image agent-swarm-worker-1-168-0
@@ -42,6 +43,7 @@ const { values: args } = parseArgs({
 
 const kind = args.provider as RuntimeProviderKind;
 if (!kind || !args.image || !args["worker-api"]) {
+    "required: --provider docker|e2b|boxd|kosa8 --image <image|template> --worker-api <url>",
   console.error("required: --provider docker|e2b|boxd --image <image|template> --worker-api <url>");
   process.exit(2);
 }
@@ -74,6 +76,7 @@ const target: Record<string, string | undefined> =
           BOXD_SNAPSHOT: process.env.BOXD_SNAPSHOT,
           WORKER_API_URL: args["worker-api"],
         }
+      : kind === "kosa8"
       : {
           E2B_API_KEY: process.env.E2B_API_KEY ?? (await e2bKeyFromCli()),
           E2B_API_BASE: process.env.E2B_API_BASE,

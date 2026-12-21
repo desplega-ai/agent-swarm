@@ -72,6 +72,7 @@ export interface ModelProfile {
   seed?: ModelProfileSeed | null;
 }
 
+export type RuntimeProviderKind = "static" | "docker" | "e2b" | "boxd" | "kosa8" | "k8s";
 /** The columns a tier seed writes. A PATCH with them resets the profile. */
 export interface ModelProfileSeedDefaults {
   model: string;
