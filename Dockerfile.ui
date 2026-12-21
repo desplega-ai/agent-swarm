@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Agent Swarm dashboard (apps/ui) served by nginx
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS builder
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS builder
 
 WORKDIR /build
 

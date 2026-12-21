@@ -103,6 +103,8 @@ if (behavior === "hang") {
     conversation_id: "conv-hang-1",
     init: { model: "gemini-4-neon", cwd: process.cwd(), permission_mode: "dangerously_skip" },
   });
+  // Bun 1.5 exits 13 on a top-level await nothing can settle; a timer keeps the hang.
+  setInterval(() => {}, 60_000);
   await new Promise(() => {});
 }
 
