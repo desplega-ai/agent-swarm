@@ -11,10 +11,7 @@ import {
 } from "@/integrations/chat-sdk/outbound";
 import { resolveChatAttachmentRefs } from "@/integrations/chat-sdk/outbound-files";
 import { canUseChatVerb, chatAttachmentsSchema } from "@/tools/chat-access";
-import {
-  extensionChatSenderPrefix,
-  extensionChatTargetRefusal,
-} from "@/tools/extension-scope";
+import { extensionChatSenderPrefix, extensionChatTargetRefusal } from "@/tools/extension-scope";
 import {
   createToolRegistrar,
   requestExtension,
@@ -88,9 +85,12 @@ export const registerChatPostTool = (server: McpServer) => {
       }
       if (extension) {
         if (attachments && attachments.length > 0) {
-          return toolErr("Forbidden: an extension cannot send file attachments through chat-post.", {
-            data: { ...data, code: "forbidden" },
-          });
+          return toolErr(
+            "Forbidden: an extension cannot send file attachments through chat-post.",
+            {
+              data: { ...data, code: "forbidden" },
+            },
+          );
         }
         const targetRefusal = extensionChatTargetRefusal(adapter, target);
         if (targetRefusal) return targetRefusal;

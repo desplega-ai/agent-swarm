@@ -385,17 +385,23 @@ export function extensionChatTargetRefusal(
   if (adapter === "slack") {
     return /^slack:[CG][A-Z0-9]+(?::[^:]+)?$/.test(target)
       ? null
-      : refuse("an extension can post only to a Slack channel (slack:C... or slack:G...), not a direct message.");
+      : refuse(
+          "an extension can post only to a Slack channel (slack:C... or slack:G...), not a direct message.",
+        );
   }
   if (adapter === "telegram") {
     return /^telegram:-\d+(?::[1-9]\d*)?$/.test(target)
       ? null
-      : refuse("an extension can post only to a Telegram group or topic (negative chat ID), not a direct message.");
+      : refuse(
+          "an extension can post only to a Telegram group or topic (negative chat ID), not a direct message.",
+        );
   }
   if (adapter === "discord") {
     return /^discord:\d+:\d+(?::\d+)?$/.test(target)
       ? null
-      : refuse("an extension can post only to a Discord server channel or thread, not a direct message.");
+      : refuse(
+          "an extension can post only to a Discord server channel or thread, not a direct message.",
+        );
   }
   if (adapter === "teams") {
     const parts = target.split(":");

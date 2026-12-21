@@ -225,6 +225,59 @@ describe("can() with an extension principal", () => {
     expect(allows(extension(["slack-post"]), "integration.slack.post")).toBe(true);
   });
 
+  test("chat and human input tool checks pass only inside their granted tool and scope", () => {
+    const running = (tool: string, operations: readonly string[] = [tool]) => ({
+      ...extension(operations),
+      tool,
+    });
+    expect(allows(running("slack-start-thread"), "integration.slack.thread.start")).toBe(true);
+    expect(allows(running("slack-start-thread", []), "integration.slack.thread.start")).toBe(false);
+    expect(allows(extension(["slack-start-thread"]), "integration.slack.thread.start")).toBe(false);
+
+    expect(allows(running("slack-update"), "integration.slack.update")).toBe(true);
+    expect(allows(running("slack-update", []), "integration.slack.update")).toBe(false);
+    expect(allows(extension(["slack-update"]), "integration.slack.update")).toBe(false);
+
+    expect(allows(running("chat-post"), "integration.chat.post")).toBe(true);
+    expect(allows(running("chat-post", []), "integration.chat.post")).toBe(false);
+    expect(allows(extension(["chat-post"]), "integration.chat.post")).toBe(false);
+
+    const ownApproval: RbacResource = { kind: "owned", ownerAgentId: "extension:ext-1@1" };
+    const otherExtApproval: RbacResource = { kind: "owned", ownerAgentId: "extension:ext-2@1" };
+    const agentApproval: RbacResource = { kind: "owned", ownerAgentId: "agent-1" };
+    const unownedApproval: RbacResource = { kind: "owned", ownerAgentId: null };
+    expect(allows(running("cancel-approval-request"), "approval.cancel.any", ownApproval)).toBe(
+      true,
+    );
+    for (const bad of [otherExtApproval, agentApproval, unownedApproval]) {
+      expect(allows(running("cancel-approval-request"), "approval.cancel.any", bad)).toBe(false);
+    }
+    expect(allows(running("cancel-approval-request", []), "approval.cancel.any", ownApproval)).toBe(
+      false,
+    );
+    expect(allows(extension(["cancel-approval-request"]), "approval.cancel.any", ownApproval)).toBe(
+      false,
+    );
+    // An extension can never gain approval.respond or closed chat verbs, even with every grant.
+    for (const closedVerb of [
+      "approval.respond",
+      "integration.slack.read",
+      "integration.slack.upload",
+      "integration.slack.delete",
+      "integration.chat.read",
+      "integration.chat.dm",
+      "integration.chat.manage",
+    ] as const) {
+      expect(allows(running("chat-post", ALL_GRANTS), closedVerb, { kind: "none" })).toBe(false);
+      expect(allows(running("cancel-approval-request", ALL_GRANTS), closedVerb, ownApproval)).toBe(
+        false,
+      );
+    }
+    // Memory tools still require agent scope and cannot reuse approval actor ownership.
+    expect(allows(running("memory-edit"), "memory.edit.any", ownApproval)).toBe(false);
+    expect(allows(running("memory-delete"), "memory.delete.any", ownApproval)).toBe(false);
+  });
+
   test("every other verb is denied, with every grant: no operator or Lead fallback", () => {
     const decidedByGrants = new Set<PermissionVerb>([
       "extension.runtime",
