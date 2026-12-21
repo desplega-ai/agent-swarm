@@ -2,7 +2,7 @@ import * as z from "zod";
 import { getAgentById, getAgentCurrentTask, getTaskById } from "@/be/db";
 import { can } from "@/rbac";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
-import type { RequestInfo } from "@/tools/utils";
+import { type RequestInfo, requestExtension } from "@/tools/utils";
 
 /** The `attachments` input of `chat-reply` and `chat-post`. */
 export const chatAttachmentsSchema = z
@@ -37,8 +37,17 @@ export async function callerChatThread(
   return chatThreadOfContextKey(task.contextKey);
 }
 
-/** RBAC decision for a chat verb, with the caller's lead flag read from the database. */
+/** RBAC decision for a chat verb, with the extension principal or caller's lead flag. */
 export async function canUseChatVerb(requestInfo: RequestInfo, verb: ChatVerb): Promise<boolean> {
+  const extension = requestExtension(requestInfo);
+  if (extension) {
+    return can({
+      principal: extension,
+      verb,
+      resource: { kind: "none" },
+      source: "mcp",
+    }).allow;
+  }
   if (!requestInfo.agentId) return false;
   const agent = await getAgentById(requestInfo.agentId);
   if (!agent) return false;

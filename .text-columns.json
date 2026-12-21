@@ -763,6 +763,9 @@
     "sourceTaskId": {
       "exempt": "identifier"
     },
+    "createdByAgentId": {
+      "exempt": "identifier"
+    },
     "status": {
       "exempt": "enum or fixed-format value"
     },

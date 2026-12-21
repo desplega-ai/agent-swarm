@@ -368,6 +368,7 @@ function chatMessageBridge(eventName: string, direction: ChatMessageEvent["direc
         taskId: text(source.taskId),
         messageId: text(source.messageId),
       }),
+      { skipExtensionId: extensionIdForCreator(text(source.actorId)) },
     );
   });
 }
