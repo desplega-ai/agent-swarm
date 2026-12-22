@@ -59,6 +59,12 @@ import weeklyDoraMetricsConfig from "../../../templates/schedules/weekly-dora-me
 import weeklyDoraMetricsContent from "../../../templates/schedules/weekly-dora-metrics/content.md" with {
   type: "text",
 };
+import weeklyDreamingConfig from "../../../templates/schedules/weekly-dreaming/config.json" with {
+  type: "text",
+};
+import weeklyDreamingContent from "../../../templates/schedules/weekly-dreaming/content.md" with {
+  type: "text",
+};
 import weeklyHarnessUpgradeCheckConfig from "../../../templates/schedules/weekly-harness-upgrade-check/config.json" with {
   type: "text",
 };
@@ -162,6 +168,7 @@ const BUILT_IN_SCHEDULE_SOURCES: readonly ScheduleTemplateSource[] = [
     content: asText(weeklyDependabotTriageContent),
   },
   { config: asText(weeklyDoraMetricsConfig), content: asText(weeklyDoraMetricsContent) },
+  { config: asText(weeklyDreamingConfig), content: asText(weeklyDreamingContent) },
   {
     config: asText(weeklyHarnessUpgradeCheckConfig),
     content: asText(weeklyHarnessUpgradeCheckContent),

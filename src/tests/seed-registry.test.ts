@@ -44,6 +44,13 @@ async function seedUpdateCheckTarget(): Promise<void> {
   });
 }
 
+/** The workflows that seeded schedules target. */
+const TARGET_WORKFLOWS = ["dreaming", "weekly-dreaming"];
+
+async function seedTargetWorkflows(): Promise<void> {
+  for (const name of TARGET_WORKFLOWS) await createWorkflow({ name, definition: { nodes: [] } });
+}
+
 async function removeDbFiles(): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
     try {
@@ -107,8 +114,8 @@ describe("seeder registry", () => {
     const scheduleResult = await runSeeder(schedulesSeeder, { quiet: true });
 
     expect(scriptResult.failed).toEqual([]);
-    expect(workflowResult).toMatchObject({ created: 11, failed: [] });
-    expect(scheduleResult).toMatchObject({ created: 11, failed: [] });
+    expect(workflowResult).toMatchObject({ created: 12, failed: [] });
+    expect(scheduleResult).toMatchObject({ created: 12, failed: [] });
     expect(await getScheduledTaskByName("daily-swarm-update-check")).toMatchObject({
       targetType: "script",
       scriptName: "swarm-update-check",
@@ -120,20 +127,38 @@ describe("seeder registry", () => {
       (await schedulesSeeder.items()).map((item) => item.key),
     );
 
+    // weekly-dreaming needs settings only an operator has, so it stays off even with
+    // SEED_AUTOMATIONS_ENABLED on, and each script that its steps name is in the catalog.
+    const weekly = (await listWorkflows()).find((workflow) => workflow.name === "weekly-dreaming")!;
+    expect(weekly.enabled).toBe(false);
+    expect(await getScheduledTaskByName("weekly-dreaming")).toMatchObject({
+      enabled: false,
+      targetType: "workflow",
+      workflowId: weekly.id,
+    });
+    const named = weekly.definition.nodes
+      .filter((node) => node.type === "swarm-script")
+      .map((node) => String(node.config.scriptName));
+    const weeklyScripts = [...named, "weekly-dreaming-rollback"];
+    expect(new Set(weeklyScripts).size).toBe(12);
+    for (const name of weeklyScripts) {
+      expect(await getScript({ name, scope: "global" }), name).not.toBeNull();
+    }
+
     expect(await runSeeder(workflowsSeeder, { quiet: true })).toMatchObject({
       created: 0,
       updated: 0,
-      skippedUnchanged: 11,
+      skippedUnchanged: 12,
       failed: [],
     });
     expect(await runSeeder(schedulesSeeder, { quiet: true })).toMatchObject({
       created: 0,
       updated: 0,
-      skippedUnchanged: 11,
+      skippedUnchanged: 12,
       failed: [],
     });
-    expect(await listWorkflows()).toHaveLength(11);
-    expect(await getScheduledTasks()).toHaveLength(11);
+    expect(await listWorkflows()).toHaveLength(12);
+    expect(await getScheduledTasks()).toHaveLength(12);
   }, 60_000);
 
   test.each([
@@ -200,25 +225,29 @@ describe("seeder registry", () => {
     const workflowsOff = disabledKeys.includes("SEED_WORKFLOWS_ENABLED");
     for (const key of disabledKeys) process.env[key] = "false";
     if (!scriptsOff) await seedUpdateCheckTarget();
-    if (!workflowsOff) await createWorkflow({ name: "dreaming", definition: { nodes: [] } });
+    if (!workflowsOff) await seedTargetWorkflows();
+    const deferred = (scriptsOff ? 1 : 0) + (workflowsOff ? TARGET_WORKFLOWS.length : 0);
 
     const seeder = buildSeeders().find((candidate) => candidate.kind === "schedule")!;
     expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: 11 - disabledKeys.length,
+      created: 12 - deferred,
       failed: [],
     });
     expect(await getScheduledTaskByName("daily-status-report")).not.toBeNull();
     if (scriptsOff) expect(await getScheduledTaskByName("daily-swarm-update-check")).toBeNull();
-    if (workflowsOff) expect(await getScheduledTaskByName("dreaming-daily")).toBeNull();
+    if (workflowsOff) {
+      expect(await getScheduledTaskByName("dreaming-daily")).toBeNull();
+      expect(await getScheduledTaskByName("weekly-dreaming")).toBeNull();
+    }
 
     // Targets may be supplied externally later. Reuse the same seeder to prove
     // availability is checked at execution, not when the registry is built.
     if (scriptsOff) await seedUpdateCheckTarget();
-    if (workflowsOff) await createWorkflow({ name: "dreaming", definition: { nodes: [] } });
+    if (workflowsOff) await seedTargetWorkflows();
     expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: disabledKeys.length,
+      created: deferred,
       failed: [],
     });
-    expect(await getScheduledTasks()).toHaveLength(11);
+    expect(await getScheduledTasks()).toHaveLength(12);
   });
 });

@@ -1,0 +1,367 @@
+import { sql } from "../db";
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import type { Scenario, ScenarioContext } from "../run";
+import {
+  createAssignedTask,
+  createUser,
+  expectToolOk,
+  registerLead,
+  retireAgent,
+  withMcp,
+} from "./core-helpers";
+import { Cleanup } from "./platformb-helpers";
+import { expectRunOk, runScript } from "./script-helpers";
+import {
+  type AgentFsStub,
+  configureAgentFs,
+  removeConfigs,
+  startAgentFsStub,
+} from "./sheets-helpers";
+import {
+  hasStep,
+  outputOf,
+  type RunDetail,
+  respondApproval,
+  stepOf,
+  triggerWorkflow,
+  waitForApproval,
+  waitForRun,
+} from "./workflow-helpers";
+
+const ROOT = "shared/weekly-dreaming/";
+
+/** The `ls` and `stat` ops behind ctx.fs, over the stub's files. */
+function serveDrive(fake: AgentFsStub): void {
+  const now = new Date().toISOString();
+  fake.onOp((op) => {
+    const path = String(op.path ?? "/").replace(/^\/|\/$/g, "");
+    if (op.op === "stat") {
+      const file = fake.files.get(path);
+      return file
+        ? Response.json({ size: file.body.length, modifiedAt: now })
+        : Response.json({ error: "NOT_FOUND", message: `not found: ${path}` }, { status: 404 });
+    }
+    if (op.op !== "ls") return undefined;
+    const prefix = path ? `${path}/` : "";
+    const entries = new Map<string, Record<string, unknown>>();
+    for (const [name, file] of fake.files) {
+      if (!name.startsWith(prefix)) continue;
+      const [head = "", ...rest] = name.slice(prefix.length).split("/");
+      entries.set(
+        head,
+        rest.length
+          ? { name: head, type: "directory", size: 0 }
+          : { name: head, type: "file", size: file.body.length, modifiedAt: now },
+      );
+    }
+    return Response.json({ entries: [...entries.values()] });
+  });
+}
+
+function memoryContent(ctx: ScenarioContext, id: string): string | undefined {
+  return ctx.db.get<{ content: string }>(sql`SELECT content FROM agent_memory WHERE id = ${id}`)
+    ?.content;
+}
+
+/**
+ * Flow `weekly-dreaming`: the seeded weekly report on a swarm that only filled in the settings.
+ * Without settings a run stops at the first step. A dry run reaches the apply step and changes
+ * nothing. A live run writes the one safe finding behind a backup, sends one message, and installs
+ * only the skill draft that the approver ticked. The rollback script restores the memory.
+ */
+export const workflowWeeklyDreaming: Scenario = {
+  name: "workflow-weekly-dreaming",
+  order: 366,
+  async run(ctx) {
+    const cleanup = new Cleanup();
+    await cleanup.around(async () => {
+      const leadId = await registerLead(ctx, "weekly-dreaming");
+      cleanup.add("retire the lead", () => retireAgent(ctx, leadId));
+
+      // ── both seed disabled, with every setting empty ─────────────────────────────
+      const workflow = ctx.db.get<{ id: string; enabled: unknown }>(
+        sql`SELECT id, enabled FROM workflows WHERE name = 'weekly-dreaming'`,
+      );
+      const schedule = ctx.db.get<{ id: string; enabled: unknown }>(
+        sql`SELECT id, enabled FROM scheduled_tasks WHERE name = 'weekly-dreaming'`,
+      );
+      expect(workflow && !workflow.enabled, "the seeded workflow is missing or enabled");
+      expect(schedule && !schedule.enabled, "the seeded schedule is missing or enabled");
+      const settings = async (input: Record<string, string>, enabled = true) =>
+        expectStatus(
+          await ctx.api("PUT", `/api/workflows/${workflow.id}`, { body: { enabled, input } }),
+          [200],
+          "set the workflow input",
+        );
+      const seededInput = asRecord(
+        asRecord((await ctx.api("GET", `/api/workflows/${workflow.id}`)).json).input,
+      ) as Record<string, string>;
+      expect(
+        Object.keys(seededInput).length === 9 && Object.values(seededInput).every((v) => v === ""),
+        `the settings seed empty, got ${JSON.stringify(seededInput)}`,
+      );
+      cleanup.add("restore the seeded settings", () => settings(seededInput, false));
+      const scheduleOn = async (enabled: boolean) =>
+        expectStatus(
+          await ctx.api("PATCH", `/api/schedules/${schedule.id}`, { body: { enabled } }),
+          [200],
+          "switch the seeded schedule",
+        );
+      cleanup.add("switch the seeded schedule off", () => scheduleOn(false));
+
+      const fake = startAgentFsStub(ctx, "weekly");
+      serveDrive(fake);
+      cleanup.add("stop the agent-fs stub", fake.stop);
+      const configs = await configureAgentFs(ctx, leadId, fake);
+      cleanup.add("remove the agent-fs config", () => removeConfigs(ctx, configs));
+
+      const target = ctx.slack.user("alice").id;
+      const dm = () => ctx.slack.messages(ctx.slack.openDm(target).id);
+      const dmBefore = dm().length;
+
+      // ── no settings: the schedule's run stops at the first step ──────────────────
+      await settings(seededInput);
+      await scheduleOn(true);
+      const fire = async () => {
+        const fired = await ctx.api("POST", `/api/schedules/${schedule.id}/run`, { body: {} });
+        expectStatus(fired, [200], "fire the seeded schedule");
+        return asString((asRecord(fired.json).workflowRunIds as unknown[])?.[0], "schedule run id");
+      };
+      const unset = await waitForRun(ctx, await fire(), "failed");
+      const why = String(stepOf(unset, "friction").error);
+      expect(
+        why.includes("trackedUserId is empty") && why.includes("dmTarget is empty"),
+        `the first step names every missing setting, got ${why}`,
+      );
+      expect(!hasStep(unset, "mem-gather"), "no later step ran");
+      expect(fake.files.size === 0, "a run without settings writes no file");
+      expect(dm().length === dmBefore, "a run without settings sends nothing");
+
+      // ── what the lanes read ──────────────────────────────────────────────────────
+      const person = await createUser(ctx, "weekly-tracked");
+      for (const text of [
+        `did you even check it is deployed ${ctx.nonce}`,
+        `please draft the launch post ${ctx.nonce}`,
+      ]) {
+        await createAssignedTask(ctx, leadId, text, { source: "ui", requestedByUserId: person });
+      }
+      const stale = `Deploys go through zz-old-deploy-check ${ctx.nonce}, then through staging.`;
+      const guess = `The launch post is due on a Friday ${ctx.nonce}.`;
+      const store = (name: string, content: string) =>
+        withMcp(ctx, leadId, (lead) =>
+          expectToolOk(lead, "memory-store", { name, content, scope: "swarm" }),
+        );
+      await store(`weekly-stale-${ctx.nonce}`, stale);
+      await store(`weekly-guess-${ctx.nonce}`, guess);
+      const idOf = (content: string) =>
+        asString(
+          ctx.db.get<{ id: string }>(sql`SELECT id FROM agent_memory WHERE content = ${content}`)
+            ?.id,
+          "memory id",
+        );
+      const staleId = idOf(stale);
+      const guessId = idOf(guess);
+
+      // ── the three judges, played by one worker ───────────────────────────────────
+      const slug = `launch-post-${ctx.nonce.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+      const judged: string[] = [];
+      const judge = await ctx.startAgent({
+        name: `weekly-judge-${ctx.nonce}`,
+        onTask: ({ task }) => {
+          const text = String(task.task);
+          const lane = text.match(/^Weekly dreaming, (MEMORY|ASKS|FRICTION) judge/)?.[1];
+          if (!lane) return { status: "completed", output: "not a judge task" };
+          judged.push(lane);
+          expect(!text.includes("{{"), `the ${lane} prompt keeps an unresolved token`);
+          const runDate = asString(text.match(/Run date: (\d{4}-\d{2}-\d{2})/)?.[1], "run date");
+          const dir = `${ROOT}${runDate}/`;
+          const read = (file: string) =>
+            asRecord(JSON.parse(asString(fake.files.get(dir + file)?.body, file)));
+          const write = (path: string, body: string) => {
+            fake.files.set(path, { body, version: 1 });
+          };
+          const done = (output: Record<string, unknown>) => ({
+            status: "completed" as const,
+            output: JSON.stringify({ runDate, summary: "e2e", ...output }),
+          });
+          if (lane === "MEMORY") {
+            const candidate = asRecords(read("memory-candidates.json"), "candidates").find(
+              (c) => c.id === staleId,
+            );
+            expect(
+              asRecords(candidate, "liveFacts").some(
+                (f) => f.kind === "missing-name" && f.name === "zz-old-deploy-check",
+              ),
+              `the gather attaches the live fact, got ${JSON.stringify(candidate)}`,
+            );
+            const finding = { type: "stale", action: "edit" };
+            write(
+              `${dir}memory-findings.json`,
+              JSON.stringify([
+                {
+                  ...finding,
+                  id: "f1",
+                  risk: "high",
+                  source: "live_lookup",
+                  memoryId: staleId,
+                  oldClaim: "deploys use zz-old-deploy-check",
+                  truth: "no live row has that name",
+                  oldString: `zz-old-deploy-check ${ctx.nonce}`,
+                  newString: "the release workflow",
+                },
+                {
+                  ...finding,
+                  id: "f2",
+                  risk: "medium",
+                  source: "memory text",
+                  memoryId: guessId,
+                  oldClaim: "due on a Friday",
+                  truth: "maybe not",
+                  oldString: "on a Friday",
+                  newString: "some day",
+                },
+              ]),
+            );
+            write(`${dir}memory-sweep.md`, "# Sweep\n");
+            return done({
+              file: `${dir}memory-sweep.md`,
+              findingsFile: `${dir}memory-findings.json`,
+              high: 1,
+              medium: 1,
+              low: 0,
+            });
+          }
+          if (lane === "ASKS") {
+            const asks = asRecords(read("asks-candidates.json"), "asks").filter((a) =>
+              String(a.text).includes(ctx.nonce),
+            );
+            expect(asks.length === 2, `the asks gather finds both asks, got ${asks.length}`);
+            const evidence = ["", "-other"].map((suffix) => {
+              const draftPath = `${dir}skills/${slug}${suffix}/SKILL.md`;
+              write(
+                draftPath,
+                `---\nname: ${slug}${suffix}\ndescription: Draft a launch post.\n---\n\n${"Read the brief, then draft. ".repeat(10)}\n`,
+              );
+              return {
+                slug: slug + suffix,
+                label: "Launch posts",
+                askTaskIds: asks.map((a) => a.id),
+                draftPath,
+              };
+            });
+            write(`${dir}asks-skill-evidence.json`, JSON.stringify(evidence));
+            write(`${dir}asks.md`, "# Asks\n");
+            return done({
+              file: `${dir}asks.md`,
+              asks: 2,
+              newClusters: 1,
+              skillDrafts: 2,
+              workflowDrafts: 0,
+              flagged: ["Launch posts"],
+            });
+          }
+          const messages = asRecords(read("friction-messages.json"), "messages");
+          write(
+            `${dir}friction-judged.json`,
+            JSON.stringify({
+              runDate,
+              messages: messages.length,
+              corrections: 1,
+              ratePct: 50,
+              byCode: [{ code: "claimed-done", count: 1 }],
+              labels: [],
+              fixChecks: [],
+              top3: [{ fix: "Check the deploy before saying done", codes: ["claimed-done"] }],
+            }),
+          );
+          write(`${dir}friction-judge.md`, "# Friction\n");
+          return done({
+            file: `${dir}friction-judge.md`,
+            judgedFile: `${dir}friction-judged.json`,
+            messages: messages.length,
+            corrections: 1,
+            ratePct: 50,
+            top: [{ code: "claimed-done", count: 1 }],
+          });
+        },
+      });
+      const lanesOk = (detail: RunDetail) => {
+        const report = asRecord(outputOf(detail, "report").result);
+        expect(
+          Array.isArray(report.failedLanes) && report.failedLanes.length === 0,
+          `every lane reports, got ${JSON.stringify(report).slice(0, 800)}`,
+        );
+        return report;
+      };
+
+      // Only the two required settings: no approver, and the judges come from the pool.
+      const required = { ...seededInput, trackedUserId: person, dmTarget: target };
+      await settings(required);
+
+      // ── dry run: every lane runs, nothing changes ────────────────────────────────
+      const dry = await triggerWorkflow(ctx, workflow.id, { dryRun: true }, { agentId: leadId });
+      const dryRun = await waitForRun(ctx, dry.runId, "completed", 90_000, "the dry run");
+      lanesOk(dryRun);
+      expect(judged.sort().join() === "ASKS,FRICTION,MEMORY", `the pool ran ${judged.join()}`);
+      const planned = asRecord(outputOf(dryRun, "apply").result);
+      expect(
+        planned.status === "dry-run" &&
+          asRecords(planned, "wouldApply")
+            .map((w) => w.memoryId)
+            .join() === staleId,
+        `dryRun reaches apply, which plans the one safe finding, got ${JSON.stringify(planned)}`,
+      );
+      expect(memoryContent(ctx, staleId) === stale, "a dry run changes no memory");
+      expect(!hasStep(dryRun, "dm") && dm().length === dmBefore, "a dry run sends no message");
+      expect(!hasStep(dryRun, "skills-approval"), "a dry run opens no approval");
+      expect(
+        ctx.db.get(sql`SELECT key FROM kv_entries WHERE namespace = 'weekly-dreaming'`) === null,
+        "a dry run stores no backup and no ledger",
+      );
+
+      // ── live run, started by the seeded schedule as the lead ─────────────────────
+      await settings({ ...required, approverUserId: person, frictionJudgeAgentId: judge.agentId });
+      const liveId = await fire();
+      const approval = await waitForApproval(ctx, liveId, 90_000);
+      await respondApproval(ctx, String(approval.id), {
+        approve: { approved: true },
+        drafts: [slug],
+      });
+      const live = await waitForRun(ctx, liveId, "completed", 60_000, "the live run");
+      const report = lanesOk(live);
+      const applied = asRecord(outputOf(live, "apply").result);
+      expect(
+        applied.status === "done" && applied.applied === 1 && applied.skipped === 1,
+        `one safe write, one finding left for a person, got ${JSON.stringify(applied)}`,
+      );
+      expect(report.verifyStatus === "verified", `verify is ${String(report.verifyStatus)}`);
+      expect(
+        memoryContent(ctx, staleId) ===
+          stale.replace(`zz-old-deploy-check ${ctx.nonce}`, "the release workflow"),
+        `the exact edit landed, got ${memoryContent(ctx, staleId)}`,
+      );
+      expect(memoryContent(ctx, guessId) === guess, "a memory-text finding is never written");
+      expect(
+        asRecord(outputOf(live, "dm").result).posted === true &&
+          dm().some((m) => String(m.text).startsWith("Weekly dreaming, ")),
+        `the target gets the message, got ${JSON.stringify(dm()).slice(0, 400)}`,
+      );
+      const skills = ctx.db
+        .query<{ name: string }>(sql`SELECT name FROM skills WHERE name LIKE ${`${slug}%`}`)
+        .map((s) => s.name);
+      expect(skills.join() === slug, `only the ticked draft is installed, got ${skills.join()}`);
+
+      // ── undo ─────────────────────────────────────────────────────────────────────
+      const undo = await runScript(ctx, leadId, {
+        name: "weekly-dreaming-rollback",
+        scope: "global",
+        args: { runDate: applied.runDate, execute: true },
+      });
+      expectRunOk(undo, "weekly-dreaming-rollback");
+      expect(
+        memoryContent(ctx, staleId) === stale,
+        `the rollback restores the memory, got ${JSON.stringify(undo.result).slice(0, 400)}`,
+      );
+    });
+  },
+};
