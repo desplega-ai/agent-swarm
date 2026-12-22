@@ -45,12 +45,22 @@ async function createRun(
 const NOOP = "export default async function () { return 1; }";
 
 /**
+ * The supervisor's 15 s reconcile executes every `running` row that has no process, a
+ * `background: false` row too. Section B drives such rows by hand, so it turns the supervisor off.
+ */
+async function setSupervisor(ctx: ScenarioContext, enabled: boolean): Promise<void> {
+  const body = { scope: "global", key: "SCRIPT_RUN_SUPERVISOR_DISABLE", value: String(!enabled) };
+  expectStatus(await ctx.api("PUT", "/api/config", { body }), [200], "set the supervisor switch");
+  expectStatus(await ctx.api("POST", "/api/config/reload"), [200], "apply the supervisor switch");
+}
+
+/**
  * Flow `script-runs-durable`: a background durable run that journals raw-llm, swarm-script and
  * agent-task steps (so the per-run /api/internal/script-runs/* routes and /api/internal/raw-llm
  * run for real, with a simulated worker finishing the delegated task), then every run route and
  * every internal route driven directly, then the launch/get/list MCP tools.
  */
-export const scriptRunsDurable: Scenario = {
+const durableRuns: Scenario = {
   name: "script-runs-durable",
   order: 440,
   async run(ctx) {
@@ -267,6 +277,7 @@ export const scriptRunsDurable: Scenario = {
     expect(asRecord(secretLaunch.json).error === "source_contains_secret", "secret refusal");
 
     // ── B. internal journal routes, driven directly on a run that no harness owns ──
+    await setSupervisor(ctx, false);
     const manualId = await createRun(
       ctx,
       launcherId,
@@ -737,6 +748,7 @@ export const scriptRunsDurable: Scenario = {
     );
 
     // ── C. MCP tools: launch-script-run, get-script-run, list-script-runs ──
+    await setSupervisor(ctx, true);
     await withMcp(ctx, launcherId, async (mcp) => {
       const toolKey = `e2e-tool-run-${ctx.nonce}`;
       const launched = await callToolOk(mcp, "launch-script-run", {
@@ -787,5 +799,17 @@ export const scriptRunsDurable: Scenario = {
     });
 
     await worker.stop();
+  },
+};
+
+export const scriptRunsDurable: Scenario = {
+  ...durableRuns,
+  async run(ctx) {
+    try {
+      await durableRuns.run(ctx);
+    } finally {
+      // A failure in section B must not leave the next scenarios without a supervisor.
+      await setSupervisor(ctx, true);
+    }
   },
 };
