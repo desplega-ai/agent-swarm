@@ -1,7 +1,7 @@
 /**
  * The first-run guide (plan Phase 8, SPEC R4, R6): a Dialog with 4 steps.
- * The sidebar, tabs and split, Done and Later, then search, keys, and the
- * Legacy view. There is no sources step. Next, Back, Skip, and the arrow
+ * The sidebar, tabs and split, Done and Later, then search and keys.
+ * There is no sources step. Next, Back, Skip, and the arrow
  * keys move through it.
  *
  * A fresh browser shows it once: "Don't show again" starts checked on that
@@ -16,8 +16,7 @@
  * keys step. Cmd+K has "Show the guide". Closing it gives the focus back.
  *
  * On a phone (`phone`, SPEC R8.5) it is a bottom sheet with 3 short cards
- * for touch: the list, swipe and long-press, then search and the Legacy
- * view. No tabs, no keys.
+ * for touch: the list, swipe and long-press, then search. No tabs, no keys.
  */
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -157,8 +156,8 @@ const STEPS = [
     body: "Done takes a session out of your Inbox. Later snoozes it, and this browser tells you when it comes back.",
   },
   {
-    title: "Search, keys, and the Legacy view",
-    body: `Press / to search titles and first messages. with: finds people (with:lena). Try is:unread too. ${MOD}K runs actions, and Legacy sessions opens the old view.`,
+    title: "Search and keys",
+    body: `Press / to search titles and first messages. with: finds people (with:lena). Try is:unread too. ${MOD}K runs actions.`,
     sample: <KeysSample />,
   },
 ];
@@ -175,8 +174,8 @@ const PHONE_STEPS = [
     body: "Swipe a session left for Done, or right for Later. Long-press a session to select more. Then mark them Done, Later, or read. You can also move them.",
   },
   {
-    title: "Search and the Legacy view",
-    body: "Tap the search icon for chips such as with: and is:unread. The ⋯ menu at the top opens the Legacy view and this guide.",
+    title: "Search",
+    body: "Tap the search icon for chips such as with: and is:unread. The ⋯ menu at the top opens this guide.",
   },
 ];
 

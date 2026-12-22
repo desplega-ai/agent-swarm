@@ -1315,7 +1315,7 @@ Wait for tasks whose results you need, usually children you delegated. Use it in
 
 **Update Scheduled Task**
 
-Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs).
+Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs, params).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1337,6 +1337,7 @@ Update an existing scheduled task. Any registered agent can update schedules; on
 | `targetAgentId` | `string` | No | - | New target agent ID |
 | `timezone` | `string` | No | - | New timezone |
 | `enabled` | `boolean` | No | - | Enable or disable the schedule |
+| `params` | `object` | No | - | Values of the schedule's parameters (`requiredParams`, rendered as `{{NAME}}`). Replaces the stored object. |
 | `nextRunAt` | `string` | No | - | Replacement deadline for a pending one-time schedule. May be set while enabling it. |
 | `model` | `string` | No | - | Concrete model override for tasks created by this schedule. Set to null to clear. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear. |
@@ -1370,6 +1371,7 @@ Patch an existing scheduled task by shallow-merging provided fields over the cur
 | `targetAgentId` | `string` | No | - | New target agent ID |
 | `timezone` | `string` | No | - | New timezone |
 | `enabled` | `boolean` | No | - | Enable or disable the schedule |
+| `params` | `object` | No | - | Values of the schedule's parameters (`requiredParams`, rendered as `{{NAME}}`). Replaces the stored object. |
 | `nextRunAt` | `string` | No | - | Replacement deadline for a pending one-time schedule. May be set while enabling it. |
 | `model` | `string` | No | - | Concrete model override for tasks created by this schedule. Set to null to clear. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear. |

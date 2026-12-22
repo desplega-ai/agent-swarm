@@ -103,8 +103,10 @@ mock.module("@/api/hooks/use-feature-gate", () => ({
     requiredVersion,
   }),
 }));
+let requestedEnvPresenceKeys: string[] = [];
 mock.module("@/api/hooks/use-integrations-meta", () => ({
-  useEnvPresence: () => {
+  useEnvPresence: (keys: string[]) => {
+    requestedEnvPresenceKeys = keys;
     return { data: envPresence, isPending: envPresencePending };
   },
 }));
@@ -912,6 +914,14 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
     await save(view.container);
     expect(saves.at(-1)).toMatchObject({ harnessProvider: "claude" });
     expect(saves.at(-1)).not.toHaveProperty("claude");
+    await view.unmount();
+  });
+
+  test("requests Claude gateway env presence keys", async () => {
+    requestedEnvPresenceKeys = [];
+    const view = await mountSettings("claude");
+    expect(requestedEnvPresenceKeys).toContain("ANTHROPIC_BASE_URL");
+    expect(requestedEnvPresenceKeys).toContain("ANTHROPIC_AUTH_TOKEN");
     await view.unmount();
   });
 });

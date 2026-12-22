@@ -53,3 +53,12 @@ export function useFeatureGate(minVersion: string): FeatureGateResult {
     error: error instanceof Error ? error : error ? new Error(String(error)) : null,
   };
 }
+
+/**
+ * The gate reads dev mode from stats. Until stats load, an older version
+ * reports "unsupported", and a gated page would flash its upgrade screen.
+ */
+export function useGatePending(gate: FeatureGateResult): boolean {
+  const stats = useStats();
+  return !gate.supported && !gate.isError && (gate.currentVersion == null || stats.isPending);
+}

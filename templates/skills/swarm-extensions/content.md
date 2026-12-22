@@ -99,9 +99,15 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 }
 ```
 
-`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, for each agent profile `dir` its `config.json` plus the files that config declares, and each app `file`. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full extension again under the same name; it adds a new version.
+`files` must hold `assets.hooks`, each script `file`, each workflow `file`, each schedule `task` prompt, for each skill `dir` its `SKILL.md` plus any `files/**`, the `setup.task` prompt, for each agent profile `dir` its `config.json` plus the files that config declares, and each app `file`. A file the manifest does not reference is rejected. Naming rules (`<name>-` prefixes, one target per schedule) are the same as for a template. To change an inline extension, send the full extension again under the same name; it adds a new version.
 
 `assets.hooks` is optional. An extension without hooks has no handlers: it ships only assets (for example a script and the schedule that runs it) and must declare at least one. Leave `hooks.ts` out of `files` then, or install rejects it as unreferenced.
+
+### Setup task (one time, for the Lead)
+
+A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.md" }` (top level, beside `assets`; include the file in `files`). The first enable of the installation sends the Lead one task with that prompt. No hooks and no grant. It never fires twice. If it fails (no Lead, a blocking hook), enable still succeeds, the run log shows a `lifecycle.setup-task` error, and enabling again retries.
+
+Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (share the returned URL: no message is sent), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
 
 ### Catalog template reference (promotion only)
 

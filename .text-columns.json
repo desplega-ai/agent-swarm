@@ -1419,6 +1419,9 @@
     },
     "updatedAt": {
       "exempt": "timestamp"
+    },
+    "setupTaskId": {
+      "exempt": "identifier"
     }
   },
   "harness_model_support": {

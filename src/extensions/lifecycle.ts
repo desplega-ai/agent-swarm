@@ -71,6 +71,7 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "./runtime-grants";
+import { createExtensionSetupTask } from "./setup-task";
 
 const EXTENSION_RELOAD_INTERVAL_MS = 30_000;
 
@@ -162,7 +163,7 @@ async function recordLifecycleRequest(
 
 export async function enableExtension(
   id: string,
-  opts: { by?: string | null; agentId?: string } = {},
+  opts: { by?: string | null; agentId?: string; deferSetupTask?: boolean } = {},
 ): Promise<Extension> {
   initExtensionPostBridge();
   let record = await getExtensionById(id);
@@ -181,6 +182,7 @@ export async function enableExtension(
 
   // Unregister first: the version that was loaded before may have hooks and this one none.
   await removeRegistered(id);
+  let enabled: Extension | null;
   attemptedFingerprints.set(id, extensionFingerprint(record));
   const loadable = await loadableExtension(record);
   // A package without hooks has no handlers: enabling it turns on its assets only.
@@ -190,17 +192,19 @@ export async function enableExtension(
   try {
     // After the hooks load: a load error leaves the assets paused.
     await setAssetsEnabled(id, true, opts.by);
-    const enabled = await recordEnabled(id, agentId, opts.by);
+    enabled = await recordEnabled(id, agentId, opts.by);
     if (!enabled) throw new ExtensionLifecycleError("Extension not found", 404);
     if (loaded) loaded.record = enabled;
     // Also for a package without hooks: the reload poll skips an enabled extension that is not
     // registered only when this fingerprint matches.
     attemptedFingerprints.set(id, extensionFingerprint(enabled));
-    return enabled;
   } catch (error) {
     await removeRegistered(id);
     throw error;
   }
+  // After the enable is stored: a failed task never fails or undoes it.
+  const setupTaskId = opts.deferSetupTask ? undefined : await createExtensionSetupTask(id);
+  return setupTaskId ? { ...enabled, setupTaskId } : enabled;
 }
 
 /** Store the enabled state. A row that already holds it stays as it is, also its `updatedAt`. */
@@ -909,13 +913,17 @@ export async function loadEnabledExtensions(): Promise<void> {
     if (!extension.enabled) continue;
     attemptedFingerprints.set(extension.id, extensionFingerprint(extension));
     try {
-      await enableExtension(extension.id);
+      await enableExtension(extension.id, { deferSetupTask: true });
     } catch (error) {
       console.error(
         `[extensions] Load failed for ${extension.name}:`,
         scrubSecrets(error instanceof Error ? error.message : String(error)),
       );
     }
+  }
+  // Only now: the `pre.task.create` hooks of every extension are registered.
+  for (const extension of extensions) {
+    if (extension.enabled) await createExtensionSetupTask(extension.id);
   }
   lastObservedUpdate = maxUpdatedAt(await listExtensions());
   startReloadPoll();

@@ -424,8 +424,10 @@ function directModels(
 }
 
 // Mirrors the any-of credential checks in the harness adapters:
-// `claude-adapter.ts` accepts `CLAUDE_CODE_OAUTH_TOKEN` OR `ANTHROPIC_API_KEY`;
-// Codex also accepts a gateway URL and key together (checked below).
+// `claude-adapter.ts` accepts `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
+// a gateway URL + auth token (`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`),
+// or a cloud route (Foundry/Bedrock/Vertex, surfaced via worker `credStatus.ready`).
+// Codex also accepts a gateway URL and key together (both checked below).
 const DIRECT_HARNESS_ACCEPTED_KEYS: Record<"claude" | "codex", string[]> = {
   claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_OAUTH"],
@@ -656,6 +658,8 @@ export function modelGroupsForHarness(
   liveOpencodeGoModels?: readonly string[] | null,
   // Undefined for catalog-only callers, null while the selected Pi worker has no report.
   piModelIds?: readonly string[] | null,
+  // Worker-reported readiness for a saved Claude harness (covers Foundry/Bedrock/Vertex cloud routes).
+  claudeWorkerReady?: boolean,
 ): ModelGroup[] {
   if (harness === "acp") return [];
 
@@ -667,9 +671,12 @@ export function modelGroupsForHarness(
     const requiredKey = models[0]?.requiredKey ?? "";
     const acceptedKeys = DIRECT_HARNESS_ACCEPTED_KEYS[harness];
     const gatewayConfigured =
-      harness === "codex" &&
-      hasRuntimeCredential("CODEX_GATEWAY_BASE_URL", configs, envPresence) &&
-      hasRuntimeCredential("CODEX_GATEWAY_API_KEY", configs, envPresence);
+      (harness === "claude" &&
+        hasRuntimeCredential("ANTHROPIC_BASE_URL", configs, envPresence) &&
+        hasRuntimeCredential("ANTHROPIC_AUTH_TOKEN", configs, envPresence)) ||
+      (harness === "codex" &&
+        hasRuntimeCredential("CODEX_GATEWAY_BASE_URL", configs, envPresence) &&
+        hasRuntimeCredential("CODEX_GATEWAY_API_KEY", configs, envPresence));
     return [
       {
         provider: models[0]?.provider ?? HARNESS_LABEL[harness],
@@ -677,6 +684,7 @@ export function modelGroupsForHarness(
         requiredKey,
         enabled:
           gatewayConfigured ||
+          (harness === "claude" && claudeWorkerReady === true) ||
           acceptedKeys.some((k) => hasRuntimeCredential(k, configs, envPresence)),
       },
     ];

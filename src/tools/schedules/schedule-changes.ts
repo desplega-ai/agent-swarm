@@ -18,6 +18,7 @@ export type ScheduleToolChanges = {
   targetAgentId?: string | null;
   timezone?: string;
   enabled?: boolean;
+  params?: Record<string, unknown>;
 };
 
 /** The row fields that an update-schedule or patch-schedule call sets as given. */
@@ -38,5 +39,6 @@ export function scheduleToolChanges(args: ScheduleToolChanges): UpdateScheduledT
   if (args.targetAgentId !== undefined) changes.targetAgentId = args.targetAgentId;
   if (args.timezone !== undefined) changes.timezone = args.timezone;
   if (args.enabled !== undefined) changes.enabled = args.enabled;
+  if (args.params !== undefined) changes.params = args.params;
   return changes;
 }

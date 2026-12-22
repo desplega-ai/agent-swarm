@@ -101,7 +101,7 @@ The escape hatch backdates the in-progress task by 45 minutes (stalled) and `e2e
 
 Specs tagged `@local` run only in local mode: assertions on escape-hatch state, and tests that edit or reset shared target state such as the tier seed profiles.
 
-The target API must be 2.5.1 or later, or run with `SWARM_DEV_MODE=true`, for `sessions-v2.spec.ts` and the phone test in `composer-enter-key.spec.ts`. An older API renders the Legacy sessions view, and those tests fail.
+The target API must be 2.5.1 or later, or run with `SWARM_DEV_MODE=true`, for `sessions-v2.spec.ts` and the phone test in `composer-enter-key.spec.ts`. An older API shows the Sessions upgrade screen, and those tests fail.
 
 ## CI
 

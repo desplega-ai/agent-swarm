@@ -82,6 +82,12 @@ const updateScheduleInputSchema = z.object({
   targetAgentId: z.string().nullable().optional().describe("New target agent ID"),
   timezone: z.string().optional().describe("New timezone"),
   enabled: z.boolean().optional().describe("Enable or disable the schedule"),
+  params: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      "Values of the schedule's parameters (`requiredParams`, rendered as `{{NAME}}`). Replaces the stored object.",
+    ),
   nextRunAt: z
     .string()
     .datetime({ offset: true })
@@ -167,7 +173,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       title: "Update Scheduled Task",
       annotations: { idempotentHint: true },
       description:
-        "Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs).",
+        "Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs, params).",
       inputSchema: updateScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
