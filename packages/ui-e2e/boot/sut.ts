@@ -32,7 +32,13 @@ async function main(): Promise<void> {
   const sut = await startSut(
     keep,
     {},
-    { HEARTBEAT_DISABLE: "true", SWARM_DEV_MODE: "true", ...extraEnv },
+    {
+      HEARTBEAT_DISABLE: "true",
+      SWARM_DEV_MODE: "true",
+      // Off: no spec may depend on the live extension registry.
+      EXTENSION_REGISTRY_URL: "",
+      ...extraEnv,
+    },
   );
   const manifestPath = `${sut.dbPath}.seed.json`;
   try {

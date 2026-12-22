@@ -14,6 +14,26 @@ const KIND_TITLES: Record<PackageItemKind, string> = {
   "agent profile": "Agent profiles",
 };
 
+/** The items of a registry extension that is not installed: names and texts, no code to open. */
+export function ListedItems({ pkg }: { pkg: MarketplacePackage }) {
+  const items = pkg.listed?.assets.filter((asset) => asset.kind !== "hooks") ?? [];
+  if (items.length === 0) return null;
+  return (
+    <Block title="Items" count={items.length}>
+      <ul className="flex flex-col divide-y divide-border border-t border-border">
+        {items.map((item) => (
+          <li key={`${item.kind}:${item.name}`} className="px-2 py-3.5">
+            <p className="break-all text-sm font-medium leading-5">{item.name}</p>
+            <p className="text-sm leading-5 text-muted-foreground">
+              {[item.kind.replaceAll("-", " "), item.description].filter(Boolean).join(" · ")}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
 /** What the extension installs, one block per kind: scripts, schedules, workflows and so on. */
 export function ItemSections({ pkg, items }: { pkg: MarketplacePackage; items: PackageItem[] }) {
   const [selected, setSelected] = useState<PackageItem | null>(null);

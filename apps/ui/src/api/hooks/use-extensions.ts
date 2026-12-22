@@ -99,6 +99,33 @@ export function useExtensionCatalog() {
   });
 }
 
+/** Each refresh asks a remote service, so its answer stays fresh longer than the default. */
+const REGISTRY_STALE_MS = 60_000;
+
+/** The extensions of the remote registry. A registry that is down can take 10 s to say so. */
+export function useExtensionRegistry() {
+  return useQuery({
+    queryKey: ["extension-registry"],
+    queryFn: () => api.fetchExtensionRegistry(),
+    staleTime: REGISTRY_STALE_MS,
+    retry: false,
+  });
+}
+
+/** One extension of the remote registry. `null` data: the registry does not have it. */
+export function useRegistryExtension(
+  name: string | undefined,
+  { enabled = true }: ExtensionQueryOptions = {},
+) {
+  return useQuery({
+    queryKey: ["extension-registry", name],
+    queryFn: () => api.fetchRegistryExtension(name as string),
+    enabled: enabled && !!name,
+    staleTime: REGISTRY_STALE_MS,
+    retry: false,
+  });
+}
+
 /**
  * Invalidate every query that reads an extension after a write. The catalog
  * carries each template's installed state, so it is refreshed on every write.

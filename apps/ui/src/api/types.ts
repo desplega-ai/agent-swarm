@@ -2451,6 +2451,56 @@ export interface ExtensionCatalogItem {
   installed: { id: string; version: number; enabled: boolean } | null;
 }
 
+/** The listing of a registry extension: the fields of `ResolvedExtensionListing` that the UI reads. */
+export interface ExtensionRegistryListing {
+  title: string;
+  category?: string;
+  tags?: string[];
+  highlights?: string[];
+  enableWarning?: string;
+  publisher: string;
+  /** The registry vouches for the publisher. */
+  verified: boolean;
+  /** `kind` is an open string: `secret`, `integration` or `subscription` today. */
+  needs: { kind: string; label: string; note?: string; integration?: string; keys?: string[] }[];
+  settings?: {
+    key: string;
+    hint: string;
+    type: "text" | "number" | "boolean";
+    required?: boolean;
+    placeholder?: string;
+    default?: string | number | boolean;
+    advanced?: boolean;
+  }[];
+  hooks?: { event: string; summary?: string }[];
+  events: string[];
+  /** Empty also when the registry could not read the operations from the code. */
+  operations: string[];
+  /** `kind` is an open string: `hooks`, `script`, `agent-profile` and so on. */
+  assets: { kind: string; name: string; description: string }[];
+  contentHash: string;
+}
+
+/** Row served by `GET /api/extensions/registry`: an extension of the remote registry. */
+export interface ExtensionRegistryItem {
+  name: string;
+  description: string;
+  version: string;
+  listing: ExtensionRegistryListing;
+}
+
+/** `GET /api/extensions/registry`. It answers 200 also when the registry is down or off. */
+export interface ExtensionRegistryList {
+  status: "ok" | "unavailable" | "disabled";
+  message: string | null;
+  extensions: ExtensionRegistryItem[];
+}
+
+/** `GET /api/extensions/registry/{name}`. */
+export interface ExtensionRegistryDetail extends ExtensionRegistryItem {
+  readme: string | null;
+}
+
 export interface Extension {
   id: string;
   name: string;
@@ -2575,17 +2625,20 @@ export interface ExtensionBundle {
   };
 }
 
+/** What to install: a catalog name, or the registry content that the admin saw. */
+export type ExtensionInstallSource =
+  | { template: string; registry?: undefined }
+  | { registry: { name: string; version: string; contentHash: string }; template?: undefined };
+
 /**
- * `POST /api/extensions/install` body as the dashboard sends it: a catalog template.
+ * `POST /api/extensions/install` body as the dashboard sends it.
  * The API also takes an inline `manifest` + `files` bundle when
  * `EXTENSION_ALLOW_INLINE_INSTALL` is on; the dashboard does not send one.
  */
-export interface ExtensionInstallInput {
-  /** Catalog name from `GET /api/extensions/catalog`. */
-  template: string;
+export type ExtensionInstallInput = ExtensionInstallSource & {
   priority?: number;
   config?: Record<string, unknown>;
-}
+};
 
 /** Global assets the install reconciled, by name. */
 export interface ExtensionInstallAssets {

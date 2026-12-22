@@ -1,4 +1,4 @@
-import { BadgeCheck, ChevronRight, Download, type LucideIcon, ShieldCheck } from "lucide-react";
+import { ChevronRight, Download, type LucideIcon, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -6,9 +6,15 @@ import { Card } from "@/components/ui/card";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
 import { InstallButton } from "./install-button";
-import { accessSummary, type MarketplaceGroups, type MarketplacePackage } from "./marketplace-data";
+import {
+  accessSummary,
+  INSTALL_NEEDS_ADMIN,
+  type MarketplaceGroups,
+  type MarketplacePackage,
+  useMayInstall,
+} from "./marketplace-data";
 import { packageHref, usePackageLinkState } from "./marketplace-nav";
-import { OriginBadge, PublisherMark, StatusBadge } from "./package-parts";
+import { OriginBadge, PublisherMark, StatusBadge, VerifiedMark } from "./package-parts";
 import { Cover, PackageIcon, useCoverLook } from "./package-visuals";
 
 export interface BrowseSection {
@@ -31,16 +37,6 @@ function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: str
       <span className="truncate">{pkg.kinds.join(", ") || "No items"} · By</span>
       <PublisherMark pkg={pkg} />
     </p>
-  );
-}
-
-function Verified({ pkg }: { pkg: MarketplacePackage }) {
-  if (pkg.origin !== "built-in") return null;
-  return (
-    <BadgeCheck
-      aria-label="Made by the Agent Swarm team"
-      className="size-3.5 shrink-0 text-status-info-strong"
-    />
   );
 }
 
@@ -189,6 +185,7 @@ function ListRow({
   onInstall: (pkg: MarketplacePackage) => void;
 }) {
   const linkState = usePackageLinkState();
+  const mayInstall = useMayInstall(pkg);
   return (
     <HoverCard openDelay={350} closeDelay={60}>
       <HoverCardTrigger asChild>
@@ -203,7 +200,7 @@ function ListRow({
               >
                 {pkg.title}
               </Link>
-              <Verified pkg={pkg} />
+              <VerifiedMark pkg={pkg} />
               {pkg.installed ? null : <OriginBadge pkg={pkg} />}
             </div>
             <p className="truncate text-sm leading-5 text-muted-foreground">{pkg.description}</p>
@@ -212,6 +209,10 @@ function ListRow({
           <div className="relative z-10 shrink-0 self-center">
             {pkg.installed ? (
               <StatusBadge pkg={pkg} />
+            ) : !mayInstall ? (
+              <span className="block w-20 text-right text-xs leading-4 text-muted-foreground">
+                {INSTALL_NEEDS_ADMIN}
+              </span>
             ) : (
               <Button type="button" size="sm" variant="outline" onClick={() => onInstall(pkg)}>
                 Install
@@ -260,6 +261,7 @@ function GridCard({
   onInstall: (pkg: MarketplacePackage) => void;
 }) {
   const linkState = usePackageLinkState();
+  const mayInstall = useMayInstall(pkg);
   const [active, setActive] = useState(false);
   return (
     <Card
@@ -284,7 +286,7 @@ function GridCard({
                 {pkg.title}
               </Link>
             </h3>
-            <Verified pkg={pkg} />
+            <VerifiedMark pkg={pkg} />
           </div>
           <MetaLine pkg={pkg} className="text-xs leading-5 text-muted-foreground/80" />
         </div>
@@ -301,13 +303,15 @@ function GridCard({
                 "text-status-success-strong",
             )}
           />
-          <span className="truncate">{accessSummary(pkg)}</span>
+          <span className="truncate">
+            {pkg.installed || mayInstall ? accessSummary(pkg) : INSTALL_NEEDS_ADMIN}
+          </span>
         </span>
         <span className="relative z-10 flex shrink-0 items-center gap-1.5">
           {pkg.installed ? null : <OriginBadge pkg={pkg} />}
           {pkg.installed ? (
             <StatusBadge pkg={pkg} />
-          ) : (
+          ) : !mayInstall ? null : (
             <Button type="button" size="xs" variant="outline" onClick={() => onInstall(pkg)}>
               <Download />
               Install
