@@ -12,6 +12,7 @@ import {
   useUrlSearchState,
 } from "@/hooks/use-url-search-state";
 import { FeaturedBanner, GridView, ListView } from "./browse-views";
+import { GIVEAWAY_END } from "./giveaway";
 import { type MarketplacePackage, useMarketplace } from "./marketplace-data";
 import { useScrollMemory } from "./marketplace-nav";
 import { InstallDialog } from "./package-parts";
@@ -23,9 +24,6 @@ type View = "list" | "grid";
 const FILTERS: readonly Filter[] = ["all", "installed"];
 
 const VIEW_KEY = "marketplace-view";
-
-/** The banner shows the Giveaway up to and including January 7, 2027, in the time of the browser. */
-const GIVEAWAY_END = new Date(2027, 0, 8).getTime();
 
 /** The extensions of the banner, by name. It leaves out the installed ones. */
 const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-admin-only"];

@@ -17,6 +17,7 @@ import type {
 } from "@/api/types";
 import { compareSemver } from "@/lib/semver";
 import { useCan } from "@/lib/use-can";
+import { type ExampleGraphData, exampleGraphData, listedExample } from "./example-data";
 import {
   PACKAGE_LISTINGS,
   type PackageListing,
@@ -81,6 +82,8 @@ export interface MarketplacePackage {
   /** What the operator must know before the extension is on. */
   enableWarning: string | null;
   readme: string | null;
+  /** The extension at work, as a small graph. Null when nobody wrote one. */
+  example: ExampleGraphData | null;
   /** The hooks and the items by name, for a registry extension: its code is not here yet. */
   listed: Pick<ExtensionRegistryListing, "hooks" | "events" | "assets"> | null;
   installed: InstalledPackage | null;
@@ -156,6 +159,7 @@ function describe(name: string, listing: PackageListing | undefined) {
     keywords: [],
     permissionsAfterInstall: false,
     listed: null,
+    example: null,
     title: listing?.title ?? titleOf(name),
     category: listing?.category ?? "Other",
     icon: listing?.icon ?? Package,
@@ -178,6 +182,7 @@ export function catalogPackage(
     description: item.description,
     version: item.version,
     origin: "built-in",
+    example: exampleGraphData(item.name) ?? null,
     publisher: { name: "Agent Swarm", verified: true },
     // The catalog counts the items and not the hooks: an extension with no items has hooks only.
     kinds: kindLabels(item.assets, listing !== undefined || Object.keys(item.assets).length === 0),
@@ -251,6 +256,7 @@ export function registryPackage(
     highlights: listing.highlights ?? [],
     enableWarning: listing.enableWarning ?? null,
     readme: "readme" in item ? item.readme : null,
+    example: listedExample(listing.example),
     listed: listing,
     installed: row ? installedOf(row) : null,
     update: row ? updateOf(row, item.version) : null,
