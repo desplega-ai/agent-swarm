@@ -142,9 +142,11 @@ export interface TaskSteeringFields {
 type SteeringAgent = Pick<Agent, "isLead" | "provider" | "harnessProvider">;
 
 function supportedModesForTask(task: AgentTask, provider: ProviderName): SteerMode[] {
-  return provider === "claude" && task.providerMeta?.transport === "sdk"
-    ? ["steer", "queue"]
-    : PROVIDER_STEER_CAPABILITIES[provider];
+  const steersLive =
+    (provider === "claude" && task.providerMeta?.transport === "sdk") ||
+    // A Grok Build plan session runs on @cursor/sdk, not on the ACP client.
+    (provider === "grok" && task.credentialKeyType === "GROK_BUILD_API_KEY");
+  return steersLive ? ["steer", "queue"] : PROVIDER_STEER_CAPABILITIES[provider];
 }
 
 function steeringFieldsFor(task: AgentTask, agent: SteeringAgent | null): TaskSteeringFields {

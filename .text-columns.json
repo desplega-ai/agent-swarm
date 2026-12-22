@@ -687,6 +687,9 @@
     "spendCap": {
       "exempt": "enum or fixed-format value"
     },
+    "expiresAt": {
+      "exempt": "timestamp"
+    },
     "rateLimitWindows": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },

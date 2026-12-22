@@ -59,6 +59,7 @@ import {
   isCodexOAuthConfigKey,
 } from "../providers/codex-oauth/env-keys.js";
 import { loadAllCodexOAuthSlots } from "../providers/codex-oauth/storage.js";
+import { GROK_PLAN_CONNECTED_ENV } from "../providers/grok-adapter.ts";
 import {
   type CostData,
   createProviderAdapter,
@@ -108,7 +109,9 @@ import { getContextWindowSize } from "../utils/context-window.ts";
 import {
   CredentialAllowlistError,
   type CredentialSelection,
+  grokRoute,
   KeySpendCapError,
+  KeysExpiredError,
   ModelWindowExhaustedError,
   normalizeProviderKeyAliases,
   resolveCredentialPools,
@@ -1180,6 +1183,10 @@ export async function fetchResolvedEnv(
       console.warn(`[env-reload] Could not fetch config, using current env: ${error}`);
     }
   }
+  // A profile pinned to xAI API keys keeps that route: the plan would win over it.
+  // Blank, not deleted: adapters merge this env over process.env.
+  const pinnedKeys = sessionContext?.credentialAllowlist;
+  if (pinnedKeys?.XAI_API_KEY && !pinnedKeys.GROK_BUILD_API_KEY) env.GROK_BUILD_API_KEY = "";
 
   // Registry key aliases (`HELMCODE_API_NAN` for `NAN_API_KEY`) are copied
   // into their canonical var once here, so pooling, credential checks, pi's
@@ -1235,6 +1242,8 @@ export async function fetchResolvedEnv(
     agentId,
     taskId: sessionContext?.taskId,
   });
+  // After the pin and the pool: both can move a grok worker off its plan.
+  env[GROK_PLAN_CONNECTED_ENV] = env.GROK_BUILD_API_KEY?.trim() ? "1" : undefined;
 
   return { env, credentialEnv, credentialSelections, resolvedProvider, scriptsOnlyConfigValue };
 }
@@ -1478,6 +1487,8 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   // `checkAntigravityCredentials` read them from process.env at boot.
   CODEX_OAUTH_POOL_SLOTS_ENV,
   ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV,
+  // `GrokAdapter.traits` reads it before each task's prompt is built.
+  GROK_PLAN_CONNECTED_ENV,
   // The worktree reaper reads these on every call (resolveWorktreeReaperConfig).
   "WORKTREE_REAPER_MODE",
   "WORKTREE_TTL_HOURS",
@@ -1703,12 +1714,12 @@ function humanizeToolName(name: string): string {
  * Convert a tool call into a human-readable progress description.
  * Returns null for noisy/meta tools that should be skipped.
  */
-function toolCallToProgress(toolName: string, args: unknown): string | null {
+export function toolCallToProgress(toolName: string, args: unknown): string | null {
   if (SKIP_PROGRESS_TOOLS.has(toolName)) return null;
 
-  const a = args as Record<string, unknown>;
-  const maybeMcpServer = typeof a?.server === "string" ? a.server : undefined;
-  const maybeMcpTool = typeof a?.tool === "string" ? a.tool : undefined;
+  const a = (args ?? {}) as Record<string, unknown>;
+  const maybeMcpServer = typeof a.server === "string" ? a.server : undefined;
+  const maybeMcpTool = typeof a.tool === "string" ? a.tool : undefined;
   const effectiveToolName =
     maybeMcpServer && maybeMcpTool ? `mcp__${maybeMcpServer}__${maybeMcpTool}` : toolName;
   if (SKIP_PROGRESS_TOOLS.has(effectiveToolName)) return null;
@@ -1725,26 +1736,30 @@ function toolCallToProgress(toolName: string, args: unknown): string | null {
     const parts = p.split("/");
     return parts.length > 2 ? parts.slice(-2).join("/") : p;
   };
+  // Claude sends `file_path` and `pattern`; Cursor sends `path` and `globPattern`.
+  const file = shortPath(a.file_path ?? a.path) || "a file";
+  const glob = a.pattern ?? a.globPattern;
 
   switch (normalized) {
     case "Read":
-      return `📖 Reading ${shortPath(a.file_path)}`;
+      return `📖 Reading ${file}`;
     case "Edit":
     case "MultiEdit":
-      return `✏️ Editing ${shortPath(a.file_path)}`;
+      return `✏️ Editing ${file}`;
     case "Write":
-      return `📝 Writing ${shortPath(a.file_path)}`;
+      return `📝 Writing ${file}`;
     case "Bash":
+    case "Shell":
       return a.description ? `⚡ ${a.description}` : "⚡ Running shell command";
     case "Grep":
-      return `🔍 Searching for "${a.pattern}"`;
+      return a.pattern ? `🔍 Searching for "${a.pattern}"` : "🔍 Searching files";
     case "Glob":
-      return `📁 Finding files matching ${a.pattern}`;
+      return glob ? `📁 Finding files matching ${glob}` : "📁 Finding files";
     case "Agent":
     case "Task":
       return a.description ? `🤖 ${a.description}` : "🤖 Delegating sub-task";
     case "Skill":
-      return `⚙️ Running /${a.skill}`;
+      return a.skill ? `⚙️ Running /${a.skill}` : "⚙️ Running a skill";
     default: {
       // MCP tools: mcp__server__tool
       if (effectiveToolName.startsWith("mcp__")) {
@@ -2630,9 +2645,14 @@ export async function reportKeyCompletionOutcome(opts: {
           failureReason,
         ),
     );
+  // Cursor's 401 text for a revoked, expired or mistyped key.
+  const isGrokBuildAuthFailure =
+    credential.keyType === "GROK_BUILD_API_KEY" &&
+    /invalid user api key/i.test(failureReason ?? "");
   if (
     (credential.keyType === "CODEX_OAUTH" && isCodexAuthFailureReason(failureReason)) ||
-    isAntigravityAuthFailure
+    isAntigravityAuthFailure ||
+    isGrokBuildAuthFailure
   ) {
     await reportKeyAuthFailure(
       apiUrl,
@@ -5496,7 +5516,8 @@ export async function spawnProviderProcess(
     if (
       (err instanceof ModelWindowExhaustedError ||
         err instanceof CredentialAllowlistError ||
-        err instanceof KeySpendCapError) &&
+        err instanceof KeySpendCapError ||
+        err instanceof KeysExpiredError) &&
       realTaskId
     ) {
       const reason = err.message;
@@ -5617,9 +5638,14 @@ export async function spawnProviderProcess(
     : await resolveSubscriptionFirst(adapter.name, spawnModel.model, (poolOnly) =>
         resolveCodexOAuthCredentialInfo(opts.apiUrl, opts.apiKey, { poolOnly }),
       );
-  const model = subscription.model;
+  // A Grok Build plan serves other models than the xAI API (`grokRoute`).
+  const grok = adapter.name === "grok" ? grokRoute(subscription.model, freshEnv) : undefined;
+  const model = grok?.keyVar === "GROK_BUILD_API_KEY" ? grok.model : subscription.model;
   if (model !== spawnModel.model) {
-    console.log(`[${opts.role}] ${spawnModel.model} runs on the ChatGPT subscription as ${model}`);
+    const plan = grok ? "Grok Build plan" : "ChatGPT subscription";
+    console.log(
+      `[${opts.role}] ${spawnModel.model || "the default model"} runs on the ${plan} as ${model}`,
+    );
   }
   const oauthSelection: CredentialSelection | undefined = subscription.oauthInfo?.selection;
   // True only when `oauthSelection` came from an actual `codex_oauth_<n>`

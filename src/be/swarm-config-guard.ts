@@ -107,6 +107,11 @@ const RESERVED_KEYS = new Set([
   // Linear host (E2E emulator): the API base receives the OAuth client secret and tokens.
   "LINEAR_URL",
   "LINEAR_API_URL",
+  // `@cursor/sdk` hosts (Cursor and Grok Build): they receive the sign-in, the minted key
+  // and every session's API key.
+  "CURSOR_API_BASE_URL",
+  "CURSOR_BACKEND_URL",
+  "CURSOR_WEBSITE_URL",
   // Picks which App installation workers get tokens for; a config writer must not choose it.
   "GITHUB_APP_INSTALLATION_ID",
   // Owners whose repos get a token for their own installation; same reason.

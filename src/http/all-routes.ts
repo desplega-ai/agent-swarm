@@ -22,6 +22,7 @@ import "./codex-oauth-keep-warm";
 import "./codex-oauth-slots";
 import "./antigravity-oauth-auth";
 import "./antigravity-oauth-accounts";
+import "./grok-build-auth";
 import "./comb";
 import "./config";
 import "./pool-keys";

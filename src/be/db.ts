@@ -5252,7 +5252,7 @@ export async function getSwarmConfigs(filters?: {
 
 /**
  * Global configs that are allowed to flow into process.env.
- * Reserved env-only keys are filtered in SQL before decryption so a corrupted
+ * Reserved env-only keys are filtered before decryption so a corrupted
  * legacy reserved row cannot block startup or reload. Process-control keys
  * (`isApiProcessControlEnvKey`) and keys that cannot be env names stay out too.
  */
@@ -5270,6 +5270,7 @@ export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
   return rows
     .filter(
       (row) =>
+        !isReservedConfigKey(row.key) &&
         !isInternalConfigKey(row.key) &&
         !isApiProcessControlEnvKey(row.key) &&
         !invalidConfigKeyError(row.key) &&
@@ -5503,9 +5504,10 @@ export async function getResolvedConfig(
     }
   }
 
-  // The worker entrypoint exports resolved config before the runner starts.
+  // The worker entrypoint exports resolved config before the runner starts, so a
+  // legacy reserved row must not replace the deployment value.
   return Array.from(configMap.values())
-    .filter((config) => config.key.toUpperCase() !== TEST_MODE_ENV_KEY)
+    .filter((config) => !isReservedConfigKey(config.key))
     .sort((a, b) => a.key.localeCompare(b.key));
 }
 
@@ -8913,6 +8915,8 @@ export interface ApiKeyStatus {
   lastAuthFailureAt: string | null;
   lastValidationError: string | null;
   lastValidationFailedAt: string | null;
+  /** When the provider stops accepting the key; null when no expiry is known. */
+  expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -8943,6 +8947,8 @@ function rowToApiKeyStatus(row: ApiKeyStatusRow): ApiKeyStatus {
 export interface AvailableKeyIndicesResult {
   availableIndices: number[];
   rejectedIndices: number[];
+  /** Rejected indices whose key is past its expiry: no draw may take one. */
+  expiredIndices: number[];
   /** Indices excluded only by an active model-scoped window block (not key-wide). */
   modelBlockedIndices: number[];
   /** ISO of the earliest resetsAt among modelBlockedIndices, or null when none. */
@@ -9029,8 +9035,16 @@ export async function getAvailableKeyIndices(
   const spendCappedIndices = [
     ...new Set(rows.filter((r) => r.status === "rate_limited" && r.spendCap).flatMap(positionsOf)),
   ];
+  const expiredIndices = [
+    ...new Set(
+      rows.filter((row) => row.expiresAt !== null && row.expiresAt <= now).flatMap(positionsOf),
+    ),
+  ];
   const rejectedIndices = [
-    ...new Set(rows.filter((row) => row.lastValidationFailedAt !== null).flatMap(positionsOf)),
+    ...new Set([
+      ...rows.filter((row) => row.lastValidationFailedAt !== null).flatMap(positionsOf),
+      ...expiredIndices,
+    ]),
   ];
   for (const index of rejectedIndices) blockedIndices.add(index);
 
@@ -9117,6 +9131,7 @@ export async function getAvailableKeyIndices(
   return {
     availableIndices,
     rejectedIndices,
+    expiredIndices,
     modelBlockedIndices,
     seatBlockedIndices,
     spendCappedIndices,

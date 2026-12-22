@@ -417,7 +417,7 @@
       "scenarios": ["script-credential-bindings"]
     },
     "credential-pool": {
-      "description": "Worker key telemetry (usage, rate limit, auth bench, validation, windows) feeding the available/status read side and its pace ranking, pool-key config routes and Codex/Antigravity accounts.",
+      "description": "Worker key telemetry (usage, rate limit, auth bench, validation, windows) feeding the available/status read side and its pace ranking, pool-key config routes, Codex/Antigravity accounts and the Grok Build browser sign-in.",
       "scenarios": [
         "platform-keys",
         "platform-key-pace",
@@ -425,7 +425,8 @@
         "platform-pool-keys",
         "platform-codex-accounts",
         "platform-antigravity-accounts",
-        "antigravity-emulate-oauth"
+        "antigravity-emulate-oauth",
+        "grok-build-auth"
       ]
     },
     "extension-lead-gating": {

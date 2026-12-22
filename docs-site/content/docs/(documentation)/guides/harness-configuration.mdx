@@ -28,7 +28,7 @@ A **harness** is the runtime that drives the model: Claude Code, Codex, opencode
 | **DeepSeek Harness** | `dsh` | DeepSeek's `@deepseek-ai/dsh` CLI. A model's `openrouter/` prefix selects OpenRouter; bare IDs select DeepSeek's API |
 | **Amp** | `amp` | Sourcegraph's Amp CLI in execute mode. Amp selects the model for each mode on its service |
 | **Cursor** | `cursor` | Cursor's local Agent SDK runtime with Cursor-hosted models |
-| **Grok** | `grok` | xAI's Grok CLI, run as an ACP server with a fresh session home |
+| **Grok** | `grok` | A Grok Build plan through the Grok Build SDK, or xAI's Grok CLI with an API key |
 | **Mistral Vibe** | `vibe` | Mistral's `vibe-acp`, run as an ACP server on a pooled `MISTRAL_API_KEY`. See [Mistral Vibe](/docs/guides/provider-auth/vibe) |
 | **Antigravity** | `antigravity` | Google's `agy` CLI. See [Harness Providers](/docs/guides/harness-providers) |
 | **fx** | `fx` | Vercel Labs' fx agent, run as an ACP server on OpenRouter, OpenAI or Vercel AI Gateway keys |
@@ -52,7 +52,9 @@ HARNESS_PROVIDER=acp             →  ACPAdapter            →  spawns `ACP_TAR
 HARNESS_PROVIDER=dsh             →  DshAdapter            →  spawns `dsh` in headless JSON mode
 HARNESS_PROVIDER=amp             →  AmpAdapter            →  spawns `amp` in execute mode
 HARNESS_PROVIDER=cursor          →  CursorAdapter         →  creates a local Cursor SDK agent
-HARNESS_PROVIDER=grok            →  GrokAdapter           →  starts `grok agent` through ACP
+HARNESS_PROVIDER=grok            →  GrokAdapter           →  creates a local Grok Build SDK agent
+                                                            (plan), or starts `grok agent`
+                                                            through ACP (API key)
 HARNESS_PROVIDER=vibe            →  VibeAdapter           →  starts `vibe-acp` through ACP
 HARNESS_PROVIDER=antigravity     →  AntigravityAdapter    →  spawns `agy` CLI process
 HARNESS_PROVIDER=fx              →  FxAdapter             →  starts `fx acp` through ACP
@@ -707,11 +709,13 @@ for plans and key creation.
 
 ## Grok
 
-Set `HARNESS_PROVIDER=grok` and `XAI_API_KEY`, or `OPENROUTER_API_KEY` for an
-`openrouter/<id>` model. Tier defaults are `grok-build-0.1`, `grok-4.3`,
-`grok-4.6`, and `grok-4.7`. Reasoning effort becomes the Grok CLI's effort
-setting when the model supports it. Each session has a fresh `GROK_HOME`,
-includes swarm MCP, and has no live steering or native resume. See
+Set `HARNESS_PROVIDER=grok` and connect a Grok Build plan
+(`GROK_BUILD_API_KEY`, from **Connect → AI providers**), or set `XAI_API_KEY`,
+or `OPENROUTER_API_KEY` for an `openrouter/<id>` model. Tier defaults are
+`grok-4.3` for `smol` and `regular`, `grok-4.6`, and `grok-4.7`; a plan runs
+`grok-4.5` in place of `grok-4.3`. Reasoning effort applies when the model
+supports it. Each session includes swarm MCP and has no native resume. Live
+steering works on a plan only. See
 [Provider Auth: Grok](/docs/guides/provider-auth/grok) for route and billing
 details.
 
@@ -753,8 +757,8 @@ ACU usage.
 **DeepSeek Harness** suits direct DeepSeek or OpenRouter workloads when its
 model-prefix routing is configured deliberately. **Amp** is a managed-mode
 choice with queue-only steering. **Cursor** suits a Cursor account that needs
-native model effort controls and live steering. **Grok** suits xAI API models
-or OpenRouter models on the Grok CLI. **fx** suits OpenRouter, OpenAI or AI
+native model effort controls and live steering. **Grok** suits a Grok Build
+plan, or xAI API and OpenRouter models on the Grok CLI. **fx** suits OpenRouter, OpenAI or AI
 Gateway models with native steering. **Devin** runs work remotely in
 Cognition's cloud and bills in ACUs rather than worker-side tokens.
 

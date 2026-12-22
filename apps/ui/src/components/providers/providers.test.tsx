@@ -65,6 +65,7 @@ for (const path of [
   "hooks/use-autosave",
   "hooks/use-codex-device-flow",
   "hooks/use-copy-to-clipboard",
+  "hooks/use-grok-build-auth-flow",
   "hooks/use-minute-clock",
   "lib/ai-providers",
   "lib/config",
@@ -350,6 +351,73 @@ describe("ProviderSetupPanel: Codex device sign-in", () => {
     await settle();
     expect(text()).toContain("Signed in. The account joined the pool as slot 2.");
     expect(text()).toContain("ChatGPT account ending zz123");
+    await view.cleanup();
+  });
+});
+
+describe("ProviderSetupPanel: Grok browser sign-in", () => {
+  const grok = findAiProvider("grok-build")!;
+  const status = (value: string, extra = {}) =>
+    json({ status: value, email: null, keyExpiresAt: null, error: null, ...extra });
+
+  test("links to the sign-in page, waits, then lists the key with its expiry", async () => {
+    let answer: (r: Response) => void = () => {};
+    let keys: unknown[] = [];
+    routes["GET /api/config/pool-keys"] = () => json({ ...EMPTY_POOL("GROK_BUILD_API_KEY"), keys });
+    routes["POST /api/grok-build/auth"] = () =>
+      json({
+        flowId: "flow-1",
+        authorizationUrl: "https://login.test/approve",
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      });
+    routes["GET /api/grok-build/auth/flow-1"] = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    routes["DELETE /api/grok-build/auth/flow-1"] = () => json({ cancelled: true });
+    const view = await mount(<ProviderSetupPanel provider={grok} onOpenChange={() => {}} />);
+    await settle();
+    // A pasted key stays possible.
+    expect(document.body.querySelector('input[type="password"]')).not.toBeNull();
+
+    await click(button("Sign in with Grok"));
+    await settle();
+    const link = document.body.querySelector<HTMLAnchorElement>(
+      'a[href="https://login.test/approve"]',
+    );
+    expect(link?.target).toBe("_blank");
+    await act(async () => answer(status("pending")));
+    await settle();
+    expect(text()).toContain("Waiting for your approval.");
+    await click(button("Cancel"));
+    await settle();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+
+    await click(button("Sign in with Grok"));
+    await settle();
+    await act(async () => answer(status("expired")));
+    await settle();
+    expect(text()).toContain("The sign-in expired. Start again.");
+
+    await click(button("Try again"));
+    await settle();
+    const keyExpiresAt = "2099-03-22T12:00:00.000Z";
+    keys = [
+      {
+        index: 0,
+        suffix: "zz123",
+        status: "ok",
+        error: null,
+        checkedAt: null,
+        rateLimitedUntil: null,
+        expiresAt: keyExpiresAt,
+      },
+    ];
+    await act(async () => answer(status("complete", { email: "ops@acme.dev", keyExpiresAt })));
+    await settle();
+    expect(text()).toContain("Signed in as ops@acme.dev.");
+    expect(text()).toContain("Key ending zz123");
+    expect(text().match(/Expires Mar 22, 2099/g)).toHaveLength(2);
     await view.cleanup();
   });
 });
