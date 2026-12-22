@@ -58,9 +58,12 @@ const INSTALLED: Record<string, SqlQuery> = {
 const read = (db: ReadOnlyDb, tables: Record<string, SqlQuery>) =>
   Object.fromEntries(Object.entries(tables).map(([name, query]) => [name, db.query<Row>(query)]));
 
-/** IDs, times and the order of the write differ between two databases. `nextRunAt` has its own check. */
+/**
+ * IDs, times and the order of the write differ between two databases. `nextRunAt` has its own check.
+ * A schedule that comes due between the two boots sets `lastRunAt` in one database only.
+ */
 const PER_DATABASE =
-  /^(_rowid|id|key|scriptId|skillId|workflowId|nextRunAt|(created|updated|lastUpdated|changed)At)$/;
+  /^(_rowid|id|key|scriptId|skillId|workflowId|nextRunAt|lastRunAt|(created|updated|lastUpdated|changed)At)$/;
 
 /** A JSON column with sorted keys: the installer reads a definition through its schema first. */
 function comparable(value: unknown): string {
