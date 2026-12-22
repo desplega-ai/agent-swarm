@@ -1663,6 +1663,13 @@ async function migratedCredentials(
     const stored = [
       { ...own, scope: "agent", scopeId: agentId },
       { ...other, scope: "agent", scopeId: otherAgent },
+      // In its own scope, but agent-fs stays out of extension scripts.
+      {
+        key: "AGENT_FS_API_KEY",
+        value: `e2e-agent-fs-key-${ctx.nonce}-8123`,
+        scope: "agent",
+        scopeId: agentId,
+      },
       // The swarm API key and a person's token, each stored under a name that is not reserved.
       { key: `${prefix}_COPY`, value: fixtureSut.apiKey, scope: "global", scopeId: null },
       { key: `${prefix}_PERSON`, value: `Bearer ${user.token}`, scope: "global", scopeId: null },
