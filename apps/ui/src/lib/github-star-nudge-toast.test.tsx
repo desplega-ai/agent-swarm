@@ -23,7 +23,6 @@ mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({ state, userId }),
 }));
 mock.module("../hooks/use-config", () => ({ useConfig: () => ({ config: { apiUrl } }) }));
-mock.module("@/hooks/use-config", () => require("../hooks/use-config"));
 mock.module("@/hooks/use-dismissible-card", () => require("../hooks/use-dismissible-card"));
 const { GitHubStarNudge } = await import("./github-star-nudge-toast");
 

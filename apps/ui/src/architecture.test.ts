@@ -97,3 +97,9 @@ test("dependency checks include type imports, exports, dynamic imports and relat
     forbiddenDependencies(resolve(sourceRoot, "pages/setup/page.tsx"), 'import x from "./step"'),
   ).toEqual([]);
 });
+
+// Without the alias in `apps/ui/tsconfig.json`, `bun test --changed` drops every
+// `@/` import edge, so pull request CI skips the tests a change breaks.
+test("bun resolves the @/ alias to the dashboard sources", () => {
+  expect(Bun.resolveSync("@/lib/utils", sourceRoot)).toBe(resolve(sourceRoot, "lib/utils.ts"));
+});

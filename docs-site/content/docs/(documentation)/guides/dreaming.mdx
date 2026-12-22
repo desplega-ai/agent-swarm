@@ -1,9 +1,9 @@
 ---
 title: Dreaming
-description: Run, tune, review, and undo the seeded nightly self-improvement loop that edits agent profiles, memories, and skills from the day's work.
+description: Run, tune, review, and undo the seeded nightly self-improvement loop that edits agent profiles, memories, and skills from the day's work, and set up the weekly report.
 agent:
   offer: true
-  when: "Someone asks what the nightly dreaming run changed, how to configure or turn it off, or how to undo one of its changes"
+  when: "Someone asks what the nightly dreaming run changed, how to configure or turn it off, how to undo one of its changes, or how to set up the weekly dreaming report"
 ---
 
 Dreaming is a seeded workflow that makes the swarm a little better every night. Each active agent reports on its day, the lead turns those reports into a short, capped list of approved changes, guarded scripts apply them, and a final check re-reads every write. The result is a report you can read in the morning and a ledger you can roll back.
@@ -161,9 +161,49 @@ There is no spend cap. `dreaming-gather` compares the previous run's cost with t
 
 **Why a lead result is bound to the lead step.** The writes that need lead authority (`apply`, `trim-apply`, `hb-apply`, `memtax-create-apply`) run as agent tasks on the lead. Each task makes one `script-run` with `{"runId":"<run id>","fromRun":true}`. The script loads its inputs from the run's recorded steps, not from the caller, does the writes, stores the full result in `dreaming-v2` KV, and returns a pointer with the result's sha256. The next node reads the stored result only when its hash matches the pointer the engine recorded as the lead step's output.
 
-That check matters because any agent can write the `dreaming-v2` namespace. Without it, a forged KV entry could change what later steps believe was applied. The same reasoning covers inputs that come from pool workers: the long-term memory bullets are distilled on the lead, and apply accepts them only from a task the lead ran. The HEARTBEAT draft is accepted only at the exact path the lead's plan chose.
+That check matters because any agent can write the `dreaming-v2` namespace, except the `weekly/` keys of [weekly dreaming](#weekly-dreaming), which only a lead can write. Without it, a forged KV entry could change what later steps believe was applied. The same reasoning covers inputs that come from pool workers: the long-term memory bullets are distilled on the lead, and apply accepts them only from a task the lead ran. The HEARTBEAT draft is accepted only at the exact path the lead's plan chose.
 
 **Secrets.** Pre-images in `dreaming-v2` KV hold memory and profile text. The boot scrub sweep covers that whole namespace, so a value later registered as a secret is redacted there too.
+
+## Weekly dreaming
+
+`weekly-dreaming` is a second seeded workflow, with a schedule of the same name (Mondays, 00:00 UTC). It looks at a week from the user's side and sends one person a short report:
+
+- **Memory:** swarm memories that are stale, contradictory or duplicate. It fixes only high and medium findings that a live fact or the code proves, at most 40 per run.
+- **Friction:** how often the tracked person had to correct an agent, and why.
+- **Asks:** what all people asked for more than once, with a skill draft when no automation serves it.
+- **Spend and health:** cost against the week before, repeated failures, erroring schedules and idle skills.
+
+The workflow and the schedule seed disabled, whatever `SEED_AUTOMATIONS_ENABLED` says, because the run needs to know whose messages to read and where to send the result. Without a required setting the run fails at its first step, names what is missing, and writes and sends nothing.
+
+| Input | Default | Effect |
+| --- | --- | --- |
+| `trackedUserId` | empty, **required** | Swarm user id of the person whose messages the friction lane reads. |
+| `dmTarget` | empty, **required** | Slack user, DM or channel id that gets the summary and the skill approval card. |
+| `approverUserId` | empty | Swarm user id that approves skill installs. Empty means drafts are written and nothing is installed. |
+| `asksJudgeAgentId`, `frictionJudgeAgentId` | empty | Who judges these lanes. Empty leaves the task in the pool for any worker. |
+| `agentFsOrgId`, `agentFsDriveId` | empty | Where the files go. Empty means the default drive. The scripts write only to the lead's default drive, so another one is refused. |
+| `appUrl` | empty | Dashboard base URL for links in the report. Empty means ids and paths without links. |
+
+To start it:
+
+1. Give the lead agent-fs access. Every lane reads and writes files under `shared/weekly-dreaming/<run date>/`.
+2. As the lead or in the dashboard, set the inputs (`update-workflow`) and enable the workflow with `enabled: true`. Nothing starts it while the schedule is off.
+3. As the lead, run `trigger-workflow(id: "<weekly-dreaming workflow id>", triggerData: { "dryRun": true })` and read `report.md`. A dry run changes no memory, sends no message and opens no approval. It still writes its files to agent-fs, and its judge tasks still cost tokens.
+4. Turn on the schedule with `update-schedule(name: "weekly-dreaming", enabled: true)`.
+
+The run acts as the lead, and any agent can edit a workflow. So the first step stops the run when an agent that is not a lead saved the workflow last. Check the settings, save the workflow as the lead or a person, and start a new run.
+
+Any agent can write to the shared drive, so the files that lead to a write are bound by their sha256. The run applies memory findings only when the candidates file is the one the gather step wrote and the findings file is the one the judge reported, and installs a skill draft only when its file is unchanged since the approval opened.
+
+The lead judges the memory lane, because its findings are written with the lead's rights, and apply writes nothing when anyone else completed that task. The judge reads memories that any agent can write. Its prompt marks them as data, but no tool limit enforces that. Read the first reports before you leave the schedule on.
+
+Each memory is backed up in KV, where only a lead can change the backup, before its write and re-read after it. To undo one run, use the date in the report. The first call shows the plan:
+
+```
+script-run name="weekly-dreaming-rollback" scope="global" args={"runDate":"<YYYY-MM-DD>"}
+script-run name="weekly-dreaming-rollback" scope="global" args={"runDate":"<YYYY-MM-DD>","execute":true}
+```
 
 ## Related
 

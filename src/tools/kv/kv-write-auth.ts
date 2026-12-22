@@ -37,12 +37,10 @@ export function extensionKvAuthError(
 export async function kvWriteAuthError(
   namespace: string,
   info: { agentId: string | undefined; extension?: ExtensionPrincipal },
-  key?: string,
+  key: string,
 ): Promise<string | null> {
-  if (key) {
-    const reservedKeyErr = reservedRoomKeyError(key);
-    if (reservedKeyErr) return reservedKeyErr;
-  }
+  const reservedKeyErr = reservedRoomKeyError(key);
+  if (reservedKeyErr) return reservedKeyErr;
   // Decided from its grants alone: its own `extension:` namespace is Lead-only for others.
   if (info.extension) return extensionKvAuthError(info.extension, namespace);
   const reservedErr = reservedNamespaceError(namespace);
@@ -54,7 +52,7 @@ export async function kvWriteAuthError(
   if (namespace.startsWith("task:page:")) {
     return "task:page:* writes require a page-proxy request, not an MCP call";
   }
-  if (requiresLeadToWrite(namespace)) {
+  if (requiresLeadToWrite(namespace, key)) {
     const agent = info.agentId ? await getAgentById(info.agentId) : null;
     const allowed =
       info.agentId != null &&

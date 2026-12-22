@@ -40,7 +40,6 @@ mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({ state: "ready", userId: "user-1" }),
 }));
 mock.module("../../hooks/use-config", () => ({ useConfig: () => ({ config: { apiUrl: API } }) }));
-mock.module("@/hooks/use-config", () => require("../../hooks/use-config"));
 mock.module("@/hooks/use-dismissible-card", () => require("../../hooks/use-dismissible-card"));
 mock.module("@/pages/wrapped/data/access", () => require("../../pages/wrapped/data/access"));
 const { WrappedAutoOpen } = await import("./wrapped-auto-open");

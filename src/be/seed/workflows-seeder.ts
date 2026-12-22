@@ -64,6 +64,12 @@ import ralphLoopConfig from "../../../templates/workflows/ralph-loop/config.json
 import ralphLoopContent from "../../../templates/workflows/ralph-loop/content.md" with {
   type: "text",
 };
+import weeklyDreamingConfig from "../../../templates/workflows/weekly-dreaming/config.json" with {
+  type: "text",
+};
+import weeklyDreamingContent from "../../../templates/workflows/weekly-dreaming/content.md" with {
+  type: "text",
+};
 import type {
   AutomationIntegrationId,
   CooldownConfig,
@@ -139,6 +145,7 @@ const BUILT_IN_WORKFLOW_SOURCES: readonly WorkflowTemplateSource[] = [
   { config: asText(llmSafeReleaseContextConfig), content: asText(llmSafeReleaseContextContent) },
   { config: asText(prReviewStatusSweepConfig), content: asText(prReviewStatusSweepContent) },
   { config: asText(ralphLoopConfig), content: asText(ralphLoopContent) },
+  { config: asText(weeklyDreamingConfig), content: asText(weeklyDreamingContent) },
 ];
 
 function sortJson(value: unknown): unknown {

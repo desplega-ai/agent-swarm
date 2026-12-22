@@ -758,6 +758,10 @@
       "description": "The six seeded dreaming audit scripts (failure-taxonomy, script-latency-headroom, script-storm-scan, stalled-approvals-scan, workflow-silent-gate-scan, context-budget-gate) run with default args on either engine; the seeded dreaming workflow runs each as a node before gather; gather reads this run's node output, else the latest standalone run that has output; failure-taxonomy adds classes configured in KV and reports invalid ones.",
       "scenarios": ["script-dreaming-audits"]
     },
+    "weekly-dreaming": {
+      "description": "The seeded weekly-dreaming workflow and schedule arrive disabled with empty settings. Without the required settings a run stops at its first step, writes no file and sends nothing. A dry run reaches the apply step and changes no memory, sends no message and opens no approval. A live run applies only a proven finding behind a KV backup, verifies it, posts one Slack message, and installs only the skill draft the approver ticked; weekly-dreaming-rollback restores the memory, once. Settings saved by a worker stop the run at its first step, apply refuses findings from a memory task that no lead completed, and a write without a ledger entry is reported with the rollback step.",
+      "scenarios": ["workflow-weekly-dreaming"]
+    },
     "script-procmem-mine": {
       "description": "The seeded procmem-mine script clusters completed tasks by the tool calls in their session logs (Postgres; SQLite returns ok false and an empty top), and the seeded dreaming workflow runs it between the report merge and the Lead synthesis, handing the top clusters to synthesis. Steps keep their logged order across iterations. An upgrade replaces the hand-promoted prototype, so synthesis reads an explicit ok.",
       "scenarios": ["script-procmem-mine", "upgrade-procmem-mine"]
