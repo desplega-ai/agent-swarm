@@ -29,6 +29,7 @@ import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { parseUserAvatar } from "./db/users/avatar";
 import { applyDefaultRole } from "./rbac-roles";
 import { memoizedRead } from "./request-memo";
 import { getStorage } from "./storage";
@@ -107,6 +108,7 @@ function rowToUser(row: UserRow): User {
     metadata: row.metadata ? (JSON.parse(row.metadata) as Record<string, unknown>) : undefined,
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
+    avatar: parseUserAvatar(row.avatar),
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
