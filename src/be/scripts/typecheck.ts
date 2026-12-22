@@ -707,6 +707,7 @@ export interface SwarmSdk {
   extension_catalog(args?: Record<string, never>): Promise<unknown>;
   extension_install(args: { template: string; priority?: number; config?: Record<string, unknown> } | { manifest: Record<string, unknown>; files: Record<string, string>; priority?: number; config?: Record<string, unknown> }): Promise<unknown>;
   extension_list(args?: { enabledOnly?: boolean }): Promise<unknown>;
+  extension_search(args?: { query?: string; category?: string; limit?: number }): Promise<unknown>;
   extension_delete(args: { id: string }): Promise<unknown>;
   extension_enable(args: { id: string }): Promise<unknown>;
   extension_disable(args: { id: string }): Promise<unknown>;

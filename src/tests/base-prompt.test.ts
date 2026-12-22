@@ -45,6 +45,7 @@ const ENV_KEYS = [
   "DASHBOARD_URL",
   "SCRIPTS_ONLY_MCP",
   "UI_SPEC_ENABLED",
+  "AS_FF_MARKETPLACE",
 ] as const;
 
 const originalEnv = new Map<string, string | undefined>(
@@ -671,6 +672,46 @@ describe("getBasePrompt: size budget", () => {
       mcpServers: ["linear"],
     });
     expect(result.length).toBeLessThan(120_000);
+  });
+});
+
+describe("getBasePrompt: lead extension pointer", () => {
+  const POINTER = "load the `extension-discovery` skill";
+  const lead: BasePromptArgs = {
+    ...minimalArgs,
+    role: "lead",
+    traits: localTraits,
+    serverCapabilities: ["core", "scripts"],
+  };
+
+  beforeEach(() => {
+    process.env.AS_FF_MARKETPLACE = "true";
+  });
+
+  test("a lead gets one line under 70 words, also while its skill list is unknown", async () => {
+    const line = (await getBasePrompt(lead)).split("\n").find((text) => text.includes(POINTER));
+    expect(line?.split(/\s+/).length).toBeLessThan(70);
+    const withSkill = {
+      ...lead,
+      skillsSummary: [{ name: "extension-discovery", description: "" }],
+    };
+    expect(await getBasePrompt(withSkill)).toContain(POINTER);
+  });
+
+  test.each<[string, Partial<BasePromptArgs>]>([
+    ["a worker", { role: "worker" }],
+    ["a lead without MCP", { traits: remoteTraits }],
+    ["a server without the scripts capability", { serverCapabilities: ["core"] }],
+    ["a server that does not report its capabilities", { serverCapabilities: undefined }],
+    ["a lead without the skill", { skillsSummary: [{ name: "commit", description: "" }] }],
+  ])("%s gets no line", async (_label, args) => {
+    expect(await getBasePrompt({ ...lead, ...args })).not.toContain(POINTER);
+  });
+
+  test.each([undefined, "false"])("AS_FF_MARKETPLACE %s: no line", async (value) => {
+    if (value === undefined) delete process.env.AS_FF_MARKETPLACE;
+    else process.env.AS_FF_MARKETPLACE = value;
+    expect(await getBasePrompt(lead)).not.toContain(POINTER);
   });
 });
 

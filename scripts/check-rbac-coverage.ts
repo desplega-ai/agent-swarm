@@ -107,6 +107,8 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "proxies to /api/extensions which enforces extension.write / GET is ungated",
   "src/tools/extension-list.ts":
     "proxies to /api/extensions which enforces extension.write / GET is ungated",
+  "src/tools/extension-search.ts":
+    "read-only proxy to GET /api/extensions/catalog and /registry, which are ungated like GET /api/extensions",
   "src/tools/model-profiles/check-model-profile.ts":
     "read-only, like the ungated GET /api/agents/{id}/profile-check",
   "src/tools/model-profiles/list-model-profiles.ts":

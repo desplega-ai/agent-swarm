@@ -36001,6 +36001,8 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+            /** @description The extension is installed from the catalog with an older version. */
+            updateAvailable: boolean;
             listing: components["schemas"]["ResolvedExtensionListing"];
         };
         ResolvedExtensionListing: {

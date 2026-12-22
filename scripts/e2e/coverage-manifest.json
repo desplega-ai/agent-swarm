@@ -505,7 +505,7 @@
       "scenarios": ["extension-unchanged-install"]
     },
     "extension-registry": {
-      "description": "The remote extension registry against a local stand-in: the list passes q, category and limit, hides catalog names and shows the installed state and an available update; agents (over HTTP, MCP and in a task of an admin), the operator key and a page session get 403 with the marketplace link and never reach the registry; another content hash, a catalog name and an unknown version install nothing; an admin install stores source registry with its grants and an update activates; a broken, stopped or empty registry leaves the built-in catalog working",
+      "description": "The remote extension registry against a local stand-in: the list passes q, category and limit, hides catalog names and shows the installed state and an available update; `extension-search` gives every agent both lists with the marketplace link, and the built-in one alone when the registry is down or off; while `AS_FF_MARKETPLACE` is off it gives no link and no registry item, and agents do not get the `extension-discovery` skill; agents (over HTTP, MCP and in a task of an admin), the operator key and a page session get 403 with the marketplace link and never reach the registry; another content hash, a catalog name and an unknown version install nothing; an admin install stores source registry with its grants and an update activates; a catalog extension whose content is older shows an available update, and an inline one of the same name does not; a broken, stopped or empty registry leaves the built-in catalog working",
       "scenarios": ["extension-registry"]
     },
     "extension-asset-ownership": {
