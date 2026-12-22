@@ -211,6 +211,18 @@ describe("installGrantsNotice", () => {
     );
   });
 
+  test("a staged version names the calls that no grant can be matched to", () => {
+    const call = 'ctx.swarm.kv_get({ key: "k" }) (hooks.ts:6, its namespace is not known)';
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "legacy" },
+          ops({ unmapped: [call] }),
+        ),
+      )?.reason,
+    ).toBe(`No grant can be matched to these calls, so they may be denied: ${call}.`);
+  });
+
   test("the active version of a legacy install ignores grants: no warning", () => {
     expect(
       installGrantsNotice(

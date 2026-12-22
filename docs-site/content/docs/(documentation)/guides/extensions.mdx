@@ -444,6 +444,8 @@ A lead that may activate does the same.
 Otherwise the new version stays staged and the current version keeps running: an admin activates it, or grants the staged version first.
 The install response names the operations that wait for an admin in `waitingOperations`.
 Code that uses an unsupported operation always stays staged.
+Without an admin or catalog content, so does code with a call that no grant can be matched to, for example `ctx.swarm.kv_incr` on a namespace that does not start with `ext:`, or `const s = ctx.swarm`.
+The response names each such call with its file and line. Write calls as `ctx.swarm.<method>(...)`, with a literal `ext:` namespace, to avoid the wait.
 
 ### An upgrade keeps its grants
 
@@ -455,7 +457,7 @@ Version 13 becomes active at once with those two grants.
 If version 13 also calls `slack_post`, it stays staged, and the response names only `slack-post`.
 
 - An extension with `identityMode: legacy` has no grants yet. It keeps the operations that the code of its active version uses.
-- A grant that an admin removed stays removed, until an admin grants it again. This also holds for a removal on a staged version and on a legacy installation.
+- A grant that an admin removed stays removed, until an admin grants it again. This also holds for a removal on a staged version and on a legacy installation. A `PUT` list is complete: an operation that the version's code uses and the list leaves out counts as removed.
 - A rollback to an older version keeps nothing. `force: true` keeps only `task-content-read`.
 - `memory-store` and `memory-edit` are not kept while an edited copy of a seeded memory script exists.
 - The response lists the kept grants in `carriedGrants`. The run log names each one with its reason in a `lifecycle.runtime-grants.carried` row.

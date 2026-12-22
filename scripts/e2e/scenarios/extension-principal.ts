@@ -42,7 +42,8 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * A legacy install (from before migration 463, prepared in a fixture) behaves as before: it
  * acts through its `ext:` agent with Lead equivalence and only records denials, also after a
  * rollback to an older legacy version. A new version that uses the same operations activates at
- * once and keeps them as grants, without an admin. After an admin removed one, the new version
+ * once and keeps them as grants, without an admin. A gate whose KV call no grant covers stays
+ * staged instead, and the legacy version keeps blocking. After an admin removed one, the new version
  * stays staged, and activating it is refused with 409 until an admin grants that version. Then
  * it runs as the extension, with the state of its legacy agent copied into its own namespace,
  * and no new agent. A rollback to a legacy version keeps it a principal: that version needs its
@@ -1584,6 +1585,25 @@ async function reinstallAfterRollback(ctx: ScenarioContext, mark: string): Promi
   }
 }
 
+/** A gate on tasks whose text holds `<mark>-bad`. The extension itself may not write `gate-stats`. */
+function unmappedGateHooks(mark: string, comment: string): string {
+  return `
+import { block, type SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", async (event, ctx) => {
+    // ${comment}
+    if (!event.description.includes("${mark}-bad")) return;
+    await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
+    const count = await ctx.swarm.kv_incr({ namespace: "gate-stats", key: "total" });
+    if (count.success) return block("unmapped gate");
+  });
+};
+
+export default extension;
+`;
+}
+
 async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
@@ -1594,6 +1614,7 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
   const keepMark = `${mark}k`;
   const keepName = `e2e-legacy-keep-${mark}`;
   const keepId = `legacy-keep-${mark}`;
+  const unmappedName = `e2e-legacy-unmapped-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
     const legacyFixture = await legacyExtensionsFixture(`extension-principal-${mark}`, [
@@ -1620,6 +1641,13 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
         name: keepName,
         manifest: manifest(keepName, "1.0.0"),
         files: { "hooks.ts": hooks(keepMark, "keep-legacy") },
+        enabled: true,
+      },
+      {
+        id: `legacy-unmapped-${mark}`,
+        name: unmappedName,
+        manifest: manifest(unmappedName, "1.0.0"),
+        files: { "hooks.ts": unmappedGateHooks(mark, "first") },
         enabled: true,
       },
       {
@@ -1735,6 +1763,26 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
       "the upgraded install runs as itself with the kept grant",
       "keep-v2: checked 1",
     );
+
+    // ---------------------------------------------------------------- a call that no grant covers holds the upgrade
+    const badTask = () => api("POST", "/api/tasks", { body: { task: `${mark}-bad task` } });
+    expectStatus(await badTask(), [422], "the legacy gate blocks a bad task");
+    const heldUpgrade = await api("POST", "/api/extensions/install", {
+      body: {
+        manifest: manifest(unmappedName, "1.1.0"),
+        files: { "hooks.ts": unmappedGateHooks(mark, "only this comment changed") },
+      },
+    });
+    expectStatus(heldUpgrade, [200], "install the same gate with another comment");
+    const held = asRecord(heldUpgrade.json);
+    const waitingCalls = held.waitingOperations as string[];
+    expect(
+      asRecord(held.extension).activeVersion === 1 &&
+        waitingCalls.length === 1 &&
+        waitingCalls[0]?.includes("ctx.swarm.kv_incr") === true,
+      `the upgrade did not wait for its KV call: ${JSON.stringify(held)}`,
+    );
+    expectStatus(await badTask(), [422], "the gate still blocks a bad task");
 
     // ---------------------------------------------------------------- an upgrade waits for a removed grant
     // An admin takes db-query away from the legacy install: no upgrade brings it back.
