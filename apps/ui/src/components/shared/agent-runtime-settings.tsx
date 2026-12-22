@@ -111,6 +111,8 @@ const DEVIN_CREDENTIAL_KEYS = ["DEVIN_API_KEY", "DEVIN_ORG_ID"];
 const CREDENTIAL_KEYS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
   "OPENAI_API_KEY",
   "OPENROUTER_API_KEY",
   "CODEX_OAUTH",
@@ -299,6 +301,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const catalogQuery = useModelsCatalog();
   const snapshotLoaded = useModelsSnapshot();
   const liveCatalog = catalogQuery.data?.providers ?? null;
+  const claudeWorkerReady = agent.harnessProvider === "claude" && agent.credStatus?.ready === true;
   const getModelGroups = useCallback(
     (targetHarness: LocalHarnessProvider) =>
       modelGroupsForHarness(
@@ -309,6 +312,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
         liveCatalog,
         liveOpencodeGoModels,
         targetHarness === "pi" ? reportedPiModelIds : null,
+        claudeWorkerReady,
       ),
     [
       configs,
@@ -317,6 +321,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
       liveCatalog,
       liveOpencodeGoModels,
       reportedPiModelIds,
+      claudeWorkerReady,
     ],
   );
   const groups = useMemo(() => getModelGroups(harness), [getModelGroups, harness]);
