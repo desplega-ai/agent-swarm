@@ -955,7 +955,8 @@ function preserveRedactedConfigValues(
  * This prevents agents from using that key to bypass the route's declared RBAC permission.
  *
  * A dashboard on the operator key acts as the user it picked (`X-Swarm-User-Id`) when that user
- * is an admin, so a grant names a person. Any other picked user leaves the request the operator's.
+ * is an admin (with RBAC off: any active user), so a grant names a person. Any other picked user
+ * leaves the request the operator's.
  */
 async function extensionPrincipal(
   req: IncomingMessage,

@@ -225,6 +225,13 @@ export const extensionRegistry: Scenario = {
           headers: { "X-Source-Task-ID": taskId },
         }),
         "the shared key": await install(v1, {}),
+        "the shared key as a picked viewer": await install(v1, {
+          headers: { "X-Swarm-User-Id": viewerId },
+        }),
+        "the Lead that names an admin": await install(v1, {
+          agentId: leadId,
+          headers: { "X-Swarm-User-Id": admin.userId },
+        }),
         "a page that an admin opened": await install(
           v1,
           { apiKey: null, headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId } },
@@ -285,8 +292,9 @@ export const extensionRegistry: Scenario = {
       expect(rows().length === 0, "a refused install wrote a row");
 
       // ── An admin installs, then upgrades ─────────────────────────────────────
-      const installed = await install(v1);
-      expectStatus(installed, [200], "an admin installs from the registry");
+      // The first install comes from a dashboard on the operator key, with the admin picked in it.
+      const installed = await install(v1, { headers: { "X-Swarm-User-Id": admin.userId } });
+      expectStatus(installed, [200], "a picked admin installs from the registry");
       const extension = asRecord(asRecord(installed.json).extension);
       const id = asString(extension.id, "extension id");
       cleanup.add("uninstall the extension", async () => {
