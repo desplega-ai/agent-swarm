@@ -187,13 +187,55 @@ Never hand-edit either file.
 
 ### Built-in extension groups
 
-Every seeded script, skill, workflow, and schedule belongs to one built-in package in
+Every seeded script, skill, workflow, and schedule belongs to one built-in extension in
 `src/be/extensions/builtin-groups.ts`. `src/be/extensions/builtin-catalog.ts` composes their
 in-memory catalog entries (`manifest`, `files`, and `BuiltinAssetMetadata`) from the embedded
 seed sources. Whenever you add, rename, or retire a seeded asset, update
 `src/be/extensions/builtin-groups.ts` and run `bun run check:builtin-extension-groups`
-(`--print` prints the full grouping table). The existing seeders remain the active boot path
-until the built-in boot installer lands in a later PR.
+(`--print` prints the full grouping table). The seeders are the default boot path. The boot
+installer below replaces them behind a switch.
+
+### Boot installer of the built-in extensions
+
+Experimental, off by default. `BUILTIN_EXTENSIONS_INSTALL=true` makes the API install the six built-in extensions at boot (`src/be/extensions/builtin-install.ts`) in place of the script, skill, workflow and schedule seeders. The agent-fs seeder still runs. Set the switch in the environment before the first boot of a new swarm. With the switch off, the boot is as before and makes no extra query.
+
+The installer decides from stored state only (`mayInstall`):
+
+| Database | With the switch on |
+|---|---|
+| Fresh: no agent, task, script, skill, workflow, schedule or extension, and no `seed_state` row of a content seeder | Installs |
+| Has an extension with `source: "builtin"` (the installer set it up before) | Updates it to the content of the release. Unchanged content writes nothing |
+| Anything else (a swarm in use) | Refuses, logs one line, and the seeders run. The installer does not adopt an existing swarm |
+
+- Order: `swarm-core` first, then the optional extensions. Checks run before the transaction. Then one transaction for each extension writes its version and assets, and enables it.
+- Failure: that extension keeps its previous state, and the boot continues. If `swarm-core` fails, the others are deferred. The log names what is missing, with the prefix `[builtin-extensions]`. The run log has an entry `lifecycle.boot-install.failed` or `lifecycle.boot-install.deferred`, on the extension itself or on `swarm-core`. With neither installed, only the log has it. The next boot tries again. After a failed first boot with nothing installed, an agent that registers makes the database "in use", and the next boot runs the seeders.
+- Identity: assets have no creating agent and no creating user, as seeded assets do. See "Execution rules of built-in assets".
+- Seed switches: `SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED` and `SEED_SCHEDULES_ENABLED` leave out that kind and keep what is there. `SEED_AUTOMATIONS_ENABLED` decides whether a new workflow or schedule arrives on. A schedule is not created while the kind of its target is off and the target is missing.
+- Several API processes: on SQLite the write transactions are serial, so the second process finds the extension and writes nothing. On PostgreSQL only one API process can hold the database.
+- `bun run seed:scripts` runs the seeders whatever the switch says. Do not run it on a swarm that the installer set up.
+
+Differences from a seeded swarm:
+
+- `GET /api/extensions` lists the six extensions, and their assets are locked. An edit needs a detach, and a built-in asset refuses a detach.
+- One bad script fails its whole extension. The seeder skips only that script.
+- An update moves the cron of a schedule that the operator did not change. The seeder never does. If the schedule kind was off during the release that changed the cron, the schedule keeps its old cron.
+- An update that changes the timing of a schedule whose time zone is a parameter without a value turns the schedule off.
+
+#### Turn the switch off
+
+At the next boot the seeders run again. They find the same content and change nothing. The six extensions stay installed and enabled, and still lock their assets. This holds until a release changes the content of an asset:
+
+- The seeders update the script or workflow, so it no longer has the proof of a built-in asset. A run of that script, and a schedule that needs it, is then refused.
+- With the switch on again in that same release, the installer takes the update over, and the asset runs again. An asset that the seeders added in the meantime stays outside the extension. After one more release, the installer reads the seeder's update as an edit of the user and no longer updates that asset.
+
+So do not leave the switch off with the extensions installed. To go back to a seeded swarm, stop the API, back up the database, and delete the extension rows. The assets stay, with their settings and history:
+
+```sql
+PRAGMA foreign_keys = ON; -- SQLite only: the sqlite3 shell has it off, and the delete must cascade
+DELETE FROM extensions WHERE source = 'builtin';
+```
+
+Start the API with the switch off. The seeders record the assets as theirs. The installer refuses this database from then on.
 
 ### Built-in extensions and reserved names
 
@@ -633,7 +675,7 @@ An image from before migration 466 does not know the `app` asset kind. Its stric
 
 An image from before migration 465 does not know agent profiles. Its strict manifest schema refuses `assets.agentProfiles`, and it has no asset adapter for the `agent-profile` kind, so it cannot load, update or uninstall an installation that ships profiles. Its supervisor also gives a worker created from a profile the global `TEMPLATE_ID` again. Before you roll the image back past this release, uninstall every extension that ships agent profiles (an `agent-profile` row in its assets). Workers created from a profile keep their copy.
 
-An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. No built-in extensions are installed by boot yet, so rollback requires no extra step until the built-in boot installer is enabled.
+An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. It has no execution rules for built-in assets, so a swarm that the boot installer set up must first go back to a seeded swarm (see "Turn the switch off"). A swarm without the switch needs no extra step.
 
 ### Provenance (`extensions.source`)
 

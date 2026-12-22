@@ -55,6 +55,10 @@ const PAGE_ROWS = 1000;
 // shortcut: reads at most 5 pages (5,000 asks) of one requester's history, raise it when a requester outgrows that inside lookbackDays.
 const MAX_PAGES = 5;
 const LEDGER_NS = "workflow-suggest";
+/** SQL: the workflow `w` ships with the swarm, written by the seeder or by a built-in extension. */
+const SEEDED = `(EXISTS (SELECT 1 FROM seed_state s WHERE s.kind = 'workflow' AND s.key = w.name)
+  OR EXISTS (SELECT 1 FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
+    WHERE a.kind = 'workflow' AND a."assetId" = w.id AND e.source = 'builtin'))`;
 
 const STOPWORDS = new Set(
   "the and for you your are was were with that this these those from have has had not but can could would should will just also into onto about what when where which who why how all any our ours its it's they them their then than there here out get got make made like want need needs use using let lets let's plz pls please thanks thank yes yeah okay sure now new one more some very much really still too via per each every same other another tbh btw".split(
@@ -257,7 +261,7 @@ export default async function workflowSuggestScan(args: any, ctx: any) {
     `SELECT COUNT(DISTINCT r."workflowId") AS workflows, COUNT(*) AS runs
        FROM workflow_runs r JOIN workflows w ON w.id = r."workflowId"
       WHERE r."startedAt" >= $1
-        AND NOT EXISTS (SELECT 1 FROM seed_state s WHERE s.kind = 'workflow' AND s.key = w.name)`,
+        AND NOT ${SEEDED}`,
     [weekAgo],
   );
   // shortcut: a seeded workflow the operator edited still counts as seeded, compare seed_state."seededHash" when that matters.
@@ -268,7 +272,7 @@ export default async function workflowSuggestScan(args: any, ctx: any) {
   const tokens = askTokens(current.task);
   const all = await q(
     `SELECT w.id, w.name, w.description, w.enabled, w.triggers, w.requires,
-            (SELECT COUNT(*) FROM seed_state s WHERE s.kind = 'workflow' AND s.key = w.name) AS seeded
+            CASE WHEN ${SEEDED} THEN 1 ELSE 0 END AS seeded
        FROM workflows w LIMIT 1000`,
   );
   const ranked = all
