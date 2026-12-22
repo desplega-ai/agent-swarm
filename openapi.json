@@ -24190,15 +24190,16 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "plan": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  },
                   "slot": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 100
                   }
-                },
-                "required": [
-                  "code"
-                ]
+                }
               }
             }
           }
@@ -24216,7 +24217,8 @@
                       "enum": [
                         "complete",
                         "failed",
-                        "expired"
+                        "expired",
+                        "select_plan"
                       ]
                     },
                     "slot": {
@@ -24232,6 +24234,12 @@
                     },
                     "error": {
                       "type": "string"
+                    },
+                    "plans": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -24405,6 +24413,7 @@
                             "enum": [
                               "consumer",
                               "enterprise",
+                              "gcp",
                               null
                             ]
                           },
@@ -24554,6 +24563,7 @@
                             "enum": [
                               "consumer",
                               "enterprise",
+                              "gcp",
                               null
                             ]
                           },
@@ -24696,6 +24706,7 @@
                             "enum": [
                               "consumer",
                               "enterprise",
+                              "gcp",
                               null
                             ]
                           },

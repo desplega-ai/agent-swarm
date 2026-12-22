@@ -372,6 +372,7 @@ describe("Antigravity OAuth CLI-backed flow and accounts RBAC", () => {
   test("drives unified CLI sign-in with and without plan selection and cancels cleanly", async () => {
     const dir = makeTempDir("fake-agy-login-");
     const fakeAgy = join(dir, "agy");
+    const pidFile = join(dir, "agy.pid");
     const bunPath = process.execPath;
 
     const script = `#!${bunPath}
@@ -379,6 +380,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 if (process.argv.slice(2).join(" ") !== "login --no-browser") process.exit(98);
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 
 // Verify API secrets never leak into the spawned agy login process env.
 if (process.env.SECRETS_ENCRYPTION_KEY || process.env.API_KEY) {
@@ -492,6 +494,34 @@ process.exit(0);
         authMethod: "gcp",
         tier: "gcp-ge-standard-tier",
       });
+
+      // Cancel at the plan prompt: the CLI exits and no later choice is accepted.
+      const abandonedStart = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      const abandoned = (await abandonedStart.json()) as { flowId: string };
+      const abandonedPath = `/api/antigravity-oauth/auth/${abandoned.flowId}`;
+      const earlyPlan = await apiRequest(`${abandonedPath}/complete`, {
+        method: "POST",
+        body: { plan: 1 },
+      });
+      expect(earlyPlan.status).toBe(400);
+      const prompted = await apiRequest(`${abandonedPath}/complete`, {
+        method: "POST",
+        body: { code: "business-code", slot: 4 },
+      });
+      expect(await prompted.json()).toMatchObject({ status: "select_plan" });
+      const cliPid = Number(await Bun.file(pidFile).text());
+      expect(() => process.kill(cliPid, 0)).not.toThrow();
+      const abandonedCancel = await apiRequest(abandonedPath, { method: "DELETE" });
+      expect(await abandonedCancel.json()).toEqual({ cancelled: true });
+      expect(() => process.kill(cliPid, 0)).toThrow();
+      const latePlan = await apiRequest(`${abandonedPath}/complete`, {
+        method: "POST",
+        body: { plan: 2 },
+      });
+      expect(latePlan.status).toBe(404);
 
       // 2. Start another flow and cancel it via DELETE.
       const start2 = (await (

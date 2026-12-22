@@ -430,7 +430,13 @@ function AntigravitySignIn() {
                   {plan}
                 </Button>
               ))}
-              <Button type="button" size="sm" variant="ghost" onClick={() => void cancel()}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => void cancel()}
+                disabled={flow.submitting}
+              >
                 Cancel
               </Button>
             </div>
