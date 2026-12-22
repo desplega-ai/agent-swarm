@@ -81,9 +81,11 @@ export interface MarketplacePackage {
   /** What the operator must know before the extension is on. */
   enableWarning: string | null;
   readme: string | null;
-  /** What the registry says about the code of its extension. The list has no manifest. */
+  /** What the registry says about the code of its extension, and its images. The list has no manifest. */
   listed:
-    | (Pick<ExtensionRegistryListing, "hooks" | "events"> & { manifest?: ExtensionManifest })
+    | (Pick<ExtensionRegistryListing, "hooks" | "events" | "icon" | "cover"> & {
+        manifest?: ExtensionManifest;
+      })
     | null;
   installed: InstalledPackage | null;
   update: PackageUpdate | null;
@@ -208,7 +210,7 @@ export function catalogPackage(
   };
 }
 
-/** The registry sends no icon image yet: a glyph for the categories that it uses. */
+/** The glyphs of the registry categories, for a listing with no icon image. */
 const REGISTRY_ICONS: Record<string, LucideIcon> = {
   Notifications: Bell,
   Governance: ShieldCheck,

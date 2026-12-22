@@ -28,7 +28,7 @@ export interface RateLimitWindowInfo {
     Record<"durationMins" | "resetsAt" | "label" | "normalModelSlug", string>
   >;
   durationMins?: number;
-  source?: "claude" | "codex" | "antigravity";
+  source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
   limitId?: string;
   label?: string;
   normalModelSlug?: string;

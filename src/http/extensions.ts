@@ -925,7 +925,7 @@ async function refuseRegistryInstall(
 }
 
 /** Fetch and verify the content of one registry version, to install it or to show it. */
-async function registryContent(registry: NonNullable<ExtensionInstallBody["registry"]>) {
+async function registryInstallSource(registry: NonNullable<ExtensionInstallBody["registry"]>) {
   const { name, version, contentHash } = registry;
   if (isShippedExtensionName(name)) {
     throw new ExtensionRegistryError(
@@ -1156,7 +1156,7 @@ export async function handleExtensions(
       source = { manifest: inlineManifest, files: inlineFiles };
       installSource = "inline";
     } else if (registry) {
-      const fetched = await registryContent(registry).catch((error) =>
+      const fetched = await registryInstallSource(registry).catch((error) =>
         respondRegistryError(res, error),
       );
       if (!fetched) return true;
@@ -1477,8 +1477,8 @@ export async function handleExtensions(
   if (registryVersionRoute.match(req.method, pathSegments)) {
     const parsed = await registryVersionRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const content = await registryContent({ ...parsed.params, ...parsed.query }).catch((error) =>
-      respondRegistryError(res, error),
+    const content = await registryInstallSource({ ...parsed.params, ...parsed.query }).catch(
+      (error) => respondRegistryError(res, error),
     );
     if (content) registryVersionRoute.respond(res, 200, content);
     return true;
