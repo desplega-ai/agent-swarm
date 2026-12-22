@@ -170,7 +170,7 @@ const VersionRuntimeOperationsSchema = z
     unmapped: z
       .array(z.string())
       .describe(
-        "Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, and a KV or memory call whose namespace or scope no grant covers or the code does not show. In principal mode they may be denied. Without consent, a version with one stays staged.",
+        "Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. Without consent, a version with one stays staged.",
       ),
   })
   .openapi("ExtensionVersionRuntimeOperations");
@@ -694,7 +694,7 @@ const runtimeGrantsPutRoute = route({
   pattern: ["api", "extensions", null, "runtime-grants"],
   operationId: "extensions_runtime_grants_replace",
   summary: "Replace the runtime grants of an extension",
-  description: `Replaces the grants of one stored version with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. An empty list revokes that version's grants. Send \`version\` and \`contentHash\` of the version you reviewed: \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`, its \`staged\` version before an upgrade, or any other stored version from \`GET /api/extensions/{id}/versions\` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, \`PATCH\` or \`DELETE\` removed. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
+  description: `Replaces the grants of one stored version with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without \`task-content-read\` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send \`version\` and \`contentHash\` of the version you reviewed: \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`, its \`staged\` version before an upgrade, or any other stored version from \`GET /api/extensions/{id}/versions\` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, \`PATCH\` or \`DELETE\` removed. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
   tags: ["Extensions"],
   params: idParamsSchema,
   body: z
@@ -1128,7 +1128,7 @@ export async function handleExtensions(
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     const updatedBy = await resolveHttpAuditUserId(req, writerAgentId);
     const contentHash = bundleContentHash(validation.manifest, canonicalFiles(source.files));
-    const scanned = scanRuntimeOperations(source.files);
+    const scanned = scanRuntimeOperations(source.files, validation.manifest.assets.hooks);
     // Install is consent: a caller who may grant, or catalog content of this image, grants the
     // operations the code uses. The grants are written in the install transaction.
     const consent: GrantConsent | null =

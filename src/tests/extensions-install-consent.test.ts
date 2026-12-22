@@ -43,6 +43,7 @@ import {
 } from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
 import { handleExtensions } from "../http/extensions";
+import { invokeToolInProcess } from "../http/mcp-bridge";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { decide, type PermissionVerb } from "../rbac";
 import { registerExtensionActivateVersionTool } from "../tools/extension-activate-version";
@@ -1583,10 +1584,10 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     });
   });
 
-  test("a legacy extension keeps task content only when the new code reads it", async () => {
-    const reader = async (name: string, version: string) => {
-      const base = await bundle(name, [], version);
-      const hooks = `import type { SwarmExtension } from "swarm-extension";
+  /** A bundle whose hook reads the task text: it uses `task-content-read`. */
+  const reader = async (name: string, version: string) => {
+    const base = await bundle(name, [], version);
+    const hooks = `import type { SwarmExtension } from "swarm-extension";
 const extension: SwarmExtension = (api) => {
   api.on("post.task.completed", async (event, ctx) => {
     if (event.task.task?.includes("x")) await ctx.state.incr("hit");
@@ -1594,8 +1595,10 @@ const extension: SwarmExtension = (api) => {
 };
 export default extension;
 `;
-      return { ...base, files: { "hooks.ts": hooks } };
-    };
+    return { ...base, files: { "hooks.ts": hooks } };
+  };
+
+  test("a legacy extension keeps task content only when the new code reads it", async () => {
     for (const reads of [true, false]) {
       const name = `keep-content-${reads}`;
       const v1 = await reader(name, "1.0.0");
@@ -1650,6 +1653,104 @@ export default extension;
       'log({ scope: "swarm" }); // ctx.swarm[x]',
     ]) {
       expect([source, unmapped(source)]).toEqual([source, []]);
+    }
+  });
+
+  test("the scan counts ctx.db.query as db-query and reports the other ctx clients", () => {
+    const scan = (source: string) => scanRuntimeOperations({ "scripts/run.ts": source });
+    for (const source of [
+      'await ctx.db.query("SELECT 1")',
+      "(ctx as any).db!.query(sql, params)",
+      "export default async (args, ctx) => (await ctx.db.query(args.sql)).rows",
+    ]) {
+      expect([source, scan(source)]).toEqual([
+        source,
+        { used: ["db-query"], unsupported: [], unmapped: [] },
+      ]);
+    }
+    for (const source of [
+      "const q = ctx.db.query",
+      "helper(ctx.db)",
+      'ctx["db"].query("SELECT 1")',
+      "const { db } = ctx",
+      "const { db: database } = ctx",
+      "let db; ({ db } = ctx)",
+      "export default async (args, { db }) => db.query(args.sql)",
+      "export default async function run(args, { sheets }) { return sheets.list({}) }",
+      "ctx.objects.list({})",
+      "ctx.sheets.getRange({})",
+      "ctx.boards.get({})",
+      'ctx.data.query({ sql: "SELECT 1" })',
+    ]) {
+      const { used, unmapped } = scan(source);
+      expect([source, used, unmapped.length]).toEqual([source, [], 1]);
+    }
+    for (const source of [
+      "result.data.rows; response.data.query(x); app.db.query(y)",
+      "const { data } = await ctx.swarm.db_query({}); log(data)",
+      "const pick = (id, { data }) => data[id]",
+    ]) {
+      expect([source, scan(source).unmapped]).toEqual([source, []]);
+    }
+  });
+
+  test("the scan reports kv_get and config_get options that answer in another way", () => {
+    const unmapped = (source: string) => scanRuntimeOperations({ "hooks.ts": source }).unmapped;
+    for (const source of [
+      'ctx.swarm.kv_get({ namespace: "ext:a", key: "k", path: "x.y" })',
+      'ctx.swarm.kv_get({ key: "k", offset: 10 })',
+      'ctx.swarm.kv_getOrNull({ key: "k", limit })',
+      'ctx.swarm.config_get({ key: "X", repoId: "" })',
+      'ctx.swarm.config_get({ key: "X", includeSecrets: true })',
+      "ctx.swarm.config_get(options)",
+      'ctx.swarm.config_get({ key: "X", ...options })',
+      'ctx.swarm.config_get({ key: "X", [name]: true })',
+    ]) {
+      expect([source, unmapped(source).length]).toEqual([source, 1]);
+    }
+    for (const source of [
+      'ctx.swarm.kv_getOrNull({ namespace: "ext:a", key })',
+      'ctx.swarm.kv_list({ namespace: "ext:a", limit: 10 })',
+      "ctx.swarm.config_get()",
+      "ctx.swarm.config_get({ key, agentId })",
+    ]) {
+      expect([source, unmapped(source)]).toEqual([source, []]);
+    }
+  });
+
+  test("the hooks file is scanned whatever its extension", async () => {
+    const tsx = async (version: string) => {
+      const { manifest, files } = await bundle("keep-tsx", [DB_QUERY, GATE_STATS], version);
+      return {
+        manifest: { ...manifest, assets: { ...manifest.assets, hooks: "hooks.tsx" } },
+        files: { "hooks.tsx": files["hooks.ts"] },
+      };
+    };
+    const v1 = await tsx("1.0.0");
+    await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+    expect((await installInline(lead(), await tsx("1.1.0"))).body).toMatchObject({
+      extension: { version: 2, activeVersion: 1 },
+      waitingOperations: [`${GATE_STATS} (hooks.tsx:6, it has no known ext: namespace)`],
+      runtimeOperations: { used: ["db-query"] },
+    });
+  });
+
+  test("db-query gives an extension the HTTP row limit of its legacy agent", async () => {
+    // The test database is in memory: a query process cannot open it.
+    process.env.DB_QUERY_BOUNDED_ENABLED = "false";
+    try {
+      const operations = ["db-query"];
+      const result = await invokeToolInProcess({
+        toolName: "db-query",
+        args: {
+          sql: "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500) SELECT i FROM n",
+        },
+        callOrigin: "extension",
+        extension: { kind: "extension", extensionId: "e1", version: 1, name: "gate", operations },
+      });
+      expect(result).toMatchObject({ structuredContent: { total: 1500, rowLimit: 1000 } });
+    } finally {
+      delete process.env.DB_QUERY_BOUNDED_ENABLED;
     }
   });
 
@@ -1710,6 +1811,28 @@ export default extension;
     await replaceRuntimeGrants({ ...target, operations: ["db-query", "get-config"] });
     expect((await activate(lead(), id, 2)).status).toBe(200);
     expect(await operations(id, 2)).toEqual(["db-query", "get-config"]);
+  });
+
+  test("a list for a staged version without task-content-read counts as its removal", async () => {
+    const installed = await installInline(admin, await reader("put-content", "1.0.0"));
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    await installInline(lead(), await bundle("put-content", [DB_QUERY], "1.1.0"));
+    // Version 2 does not read task content, and the list leaves it out.
+    await replaceRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: (await getExtensionVersion(id, 2))!.contentHash,
+      operations: ["db-query"],
+      actor: ADMIN,
+    });
+    expect(await operations(id, 1)).toEqual([TASK_CONTENT_READ_OPERATION]);
+    expect((await activate(lead(), id, 2)).body.carriedGrants).toEqual([]);
+    expect(await operations(id, 2)).toEqual(["db-query"]);
+    expect((await installInline(lead(), await reader("put-content", "1.2.0"))).body).toMatchObject({
+      extension: { version: 3, activeVersion: 2 },
+      waitingOperations: [TASK_CONTENT_READ_OPERATION],
+    });
   });
 
   test("a removal on a legacy extension counts, by PATCH, PUT and DELETE", async () => {

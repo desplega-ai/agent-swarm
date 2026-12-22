@@ -16,8 +16,8 @@ import {
 } from "../be/extensions/db";
 import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
 import { getStorage } from "../be/storage";
-import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
-import type { Extension } from "../types";
+import { SDK_NAMESPACES, SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
+import type { Extension, ExtensionManifest } from "../types";
 import { isCatalogContent } from "./catalog";
 import {
   isTaskContentEvent,
@@ -132,11 +132,16 @@ export type VersionRuntimeOperations = {
   ungranted: string[];
   /** SDK operations that the code calls and no grant allows: always denied. */
   unsupported: string[];
-  /** Uses of `swarm` that the scan cannot match to an operation, in words: maybe denied. */
+  /** Uses that the scan cannot match to an operation, in words: maybe denied, or another answer. */
   unmapped: string[];
 };
 
 const SOURCE_FILE = /\.(?:ts|mts|js|mjs)$/;
+
+function scriptKind(path: string): ts.ScriptKind {
+  if (/\.[jt]sx$/.test(path)) return ts.ScriptKind.TSX;
+  return /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+}
 
 /** `node` without the wrappers that do not change its value: parentheses, `!`, `as`, `satisfies`, `<T>`. */
 function unwrap(node: ts.Expression): ts.Expression {
@@ -428,6 +433,45 @@ function isSwarmUse(node: ts.Node): boolean {
   return name !== undefined && propertyNameText(name) === "swarm";
 }
 
+/** The members of a script `ctx` that call the API like `ctx.swarm`: `ctx.db`, `ctx.sheets`, ... */
+const CTX_CLIENTS: ReadonlySet<string> = new Set(["db", ...Object.keys(SDK_NAMESPACES)]);
+
+function isCtx(node: ts.Expression): boolean {
+  const target = unwrap(node);
+  return ts.isIdentifier(target) && target.text === "ctx";
+}
+
+/** True for the `ctx` parameter of a default export: `export default (args, <here>) => ...`. */
+function isEntryCtx(node: ts.Node): boolean {
+  if (!ts.isParameter(node) || node.parent.parameters[1] !== node) return false;
+  const fn = node.parent;
+  return ts.isFunctionDeclaration(fn)
+    ? fn.modifiers?.some((item) => item.kind === ts.SyntaxKind.DefaultKeyword) === true
+    : ts.isExportAssignment(unwrapUp(fn).parent);
+}
+
+/** A use of a member in CTX_CLIENTS: `ctx.db`, `ctx["db"]`, or `{ db }` taken from `ctx`. */
+function isCtxClientUse(node: ts.Node): boolean {
+  if (ts.isPropertyAccessExpression(node)) {
+    return CTX_CLIENTS.has(node.name.text) && isCtx(node.expression);
+  }
+  if (ts.isElementAccessExpression(node)) {
+    return CTX_CLIENTS.has(literalText(node.argumentExpression) ?? "") && isCtx(node.expression);
+  }
+  const isBinding = ts.isBindingElement(node);
+  if (!isBinding && !ts.isPropertyAssignment(node) && !ts.isShorthandPropertyAssignment(node)) {
+    return false;
+  }
+  const name = propertyNameText((isBinding && node.propertyName) || node.name);
+  if (!name || !CTX_CLIENTS.has(name)) return false;
+  const holder = node.parent.parent;
+  if (ts.isVariableDeclaration(holder)) {
+    return holder.initializer !== undefined && isCtx(holder.initializer);
+  }
+  if (ts.isBinaryExpression(holder)) return holder.left === node.parent && isCtx(holder.right);
+  return isEntryCtx(holder);
+}
+
 function isInsideTypeNode(node: ts.Node): boolean {
   for (let cur = node.parent; cur; cur = cur.parent) {
     if (ts.isTypeNode(cur)) return true;
@@ -526,14 +570,20 @@ function hookHandlerNeedsTaskContent(
  * the call that declares the name. A `const` of the same name in another function grants
  * nothing, and a parameter, a `let` or a function of that name hides an outer `const`. So does
  * a `var` anywhere in the function or module, also inside a block.
- * It finds only calls written out on a `swarm` receiver. `unmapped` names every other use of
- * `swarm` (a computed method name, an aliased receiver), and each KV or memory call whose
- * namespace or scope no grant covers or the text does not show. Such a call gets no automatic
- * grant and the runtime check may deny it, so its version needs consent to become active.
+ * It finds only calls written out on a `swarm` receiver, and `ctx.db.query(`, which calls
+ * `db_query`. `unmapped` names every other use of `swarm` (a computed method name, an aliased
+ * receiver), of `ctx.db` and of the SDK namespaces (`ctx.sheets`, ...), each KV or memory call
+ * whose namespace or scope no grant covers or the text does not show, and each `kv_get` or
+ * `config_get` call with options that an extension gets another answer for. Such a call gets no
+ * automatic grant, so its version needs consent to become active.
  * `const swarm = ctx.swarm` keeps the name, and so does `ctx.swarm` passed to a function of the
  * same file as its parameter `swarm`: the scan finds the calls on them.
+ * `hooksFile` (`manifest.assets.hooks`) is always scanned, whatever its file extension.
  */
-export function scanRuntimeOperations(files: Record<string, string>): {
+export function scanRuntimeOperations(
+  files: Record<string, string>,
+  hooksFile?: string,
+): {
   used: string[];
   unsupported: string[];
   unmapped: string[];
@@ -545,13 +595,13 @@ export function scanRuntimeOperations(files: Record<string, string>): {
   const unsupported = new Set<string>();
   const unmapped = new Set<string>();
   for (const [path, content] of Object.entries(files)) {
-    if (!SOURCE_FILE.test(path)) continue;
+    if (!SOURCE_FILE.test(path) && path !== hooksFile) continue;
     const source = ts.createSourceFile(
       path,
       content,
       ts.ScriptTarget.Latest,
       true,
-      /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS,
+      scriptKind(path),
     );
     // Per scope, each name it declares: the string of a `const` literal, or null for any other
     // declaration (a `let`, a parameter, a function, a `const` with another initializer).
@@ -566,6 +616,8 @@ export function scanRuntimeOperations(files: Record<string, string>): {
     };
     const kvCalls: ts.CallExpression[] = [];
     const memorySearchCalls: ts.CallExpression[] = [];
+    const configCalls: ts.CallExpression[] = [];
+    const ctxClientUses: ts.Node[] = [];
     const swarmUses: ts.Node[] = [];
     const hookRegistrations: Array<{ eventArg: ts.Expression; handlerArg: ts.Expression }> = [];
     const taskEventLiterals: ts.Expression[] = [];
@@ -590,6 +642,7 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         bind(scopeOf(node), node.name.text, null, node);
       }
       if (isSwarmUse(node)) swarmUses.push(node);
+      if (isCtxClientUse(node)) ctxClientUses.push(node);
       if (
         (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
         isTaskContentEvent(node.text as never) &&
@@ -603,6 +656,7 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         isSwarmReceiver(node.expression.expression)
       ) {
         const tool = methods[node.expression.name.text];
+        if (tool === "get-config") configCalls.push(node);
         if (tool && state.includes(tool)) {
           kvCalls.push(node);
         } else if (tool === "memory-search") {
@@ -656,6 +710,16 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       }
       return { value, isKnown };
     };
+    /** Whether the argument may hold one of `names`: it names one, or the text does not show it. */
+    const mayHold = (argument: ts.Expression | undefined, names: readonly string[]): boolean => {
+      const options = argument && unwrap(argument);
+      if (!options) return false;
+      if (!ts.isObjectLiteralExpression(options)) return true;
+      return options.properties.some((property) => {
+        const name = property.name && propertyNameText(property.name);
+        return !name || names.includes(name);
+      });
+    };
     const report = (node: ts.Node, why: string): void => {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
       const text = node.getText(source).replace(/\s+/g, " ").slice(0, 80);
@@ -684,7 +748,29 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         target.name.getText(source) === "swarm";
       if (!isDirectCall && !keepsName) report(parent, "not a direct call of a known method");
     }
+    for (const use of ctxClientUses) {
+      const query = propertyAccessOf(use);
+      const call = query?.access.parent;
+      const isDbQuery =
+        ts.isPropertyAccessExpression(use) &&
+        use.name.text === "db" &&
+        query?.name === "query" &&
+        call !== undefined &&
+        ts.isCallExpression(call) &&
+        call.expression === query.access;
+      if (isDbQuery) used.add("db-query");
+      else report(unwrapUp(use).parent, "no grant is known for this use of ctx");
+    }
+    for (const call of configCalls) {
+      if (mayHold(call.arguments[0], ["repoId", "includeSecrets"])) {
+        report(call, "an extension can get another answer with repoId or includeSecrets");
+      }
+    }
     for (const call of kvCalls) {
+      const method = (call.expression as ts.PropertyAccessExpression).name.text;
+      if (methods[method] === "kv-get" && mayHold(call.arguments[0], ["path", "offset", "limit"])) {
+        report(call, "an extension can get another answer with path, offset or limit");
+      }
       const { value, isKnown } = readObjectString(call.arguments[0], "namespace");
       const grant = `${SHARED_STATE_GRANT_PREFIX}${value}`;
       if (isGrantableRuntimeOperation(grant)) used.add(grant);
@@ -736,6 +822,15 @@ export function scanRuntimeOperations(files: Record<string, string>): {
   return { used: sorted(used), unsupported: sorted(unsupported), unmapped: sorted(unmapped) };
 }
 
+/** `scanRuntimeOperations` of a stored version. */
+function scanSnapshot(snapshot: { filesJson: string; manifestJson: string }) {
+  const manifest = JSON.parse(snapshot.manifestJson) as ExtensionManifest;
+  return scanRuntimeOperations(
+    JSON.parse(snapshot.filesJson) as Record<string, string>,
+    manifest.assets.hooks,
+  );
+}
+
 /** What `version` uses and is granted. Null when the version is not stored. */
 export async function versionRuntimeOperations(
   extensionId: string,
@@ -743,7 +838,7 @@ export async function versionRuntimeOperations(
 ): Promise<VersionRuntimeOperations | null> {
   const snapshot = await getExtensionVersion(extensionId, version);
   if (!snapshot) return null;
-  const scanned = scanRuntimeOperations(JSON.parse(snapshot.filesJson) as Record<string, string>);
+  const scanned = scanSnapshot(snapshot);
   const { operations: granted } = await versionGrants(extensionId, version, snapshot.contentHash);
   return {
     version,
@@ -992,9 +1087,9 @@ export async function lockRuntimeGrants(extensionId: string): Promise<void> {
 }
 
 /** What the code of a stored version uses. Empty when it cannot be read. */
-function usedOperations(filesJson: string): string[] {
+function usedOperations(snapshot: { filesJson: string; manifestJson: string }): string[] {
   try {
-    return scanRuntimeOperations(JSON.parse(filesJson) as Record<string, string>).used;
+    return scanSnapshot(snapshot).used;
   } catch {
     return [];
   }
@@ -1011,9 +1106,8 @@ export type KeptGrant = { operation: string; actor: string | null; reason: strin
  * the operation reaches as much for an extension (EXTENSION_EQUAL_REACH_OPERATIONS).
  *
  * An operation that an admin removed is never kept, also when the removal named another stored
- * version (`markGrantsRemoved`), until an admin grants it again. `task-content-read` is the
- * exception: a grant of the active version is always kept, also when `operations` does not name
- * it, because its removal clears it from every stored version.
+ * version (`markGrantsRemoved`), until an admin grants it again. `task-content-read` is also kept
+ * when `operations` does not name it.
  * Call it for an upgrade only: a rollback keeps nothing.
  */
 export async function keptRuntimeGrants(
@@ -1027,16 +1121,15 @@ export async function keptRuntimeGrants(
   const { rows } = await versionGrants(extension.id, extension.activeVersion, snapshot.contentHash);
   const isLegacy = extension.identityMode === "legacy";
   const legacyUsed = isLegacy
-    ? usedOperations(snapshot.filesJson).filter((operation) => operations.includes(operation))
+    ? usedOperations(snapshot).filter((operation) => operations.includes(operation))
     : [];
   const kept: KeptGrant[] = [];
   for (const operation of [...new Set([...operations, TASK_CONTENT_READ_OPERATION])].sort()) {
     if (isLegacy && reachesLessThanLegacy(operation)) continue;
     const row = rows.find((item) => item.operation === operation);
     if (!row && !legacyUsed.includes(operation)) continue;
-    const always = row !== undefined && operation === TASK_CONTENT_READ_OPERATION;
     const key = removedGrantKey(extension.id, operation);
-    if (!always && (await maintenance.getState(key)) === "removed") continue;
+    if ((await maintenance.getState(key)) === "removed") continue;
     const actor = row ? row.created_by : LEGACY_UPGRADE_ACTOR;
     const reason = row
       ? `granted to ${from} by ${actor ?? "the operator key or catalog content"}`
@@ -1200,7 +1293,7 @@ export async function replaceRuntimeGrants(input: {
     // The new list is complete: what the version holds, or what its code uses, and the list
     // leaves out is removed, as with a PATCH. Without this, an upgrade could keep it.
     const had = (await versionGrants(extension.id, input.version, input.contentHash)).operations;
-    const removed = [...had, ...usedOperations(snapshot.filesJson)].filter(
+    const removed = [...had, ...usedOperations(snapshot)].filter(
       (operation) => !operations.includes(operation),
     );
     // The repository locks the extension row, so an activation runs before or after this write.
@@ -1213,7 +1306,13 @@ export async function replaceRuntimeGrants(input: {
       now: new Date().toISOString(),
     });
     if (!written) throw stale();
-    if (removed.includes(TASK_CONTENT_READ_OPERATION)) {
+    if (input.version > extension.activeVersion) {
+      // A staged version: an upgrade keeps task-content-read also when the code does not use it,
+      // so the list always decides. The running version keeps its own grant.
+      if (!operations.includes(TASK_CONTENT_READ_OPERATION)) {
+        removed.push(TASK_CONTENT_READ_OPERATION);
+      }
+    } else if (removed.includes(TASK_CONTENT_READ_OPERATION)) {
       await storage.repos.extensions.deletePermissionOperation(
         extension.id,
         TASK_CONTENT_READ_OPERATION,
@@ -1317,9 +1416,10 @@ export async function revokeRuntimeGrants(extensionId: string): Promise<RuntimeG
     const extension = await getExtensionById(extensionId);
     if (!extension) throw new RuntimeGrantError("Extension not found", 404);
     await lockRuntimeGrants(extension.id);
-    for (const { version, contentHash, filesJson } of await listExtensionVersions(extension.id)) {
+    for (const stored of await listExtensionVersions(extension.id)) {
+      const { version, contentHash } = stored;
       const { operations } = await versionGrants(extension.id, version, contentHash);
-      const used = version === extension.activeVersion ? usedOperations(filesJson) : [];
+      const used = version === extension.activeVersion ? usedOperations(stored) : [];
       await markGrantsRemoved(extension.id, [...operations, ...used]);
     }
     await getStorage().repos.extensions.deletePermissions(extension.id);
