@@ -199,6 +199,7 @@ export default extension;
   return { manifest, files, contentHash };
 }
 
+const APP_RELEASE = appRelease("2.0.0");
 const MARKETPLACE_ART = new URL("../../../apps/ui/public/marketplace/", import.meta.url);
 const ART_FILES: Record<string, string> = {
   "/icon.webp": "icons/task-digest.webp",
@@ -213,7 +214,6 @@ const ART_FILES: Record<string, string> = {
  * other than the dashboard, and `/no-cors.webp` that a canvas may not read.
  */
 async function startRegistry(admin: Api) {
-  const published = () => [...releases, appRelease("2.0.0")];
   const releases = [probeRelease("1.0.0"), probeRelease("1.1.0")];
   const state = {
     latest: "1.0.0",
@@ -226,12 +226,13 @@ async function startRegistry(admin: Api) {
       response.end(JSON.stringify(body));
     };
     const path = new URL(request.url ?? "/", "http://registry").pathname;
+    const published = [...releases, APP_RELEASE];
     if (Object.hasOwn(ART_FILES, path)) {
       const cors = path === "/no-cors.webp" ? {} : { "access-control-allow-origin": "*" };
       response.writeHead(200, { "content-type": "image/webp", ...cors });
       return response.end(readFileSync(new URL(ART_FILES[path]!, MARKETPLACE_ART)));
     }
-    const latest = published().find(({ manifest }) => manifest.version === state.latest)!;
+    const latest = published.find(({ manifest }) => manifest.version === state.latest)!;
     const { hooks } = latest.manifest.assets;
     const item = {
       name: PROBE,
@@ -263,7 +264,7 @@ async function startRegistry(admin: Api) {
         versions: [],
       });
     }
-    const asked = published().find(
+    const asked = published.find(
       ({ manifest }) => path === `/v1/extensions/${PROBE}/versions/${manifest.version}`,
     );
     send(asked ? 200 : 404, asked ?? { error: "not found" });
