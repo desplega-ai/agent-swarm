@@ -1,13 +1,26 @@
-import { join } from "node:path";
+import { mkdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { type Client, createClient } from "@libsql/client";
 
 /**
- * Local embedded-replica file — always `evals/evals-replica.db` regardless of
- * cwd (gitignored). The old `evals/evals.db` is a FROZEN BACKUP of pre-Turso
- * data: new code must never open it, which is why there is no implicit
+ * Local embedded-replica file: `EVALS_DB_REPLICA_PATH` (the Docker image sets
+ * it to a path on a volume), else `evals/evals-replica.db` regardless of cwd
+ * (gitignored). The old `evals/evals.db` is a FROZEN BACKUP of pre-Turso data:
+ * new code must never open it, which is why there is no implicit
  * `file:evals.db` default below.
  */
-const REPLICA_PATH = join(import.meta.dir, "../../evals-replica.db");
+function replicaPath(): string {
+  return process.env.EVALS_DB_REPLICA_PATH || join(import.meta.dir, "../../evals-replica.db");
+}
+
+/**
+ * libsql errors that mean the local replica files are unusable. The client sets
+ * no error code on them, so this matches the start of the message. Do not
+ * loosen it: a 403 or 5xx from the primary also says "please delete the
+ * database", and remote errors can quote any text further on.
+ */
+const DAMAGED_REPLICA =
+  /^(WalConflict$|sync error: (invalid local state|json decode error|failed to verify metadata file|server returned a lower generation)|SQLite failure: `(file is not a database|database disk image is malformed|disk I\/O error))/;
 
 let client: Client | null = null;
 let isReplica = false;
@@ -16,7 +29,7 @@ let isReplica = false;
  * libsql client (module-cached). Env resolution, in precedence order:
  *
  * 1. `EVALS_DB_SYNC_URL` set → Turso **embedded replica**: local WAL file at
- *    {@link REPLICA_PATH} + background pull every 60 s; every write is
+ *    {@link replicaPath} + background pull every 60 s; every write is
  *    forwarded synchronously to the Turso primary (read-your-writes locally).
  *    Requires `EVALS_DB_AUTH_TOKEN`.
  * 2. else `EVALS_DB_PATH` set → plain local file client, no sync (explicit
@@ -32,8 +45,10 @@ export function getDb(): Client {
     if (!authToken) {
       throw new Error("EVALS_DB_SYNC_URL is set but EVALS_DB_AUTH_TOKEN is missing");
     }
+    const path = replicaPath();
+    mkdirSync(dirname(path), { recursive: true });
     client = createClient({
-      url: `file:${REPLICA_PATH}`,
+      url: `file:${path}`,
       syncUrl,
       authToken,
       syncInterval: 60,
@@ -172,12 +187,39 @@ CREATE INDEX IF NOT EXISTS idx_judgments_attempt ON judgments(attempt_id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_attempt ON artifacts(attempt_id);
 `;
 
-export async function initDb(): Promise<Client> {
+async function openSynced(): Promise<Client> {
   const db = getDb();
+  if (isReplica) await db.sync();
+  return db;
+}
+
+/**
+ * {@link openSynced}, plus one fresh download when the local replica is
+ * damaged. Every write goes to the primary, so the local files are disposable.
+ */
+async function openSyncedOrRebuild(): Promise<Client> {
+  try {
+    return await openSynced();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!DAMAGED_REPLICA.test(message)) throw err;
+    const path = replicaPath();
+    console.warn(`evals DB: replica at ${path} is damaged (${message}), downloading it again`);
+    client?.close();
+    client = null;
+    // close() leaves the native background pull running until GC, and that pull
+    // could write its old position into the new `-info` file.
+    Bun.gc(true);
+    for (const suffix of ["", "-info", "-shm", "-wal"]) rmSync(path + suffix, { force: true });
+    return openSynced();
+  }
+}
+
+export async function initDb(): Promise<Client> {
   // Replica: pull remote state BEFORE any DDL so CREATE-IF-NOT-EXISTS runs
   // against the synced schema (idempotent DDL then forwards to the primary
   // each boot — harmless).
-  if (isReplica) await db.sync();
+  const db = await openSyncedOrRebuild();
   for (const stmt of SCHEMA.split(";")
     .map((s) => s.trim())
     .filter(Boolean)) {
@@ -200,7 +242,7 @@ export async function initDb(): Promise<Client> {
     }
     // Boot visibility: which local file backs the Turso replica (path only —
     // never the sync URL or auth token).
-    console.log(`evals DB: Turso embedded replica at ${REPLICA_PATH} (wal, sync every 60s)`);
+    console.log(`evals DB: Turso embedded replica at ${replicaPath()} (wal, sync every 60s)`);
   }
   return db;
 }
