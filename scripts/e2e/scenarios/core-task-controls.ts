@@ -676,8 +676,8 @@ async function offerStartFailure(ctx: ScenarioContext) {
 }
 
 /**
- * Parked tail: leave one `offered` and one `paused` task behind. The strict state-surface gate
- * reads agent_tasks.status after every scenario and expects both values to still exist.
+ * Hold one `offered` and one `paused` task for the strict state-surface gate, and record both now:
+ * once a later scenario retires the offered worker, the heartbeat releases its offer.
  */
 async function parkForStateGate(ctx: ScenarioContext, agentId: string) {
   // A worker that never polls keeps its offer open: nobody accepts or rejects it.
@@ -703,6 +703,7 @@ async function parkForStateGate(ctx: ScenarioContext, agentId: string) {
   const paused = await ctx.api("POST", `/api/tasks/${pausedId}/pause`, { agentId });
   expectStatus(paused, [200], "pause the parked task");
   expect((await readTask(ctx, pausedId)).status === "paused", "The parked task is not paused");
+  ctx.captureStateSurface("task-statuses");
 }
 
 export const coreTaskControls: Scenario = {
