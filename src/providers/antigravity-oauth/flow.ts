@@ -305,6 +305,14 @@ export async function exchangeDirectGoogleAuthCode(params: {
   };
 }
 
+/** The end of the `agy` output for an error text, without secrets or account names. */
+function cliErrorSnippet(output: string): string {
+  return scrubSecrets(output.trim())
+    .replace(/Select a plan for [^\r\n]*/g, "Select a plan for [REDACTED:account]:")
+    .replace(/[^\s"'<>()=:,;&]+(?:@|%40)[^\s"'<>()=:,;&]+/gi, "[REDACTED:account]")
+    .slice(-400);
+}
+
 export interface AgyCliOAuthSession {
   readonly authorizationUrl: string;
   /** True when the CLI waits for a pasted authorization code or redirect URL on stdin. */
@@ -472,7 +480,7 @@ export async function startAgyCliOAuthSession(
       const cb = rejectUrl;
       resolveUrl = null;
       rejectUrl = null;
-      const snippet = scrubSecrets(capturedOutput.trim()).slice(-400);
+      const snippet = cliErrorSnippet(capturedOutput);
       cb(
         new Error(`Antigravity login exited early (code ${code})${snippet ? `: ${snippet}` : ""}`),
       );
@@ -513,7 +521,7 @@ export async function startAgyCliOAuthSession(
         }),
       ]);
       if (code !== 0) {
-        const snippet = scrubSecrets(capturedOutput.trim()).slice(-400);
+        const snippet = cliErrorSnippet(capturedOutput);
         throw new Error(`Antigravity login failed (exit ${code})${snippet ? `: ${snippet}` : ""}`);
       }
       const creds = await readAntigravityTokenFile(tempHome);

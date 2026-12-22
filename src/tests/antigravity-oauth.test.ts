@@ -544,6 +544,56 @@ process.exit(0);
     }
   });
 
+  test("keeps the account email out of every CLI sign-in error", async () => {
+    const dir = makeTempDir("fake-agy-login-error-");
+    const fakeAgy = join(dir, "agy");
+    const modeFile = join(dir, "mode");
+    await Bun.write(
+      fakeAgy,
+      `#!${process.execPath}
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const mode = readFileSync(${JSON.stringify(modeFile)}, "utf8");
+const fail = () => {
+  console.error("Account private-user@example.test (login_hint=private-user%40example.test) was refused");
+  process.exit(3);
+};
+if (mode === "start") fail();
+console.log("https://accounts.google.com/o/oauth2/auth?client_id=test&state=cli-st");
+const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+await input.next();
+if (mode === "code") fail();
+console.log("Select a plan for private-user@example.test:");
+console.log("  1. Personal");
+process.stdout.write("Enter plan number (1-1, or q to cancel): ");
+await input.next();
+fail();
+`,
+    );
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    for (const mode of ["start", "code", "plan"]) {
+      await Bun.write(modeFile, mode);
+      let failed = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+      if (mode !== "start") {
+        expect(failed.status).toBe(200);
+        const { flowId } = (await failed.json()) as { flowId: string };
+        const path = `/api/antigravity-oauth/auth/${flowId}/complete`;
+        failed = await apiRequest(path, { method: "POST", body: { code: "4/some-code" } });
+        if (mode === "plan") {
+          expect(await failed.json()).toEqual({ status: "select_plan", plans: ["Personal"] });
+          failed = await apiRequest(path, { method: "POST", body: { plan: 1 } });
+        }
+      }
+      expect(failed.status).toBe(502);
+      const text = await failed.text();
+      expect(text).toContain("was refused");
+      expect(text).not.toContain("private-user");
+      expect(text).not.toContain("example.test");
+    }
+  });
+
   test("lists accounts in numeric slot order and rejects worker tokens", async () => {
     const secondCreds = makeCreds("second@example.test", "2");
     await upsertSwarmConfig({
