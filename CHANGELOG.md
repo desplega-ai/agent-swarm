@@ -6,6 +6,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.22.0] - 2026-12-22
+
+### Added
+- Extensions: a new install runs as its own principal with only the runtime operations an admin granted, and a legacy install can be upgraded to it (#4311). An admin's install or activation grants what the code uses (#4326), and the extension page shows and grants those operations (#4331). An upgrade keeps the grants the extension already has, so only a new operation waits for an admin (#4386).
+- Extensions: a package can ship agent profiles (#4327), Swarm Apps (#4336), schedules that start a task or a workflow, `requires` and `placeholders` (#4328), or no hooks at all (#4332).
+- Extensions: grantable runtime operations for tasks, workflow reads and scripts (#4334), starting and retrying their own workflow runs (#4353), the data of their own apps (#4361), their own memories (#4366), chat and human input (#4378), and full task content in hooks (`task-content-read`, #4379).
+- Extensions: tasks from a package schedule or workflow (#4349) and scripts of managed apps (#4354) run as the extension, under one script run limit per installation (#4348).
+- Extensions: an admin can install from a remote registry (`EXTENSION_REGISTRY_URL`, #4384), with a published registry contract (#4364), listing and search JSON schemas (#4372), and listing files with a catalog detail route (#4382).
+- Extensions: groundwork for built-in extensions: groups and an in-memory catalog (#4373), install source and policy (#4362, #4374), reserved names and write guards (#4375), and built-in code that runs as the server (#4390).
+- UI: a marketplace for built-in extensions behind `AS_FF_MARKETPLACE` (#4376); lists and detail pages show extension-managed assets with locked fields and a Detach action (#4312).
+- Harness: Mistral Vibe workers with `HARNESS_PROVIDER=vibe` (#4360), and a pooled `MISTRAL_API_KEY` with a key probe and Vibe spend caps (#4356).
+- Cursor plugin: connects Cursor to a swarm through the hosted connector (#4385).
+
+### Changed
+- agent-fs pins bumped 0.18.55 -> 0.18.57 (0.18.56 in #4338).
+- Bun 1.5.0 (#4351).
+- Models: Opus 5.6, Sonnet 5.6 and DeepSeek V4.1 Flash 1214 are in the model catalog, and the claude-managed regular and smart tiers move to 5.6 (#4370).
+- Extensions: an install that changes nothing skips its checks and writes (#4383); docs, tools and the registry contract say "extension" instead of "package" or "bundle" (#4377).
+- Apps: every app definition write goes through one resource operation (#4333).
+- Worker image: claude-code 2.1.354, pi 1.10.0, anthropic sdk and amp (#4371); opencode, amp and qwen-code (#4316, #4341); amp (#4355).
+- Evals: benchmark 1.0 published from the 2026-12-20 weekly run (#4317).
+- Skills: UI PRs require a desktop and mobile browser smoke test (#4358).
+- Docs: Antigravity Workspace permission preset (#4381), release notes for the week of 2026-12-21 (#4337), TLA+ specs synced with main (#4315, #4340).
+
+### Fixed
+- Extensions: follow-ups from the principal and install-consent reviews (#4330); retries and follow-ups keep the extension creator, and the UI shows it (#4350); workflows that run as the extension refuse inline script nodes (#4352); existing extension code that uses the task hook types still installs (#4389).
+- Workflows: app row writes report the extension origin (#4369), and the agent of a workflow run can cancel the run's approval requests (#4367).
+- Apps: `app-upsert` and `app-patch` declare the `app.manage` permission they already enforce (#4359).
+- Schedules: the next run is restored when a pause races an enable (#4343).
+- Tasks: claiming an unassigned task sets `acceptedAt` (#4325).
+- GitHub: a review request is skipped when a live review already covers the same head (#4339).
+- Linear: PR links with a sub-page and MRs in nested groups are attached (#4346).
+- Jira: link URLs and checklist items stay in the issue text (#4347).
+- VCS: malformed percent-encoding in a Bitbucket (#4323) or Azure DevOps (#4329) URL returns null instead of throwing.
+- UI: the Scripts list shows 30-day run counts from the server (#4324).
+- Citations: a refused agent-fs citation names kind `url` as the alternative (#4318).
+- CI and tests: `bun install` retries on a 403 from the npm registry (#4365); the OpenCode admission-timeout fixture (#4319) and the workflow principal tests (#4363) no longer depend on timing or file order.
+
 ## [2.21.1] - 2026-12-20
 
 ### Added

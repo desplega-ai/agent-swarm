@@ -872,7 +872,7 @@ Unload and disable an installed extension. Requires a lead, operator, or dashboa
 
 **Extension Activate Version**
 
-Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user. Activation is consent: when the caller may grant runtime operations (an admin), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses. A version that would still run as the extension without a grant for operations its code uses is refused (runtime_grants_missing lists them): an admin activates or grants it, or pass force: true.
+Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user. Activation is consent: when the caller may grant runtime operations (an admin), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses. Without consent, an upgrade keeps the runtime grants that the extension already has; a rollback keeps none. A version that would still run as the extension without a grant for operations its code uses is refused, and without consent so is one with calls that the scan cannot match to a grant (runtime_grants_missing lists them): an admin activates or grants it, or pass force: true.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

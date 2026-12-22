@@ -966,8 +966,8 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is optional, but an extension needs hooks or at least one asset.
-- No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
+- Asset kinds are scripts, schedules, workflows, skills, agent profiles, and apps. `hooks` is optional, but an extension needs hooks or at least one asset.
+- No connections, config defaults, KV seeds, pages, app rows, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - A registry install is manual and admin-only: no automatic update, token or signature.
 - A schedule cannot pick an agent or a model profile of the deployment. Those stay operator settings.
