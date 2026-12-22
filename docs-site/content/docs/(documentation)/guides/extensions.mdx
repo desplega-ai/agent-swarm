@@ -651,7 +651,7 @@ setup:
   task: prompts/setup.md
 ```
 
-The first enable runs it once, in the background, for at most 60 seconds. It runs as the extension: only its runtime grants, no secrets, and no rights of the person who enables it. So grant the operations it needs first.
+The first enable runs it once, in the background, for at most 60 seconds. It runs as the extension: only its runtime grants, and no rights of the person who enables it. It gets no secrets, unless the extension moved from legacy mode. So grant the operations it needs first.
 
 When it succeeds, the Lead gets the setup task. When it fails, there is no task and the extension stays enabled. The error is in `setupScript.error` of the extension and in its run log (`lifecycle.setup-script`). Enable the extension again to retry. After a success it never runs again.
 
