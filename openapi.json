@@ -3111,6 +3111,9 @@
           },
           "listing": {
             "$ref": "#/components/schemas/ResolvedExtensionListing"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/ExtensionSetup"
           }
         },
         "required": [
@@ -3122,7 +3125,8 @@
           "readme",
           "installed",
           "updateAvailable",
-          "listing"
+          "listing",
+          "setup"
         ]
       },
       "ResolvedExtensionListing": {
@@ -3863,6 +3867,34 @@
           "object"
         ]
       },
+      "ExtensionSetup": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "script": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "The script of the extension that runs once, as the extension, before the task. Absent when no script runs."
+          },
+          "task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The prompt text of the Lead's task. Null when it could not be read. Absent when the Lead gets no task."
+          }
+        },
+        "description": "What the first enable of this version does once: run a script, send a task to the Lead, or both. Null when it does neither."
+      },
       "ExtensionCatalogDetail": {
         "allOf": [
           {
@@ -3965,12 +3997,23 @@
                 "items": {
                   "$ref": "#/components/schemas/RegistryExtensionVersion"
                 }
+              },
+              "setup": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ExtensionSetup"
+                  },
+                  {
+                    "description": "What the first enable of the latest version does once: run a script, send a task to the Lead, or both. The prompt comes from the files of that version after the content hash check. Null when it does neither."
+                  }
+                ]
               }
             },
             "required": [
               "manifest",
               "readme",
-              "versions"
+              "versions",
+              "setup"
             ]
           }
         ]
@@ -30665,6 +30708,16 @@
                       },
                       "description": "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out."
                     },
+                    "setup": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ExtensionSetup"
+                        },
+                        {
+                          "description": "What is left of the one-time setup of the active version: the next enable runs the script, sends the task to the Lead, or both. Null when there is no setup, or when it is done."
+                        }
+                      ]
+                    },
                     "runtimeOperations": {
                       "type": "object",
                       "properties": {
@@ -30751,6 +30804,7 @@
                     "manifest",
                     "files",
                     "assets",
+                    "setup",
                     "runtimeOperations",
                     "setupState"
                   ]

@@ -42,6 +42,7 @@ import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/co
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getPresenceKeys, INTEGRATIONS } from "@/lib/integrations-catalog";
 import { deriveIntegrationStatus, findConfigForKey } from "@/lib/integrations-status";
@@ -58,6 +59,7 @@ import {
 import { packageHref, usePackageLinkState } from "./marketplace-nav";
 import type { PackageNeed, PackageSetting } from "./package-listings";
 import { PackageIcon } from "./package-visuals";
+import { SetupNote, usePackageSetup } from "./setup-note";
 
 /** The logo next to the name. A name alone proves nothing: the registry must vouch for it. */
 function publisherLogo({ origin, publisher }: MarketplacePackage): string | null {
@@ -478,7 +480,9 @@ export function EnableSwitch({
 }) {
   const enable = useEnableExtension(id);
   const disable = useDisableExtension(id);
-  const pending = enable.isPending || disable.isPending;
+  const { setup } = usePackageSetup(pkg);
+  // The note about the setup shows before the switch works.
+  const pending = enable.isPending || disable.isPending || (!enabled && setup === undefined);
   const control = (
     <Switch
       checked={enabled}
@@ -514,6 +518,7 @@ function useInstallFlow(
   const install = useInstallExtension();
   // Off by default when the operator must do something first, or must see its permissions first.
   const [enable, setEnable] = useState(pkg.enableWarning === null && !pkg.permissionsAfterInstall);
+  const { setup, retry: retrySetup } = usePackageSetup(pkg);
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(pkg.settings.map((s) => [s.key, s.defaultValue ?? ""])),
   );
@@ -598,12 +603,14 @@ function useInstallFlow(
     error,
     required,
     unknown,
+    setup,
+    retrySetup,
     /** The install passed, the activation did not. */
     installed: installedId !== null,
     busy,
     /** The inputs are fixed: a call runs with them, or the install has stored them. */
     frozen: busy || installedId !== null,
-    blocked: unknown || busy || (!installedId && missing),
+    blocked: unknown || busy || (!installedId && missing) || (enable && setup === undefined),
     submitLabel:
       step === "install"
         ? "Installing"
@@ -668,6 +675,8 @@ function InstallFields({
       ) : null}
 
       {pkg.enableWarning ? <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout> : null}
+      {flow.setup === undefined ? <Skeleton className="h-16 w-full shrink-0" /> : null}
+      <SetupNote setup={flow.setup} onRetry={flow.retrySetup} />
 
       <div className="flex items-start gap-2.5">
         <Checkbox
@@ -720,7 +729,7 @@ export function InstallDialog({
         if (next || !busy) onOpenChange(next);
       }}
     >
-      <ResponsiveOverlayContent className="max-h-[90dvh] gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <ResponsiveOverlayContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
         {open ? (
           <InstallBody pkg={pkg} onBusyChange={setBusy} onDone={() => onOpenChange(false)} />
         ) : null}

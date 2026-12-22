@@ -36346,6 +36346,7 @@ export interface components {
             /** @description The extension is installed from the catalog with an older version. */
             updateAvailable: boolean;
             listing: components["schemas"]["ResolvedExtensionListing"];
+            setup: components["schemas"]["ExtensionSetup"];
         };
         ResolvedExtensionListing: {
             /** @description Extension slug matching manifest.name. */
@@ -36530,6 +36531,15 @@ export interface components {
             background: string;
             object: string;
         };
+        /** @description What the first enable of this version does once: run a script, send a task to the Lead, or both. Null when it does neither. */
+        ExtensionSetup: {
+            /** @description The script of the extension that runs once, as the extension, before the task. Absent when no script runs. */
+            script?: {
+                name: string;
+            };
+            /** @description The prompt text of the Lead's task. Null when it could not be read. Absent when the Lead gets no task. */
+            task?: string | null;
+        } | null;
         ExtensionCatalogDetail: components["schemas"]["ExtensionCatalogItem"] & {
             manifest: components["schemas"]["ExtensionManifest"];
             files: {
@@ -36554,6 +36564,7 @@ export interface components {
             manifest: components["schemas"]["ExtensionManifest"];
             readme: string | null;
             versions: components["schemas"]["RegistryExtensionVersion"][];
+            setup: components["schemas"]["ExtensionSetup"] & unknown;
         };
         RegistryExtensionVersion: {
             /** @description Published semantic version. */
@@ -38614,6 +38625,7 @@ export interface operations {
                         };
                         /** @description The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out. */
                         assets: components["schemas"]["ExtensionLiveAsset"][];
+                        setup: components["schemas"]["ExtensionSetup"] & unknown;
                         /** @description What the active and a staged version use and are granted */
                         runtimeOperations: {
                             active: components["schemas"]["ExtensionVersionRuntimeOperations"];

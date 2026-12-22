@@ -309,6 +309,15 @@ These calls bypass `pre.tool.call` to prevent recursion.
 An installation from before this identity (`identityMode: legacy`) still runs as its system agent `ext:<name>`, with lead privileges, until a later release converts it, or until you activate a version stored since this identity.
 That activation runs the installation as the extension from then on, with the grants of that version, and copies the state of its system agent into the extension's own state. A rollback never moves it back.
 A rollback of a legacy installation to another version from before this identity keeps it legacy.
+
+The scripts of an installation that moved this way keep the tokens that they could use before. They run with the credentials in the scope of the system agent `ext:<name>` (global and agent settings):
+
+- Credential binding placeholders in `fetch`, for example `Authorization: Bearer [REDACTED:GITHUB_TOKEN]`.
+- `ctx.swarm.config.get("KEY")`.
+- `ctx.api.<slug>` for OpenAPI and GraphQL connections.
+
+They cannot use SQL connections, MCP connections (`ctx.mcp`) or agent-fs (`ctx.fs`, `ctx.sh`, and the key `AGENT_FS_API_KEY`). They never get the swarm API key or a swarm token, also when a setting with another name holds one. `ctx.swarm` calls still need runtime grants. Later versions of the extension keep this access. To end it, uninstall the extension and install it again. The scripts of an extension that was first installed with the current identity get no credentials and no connections.
+
 Tasks created by an extension also skip that extension's own handlers.
 
 ## Ordering and failures
@@ -335,6 +344,10 @@ A denial fails the run: the handler's result is ignored and the run counts towar
 A `pre` handler is the exception, so a gate never auto-disables itself into letting everything pass: a block or a modify returned after a denial applies and counts no failure, and a handler that throws after a denial fails open for that event and counts no failure.
 For a legacy installation the row is a record only, and the handler's result applies.
 A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission` or `not_exposed`, or a tool refusal that carries `code: "forbidden"`.
+
+The Lead gets one task to repair the extension when the swarm denies an operation in a run, and one when the extension becomes `auto-disabled`.
+Each version gets at most one task for each of the two reasons.
+A denied run of a legacy installation creates no task.
 
 ## Runtime grants
 
@@ -620,6 +633,8 @@ assets:
 
 The first time you enable the extension, the Lead gets one task with that prompt. Disable and enable, an upgrade and an API restart do not send it again. You can run it again from the extension page when nobody finished it (see below). The extension needs no hook code and no grant for it.
 
+Before you enable it, the extension's page in the dashboard says that it sends instructions to the Lead and shows the full prompt. If a [setup script](#setup-script) runs, the page names it. Read this first, above all for an extension from the registry.
+
 The prompt can tell the Lead to draft values, ask a person with `request-human-input`, and then save them with `update-schedule` (`params` and `enabled: true`). The schedule stays managed by the extension.
 
 If you enabled the extension with your own user token, the approval request sends you a Slack DM with the link (Telegram if you have no linked Slack account). The task gets none of your rights. With an API key, an agent, or no linked chat account, no message is sent. In every case the request is on the extension page and the dashboard. It is cancelled after 7 days without an answer, unless it sets its own timeout.
@@ -724,9 +739,9 @@ An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. 
 - Install creates the app. An upgrade migrates its definition and keeps its rows. An upgrade that would drop row data (for example, a removed column that holds values) fails, and nothing changes.
 - While the extension manages the app, every definition write is refused with 409 `managed_by_extension`: `PUT`, `PATCH`, rollback and delete, and the `app-upsert`, `app-patch`, `app-patch-node` and `app-rollback` tools. Rows, your own settings and action runs stay open. Detach the app to edit its definition: `POST /api/assets/app/{id}/detach`. The app page shows the managed notice with a **Detach** button.
 - Uninstall, or a version that drops the app, deletes the app only when it holds no user data: no rows, no saved settings of any person, no favorite. Any other app stays as yours, with its data, and the result lists it under `detached`.
-- In the current (principal) install mode, a script action or a sync source of the extension's own app runs its extension script as the extension: with the extension's runtime grants only, and with no agent, secrets, connections or agent-fs. Anyone who may use the app can start it, so grant only what the extension needs. The extension must be enabled, and the script must be unchanged since install.
+- In the current (principal) install mode, a script action or a sync source of the extension's own app runs its extension script as the extension: with the extension's runtime grants only, and with no agent or agent-fs. It gets secrets and connections only when the extension [moved from the legacy mode](#handler-context). Anyone who may use the app can start it, so grant only what the extension needs. The extension must be enabled, and the script must be unchanged since install.
 - Your own app (for example an imported copy), or another extension's app, cannot run the extension script: the action and a sync of that source answer 400 `extension_script_not_runnable` (a sync of more sources runs the others).
-- A sync source of such an extension cannot use a `connection`: the extension holds none, so the install refuses it.
+- A sync source of such an extension cannot use a `connection`: the install refuses it.
 - An action script that runs as the extension reads or writes the app's rows only with the matching app data grants (see [Runtime grants](#runtime-grants)). Without them it returns its result to the caller. A sync pass writes the rows that its script returns.
 - App runs do not count toward the 60 `script-run` calls per minute of the extension.
 - If you detach the extension script, a managed app that names it runs it as before: a sync runs it as its owner, which is the Lead for a script with no creator. To avoid that, detach the app too and remove the sync source or name another script.

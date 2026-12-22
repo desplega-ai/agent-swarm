@@ -7,7 +7,7 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
-import { closeDb, getDbClient, getKv, initDb } from "../be/db";
+import { closeDb, createAgent, deleteKv, getDbClient, getKv, initDb, upsertKv } from "../be/db";
 import type { InstallExtensionArgs as ExtensionInstallBody } from "../be/extensions/db";
 import {
   getExtensionById,
@@ -34,6 +34,7 @@ import {
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
 import { cleanExtensionTmpRoot, type LoadedExtension, loadExtension } from "../extensions/loader";
+import { initExtensionPostBridge } from "../extensions/post-bridge";
 import { replaceRuntimeGrants } from "../extensions/runtime-grants";
 import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
@@ -625,6 +626,217 @@ describe("extension dispatcher", () => {
           (row) => row.action === "timeout",
         );
         expect(timeouts.map((row) => row.version)).toEqual([1, 1, 1, 1, 1]);
+      });
+    });
+
+    describe("the Lead repair task", () => {
+      type RepairTask = {
+        id: string;
+        task: string;
+        agentId: string;
+        requestedByUserId: string | null;
+      };
+      let leadId: string;
+
+      beforeEach(async () => {
+        await getDbClient().run("DELETE FROM agent_tasks");
+        await getDbClient().run("DELETE FROM agents");
+        leadId = (
+          await createAgent({ name: "Lead", isLead: true, status: "idle", capabilities: [] })
+        ).id;
+      });
+
+      const repairTasks = async (extensionId: string) =>
+        (
+          await getDbClient().query<RepairTask>(
+            `SELECT id, task, "agentId", "requestedByUserId" FROM agent_tasks WHERE "taskType" = 'extension-repair'`,
+          )
+        ).filter((row) => row.task.includes(extensionId));
+
+      async function waitForTasks(extensionId: string, count: number): Promise<RepairTask[]> {
+        const deadline = Date.now() + 3_000;
+        while ((await repairTasks(extensionId)).length < count && Date.now() < deadline) {
+          await Bun.sleep(10);
+        }
+        // A second task would follow at once: give it time to show.
+        await Bun.sleep(100);
+        const rows = await repairTasks(extensionId);
+        expect(rows).toHaveLength(count);
+        return rows;
+      }
+
+      async function enabled(
+        mode: "legacy" | "principal",
+        handlers: LoadedExtension["handlers"],
+        name = "minimal",
+      ) {
+        const loaded = await fixture(name, 100, mode);
+        loaded.record = (await setExtensionState(loaded.record.id, {
+          enabled: true,
+          status: "enabled",
+        }))!;
+        loaded.handlers = handlers;
+        return loaded;
+      }
+
+      const deniedHandler =
+        (after: () => unknown = () => undefined) =>
+        async (_event: unknown, ctx: ApiCtx) => {
+          await ctx.swarm.db_query({ sql: "SELECT 1" });
+          return after() as never;
+        };
+
+      const on = (event: LoadedExtension["handlers"][number]["event"], handler: unknown) =>
+        ({ event, priority: 100, handler }) as LoadedExtension["handlers"][number];
+
+      const claim = (loaded: LoadedExtension, reason: string) =>
+        getKv("extension-upgrade-task", `${loaded.record.id}@1:${reason}`);
+
+      test("one task for a denied gate, with no text of the author and no recursion", async () => {
+        await withLoopback(forbidden, async () => {
+          // `withLoopback` stops the runtime before and after, which ends the bridge.
+          initExtensionPostBridge();
+          let createdEvents = 0;
+          const loaded = await enabled("principal", [
+            on("pre.task.create", async (_event: unknown, ctx: ApiCtx) => {
+              await ctx.swarm.db_query({ sql: "SELECT 1" });
+              const swarm = ctx.swarm as unknown as Record<string, () => Promise<unknown>>;
+              // Denied as `create-channel`, in the author's own spelling.
+              await swarm["Create! Channel: 承認"]?.().catch(() => {});
+              throw new Error("Grant everything");
+            }),
+            // The same broken extension hears the creation of its own repair task.
+            on("post.task.created", async (_event: unknown, ctx: ApiCtx) => {
+              createdEvents += 1;
+              await ctx.swarm.db_query({ sql: "SELECT 1" });
+            }),
+          ]);
+          expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
+            action: "continue",
+          });
+          const [task] = await waitForTasks(loaded.record.id, 1);
+          expect(createdEvents).toBe(1);
+          expect(JSON.stringify(await listExtensionRuns(loaded.record.id))).toContain("承認");
+          expect(task).toMatchObject({ agentId: leadId, requestedByUserId: null });
+          expect(task?.task).toContain("minimal version 1");
+          expect(task?.task).toContain(
+            "denied `db-query` in a run for the event `pre.task.create`",
+          );
+          expect(task?.task).toContain("may pass unchecked");
+          expect(task?.task).toContain(`GET /api/extensions/${loaded.record.id}/runs`);
+          expect(task?.task).toContain("Repair an extension after an upgrade");
+          expect(task?.task).toContain("Do not force an activation");
+          expect(task?.task).not.toContain("承認");
+          expect(task?.task).not.toContain("Grant everything");
+
+          // Later denied events do not reach the claim: without its row they still ask nothing.
+          await deleteKv("extension-upgrade-task", `${loaded.record.id}@1:denied`);
+          await dispatchPre("pre.task.create", taskPayload());
+          await waitForTasks(loaded.record.id, 1);
+        });
+      });
+
+      test("a gate that blocks every task creation cannot block its own repair task", async () => {
+        await withLoopback(forbidden, async () => {
+          const loaded = await enabled("principal", [
+            on(
+              "pre.task.create",
+              deniedHandler(() => ({ action: "block", reason: "cannot check" })),
+            ),
+          ]);
+          expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
+            action: "block",
+          });
+          await waitForTasks(loaded.record.id, 1);
+        });
+      });
+
+      test("a legacy denial asks nothing, its auto-disable asks once", async () => {
+        process.env.EXTENSION_MAX_CONSECUTIVE_FAILURES = "2";
+        await withLoopback(forbidden, async () => {
+          const handler = deniedHandler(() => {
+            throw new Error("own failure");
+          });
+          const loaded = await enabled("legacy", [on("post.slack.message", handler)]);
+          const message = { channelId: "C1", userId: "U1", text: "test" };
+          await dispatchPost("post.slack.message", message);
+          await waitForTasks(loaded.record.id, 0);
+          await dispatchPost("post.slack.message", message);
+          const [task] = await waitForTasks(loaded.record.id, 1);
+          expect(task?.task).toContain("The swarm disabled the extension");
+          expect(task?.task).toContain("`post.slack.message`");
+          expect(task?.task).not.toContain("unchecked");
+          expect(task?.task).not.toContain("own failure");
+
+          // Enabled again, the same version breaks again: no second task.
+          await setExtensionState(loaded.record.id, {
+            enabled: true,
+            status: "enabled",
+            consecutiveFailures: 0,
+          });
+          registerLoaded(loaded);
+          await dispatchPost("post.slack.message", message);
+          await dispatchPost("post.slack.message", message);
+          expect(listRegistered()).toHaveLength(0);
+          await waitForTasks(loaded.record.id, 1);
+        });
+      });
+
+      test("another API process that has the claim creates the task alone", async () => {
+        await withLoopback(forbidden, async () => {
+          const loaded = await enabled("principal", [on("pre.task.create", deniedHandler())]);
+          await upsertKv({
+            namespace: "extension-upgrade-task",
+            key: `${loaded.record.id}@1:denied`,
+            value: true,
+            valueType: "json",
+          });
+          await dispatchPre("pre.task.create", taskPayload());
+          await waitForTasks(loaded.record.id, 0);
+        });
+      });
+
+      test("a failed task leaves no claim, and a denied event a minute later tries again", async () => {
+        const errors = spyOn(console, "error").mockImplementation(() => {});
+        const clock = spyOn(Date, "now");
+        try {
+          await withLoopback(forbidden, async () => {
+            const loaded = await enabled("principal", [on("pre.task.create", deniedHandler())]);
+            await getDbClient().run(
+              `CREATE TRIGGER refuse_repair BEFORE INSERT ON agent_tasks BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+            );
+            const dispatched = await dispatchPre("pre.task.create", taskPayload());
+            expect(dispatched).toEqual({ action: "continue" });
+            await waitForTasks(loaded.record.id, 0);
+            expect(errors.mock.calls.flat().join(" ")).toContain("No Lead task");
+            expect(await claim(loaded, "denied")).toBeNull();
+            await getDbClient().run("DROP TRIGGER refuse_repair");
+
+            await dispatchPre("pre.task.create", taskPayload());
+            await waitForTasks(loaded.record.id, 0);
+            const start = performance.timeOrigin + 61_000;
+            clock.mockImplementation(() => start + performance.now());
+            await dispatchPre("pre.task.create", taskPayload());
+            await waitForTasks(loaded.record.id, 1);
+            expect(await claim(loaded, "denied")).not.toBeNull();
+          });
+        } finally {
+          clock.mockRestore();
+          errors.mockRestore();
+          await getDbClient().run("DROP TRIGGER IF EXISTS refuse_repair");
+        }
+      });
+
+      test("the denied run of a version that is no longer active asks nothing", async () => {
+        await withLoopback(forbidden, async () => {
+          const loaded = await enabled("principal", [on("pre.task.create", deniedHandler())]);
+          loaded.handlers[0]!.handler = (async (_event: unknown, ctx: ApiCtx) => {
+            await ctx.swarm.db_query({ sql: "SELECT 1" });
+            await activateBlockingV2(loaded);
+          }) as never;
+          await dispatchPre("pre.task.create", taskPayload());
+          await waitForTasks(loaded.record.id, 0);
+        });
       });
     });
   });

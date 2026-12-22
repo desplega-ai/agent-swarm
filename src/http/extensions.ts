@@ -47,7 +47,6 @@ import {
   getExtensionCatalog,
 } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
-import { createHeldUpgradeTask } from "../extensions/held-upgrade-task";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
 import {
   activateVersionWithGrants,
@@ -68,6 +67,7 @@ import {
   getRegistryExtensionVersion,
   listRegistryExtensions,
 } from "../extensions/registry-client";
+import { createHeldUpgradeTask } from "../extensions/repair-task";
 import {
   activeRuntimeGrants,
   changeRuntimeGrants,
@@ -86,6 +86,8 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
+import { extensionSetup, pendingExtensionSetup } from "../extensions/setup-task";
+import { trackExtensionChange, trackExtensionInstalled } from "../extensions/telemetry";
 import {
   can,
   decide,
@@ -254,6 +256,24 @@ const installRoute = route({
   rbac: { permission: "extension.write" },
 });
 
+const ExtensionSetupSchema = z
+  .object({
+    script: z
+      .object({ name: z.string() })
+      .optional()
+      .describe(
+        "The script of the extension that runs once, as the extension, before the task. Absent when no script runs.",
+      ),
+    task: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "The prompt text of the Lead's task. Null when it could not be read. Absent when the Lead gets no task.",
+      ),
+  })
+  .openapi("ExtensionSetup");
+
 const ExtensionCatalogItemSchema = z
   .object({
     name: z.string(),
@@ -269,6 +289,9 @@ const ExtensionCatalogItemSchema = z
       .boolean()
       .describe("The extension is installed from the catalog with an older version."),
     listing: ResolvedExtensionListingSchema,
+    setup: ExtensionSetupSchema.nullable().describe(
+      "What the first enable of this version does once: run a script, send a task to the Lead, or both. Null when it does neither.",
+    ),
   })
   .openapi("ExtensionCatalogItem");
 
@@ -363,6 +386,9 @@ const registryDetailRoute = route({
         manifest: ExtensionManifestSchema,
         readme: z.string().nullable(),
         versions: z.array(RegistryExtensionVersionSchema),
+        setup: ExtensionSetupSchema.nullable().describe(
+          "What the first enable of the latest version does once: run a script, send a task to the Lead, or both. The prompt comes from the files of that version after the content hash check. Null when it does neither.",
+        ),
       }).openapi("ExtensionRegistryDetail"),
     },
     404: { description: "Registry extension not found" },
@@ -433,6 +459,9 @@ const getRoute = route({
           .describe(
             "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
           ),
+        setup: ExtensionSetupSchema.nullable().describe(
+          "What is left of the one-time setup of the active version: the next enable runs the script, sends the task to the Lead, or both. Null when there is no setup, or when it is done.",
+        ),
         runtimeOperations: z
           .object({
             active: VersionRuntimeOperationsSchema.nullable(),
@@ -879,6 +908,7 @@ function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | unde
       row.source !== "registry" &&
       isOlder(row, entry.manifest.version),
     listing: entry.listing,
+    setup: extensionSetup(entry.manifest.setup ?? {}, entry.files),
   };
 }
 
@@ -953,6 +983,21 @@ async function registryInstallSource(registry: NonNullable<ExtensionInstallBody[
     `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
     409,
   );
+}
+
+/** The detail answer of the registry has no files: read the prompt from the content that an install takes. */
+async function registrySetup(
+  setup: NonNullable<ExtensionManifest["setup"]>,
+  { name, version, contentHash }: RegistryExtensionSummary,
+) {
+  if (setup.task === undefined) return extensionSetup(setup, {});
+  try {
+    const { manifest, files } = await registryInstallSource({ name, version, contentHash });
+    return extensionSetup(manifest.setup ?? {}, files);
+  } catch (error) {
+    if (!(error instanceof ExtensionRegistryError)) throw error;
+    return extensionSetup(setup, {});
+  }
 }
 
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
@@ -1373,6 +1418,8 @@ export async function handleExtensions(
         return true;
       }
     }
+    // A repeated install of the same content changes nothing.
+    if (!existing || !result.contentDeduped) trackExtensionInstalled(extension, existing !== null);
     // The version that holds the installed content: the newest one, or the active one when the
     // install repeats its content after a rollback. Not a newer stored version.
     const installedVersion =
@@ -1478,6 +1525,7 @@ export async function handleExtensions(
         manifest,
         readme,
         versions,
+        setup: manifest.setup ? await registrySetup(manifest.setup, summary) : null,
       });
     } catch (error) {
       respondRegistryError(res, error);
@@ -1532,6 +1580,7 @@ export async function handleExtensions(
       manifest: parseStoredExtensionManifest(extension.source, JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
+      setup: await pendingExtensionSetup(extension),
       runtimeOperations: await extensionRuntimeOperations(extension),
       setupState: await extensionSetupState(extension),
     });
@@ -1705,6 +1754,7 @@ export async function handleExtensions(
       respondLifecycleError(res, error);
       return true;
     }
+    trackExtensionChange("uninstalled", extension);
     deleteRoute.respond(res, 200, { deleted: true, assets });
     return true;
   }
@@ -1716,10 +1766,12 @@ export async function handleExtensions(
     if (!principal) return true;
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     try {
+      const before = await getExtensionById(parsed.params.id);
       const extension = await enableExtension(parsed.params.id, {
         by: await auditUserId(req, principal),
         agentId: writerAgentId,
       });
+      if (!before?.enabled) trackExtensionChange("enabled", extension);
       enableRoute.respond(res, 200, { extension: redactExtension(extension) });
     } catch (error) {
       respondLifecycleError(res, error);
@@ -1751,10 +1803,12 @@ export async function handleExtensions(
     if (!principal) return true;
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     try {
+      const before = await getExtensionById(parsed.params.id);
       const extension = await disableExtension(parsed.params.id, {
         by: await auditUserId(req, principal),
         agentId: writerAgentId,
       });
+      if (before?.enabled) trackExtensionChange("disabled", extension);
       disableRoute.respond(res, 200, { extension: redactExtension(extension) });
     } catch (error) {
       respondLifecycleError(res, error);

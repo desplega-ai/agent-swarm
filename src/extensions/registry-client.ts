@@ -41,6 +41,11 @@ function registryUrl(): string | null {
   return url.trim().replace(/\/+$/, "") || null;
 }
 
+/** Whether extensions of the registry come from the public one of Agent Swarm. */
+export function usesPublicRegistry(): boolean {
+  return registryUrl() === REGISTRY_DEFAULT_URL.replace(/\/+$/, "");
+}
+
 async function readText(response: Response): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;

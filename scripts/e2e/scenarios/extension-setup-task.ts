@@ -21,7 +21,8 @@ import {
 } from "./platformb-helpers";
 
 /**
- * `setup.task`: the Lead gets one task at the first enable of an installation.
+ * `setup.task`: the Lead gets one task at the first enable of an installation. Until then the
+ * extension shows the prompt of its active version, not the one of a staged version.
  *
  * A blocking gate fails the first create: the enable still succeeds, the run log shows the
  * error, and a second enable retries. Two concurrent enables then create one task, and a
@@ -32,14 +33,15 @@ import {
  * A request from the setup sends the person who enabled a chat card, never to the task. An
  * unfinished setup (cancelled, timed out, stopped) runs again once, on request.
  *
- * `setup.script` runs first, once, as the extension (`setupScript` below).
+ * `setup.script` runs first, once, as the extension (`setupScript` below). The extension shows it
+ * until it succeeded.
  */
 
 const PROMPT = "Draft the competitor list, ask a person, then turn on the weekly update.\n";
 // Early on 1 January: never due while the suite runs.
 const CRON = "0 3 1 1 *";
 
-function radar(name: string, version: string) {
+function radar(name: string, version: string, prompt = PROMPT) {
   return {
     manifest: {
       name,
@@ -61,7 +63,7 @@ function radar(name: string, version: string) {
       },
     },
     files: {
-      "prompts/setup.md": PROMPT,
+      "prompts/setup.md": prompt,
       "scripts/collect.ts": `export default async function collect(args: { product?: string }) {
   return { product: args.product };
 }
@@ -147,6 +149,18 @@ export const extensionSetupTask: Scenario = {
       };
       const radarId = await install(radar(name, "1.0.0"));
       extensionIds.push(radarId);
+      const shownSetup = async () => {
+        const read = await ctx.api("GET", `/api/extensions/${radarId}`);
+        expectStatus(read, [200], "read the extension");
+        return JSON.stringify(asRecord(read.json).setup);
+      };
+      const promptOfV1 = JSON.stringify({ task: PROMPT });
+      expect((await shownSetup()) === promptOfV1, `setup before enable: ${await shownSetup()}`);
+      await install(radar(name, "1.0.1", "The prompt of a staged version."));
+      expect(
+        (await shownSetup()) === promptOfV1,
+        `setup with a staged version: ${await shownSetup()}`,
+      );
       const gateId = await install(gate(`${name}-gate`, name));
       extensionIds.push(gateId);
       await enable(gateId);
@@ -179,6 +193,8 @@ export const extensionSetupTask: Scenario = {
         `runs ${JSON.stringify(runs())}`,
       );
 
+      expect((await shownSetup()) === promptOfV1, "the next enable still sends the prompt");
+
       // Retry by enabling again, twice at once: one task.
       expectStatus(
         await ctx.api("POST", `/api/extensions/${gateId}/disable`),
@@ -203,6 +219,8 @@ export const extensionSetupTask: Scenario = {
           task.task.includes(PROMPT.trim()),
         `setup task ${JSON.stringify(task)}`,
       );
+
+      expect((await shownSetup()) === "null", `setup after it was sent: ${await shownSetup()}`);
 
       // The Lead asks a person from the task; the answer comes back as the Lead's follow-up.
       const lead = await ctx.connectMcp(leadId);
@@ -622,8 +640,13 @@ async function setupScript(ctx: ScenarioContext) {
       );
     };
 
+    const shownSetup = async (shownId: string) =>
+      JSON.stringify(asRecord((await onA("GET", `/api/extensions/${shownId}`)).json).setup);
+    const bothParts = JSON.stringify({ script: { name: `${mark}-prepare` }, task: PROMPT });
+
     // No grant: the rights of the admin who enables it do not count.
     const id = await install(mark);
+    expect((await shownSetup(id)) === bothParts, `setup before enable: ${await shownSetup(id)}`);
     const started = await post(onA, id, "enable");
     expect(
       started.enabled === true && asRecord(started.setupScript).status === "running",
@@ -642,6 +665,7 @@ async function setupScript(ctx: ScenarioContext) {
         log(id)[0]!.includes("may not read"),
       `after a failed script: ${JSON.stringify([failed, tasks(id), log(id)])}`,
     );
+    expect((await shownSetup(id)) === bothParts, `after a failure: ${await shownSetup(id)}`);
 
     // A staged version without the script changes nothing: the active one still needs it.
     const staged = prepared(mark);
@@ -674,6 +698,7 @@ async function setupScript(ctx: ScenarioContext) {
     await grantActiveVersion(onA, admin, id, ["db-query"]);
     await Promise.all([post(onA, id, "enable"), post(onB, id, "enable"), post(onA, id, "enable")]);
     await finished(id, 3, "one run after three enables");
+    expect((await shownSetup(id)) === "null", `setup when done: ${await shownSetup(id)}`);
     const scriptRuns = db.query<{ id: string; agentId: string; status: string; output: string }>(
       sql`SELECT id, "agentId", status, output FROM script_runs WHERE "scriptName" = ${`${mark}-prepare`}
           ORDER BY "finishedAt"`,

@@ -1,6 +1,8 @@
+import type { ExtensionRegistryListing } from "@/api/types";
+
 /**
- * The example graphs of the extension pages: an event, the extension, and its results. The marketplace
- * UI owns this shape. The extension listing will carry it as `example` with a `version`.
+ * The example graphs of the extension pages: an event, the extension, and its results. A registry
+ * listing carries the same shape as `example`, where the package node has the type `extension`.
  */
 
 export type EventKind = "slack" | "github" | "task" | "schedule" | "tool";
@@ -78,6 +80,12 @@ export interface ExampleGraphData {
   nodes: ExampleNodeSpec[];
   edges: ExampleEdgeSpec[];
 }
+
+/** A node of a listed example, version 1 (`ExtensionExampleV1Schema`). The server checked it. */
+type ListedExampleNode =
+  | EventNodeSpec
+  | ResultNodeSpec
+  | (Omit<PackageNodeSpec, "type"> & { type: "extension" });
 
 const RESULT_TONES: Record<ResultKind, ResultTone> = {
   refused: "blocked",
@@ -352,7 +360,19 @@ const SIMPLE_SCENES: Record<string, SimpleSceneSpec> = {
   },
 };
 
-/** The example of an extension, or undefined when nobody wrote one. */
+/** The example of a registry listing. Null for none, and for a format that is newer than this page. */
+export function listedExample(
+  example: ExtensionRegistryListing["example"],
+): ExampleGraphData | null {
+  if (example?.version !== 1) return null;
+  const nodes = (example.nodes ?? []) as ListedExampleNode[];
+  return {
+    nodes: nodes.map((node) => (node.type === "extension" ? { ...node, type: "package" } : node)),
+    edges: (example.edges ?? []) as ExampleEdgeSpec[],
+  };
+}
+
+/** The example of an extension that ships with the server, or undefined when nobody wrote one. */
 export function exampleGraphData(name: string): ExampleGraphData | undefined {
   // A custom extension can have any name, `constructor` included.
   if (Object.hasOwn(COMPLEX_GRAPHS, name)) return COMPLEX_GRAPHS[name];

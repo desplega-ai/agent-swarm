@@ -13,13 +13,42 @@ import { isActiveUser } from "@/http/auth";
 import type { ExtensionPrincipal } from "@/rbac/types";
 import { prepareTaskWithSiblingAwareness } from "@/tasks/sibling-awareness";
 import { extensionRequestInfo } from "@/tools/utils";
-import type { Extension } from "@/types";
+import type { Extension, ExtensionManifest } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import type { ApprovalNotificationChannel } from "@/workflows/approval-notifications";
 import { extensionCreatorOf } from "./dispatcher";
 import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
 
 const SETUP_TAG = "extension-setup";
+
+/**
+ * What the first enable of a version with this setup runs and sends. Null: nothing. A `task` of
+ * null: the prompt could not be read from `files`.
+ */
+export function extensionSetup(
+  { script, task }: NonNullable<ExtensionManifest["setup"]>,
+  files: Record<string, string>,
+): { script?: { name: string }; task?: string | null } | null {
+  if (!script && task === undefined) return null;
+  return {
+    script: script && { name: script.name },
+    task: task === undefined ? undefined : (files[task] ?? null),
+  };
+}
+
+/** The part of the active version's setup that is not done yet: the next enable runs it. */
+export async function pendingExtensionSetup(record: Extension) {
+  const version = await getExtensionVersion(record.id, record.activeVersion);
+  if (!version) return null;
+  const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson));
+  return extensionSetup(
+    {
+      script: record.setupScript?.status === "completed" ? undefined : setup?.script,
+      task: record.setupTaskId == null ? setup?.task : undefined,
+    },
+    JSON.parse(version.filesJson),
+  );
+}
 
 /**
  * Create the setup task when the enabled extension declares one and has none yet, and return
@@ -37,11 +66,10 @@ export async function createExtensionSetupTask(
   try {
     record = await getExtensionById(extensionId);
     if (!record?.enabled || (record.setupTaskId ?? null) !== replaces) return;
-    const version = await getExtensionVersion(record.id, record.activeVersion);
-    if (!version) return;
-    const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson));
+    // As if not sent yet: with `replaces`, the pending setup would have no task.
+    const setup = await pendingExtensionSetup({ ...record, setupTaskId: null });
     if (setup?.task === undefined) return;
-    const prompt = (JSON.parse(version.filesJson) as Record<string, string>)[setup.task] ?? "";
+    const prompt = setup.task ?? "";
 
     const lead = await getLeadAgent();
     if (!lead) throw new Error("no Lead agent is registered");
