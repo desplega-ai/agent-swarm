@@ -8,6 +8,7 @@ import {
   approvalsForRun,
   createWorkflow,
   getRunDetail,
+  hasStep,
   outputOf,
   registerWorker,
   respondApproval,
@@ -28,11 +29,15 @@ export const workflowEngineAsyncNodes: Scenario = {
     const workerId = await registerWorker(ctx, "wf-async");
 
     // The simulated worker settles every workflow task the engine pins to it.
+    const invalidPrompt = `plain-text-${marker}`;
     const sim = await ctx.startAgent({
       agentId: workerId,
       onTask: ({ taskId, task }) => ({
         status: "completed",
-        output: JSON.stringify({ handled: String(task.task ?? ""), by: taskId }),
+        output:
+          task.task === invalidPrompt
+            ? "plain text"
+            : JSON.stringify({ handled: String(task.task ?? ""), by: taskId }),
       }),
     });
 
@@ -520,6 +525,53 @@ export const workflowEngineAsyncNodes: Scenario = {
     ]) {
       expect(types.has(type), `no workflow_run_steps row of type ${type}`);
     }
+
+    // Check the node's completion wrapper independently of any task-level schema.
+    const checkedId = await createWorkflow(
+      ctx,
+      "wf-async-checked-task",
+      {
+        nodes: [
+          {
+            id: "checked",
+            type: "agent-task",
+            config: { agentId: workerId, template: "{{trigger.prompt}}" },
+            outputSchema: {
+              type: "object",
+              required: ["taskOutput"],
+              properties: { taskOutput: { type: "object", required: ["handled"] } },
+            },
+            next: "after",
+          },
+          {
+            id: "after",
+            type: "script",
+            inputs: { result: "checked" },
+            config: { runtime: "bash", script: "echo $0", args: ["{{result.taskOutput.handled}}"] },
+          },
+        ],
+      },
+      {},
+      workerId,
+    );
+    const runChecked = async (prompt: string) => {
+      const run = await triggerWorkflow(ctx, checkedId, { prompt }, { agentId: workerId });
+      return waitForRun(ctx, run.runId, ["completed", "failed"]);
+    };
+    const valid = await runChecked(marker);
+    expect(
+      valid.run.status === "completed" && outputOf(valid, "after").stdout === marker,
+      "valid agent output reaches the successor",
+    );
+    const invalid = await runChecked(invalidPrompt);
+    const checked = stepOf(invalid, "checked");
+    expect(
+      invalid.run.status === "failed" &&
+        checked.status === "failed" &&
+        String(checked.error).includes("Output schema validation failed") &&
+        !hasStep(invalid, "after"),
+      `expected schema failure before routing, got run=${invalid.run.status} step=${checked.status} error=${checked.error} successor=${hasStep(invalid, "after")}`,
+    );
 
     await sim.stop();
   },
