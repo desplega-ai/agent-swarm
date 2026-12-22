@@ -798,6 +798,58 @@ test("an update keeps an extension off, and needs the list of its permissions", 
   }
 });
 
+test("only a verified Desplega Labs extension shows the Desplega Labs logo", async ({
+  api,
+  asUser,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const admin = await asUser(seed!.user.id);
+  const registry = await startRegistry(admin.api);
+  try {
+    await removeIfInstalled(api, PROBE);
+    const page = await admin.open();
+    let listing = {};
+    await page.route(/\/api\/extensions\/registry(\/|$)/, async (route) => {
+      const response = await route.fetch({ maxRetries: 2 });
+      const body = await response.json();
+      for (const item of body.extensions ?? [body]) Object.assign(item.listing, listing);
+      await route.fulfill({ response, json: body });
+    });
+    for (const { publisher, verified, logos } of [
+      { publisher: "Desplega Labs", verified: true, logos: 1 },
+      { publisher: "Desplega Labs", verified: false, logos: 0 },
+      { publisher: "Probe Labs", verified: true, logos: 0 },
+    ]) {
+      listing = { publisher, verified };
+      const expectPublisher = async (place: Locator) => {
+        await expect(place).toContainText(publisher);
+        const logo = place.locator('img[src="/desplega-labs.png"]');
+        await expect(logo).toHaveCount(logos);
+        if (logos === 0) return;
+        await expect
+          .poll(() => logo.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+          .toBeGreaterThan(0);
+      };
+      // Every place draws the same mark, so the list and the grid only need the case with a logo.
+      for (const view of logos ? ["list", "grid"] : []) {
+        await page.goto(`/marketplace?view=${view}&q=probe`);
+        const line = page.getByText(/ · By$/).locator("..");
+        await expectPublisher(line.filter({ hasText: publisher }).last());
+      }
+      await page.goto(`/marketplace/${PROBE}`);
+      await expectPublisher(page.locator("header").filter({ hasText: "Registry probe" }).last());
+      await expectPublisher(page.locator("dl > *").filter({ hasText: "Publisher" }));
+      await page.getByRole("button", { name: "Install", exact: true }).click();
+      await expectPublisher(page.getByRole("dialog"));
+    }
+  } finally {
+    await registry.stop();
+    await setFlag(api, "false");
+  }
+});
+
 test("an admin installs and updates a registry extension, exactly as its page shows it", async ({
   page: operatorPage,
   api,
