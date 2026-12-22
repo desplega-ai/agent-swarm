@@ -381,37 +381,6 @@ test.describe("desktop", () => {
     await clean.assertClean();
   });
 
-  test("the Legacy toggle switches the view and back", async ({ page, seed, clean }) => {
-    const { title, root } = seed!.sessionChain;
-    await page.goto("/sessions");
-    const tree = page.getByRole("tree", { name: "Sessions" });
-    const legacy = page.getByRole("button", { name: "Legacy sessions" });
-    const v2 = page.getByRole("button", { name: "New sessions view" });
-    // Controls only the Legacy view has: its list search and a link per session.
-    const legacySearch = page.getByRole("textbox", {
-      name: "Search sessions by title or initial task text",
-    });
-    const legacyRow = page.getByRole("link", { name: title });
-    await expect(tree).toBeVisible();
-    await expect(legacySearch).toBeHidden();
-
-    await legacy.click();
-    await expect(v2).toBeVisible();
-    await expect(legacySearch).toBeVisible();
-    await expect(legacyRow).toHaveAttribute("href", `/sessions/${root}`);
-    await expect(tree).toBeHidden();
-    // The pick is a per-browser preference, so a reload keeps the Legacy view.
-    await page.reload();
-    await expect(legacySearch).toBeVisible();
-    await expect(tree).toBeHidden();
-
-    await v2.click();
-    await expect(tree).toBeVisible();
-    await expect(legacy).toBeVisible();
-    await expect(legacySearch).toBeHidden();
-    await clean.assertClean();
-  });
-
   test("hidden retained pane pauses per-task polling while split panes stay live", async ({
     page,
     api,

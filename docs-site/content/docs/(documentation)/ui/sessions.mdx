@@ -1,6 +1,6 @@
 ---
 title: "Sessions"
-description: "Organize and triage swarm sessions in the dashboard: groups, Inbox, Done and Later, search, keys, tabs, the split, the phone layout, and the Legacy view"
+description: "Organize and triage swarm sessions in the dashboard: groups, Inbox, Done and Later, search, keys, tabs, the split, and the phone layout"
 ---
 
 The **Sessions** page (`/sessions`) holds your conversations with the swarm. A session starts with a first task, usually your message to the lead, and holds every task that follows from it. The page has three parts:
@@ -12,7 +12,7 @@ The **Sessions** page (`/sessions`) holds your conversations with the swarm. A s
 While the page is open, the global navigation collapses to icons. Drag the edge of the sidebar to change its width. A double-click on the edge resets it. This browser keeps the width.
 
 <Callout type="info" title="Requirements">
-  The new view needs an API at version 2.5.1 or later. With an older API, the dashboard shows the [Legacy view](#legacy-view) only. Its **New sessions view** button stays, turned off, and its tooltip names the version to upgrade to. Read state, Done, and Later need a dashboard user. With the operator key and no picked user, the sidebar shows every session and hides those controls.
+  Sessions needs an API at version 2.5.1 or later. With an older API, the dashboard shows an upgrade screen. Read state, Done, and Later need a dashboard user. With the operator key and no picked user, the sidebar shows every session and hides those controls.
 </Callout>
 
 ## The sidebar
@@ -231,7 +231,7 @@ On the Sessions page, Cmd+K (Ctrl+K) has a **Sessions** group:
 - With no text, it lists 5 sessions. The sessions that need you come first, then the unread ones, then the newest.
 - With text, it lists the 8 best matches from the server.
 - For the session in the focused tab: **Move to group…**, **Rename session**, **Mark read** or **Mark unread**, **Done**, and **Later…**. In Done or Later, **Move back to the Inbox** replaces Done or Later.
-- **New session**, **New session in group…**, **Next unread**, **Open in split…**, **Close the split**, **Show the guide**, and **Legacy sessions**.
+- **New session**, **New session in group…**, **Next unread**, **Open in split…**, **Close the split**, and **Show the guide**.
 
 ## Keys
 
@@ -356,13 +356,13 @@ The view follows new messages while you are near the bottom. Scroll up to stop i
 
 ### The session panel (Cmd+I)
 
-On the pages that offer it, Cmd+I (Ctrl+I) opens the session panel next to the page. The header button next to the notification bell does the same. The panel shows the same turn timeline as the Sessions page. When you use the Legacy view, the panel shows the legacy timeline.
+On the pages that offer it, Cmd+I (Ctrl+I) opens the session panel next to the page. The header button next to the notification bell does the same. The panel shows the same turn timeline as the Sessions page.
 
 ## Phone layout
 
 Below 768 px, the Sessions page is a stack of screens. The browser's back button moves back through them.
 
-- **List screen.** A large "Sessions" title, a **New session** button, and **⋯** (**Legacy sessions**, the theme, and **Show the guide**). Then the search and the same sections as on a desktop. Each session row has two lines: the title, then the group, the time, and the people.
+- **List screen.** A large "Sessions" title, a **New session** button, and **⋯** (the theme and **Show the guide**). Then the search and the same sections as on a desktop. Each session row has two lines: the title, then the group, the time, and the people.
 - **Session screen.** A tap on a session pushes it in. The top bar has the back button, the title (tap it to rename), **People**, and **⋯**. The **⋯** sheet has **Mark read** or **Mark unread**, **Done**, **Later…**, **Move to group…**, **Rename**, **Share…** (owner only), and **Handoffs**. The composer stays above the keyboard.
 - **View all N** and **New session** open as full screens. Back returns to the list at the same scroll position.
 
@@ -384,19 +384,9 @@ The phone layout has no tabs, no split, no status bar, and no keys.
 
 ## First-run guide
 
-The guide shows once in a new browser, after the dashboard knows your user. It has 4 steps: the sidebar, tabs and the split, Done and Later, then search, keys, and the Legacy view. On a phone it has 3 cards for touch.
+The guide shows once in a new browser, after the dashboard knows your user. It has 4 steps: the sidebar, tabs and the split, Done and Later, then search and keys. On a phone it has 3 cards for touch.
 
 - **Next**, **Back**, and the arrow keys move through the steps. **Skip** closes the guide.
 - **Don't show again** is on for the first open. Turn it off to see the guide again on your next visit.
 - `?`, the **Keys** button, Cmd+K **Show the guide**, or **Show the guide** in the phone **⋯** menu opens the guide again.
 - `?guide=1` in the URL opens the guide. `?guide=0` skips it for that one page load.
-
-## Legacy view
-
-The Legacy view is the earlier Sessions page.
-
-- **Legacy sessions** in the sidebar header, in Cmd+K, or in the phone **⋯** menu switches to it.
-- **New sessions view** in the Legacy header, or in Cmd+K, switches back.
-- `?legacy=1` in the URL opens the Legacy view, and `?legacy=0` opens the new view. The dashboard then removes the parameter from the URL.
-
-This browser keeps your choice. The Cmd+I panel follows it too. Links to `/sessions/<id>` open the session in both views.

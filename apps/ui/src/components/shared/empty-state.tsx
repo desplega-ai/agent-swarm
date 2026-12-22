@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { Button } from "@/components/ui/button";
+import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
@@ -38,10 +39,10 @@ export function EmptyState({
   className,
 }: EmptyStateProps) {
   // `?seed=` is the NewSessionView composer-prefill contract. `/sessions`
-  // itself is version-gated (it renders UpgradeRequired below 1.76.0), so the
+  // itself is version-gated (it renders UpgradeRequired below 2.5.1), so the
   // CTA only appears once the connected API confirms support — otherwise it
   // would be a dead action on compatibility deployments.
-  const sessionsGate = useFeatureGate("1.76.0");
+  const sessionsGate = useFeatureGate(SESSIONS_V2_MIN_VERSION);
   // Asking starts a session: a Viewer's role cannot create one.
   const mayCreate = useCan("task.create.own");
   const askHref =

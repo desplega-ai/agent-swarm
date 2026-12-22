@@ -63,6 +63,7 @@ import {
 } from "../lib/integrations-catalog";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
 import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
+import { SESSIONS_V2_MIN_VERSION } from "../lib/sessions-v2";
 import { ADMIN_ONLY_PAGE } from "../lib/use-can";
 import { RouteRedirect } from "./route-redirect";
 import { SessionsRoute as SessionsPage } from "./sessions-route";
@@ -378,8 +379,8 @@ export const appRoutes: RouteObject[] = [
         path: "tasks/:id/lineage",
         element: guard(["tasks", "sessions"], <TaskLineagePage />),
       },
-      // One page for both paths (as chat does), so the sessions v2 shell stays
-      // mounted when the focused session changes. It also picks the legacy pages.
+      // One page for both paths (as chat does), so the sessions shell stays
+      // mounted when the focused session changes.
       {
         path: "sessions",
         element: guard(
@@ -389,7 +390,12 @@ export const appRoutes: RouteObject[] = [
           </LinkPreviewScope>,
         ),
         handle: nav(
-          { title: "Sessions", icon: MessageSquare, minVersion: "1.76.0", section: "sessions" },
+          {
+            title: "Sessions",
+            icon: MessageSquare,
+            minVersion: SESSIONS_V2_MIN_VERSION,
+            section: "sessions",
+          },
           { searchOptOut: "the sessions page adds its own palette group" },
         ),
       },

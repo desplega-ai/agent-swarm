@@ -1,16 +1,15 @@
 /**
  * The phone list screen (SPEC R8.5): one top row with the "Sessions" title,
- * the search icon, the filter, New session, and "⋯" (Legacy sessions, the
- * theme, the guide), then the sidebar tree at full width in its phone form:
+ * the search icon, the filter, New session, and "⋯" (the theme and the
+ * guide), then the sidebar tree at full width in its phone form:
  * the same sections as desktop, and touch rows. In search mode the field
  * and its Cancel take the top row. While a pushed screen covers it, it is
  * inert and keeps its scroll position.
  */
 
-import { CircleHelp, Ellipsis, LayoutList, Moon, SquarePen, Sun } from "lucide-react";
+import { CircleHelp, Ellipsis, Moon, SquarePen, Sun } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { SessionsViewMode } from "@/hooks/use-sessions-view";
 import { useTheme } from "@/hooks/use-theme";
 import { SessionTree, type SessionTreeHandle } from "../sidebar/session-tree";
 import { ActionSheet, ActionSheetItem } from "./action-sheet";
@@ -23,7 +22,6 @@ export function MobileListScreen({
   openSession,
   newSession,
   setView,
-  onViewChange,
   showGuide,
   treeRef,
 }: {
@@ -36,7 +34,6 @@ export function MobileListScreen({
   openSession: (id: string) => void;
   newSession: (group?: string | null) => void;
   setView: (view: string) => void;
-  onViewChange: (view: SessionsViewMode) => void;
   showGuide: () => void;
   treeRef: RefObject<SessionTreeHandle | null>;
 }) {
@@ -81,7 +78,6 @@ export function MobileListScreen({
         setView={setView}
         query={query}
         setQuery={setQuery}
-        onViewChange={onViewChange}
         // The title is renamed on the detail screen.
         onRename={() => {}}
         paneCommands={{
@@ -93,11 +89,6 @@ export function MobileListScreen({
         ref={treeRef}
       />
       <ActionSheet open={moreOpen} onOpenChange={setMoreOpen} title="Sessions">
-        <ActionSheetItem
-          icon={LayoutList}
-          label="Legacy sessions"
-          onSelect={() => onViewChange("legacy")}
-        />
         <ActionSheetItem
           icon={theme === "dark" ? Sun : Moon}
           label={theme === "dark" ? "Light theme" : "Dark theme"}

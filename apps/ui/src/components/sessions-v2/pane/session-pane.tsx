@@ -47,7 +47,6 @@ export const SessionPane = memo(function SessionPane({
     (on: boolean) => onRenamingChange(rootTaskId, pane, on),
     [onRenamingChange, rootTaskId, pane],
   );
-  // The legacy header's toggle too, so both views show the same timeline.
   const [showInternalHandoffs, setShowInternalHandoffs] = useLocalToggle(
     "sessions:show-internal-handoffs",
     false,
@@ -76,7 +75,6 @@ export const SessionPane = memo(function SessionPane({
             <SessionConversation
               rootTaskId={rootTaskId}
               showInternalHandoffs={showInternalHandoffs}
-              timeline="turns"
               active={active}
             />
           </div>

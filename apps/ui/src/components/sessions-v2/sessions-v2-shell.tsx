@@ -16,7 +16,7 @@
  * and the "Open in split…" picker mount here too.
  */
 
-import { CircleHelp, LayoutList, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
@@ -30,7 +30,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useCollapseNavWhile } from "@/hooks/use-collapse-nav-while";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
-import type { SessionsViewMode } from "@/hooks/use-sessions-view";
 import { assetTabId, type LinkPreviewTarget } from "@/lib/link-preview";
 import { MAIN_BLEED } from "@/lib/main-gutter";
 import {
@@ -101,12 +100,7 @@ function useSidebarWidth() {
   return [width, setWidth] as const;
 }
 
-export interface SessionsV2ShellProps {
-  /** Switch views. The page owns the one `useSessionsView()` instance. */
-  onViewChange: (view: SessionsViewMode) => void;
-}
-
-export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
+export function SessionsV2Shell() {
   useCollapseNavWhile(true);
   const url = useSessionsUrlState();
   const { focused, tabs, split, splitFocused, view, q, setQuery } = url;
@@ -380,41 +374,25 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
                 Sessions
               </h2>
               {!sidebarCollapsed && (
-                <>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="Guide and keys"
-                        aria-haspopup="dialog"
-                        aria-keyshortcuts="Shift+?"
-                        onClick={() => guide.open(GUIDE_KEYS_STEP)}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <CircleHelp />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent className="flex items-center gap-1.5">
-                      Guide and keys
-                      <TipKey>?</TipKey>
-                    </TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="Legacy sessions"
-                        onClick={() => onViewChange("legacy")}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <LayoutList />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Switch to the legacy sessions view</TooltipContent>
-                  </Tooltip>
-                </>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Guide and keys"
+                      aria-haspopup="dialog"
+                      aria-keyshortcuts="Shift+?"
+                      onClick={() => guide.open(GUIDE_KEYS_STEP)}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      <CircleHelp />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent className="flex items-center gap-1.5">
+                    Guide and keys
+                    <TipKey>?</TipKey>
+                  </TooltipContent>
+                </Tooltip>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -446,7 +424,6 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
                 setView={url.openView}
                 query={q}
                 setQuery={setQuery}
-                onViewChange={onViewChange}
                 onRename={() => setRenaming({ id: current, pane: activePane })}
                 paneCommands={{
                   openInSplit,

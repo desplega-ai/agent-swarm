@@ -1,7 +1,7 @@
 /**
  * Sessions surface — a task's final outcome: inline prose for a completed
  * turn, a tinted frame for failed / cancelled / skipped ones. Lives in its own module
- * so `task-card.tsx`, `review-ack.tsx` and `session-timeline.tsx` can share
+ * so `task-card.tsx` and `review-ack.tsx` can share
  * it without importing each other.
  */
 
