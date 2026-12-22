@@ -175,7 +175,7 @@ const HOOK_EXAMPLES: Record<string, HookExample> = {
 
   "slack-reply-gate:pre.task.create": {
     description:
-      "Classifies buffered Slack thread follow-ups with a decision model. In enforce mode it blocks tasks that are reactions, banter between humans, or not aimed at Lead. The default mode is shadow: it records the decision and blocks nothing.",
+      "Classifies buffered Slack thread follow-ups with a decision model. In enforce mode it blocks tasks that are reactions, banter between humans, or not aimed at Lead. In a 1:1 DM it blocks only reactions. The default mode is shadow: it records the decision and blocks nothing.",
     exampleInput: `{
   "origin": "slack",
   "description": "[Thread follow-up \u2014 1 message(s) buffered]\\n<@U04ALICE>: lol nice catch :joy:",

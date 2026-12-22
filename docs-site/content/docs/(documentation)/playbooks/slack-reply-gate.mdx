@@ -39,9 +39,10 @@ For each buffered follow-up:
 
 1. **Files pass.** A follow-up with downloaded files (task status `draft`) passes without a model call.
 2. **Mentions pass.** A new message that names Lead passes without a model call. A mention is the bot mention the engine rewrites to `<@U…> (that's you)`, a resolved `<@U…|lead>`, or a literal `@lead` (any name in `leadAliases`). Only the new messages are scanned, never the thread context, so an old mention earlier in the thread does not pass later banter.
-3. **One decision.** Otherwise the hook makes one SystemOne `choice` call through the `system-one-decide` tool, with the new messages, the sender kind (known teammate, unknown, or a listed bot), and the last `contextMessages` thread messages. The labels are `direct_ask`, `followup_to_lead`, `instruction_to_lead`, `reaction_only`, `banter_between_others`, `not_addressed_to_lead`, and `other`.
+3. **One decision.** Otherwise the hook makes one SystemOne `choice` call through the `system-one-decide` tool, with the new messages, the sender kind (known teammate, unknown, or a listed bot), the conversation kind (1:1 DM, or channel or group DM), and the last `contextMessages` thread messages. The labels are `direct_ask`, `followup_to_lead`, `instruction_to_lead`, `reaction_only`, `banter_between_others`, `not_addressed_to_lead`, and `other`.
 4. **Skip only when sure.** The verdict is "no reply" only when the top label is `reaction_only`, `banter_between_others`, or `not_addressed_to_lead`, and the summed probability of those three labels (`skipP`) is at least `minConfidence`. A split between two skip labels still skips. A skip label below the threshold replies. When the model returns no probabilities, the top label's confidence stands in for `skipP`. When it returns neither probabilities nor a confidence, `skipP` is null and the threshold is not applied: a skip label on top still skips. The decision row records `skipP: null` and `lowConfidence: false`, and in `enforce` the message is dropped however unsure the model was.
-5. **Fail open.** A missing credential, a provider error, a network error, a timeout, a malformed answer, or an unknown label lets the task through. The handler never throws, so a provider outage cannot auto-disable the extension. Each failure is recorded as `fail-open`.
+5. **1:1 DMs skip only reactions.** In a direct message with the bot, nobody else can be the addressee. Only `reaction_only` can skip there, and only its own probability counts as `skipP`. `banter_between_others` and `not_addressed_to_lead` always pass. Group DMs and channels use all three labels.
+6. **Fail open.** A missing credential, a provider error, a network error, a timeout, a malformed answer, or an unknown label lets the task through. The handler never throws, so a provider outage cannot auto-disable the extension. Each failure is recorded as `fail-open`.
 
 Several buffered messages are judged together. One mention in any of them passes the whole batch.
 
@@ -163,7 +164,7 @@ These are the keys you change during a rollout. The [template README](https://gi
 |---|---|---|
 | `mode` | `shadow` | `off` never evaluates. `shadow` records verdicts and never blocks. `enforce` blocks the Lead task on a skip. |
 | `provider` | `auto` | `auto`, `typesafe`, `openrouter`, `cloudflare`, `laya`, or `openai`. `auto` picks the first of typesafe, openrouter, cloudflare with a credential, and moves to the next only when the server refuses a provider for a deployment setting. |
-| `minConfidence` | `0.55` | Minimum summed skip probability to skip. Higher means fewer drops. |
+| `minConfidence` | `0.8` | Minimum summed skip probability to skip. Higher means fewer drops. |
 | `muteReaction` | `mute` | Reaction added to a dropped message. `""` adds nothing and only removes the bot's acceptance reactions. |
 
 ## Limits
