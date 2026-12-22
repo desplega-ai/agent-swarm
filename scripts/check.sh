@@ -153,7 +153,7 @@ fi
 # about a minute; a transitive reorder from elsewhere in src/ still fails only in
 # CI. Widen to CI's filter if that starts costing first-push reds.
 drift "script SDK types" \
-  '^(src/tools/|src/be/scripts/|src/scripts-runtime/|src/extensions/|src/types\.ts$|scripts/(bundle-(script|extension)-types\.ts|check-script-types-freshness\.sh)$)' \
+  '^(src/tools/|src/be/scripts/|src/scripts-runtime/|src/extensions/|src/types\.ts$|packages/extensions/src/|scripts/(bundle-(script|extension)-types\.ts|check-script-types-freshness\.sh)$)' \
   "src/scripts-runtime/types/ src/extensions/contract-types.generated.ts" \
   bash -c 'bun run build:script-types && bun run build:extension-types'
 drift "openapi" \

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import { ResolvedExtensionListingSchema } from "@desplega/extensions/listing";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { buildExtensionCatalog } from "../src/extensions/catalog-build";
-import { scanRuntimeOperations } from "../src/extensions/runtime-grants";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const TEMPLATES_DIR = join(REPO_ROOT, "templates", "extensions");

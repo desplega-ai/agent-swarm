@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import { ResolvedExtensionListingSchema } from "@desplega/extensions/listing";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { validateBundle } from "../be/extensions/validate";
 import { getCatalogEntry, getExtensionCatalog } from "../extensions/catalog";
-import { scanRuntimeOperations } from "../extensions/runtime-grants";
 import { ExtensionManifestSchema } from "../types";
 
 const tempDirs: string[] = [];

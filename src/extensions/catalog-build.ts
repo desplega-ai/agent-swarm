@@ -19,12 +19,12 @@ import {
   referencedBundlePaths,
   skillDirs,
 } from "@desplega/extensions/manifest-format";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import ts from "typescript";
 import type { ExtensionManifest } from "../types";
 import type { ExtensionCatalogEntry } from "./catalog";
 import { parseWorkflowText } from "./manifest-format";
-import { scanRuntimeOperations } from "./runtime-grants";
 
 export const LISTING_FILENAMES = ["listing.json", "listing.yaml", "listing.yml"] as const;
 const CATALOG_PUBLISHER = "Desplega";

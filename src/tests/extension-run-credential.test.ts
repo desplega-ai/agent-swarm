@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import {
   type ExtensionRunBinding,
   extensionRunCredential,
   type MintedExtensionCredential,
 } from "../extensions/principal";
-import { scanRuntimeOperations } from "../extensions/runtime-grants";
 import {
   getCurrentRunProvenance,
   runWithExtensionRunProvenance,

@@ -11,6 +11,7 @@ import {
   MAX_RUNTIME_GRANTS,
   withReachReason,
 } from "@desplega/extensions/runtime-operations";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { ExtensionNameSchema } from "@desplega/extensions/schemas";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
@@ -78,7 +79,6 @@ import {
   RuntimeGrantError,
   replaceRuntimeGrants,
   revokeRuntimeGrants,
-  scanRuntimeOperations,
   seededMemoryScriptGateMessage,
   storedVersionWithContent,
   versionRuntimeOperations,

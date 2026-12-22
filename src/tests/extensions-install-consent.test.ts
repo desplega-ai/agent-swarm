@@ -5,6 +5,7 @@ import {
   MAX_RUNTIME_GRANTS,
   TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   closeDb,
@@ -39,7 +40,6 @@ import {
   changeRuntimeGrants,
   replaceRuntimeGrants,
   revokeRuntimeGrants,
-  scanRuntimeOperations,
 } from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
 import { handleExtensions } from "../http/extensions";
