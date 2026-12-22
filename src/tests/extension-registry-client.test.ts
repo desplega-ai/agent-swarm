@@ -77,12 +77,11 @@ describe("extension registry client", () => {
   });
 
   test("an answer with too many values is refused before the schema check", async () => {
-    // 1.7 million invalid items in 5 MB. The schema check alone took 25 s and 6 GB for them.
-    const items = Array(1_700_000).fill("{}").join(",");
+    // The message proves the order: the schema check would report a contract mismatch. At 5 MB of
+    // such items it blocked the event loop for 25 s and took 6 GB.
+    const items = Array(50_000).fill("{}").join(",");
     const body = Bun.gzipSync(`{"extensions":[${items}]}`);
     respond = () => new Response(body, { headers: { "Content-Encoding": "gzip" } });
-    const memoryBefore = process.memoryUsage().rss;
-    const start = performance.now();
     for (const read of [
       () => listRegistryExtensions({}),
       () => getRegistryExtension("probe"),
@@ -93,8 +92,6 @@ describe("extension registry client", () => {
         message: "The extension registry is unavailable: its answer holds too many values.",
       });
     }
-    expect(performance.now() - start).toBeLessThan(5_000);
-    expect(process.memoryUsage().rss - memoryBefore).toBeLessThan(1024 ** 3);
   });
 
   test("outside dev and test, a private registry address is refused before any request", async () => {

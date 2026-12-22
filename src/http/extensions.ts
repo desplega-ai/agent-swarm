@@ -810,10 +810,7 @@ function registryItemResponse(summary: RegistryExtensionSummary, row: Extension 
     updatedAt,
     updateAvailable:
       row?.source === "registry" &&
-      Bun.semver.order(
-        (JSON.parse(row.manifestJson) as ExtensionManifest).version,
-        listing.version,
-      ) < 0,
+      Bun.semver.order(JSON.parse(row.manifestJson).version, listing.version) < 0,
   };
 }
 
@@ -857,11 +854,8 @@ async function refuseRegistryInstall(
 }
 
 /** Fetch and verify the content of a registry install. */
-async function registryInstallSource({
-  name,
-  version,
-  contentHash,
-}: NonNullable<ExtensionInstallBody["registry"]>) {
+async function registryInstallSource(registry: NonNullable<ExtensionInstallBody["registry"]>) {
+  const { name, version, contentHash } = registry;
   if (isShippedExtensionName(name)) {
     throw new ExtensionRegistryError(
       "registry_name_reserved",
