@@ -167,6 +167,7 @@ const installedMcpHarnesses = new Set([
   "acp",
   "fx",
   "grok",
+  "vibe",
 ]);
 
 function InstallForAgent({ serverId }: { serverId: string }) {

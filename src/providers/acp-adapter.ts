@@ -51,7 +51,7 @@ import type {
 
 type EventListener = (event: ProviderEvent) => void;
 /** Providers that run on this ACP client. */
-export type AcpProviderName = "acp" | "grok" | "fx";
+export type AcpProviderName = "acp" | "grok" | "fx" | "vibe";
 const ACP_LOG_MAX_CHARS = 30_000;
 /**
  * How long an abort waits after `session/cancel` for the prompt to answer
