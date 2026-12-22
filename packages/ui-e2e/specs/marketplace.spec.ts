@@ -419,7 +419,7 @@ test("the browse page searches, filters, resets and keeps its state on return", 
   }
 });
 
-test("the banner shows the Giveaway until January 7, and no installed extension", async ({
+test("the browse page shows the Giveaway until January 7, and examples on hover", async ({
   page,
   api,
   seed,
@@ -434,6 +434,12 @@ test("the banner shows the Giveaway until January 7, and no installed extension"
     await expect(banner.getByRole("heading", { name: "The Agent Swarm Giveaway" })).toBeVisible();
     await expect(banner.getByRole("button", { name: "Show Slack reply gate" })).toBeVisible();
     await expect(banner.getByRole("button", { name: "Show Task digest" })).toHaveCount(0);
+
+    // The hover card of the list shows the extension at work.
+    await page.getByRole("link", { name: "Deploy awareness" }).hover();
+    const flow = page.getByRole("figure", { name: "Example flow for Deploy awareness" });
+    await expect(flow.locator(".react-flow__node").first()).toBeVisible();
+    await page.mouse.move(0, 0);
 
     await page.clock.setFixedTime(new Date(2027, 0, 8, 12));
     await page.reload();

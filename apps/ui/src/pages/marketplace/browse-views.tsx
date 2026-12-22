@@ -1,10 +1,11 @@
 import { ChevronRight, Download, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
+import { exampleGraphData } from "./example-data";
 import { InstallButton } from "./install-button";
 import {
   accessSummary,
@@ -35,21 +36,29 @@ function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: str
 // The featured banner: the Giveaway while it runs, then one extension at a time.
 // ---------------------------------------------------------------------------
 
+const GIVEAWAY_IMAGE = "/marketplace/giveaway-2026.webp";
+
 /**
- * The Giveaway slide. The image fills the banner, and the text sits on its dark side. The heights
- * are those of an extension slide, so that the page below does not move.
+ * The Giveaway slide. On a wide banner the image keeps its size on the right, so that the sign
+ * and the people stay whole, and a blurred copy fills the rest. The heights are those of an
+ * extension slide, so that the page below does not move.
  */
 function GiveawaySlide() {
   return (
-    <div className="flex min-h-[26.3125rem] flex-col justify-end gap-2 p-5 pb-3 md:min-h-[14.6875rem] md:justify-center md:px-8">
+    <div className="flex min-h-[26.3125rem] flex-1 flex-col justify-end gap-2 p-5 pb-3 md:min-h-0 md:justify-center md:px-8">
       <img
-        src="/marketplace/giveaway-2026.webp"
+        src={GIVEAWAY_IMAGE}
         alt=""
-        className="absolute inset-0 size-full object-cover object-[94%_0%] md:object-[50%_10%]"
+        className="absolute inset-0 hidden size-full scale-110 object-cover object-top blur-2xl brightness-50 lg:block"
+      />
+      <img
+        src={GIVEAWAY_IMAGE}
+        alt=""
+        className="absolute inset-y-0 right-0 size-full object-cover object-[94%_0%] md:object-[50%_10%] lg:max-w-4xl lg:mask-l-from-50% lg:mask-l-to-95%"
       />
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-linear-to-t from-black/85 via-black/45 via-35% to-transparent to-60% md:bg-linear-to-r md:from-black/80 md:via-black/50 md:via-35% md:to-60%"
+        className="absolute inset-0 bg-linear-to-t from-black/85 via-black/45 via-35% to-transparent to-60% md:bg-linear-to-r md:from-black/80 md:via-black/50 md:via-35% md:to-60% lg:from-black/60 lg:via-black/30 lg:to-50%"
       />
       <span className="relative font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-80">
         Until January 7
@@ -57,7 +66,7 @@ function GiveawaySlide() {
       <h2 className="relative max-w-56 text-2xl font-semibold leading-8 lg:max-w-none">
         The Agent Swarm Giveaway
       </h2>
-      <p className="relative max-w-xs text-sm leading-6 opacity-90 md:max-w-56 lg:max-w-sm">
+      <p className="relative max-w-xs text-sm leading-6 opacity-90 md:max-w-56 lg:max-w-xs">
         Free extensions for your swarm, from the team that builds it.
       </p>
     </div>
@@ -100,7 +109,7 @@ export function FeaturedBanner({
     <section
       aria-label="Featured extensions"
       className={cn(
-        "relative overflow-hidden rounded-xl",
+        "relative flex flex-col overflow-hidden rounded-xl md:min-h-80",
         pkg && cover.light ? "text-black" : "text-white",
       )}
       style={pkg ? cover.style : undefined}
@@ -112,7 +121,7 @@ export function FeaturedBanner({
       }}
     >
       {pkg ? (
-        <div className="grid items-center gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:gap-8 md:px-8 md:pt-7 md:pb-5">
+        <div className="grid flex-1 items-center gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] md:gap-8 md:px-8 md:pt-7 md:pb-5">
           <div className="flex min-w-0 flex-col items-start gap-3">
             <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-65">
               Featured
@@ -194,8 +203,19 @@ export function FeaturedBanner({
 }
 
 // ---------------------------------------------------------------------------
-// List: a calm list, in two columns where the names fit. The cover shows in a hover card.
+// List: a calm list, in two columns where the names fit. A hover card shows the example flow, or
+// the cover of an extension that has no example.
 // ---------------------------------------------------------------------------
+
+const PREVIEW_WIDTH = 576;
+
+/** Loaded on the first hover: the graph library is large. The cover shows when it does not load. */
+const ExamplePreview = lazy(() =>
+  import("./example-flow").then(
+    (module) => ({ default: module.ExamplePreview }),
+    () => ({ default: ({ pkg }: { pkg: MarketplacePackage }) => <Cover pkg={pkg} /> }),
+  ),
+);
 
 function ListRow({
   pkg,
@@ -206,6 +226,7 @@ function ListRow({
 }) {
   const linkState = usePackageLinkState();
   const mayInstall = useMayInstall(pkg);
+  const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
   return (
     <HoverCard openDelay={350} closeDelay={60}>
       <HoverCardTrigger asChild>
@@ -241,8 +262,19 @@ function ListRow({
           </div>
         </li>
       </HoverCardTrigger>
-      <HoverCardContent side="top" align="start" className="w-80 overflow-hidden p-0">
-        <Cover pkg={pkg} />
+      <HoverCardContent
+        side="top"
+        align="start"
+        className="w-80 overflow-hidden p-0"
+        style={example ? { width: PREVIEW_WIDTH } : undefined}
+      >
+        {example ? (
+          <Suspense fallback={<div className="h-44 bg-surface" />}>
+            <ExamplePreview pkg={pkg} graph={example} width={PREVIEW_WIDTH} />
+          </Suspense>
+        ) : (
+          <Cover pkg={pkg} />
+        )}
         <p className="flex items-center gap-1.5 px-3 py-2.5 text-xs text-muted-foreground">
           <ShieldCheck aria-hidden="true" className="size-3.5" />
           {accessSummary(pkg)}
