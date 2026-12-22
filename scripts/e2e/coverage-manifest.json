@@ -454,7 +454,7 @@
       "scenarios": ["extension-post-events"]
     },
     "extension-setup-task": {
-      "description": "A package with setup.task: a blocked first create leaves the enable successful with an error run, a second enable retries, concurrent enables, disable and enable, an upgrade and a restart create no second task; the Lead asks a person from it, saves params with update-schedule and the schedule stays managed and runs with the value",
+      "description": "A package with setup.task and setup.script: a failed script leaves no task and an error run, the next enable or API start runs it again, it runs as the extension with its grant and no secret value, a blocked create leaves the enable successful with an error run, a second enable retries, concurrent enables run the script and create the task once, disable and enable, an upgrade and a restart create no second task; the Lead asks a person from it, saves params with update-schedule and the schedule stays managed and runs with the value",
       "scenarios": ["extension-setup-task"]
     },
     "extension-hooks-optional": {

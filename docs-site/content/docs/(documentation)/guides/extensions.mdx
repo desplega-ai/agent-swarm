@@ -602,6 +602,26 @@ The first time you enable the extension, the Lead gets one task with that prompt
 
 The prompt can tell the Lead to draft values, ask a person with `request-human-input`, and then save them with `update-schedule` (`params` and `enabled: true`). The schedule stays managed by the extension. The approval request waits on the dashboard. No chat message is sent for it.
 
+### Run a script first
+
+`setup.script` names one of the extension's own scripts. It runs before the task, for work the Lead should not have to do, such as a check or a first state entry.
+
+```yaml
+setup:
+  script: competitor-radar-check
+  task: prompts/setup.md
+assets:
+  scripts:
+    - name: competitor-radar-check
+      file: scripts/check.ts
+      description: Check what the setup needs
+```
+
+- It runs as the extension, with only its grants. It cannot read secrets. It gets no arguments and has 30 seconds.
+- If it fails, the Lead gets no task, the run log shows the error, and the enable still succeeds. The next enable or API start runs it again.
+- **It must be safe to run twice.** A retry runs it again, also when it succeeded and the task then failed.
+- `setup.script` needs `setup.task`.
+
 The task has no requester. If it cannot be created (for example, no Lead is registered), the enable still succeeds and the extension's run log shows a `lifecycle.setup-task` error. Enable the extension again to retry.
 
 ## Extension assets

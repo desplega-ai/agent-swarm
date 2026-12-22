@@ -97,13 +97,27 @@ describe("extension manifest format", () => {
     const withSetup = (extra: Record<string, unknown>) => issues({ ...base(), ...extra });
     expect(withSetup({ setup: { task: "prompts/setup.md" } })).toEqual([]);
     expect(withSetup({ setup: {} }).length).toBeGreaterThan(0);
-    expect(withSetup({ setup: { task: "prompts/setup.md", script: "x" } })).toContain(
-      'Unrecognized key: "script"',
+    expect(withSetup({ setup: { task: "prompts/setup.md", steps: [] } })).toContain(
+      'Unrecognized key: "steps"',
     );
     expect(withSetup({ setup: ["prompts/setup.md"] }).length).toBeGreaterThan(0);
     expect(withSetup({ setup: { task: "prompts/setup.txt" } })).toContain(
       "setup.task must be the path of a Markdown (.md) file",
     );
     expect(withSetup({ setupTask: "prompts/setup.md" })).toContain('Unrecognized key: "setupTask"');
+  });
+
+  test("setup.script names one of the extension's own scripts", () => {
+    const assets = {
+      scripts: [{ name: "digest-check", file: "scripts/check.ts", description: "Check" }],
+    };
+    const withScript = (setup: Record<string, unknown>) =>
+      issues({ ...base(), name: "digest", assets, setup });
+    expect(withScript({ task: "prompts/setup.md", script: "digest-check" })).toEqual([]);
+    expect(withScript({ task: "prompts/setup.md", script: "other-check" })).toContain(
+      'setup.script "other-check" is not declared in assets.scripts',
+    );
+    // `task` stays required: a script alone has nothing that marks the setup as done.
+    expect(withScript({ script: "digest-check" }).length).toBeGreaterThan(0);
   });
 });

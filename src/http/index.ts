@@ -51,6 +51,7 @@ import { startWorkerNudgeListener } from "../be/worker-nudge-listener";
 import { withRequestWriteScope } from "../be/write-stats";
 import { initBitbucket } from "../bitbucket";
 import {
+  createPendingSetupTasks,
   loadEnabledExtensions,
   setExtensionLoopbackBaseUrl,
   stopExtensionRuntime,
@@ -919,6 +920,13 @@ httpServer
     initGitLab();
     initAzureDevOps();
     initBitbucket();
+    // Only now: an extension's setup script calls this API. Not awaited: a script takes seconds.
+    void createPendingSetupTasks().catch((err: unknown) => {
+      console.error(
+        "[extensions] Failed to run pending setups:",
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
+      );
+    });
     // Started here, awaited below: the authorize route waits for this run, so a request that
     // lands before the awaited reads finish does not read an empty oauth_apps table.
     const linearInit = initLinear();

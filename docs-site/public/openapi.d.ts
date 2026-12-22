@@ -36245,6 +36245,8 @@ export interface components {
             setup?: {
                 /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
                 task: string;
+                /** @description The name of a script declared in `assets.scripts`. It runs before the task, as the extension, with its grants and no secrets. When it fails, there is no task and the next enable runs it again, so it must be safe to run twice. */
+                script?: string;
             };
             /** Format: uri */
             homepage?: string;
@@ -36601,6 +36603,8 @@ export interface components {
             setup?: {
                 /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
                 task: string;
+                /** @description The name of a script declared in `assets.scripts`. It runs before the task, as the extension, with its grants and no secrets. When it fails, there is no task and the next enable runs it again, so it must be safe to run twice. */
+                script?: string;
             };
             /** Format: uri */
             homepage?: string;

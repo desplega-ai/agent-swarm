@@ -342,6 +342,9 @@ const ExtensionManifestBaseSchema = z
         task: ExtensionBundlePathSchema.describe(
           "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
         ),
+        script: ExtensionAssetNameSchema.optional().describe(
+          "The name of a script declared in `assets.scripts`. It runs before the task, as the extension, with its grants and no secrets. When it fails, there is no task and the next enable runs it again, so it must be safe to run twice.",
+        ),
       })
       .strict()
       .optional()
@@ -398,6 +401,14 @@ function refineExtensionManifest(
   for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
     checkName("script", script.name, ["assets", "scripts", index, "name"]);
     scriptNames.add(script.name);
+  }
+  const setupScript = manifest.setup?.script;
+  if (setupScript !== undefined && !scriptNames.has(setupScript)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["setup", "script"],
+      message: `setup.script "${setupScript}" is not declared in assets.scripts`,
+    });
   }
   for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
     checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);

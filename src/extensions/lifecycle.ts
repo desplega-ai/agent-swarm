@@ -921,12 +921,19 @@ export async function loadEnabledExtensions(): Promise<void> {
       );
     }
   }
-  // Only now: the `pre.task.create` hooks of every extension are registered.
-  for (const extension of extensions) {
-    if (extension.enabled) await createExtensionSetupTask(extension.id);
-  }
   lastObservedUpdate = maxUpdatedAt(await listExtensions());
   startReloadPoll();
+}
+
+/**
+ * The setup of each enabled extension that still lacks it. Call it once the API listens (a
+ * setup script calls it) and after `loadEnabledExtensions` (every `pre.task.create` hook is
+ * registered then).
+ */
+export async function createPendingSetupTasks(): Promise<void> {
+  for (const extension of await listExtensions()) {
+    if (extension.enabled) await createExtensionSetupTask(extension.id);
+  }
 }
 
 export async function stopExtensionRuntime(): Promise<void> {

@@ -1,10 +1,16 @@
-import { createConcurrencyGate, scriptTimeLeftMs } from "@desplega/extensions/runtime-operations";
+import {
+  createConcurrencyGate,
+  extensionActorId,
+  scriptTimeLeftMs,
+} from "@desplega/extensions/runtime-operations";
 import { type ExtensionRunBinding, mintExtensionCredential } from "../../extensions/principal";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
 import { recordScriptRun, type ScriptRunTrigger } from "../../telemetry-activity";
+import type { ScriptRecord } from "../../types";
 import type { ScriptRunProvenance } from "../../utils/request-auth-context";
-import { getAgentById } from "../db";
+import { scrubObjectWithSweep, scrubSecrets } from "../../utils/secret-scrubber";
+import { getAgentById, recordInlineScriptRun } from "../db";
 import { getStorage } from "../storage";
 import {
   mintScriptRunToken,
@@ -233,4 +239,40 @@ export async function runScriptAsExtensionWithRunCredential(
     },
     { waitMs: slot.waitMs, signal: input.signal },
   );
+}
+
+/**
+ * One run of a verified script of the extension's own package, with its `script_runs` row: from
+ * `script-run` in a hook, and as the setup script (src/extensions/setup-task.ts).
+ */
+export async function runRecordedExtensionScript(
+  script: ScriptRecord,
+  binding: ExtensionRunBinding,
+  args: unknown,
+): Promise<{ runId: string; ok: boolean; output: RunScriptOutput }> {
+  const runId = crypto.randomUUID();
+  const startedAt = new Date().toISOString();
+  // Each run is a process: a hook that does not wait for its runs cannot pile them up. No wait
+  // for a run slot: the call is refused while the extension has none free.
+  const output = await runScriptAsExtensionWithRunCredential(
+    { source: script.source, args, fsMode: "none", executor: script.executor },
+    binding,
+    { sourceScriptRunId: runId },
+    "inline",
+  );
+  const ok = output.exitCode === 0 && !output.error && !output.runtimeError;
+  // Observability only: a failed write never changes the answer.
+  await recordInlineScriptRun({
+    id: runId,
+    agentId: extensionActorId(binding),
+    scriptName: script.name,
+    source: `// Run of '${script.name}' v${script.version} (global, contentHash ${script.contentHash}) by its extension.\n`,
+    args: scrubObjectWithSweep(args ?? null),
+    status: ok ? "completed" : "failed",
+    output: scrubObjectWithSweep(output.result),
+    error: ok ? undefined : scrubSecrets(output.error || output.stderr || "script failed"),
+    startedAt,
+    finishedAt: new Date().toISOString(),
+  }).catch(() => {});
+  return { runId, ok, output };
 }

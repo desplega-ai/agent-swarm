@@ -164,19 +164,21 @@ The catalog generator and install enforce them.
 
 ### Setup task
 
-`setup.task` names a Markdown (`.md`) prompt file of the extension. `setup` is optional and not an asset. A manifest without it keeps its content hash. `setup` is a strict object with fixed keys, not a list of steps: `task` is the only key today, and an empty `setup` or an unknown key is refused.
+`setup.task` names a Markdown (`.md`) prompt file of the extension. `setup` is optional and not an asset. A manifest without it keeps its content hash. `setup` is a strict object with fixed keys, not a list of steps: `task` is required and `script` is optional. An empty `setup` or an unknown key is refused.
 
 ```yaml
 name: competitor-radar
 setup:
+  script: competitor-radar-check # optional, runs first
   task: prompts/setup.md
 ```
 
 The first time the extension is enabled, the Lead gets one task with that prompt (`src/extensions/setup-task.ts`). No hook and no runtime grant are needed. Install and activation refuse an empty prompt and one that holds text that looks like a secret.
 
 - **Once per installation.** `extensions.setupTaskId` (migration 470) holds the task. Enable claims it with a compare-and-set in the transaction that creates the task, so disable and enable, an upgrade, an API start and concurrent enables create no second one. An uninstall and a new install is a new installation. An upgrade that adds `setup.task` to an installation that never got a task creates it when that version loads.
+- **Script.** `setup.script` names a script of `assets.scripts`; the manifest is refused otherwise. It runs before the task, with no arguments, through the runner of `script-run` from a hook: as the extension, with its runtime grants and no secrets, unchanged since install, with a `script_runs` row. When it fails (a throw, a timeout after 30 seconds, an edited script, no free run slot), there is no task, the run log holds the error, the enable still succeeds, and the next enable or API start runs it again. It also runs again when the task cannot be created after it succeeded. **It must be safe to run twice.** Calls that overlap in one API process share one attempt. It calls the API, so an API start runs pending setups after the API listens. There is no `script` without `task`: the task ID is what marks the setup as done, and allowing it later breaks no published extension.
 - **Identity.** The rules of an agent-task schedule: the extension is the creator, the text starts with the sender line, no requester, never memory. Its tags are `extension-setup` and `extension:<name>`. Other extensions' `pre.task.create` hooks judge it with the origin `extension:<name>`: they can block or edit it, and the Lead stays the assignee. A dashboard user who enables with a user token is recorded in the task's `created_by` audit column, not as requester, so the task borrows no rights or connections of that person.
-- **Failure.** No Lead, a blocking hook or a failed write does not fail the enable. The run log gets a `lifecycle.setup-task` entry with `action: "error"`. Retry: enable the extension again (also when it is already enabled), or restart the API.
+- **Failure.** No Lead (then the script does not run), a failed script, a blocking hook or a failed write does not fail the enable. The run log gets a `lifecycle.setup-task` entry with `action: "error"`. Retry: enable the extension again (also when it is already enabled), or restart the API.
 - **Approval.** The Lead can call `request-human-input` from the task. The answer arrives as a `hitl-follow-up` task of the Lead, a child of the setup task. No message is sent for a request on a task with no requester: it waits on the dashboard. A request without a timeout is cancelled after `APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS` days (default 7) with no follow-up task.
 - **Apply.** The Lead writes the approved values with `update-schedule` (`params`, `enabled: true`). Both are operator settings, so the schedule stays managed. Scripts have no settings: values that a script needs go in the schedule's `args` as `{{NAME}}`, rendered from `params`.
 

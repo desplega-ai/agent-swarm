@@ -107,6 +107,8 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 
 A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.md" }` (top level, beside `assets`; include the file in `files`). The first enable of the installation sends the Lead one task with that prompt. No hooks and no grant. It never fires twice. If it fails (no Lead, a blocking hook), enable still succeeds, the run log shows a `lifecycle.setup-task` error, and enabling again retries.
 
+Optional `"setup": { "script": "<name>-check", "task": "prompts/setup.md" }`: `script` is one of `assets.scripts` and needs `task`. It runs first, as the extension, with its grants, no arguments and no secrets. If it fails, there is no task and the next enable runs it again, so **the script must be safe to run twice**.
+
 Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (share the returned URL: no message is sent), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
 
 ### Catalog template reference (promotion only)
