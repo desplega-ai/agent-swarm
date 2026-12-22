@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ModelListItem, SDKMessage, TokenUsage } from "@cursor/sdk";
+import type { ModelListItem, SDKMessage, TokenUsage, ToolCall } from "@cursor/sdk";
 import { configureDbResolver, resetDbResolver } from "../prompts/resolver";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 
@@ -151,6 +151,7 @@ const {
   translateCursorMessage,
 } = await import("../providers/cursor-adapter");
 const { GROK_PLAN_CONNECTED_ENV, GrokAdapter } = await import("../providers/grok-adapter");
+const { toolCallToProgress } = await import("../commands/runner");
 
 const NANO: ModelListItem = {
   id: "gpt-5.4-nano",
@@ -324,6 +325,73 @@ describe("translateCursorMessage", () => {
         result: { error: "boom" },
         isError: true,
       },
+    ]);
+  });
+
+  const label = (name: string, args?: unknown) => {
+    const [event] = translateCursorMessage({
+      ...base,
+      type: "tool_call",
+      call_id: "c1",
+      name,
+      status: "running",
+      args,
+    });
+    return event?.type === "tool_start" ? toolCallToProgress(event.toolName, event.args) : null;
+  };
+
+  test("progress labels name the target of each Cursor tool", () => {
+    const cursorCalls: ToolCall[] = [
+      { type: "read", args: { path: "/repo/src/a.ts" } },
+      { type: "edit", args: { path: "/repo/src/a.ts" } },
+      { type: "write", args: { path: "/repo/src/a.ts", fileText: "x" } },
+      { type: "glob", args: { globPattern: "**/*.ts", targetDirectory: "/repo" } },
+      { type: "grep", args: { pattern: "foo", path: "/repo" } },
+      { type: "shell", args: { command: "ls", workingDirectory: "/repo" } },
+    ];
+    expect(cursorCalls.map(({ type, args }) => label(type, args))).toEqual([
+      "📖 Reading src/a.ts",
+      "✏️ Editing src/a.ts",
+      "📝 Writing src/a.ts",
+      "📁 Finding files matching **/*.ts",
+      '🔍 Searching for "foo"',
+      "⚡ Running shell command",
+    ]);
+  });
+
+  test("progress labels stay readable when an arg is missing", () => {
+    expect(["read", "edit", "write", "glob", "grep", "shell"].map((name) => label(name))).toEqual([
+      "📖 Reading a file",
+      "✏️ Editing a file",
+      "📝 Writing a file",
+      "📁 Finding files",
+      "🔍 Searching files",
+      "⚡ Running shell command",
+    ]);
+    expect(label("read", { path: "" })).toBe("📖 Reading a file");
+    expect(toolCallToProgress("Skill", {})).toBe("⚙️ Running a skill");
+    expect(toolCallToProgress("Read", undefined)).toBe("📖 Reading a file");
+  });
+
+  test("progress labels of Claude tool args are unchanged", () => {
+    expect(
+      [
+        ["Read", { file_path: "/repo/src/a.ts" }],
+        ["Edit", { file_path: "/repo/src/a.ts" }],
+        ["Write", { file_path: "a.ts" }],
+        ["Glob", { pattern: "**/*.ts", path: "/repo" }],
+        ["Grep", { pattern: "foo" }],
+        ["Bash", { command: "ls", description: "List files" }],
+        ["Skill", { skill: "qa" }],
+      ].map(([name, args]) => toolCallToProgress(name as string, args)),
+    ).toEqual([
+      "📖 Reading src/a.ts",
+      "✏️ Editing src/a.ts",
+      "📝 Writing a.ts",
+      "📁 Finding files matching **/*.ts",
+      '🔍 Searching for "foo"',
+      "⚡ List files",
+      "⚙️ Running /qa",
     ]);
   });
 

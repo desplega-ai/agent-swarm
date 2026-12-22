@@ -1711,12 +1711,12 @@ function humanizeToolName(name: string): string {
  * Convert a tool call into a human-readable progress description.
  * Returns null for noisy/meta tools that should be skipped.
  */
-function toolCallToProgress(toolName: string, args: unknown): string | null {
+export function toolCallToProgress(toolName: string, args: unknown): string | null {
   if (SKIP_PROGRESS_TOOLS.has(toolName)) return null;
 
-  const a = args as Record<string, unknown>;
-  const maybeMcpServer = typeof a?.server === "string" ? a.server : undefined;
-  const maybeMcpTool = typeof a?.tool === "string" ? a.tool : undefined;
+  const a = (args ?? {}) as Record<string, unknown>;
+  const maybeMcpServer = typeof a.server === "string" ? a.server : undefined;
+  const maybeMcpTool = typeof a.tool === "string" ? a.tool : undefined;
   const effectiveToolName =
     maybeMcpServer && maybeMcpTool ? `mcp__${maybeMcpServer}__${maybeMcpTool}` : toolName;
   if (SKIP_PROGRESS_TOOLS.has(effectiveToolName)) return null;
@@ -1733,26 +1733,30 @@ function toolCallToProgress(toolName: string, args: unknown): string | null {
     const parts = p.split("/");
     return parts.length > 2 ? parts.slice(-2).join("/") : p;
   };
+  // Claude sends `file_path` and `pattern`; Cursor sends `path` and `globPattern`.
+  const file = shortPath(a.file_path ?? a.path) || "a file";
+  const glob = a.pattern ?? a.globPattern;
 
   switch (normalized) {
     case "Read":
-      return `📖 Reading ${shortPath(a.file_path)}`;
+      return `📖 Reading ${file}`;
     case "Edit":
     case "MultiEdit":
-      return `✏️ Editing ${shortPath(a.file_path)}`;
+      return `✏️ Editing ${file}`;
     case "Write":
-      return `📝 Writing ${shortPath(a.file_path)}`;
+      return `📝 Writing ${file}`;
     case "Bash":
+    case "Shell":
       return a.description ? `⚡ ${a.description}` : "⚡ Running shell command";
     case "Grep":
-      return `🔍 Searching for "${a.pattern}"`;
+      return a.pattern ? `🔍 Searching for "${a.pattern}"` : "🔍 Searching files";
     case "Glob":
-      return `📁 Finding files matching ${a.pattern}`;
+      return glob ? `📁 Finding files matching ${glob}` : "📁 Finding files";
     case "Agent":
     case "Task":
       return a.description ? `🤖 ${a.description}` : "🤖 Delegating sub-task";
     case "Skill":
-      return `⚙️ Running /${a.skill}`;
+      return a.skill ? `⚙️ Running /${a.skill}` : "⚙️ Running a skill";
     default: {
       // MCP tools: mcp__server__tool
       if (effectiveToolName.startsWith("mcp__")) {

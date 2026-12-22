@@ -551,6 +551,20 @@ describe("ui logs parser", () => {
     ]);
   });
 
+  // Claude's arg names, which `classifyTool` reads the row's target from.
+  test.each([
+    ["read", { path: "/repo/a.ts" }, "Read", { path: "/repo/a.ts" }],
+    ["edit", { path: "/repo/a.ts" }, "Edit", { path: "/repo/a.ts" }],
+    ["write", { path: "/repo/a.ts", fileText: "x" }, "Write", { path: "/repo/a.ts" }],
+    ["glob", { globPattern: "**/*.ts", targetDirectory: "/repo" }, "Glob", { pattern: "**/*.ts" }],
+    ["grep", { pattern: "foo" }, "Grep", { pattern: "foo" }],
+    ["shell", { command: "ls" }, "Bash", { command: "ls" }],
+  ])("cursor %s keeps the target the viewer shows", (name, args, toolName, input) => {
+    const event = { type: "tool_call", call_id: "c1", name, status: "running", args };
+    const { items } = normalizeSessionLogs([log("l0", "cursor", 0, event)]);
+    expect(items[0]?.tool).toMatchObject({ name: toolName, input });
+  });
+
   test.each(["cursor", "grok"])("%s: one reasoning row per uninterrupted thinking run", (cli) => {
     const base = { agent_id: "a", run_id: "r" };
     const think = (text: string) => ({ ...base, type: "thinking", text });

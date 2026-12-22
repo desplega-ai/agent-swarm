@@ -1261,6 +1261,10 @@ function cursorTool(name: string, args: unknown): { name: string; input: unknown
     const server = asString(args.providerIdentifier) ?? "agent-swarm";
     return { name: `mcp__${server}__${args.toolName}`, input: args.args ?? {} };
   }
+  // The viewer reads a file search's target from claude's `pattern`.
+  if (name === "glob" && isRecord(args)) {
+    return { name: "Glob", input: { ...args, pattern: args.globPattern } };
+  }
   return { name: CURSOR_TOOL_NAMES[name] ?? name, input: args ?? {} };
 }
 
