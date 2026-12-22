@@ -702,16 +702,18 @@ After a successful closing call (`store-progress` with status `completed` or `fa
 | `codex` | `item.completed` in `src/providers/codex-adapter.ts` sends `turn/interrupt` | `success: true` in the MCP result | sent, then cancelled |
 | `pi` | `tool_execution_end` in `src/providers/pi-mono-adapter.ts` calls `stopSession()` | the tool result is not an error | not sent |
 | `opencode` | `session.tool.success` in `src/providers/opencode-adapter.ts`, then `interrupt` after the step reports its usage | `metadata.toolCalls[].status === "completed"` | sent, then cancelled |
+| `cursor`, `grok` on a Grok Build plan | `onDelta` in `src/providers/cursor-adapter.ts` calls `run.cancel()` at the `model-call-completed` that follows the closing call | `isError: false` in the MCP result (the SDK drops `structuredContent`) | not sent |
 
 Facts that the live tests found (2026-12-11), keep them in mind for a new harness:
 
 - Codex 0.177.1 ignores `continue: false` from a `PostToolUse` hook for an MCP tool. Its hook names the tool `mcp__agent_swarm__store_progress` (underscores).
 - OpenCode reaches swarm tools through its `execute` tool, and a refused swarm call arrives as `session.tool.success` with an error text. Only `metadata.toolCalls[].status` tells the two apart.
 - OpenCode reports token usage when a step ends. A stop before that loses the tokens of the step and gives a cost row with zero turns.
+- `@cursor/sdk` 1.6.1 keeps the usage of a cancelled run, but only for model calls that completed. A cancel at the tool result loses the closing call (9,722 of 19,605 tokens reported, 2026-12-22). It also acks a steer as `complete_delivered` after the cancel, so the adapter reports that message undelivered.
 - pi emits `session_shutdown` only from its own runtime, not from `AgentSession.dispose()`. The adapter emits it at session end (`runSessionEnd`), so the handler in `src/providers/pi-mono-extension.ts` runs: final context usage, profile sync, session summary, close. A runner abort (`abort()`) skips that work, because the runner reports an error when a session does not settle soon after its abort. The adapter's own stop uses `stopSession()`, which is not a runner abort.
 - A stop on a refused close ends the session with the task still open. Test a new harness with a task that has an `outputSchema` and a first close that does not match it.
 
-The other providers (`amp`, `cursor`, `antigravity`, `dsh`, `acp`, `claude-managed`, `grok`, `fx`, `devin`) keep the runner backstop: `reconcileActiveTasks` aborts a session whose task is terminal, at most `RUNNER_TASK_RECONCILE_INTERVAL_MS` (30 s) later. pi with `PI_CODEMODE` on and OpenCode with direct tool calls are not covered either.
+The other providers (`amp`, `antigravity`, `dsh`, `acp`, `claude-managed`, `grok` on an API key, `fx`, `devin`) keep the runner backstop: `reconcileActiveTasks` aborts a session whose task is terminal, at most `RUNNER_TASK_RECONCILE_INTERVAL_MS` (30 s) later. pi with `PI_CODEMODE` on and OpenCode with direct tool calls are not covered either.
 
 ## Native tool interception
 

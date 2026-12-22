@@ -8,6 +8,8 @@ import type {
   Run,
   SDKAgent,
   SDKMessage,
+  SDKThinkingMessage,
+  SendOptions,
   TokenUsage,
 } from "@cursor/sdk";
 import { cursorCatalogRef } from "@desplega/model-catalog";
@@ -20,6 +22,7 @@ import { parseEnvFlag } from "../utils/env-flag";
 import { fetchInstalledMcpServers } from "../utils/mcp-server-fetcher";
 import { swarmRuntimeInstanceId } from "../utils/multi-runtime";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { applyReasoningEffort, type ReasoningEffort } from "./reasoning-effort";
 import type {
@@ -241,6 +244,24 @@ function cursorToolName(name: string, args: unknown): string {
   return `mcp__${typeof providerIdentifier === "string" && providerIdentifier ? providerIdentifier : CURSOR_MCP_SERVER_NAME}__${toolName}`;
 }
 
+type DeltaUpdate = Parameters<NonNullable<SendOptions["onDelta"]>>[0]["update"];
+
+/**
+ * True for a finished tool call that closed `taskId` on the swarm's own MCP
+ * server. The SDK drops `structuredContent`, so `isError` is the only success
+ * flag left; the server sets it on every refused call.
+ */
+function closedOwnTask(update: DeltaUpdate, taskId: string): boolean {
+  if (update.type !== "tool-call-completed" || update.toolCall.type !== "mcp") return false;
+  const { args, result } = update.toolCall;
+  return (
+    cursorToolName("mcp", args).startsWith(`mcp__${CURSOR_MCP_SERVER_NAME}__`) &&
+    isTaskClosingCall(args.toolName, args.args, taskId) &&
+    result?.status === "success" &&
+    !result.value.isError
+  );
+}
+
 /** What the adapter resolved before the first send. */
 interface CursorRunInfo {
   harness: CursorSdkHarness["name"];
@@ -312,11 +333,14 @@ class CursorSession implements ProviderSession {
   private queue: QueuedDelivery[] = [];
   private ended = false;
   private aborted = false;
+  /** The session's own task is closed: the run is cancelled and no other one starts. */
+  private taskClosed = false;
   private usage: TokenUsage | undefined;
   private runs = 0;
   private output: string | undefined;
   private failure: string | undefined;
   private assistantText = "";
+  private thought: SDKThinkingMessage | undefined;
   private completion: Promise<ProviderResult>;
   private readonly queueNotSent: string;
 
@@ -364,7 +388,28 @@ class CursorSession implements ProviderSession {
     this.assistantText = "";
   }
 
+  /**
+   * Cursor streams a thought in small chunks and closes it with an empty one
+   * that carries its duration. Log one line per thought: the server counts
+   * each line as one reasoning block (`extractReasoning`).
+   */
   private handle(message: SDKMessage): void {
+    if (message.type !== "thinking") {
+      this.flushThought();
+      this.record(message);
+      return;
+    }
+    this.thought = { ...message, text: `${this.thought?.text ?? ""}${message.text}` };
+    if (message.thinking_duration_ms !== undefined) this.flushThought();
+  }
+
+  private flushThought(): void {
+    const thought = this.thought;
+    this.thought = undefined;
+    if (thought) this.record(thought);
+  }
+
+  private record(message: SDKMessage): void {
     this.emit({ type: "raw_log", content: scrubSecrets(JSON.stringify(message)) });
     if (message.type === "status" && message.status === "ERROR" && message.message) {
       this.failure = scrubSecrets(message.message);
@@ -381,13 +426,11 @@ class CursorSession implements ProviderSession {
 
   /**
    * Cursor reports usage once per run, summed over every model call in it,
-   * and no per-call figure. The run's model calls are its tool rounds plus
-   * the final reply, so the per-call average stands in for the context in
-   * use. Prompts grow within a run, so it under-reads the last call; tagged
-   * `peak-proxy` rather than the exact unified formula.
+   * so the per-call average stands in for the context in use. Prompts grow
+   * within a run, so it under-reads the last call; tagged `peak-proxy` rather
+   * than the exact unified formula.
    */
-  private recordRun(usage: TokenUsage, toolRounds: number): void {
-    const calls = toolRounds + 1;
+  private recordRun(usage: TokenUsage, calls: number): void {
     const used = Math.round(
       (usage.inputTokens + usage.cacheWriteTokens + usage.outputTokens) / calls,
     );
@@ -456,6 +499,13 @@ class CursorSession implements ProviderSession {
       // One `tool-requests-listed` per model call that asked for tools.
       onDelta: ({ update }) => {
         if (update.type === "tool-requests-listed") toolRounds += 1;
+        if (closedOwnTask(update, this.info.taskId)) this.taskClosed = true;
+        // The next model call would only restate the stored output. A cancel at
+        // the tool result would lose the tokens of the call that made it: they
+        // arrive here, after its tools and before the next call.
+        if (update.type === "model-call-completed" && this.taskClosed) {
+          this.currentRun?.cancel().catch(() => {});
+        }
       },
     });
     this.currentRun = run;
@@ -467,11 +517,25 @@ class CursorSession implements ProviderSession {
       return "cancelled";
     }
     onAccepted?.();
-    for await (const message of run.stream()) this.handle(message);
+    for await (const message of run.stream()) {
+      // The adapter's own stop is not an error row in Sessions.
+      if (message.type === "status" && message.status === "CANCELLED" && this.taskClosed) continue;
+      this.handle(message);
+    }
+    this.flushThought();
     this.flushText();
     const result = await run.wait();
     this.addUsage(result.usage);
-    if (result.usage) this.recordRun(result.usage, toolRounds);
+    const stopped = result.status === "cancelled" && this.taskClosed && !this.aborted;
+    // A finished run's last model call is its reply; a stopped run has none.
+    if (result.usage) this.recordRun(result.usage, stopped ? toolRounds : toolRounds + 1);
+    if (stopped) {
+      // The SDK sends no `usage` message for a cancelled run: log the end a finished run has.
+      const ids = { agent_id: run.agentId, run_id: run.id };
+      if (result.usage) this.handle({ type: "usage", ...ids, usage: result.usage });
+      this.handle({ type: "status", ...ids, status: "FINISHED" });
+      return "finished";
+    }
     if (result.result) this.output = result.result;
     if (result.status === "error") {
       this.failure = scrubSecrets(
@@ -509,7 +573,7 @@ class CursorSession implements ProviderSession {
           );
         }
       }
-      while (status === "finished" && !this.aborted) {
+      while (status === "finished" && !this.aborted && !this.taskClosed) {
         const next = this.queue.shift();
         if (next === undefined) break;
         try {
@@ -541,6 +605,7 @@ class CursorSession implements ProviderSession {
       };
     } catch (error) {
       this.ended = true;
+      this.flushThought();
       const failureReason = failureText(error);
       this.emit({ type: "error", message: failureReason });
       return {
@@ -576,20 +641,23 @@ class CursorSession implements ProviderSession {
   }
 
   async deliverSteering({ mode, text }: SteerDelivery): Promise<SteerDeliveryResult> {
-    if (this.ended || this.aborted) {
+    if (this.ended || this.aborted || this.taskClosed) {
       return { delivered: false, reason: `${this.info.harness} session already completed` };
     }
     const run = this.currentRun;
     if (mode === "steer" && run?.steer && run.status === "running") {
       try {
         const outcome = await run.steer(text);
-        if (outcome === "complete_delivered") return { delivered: true, mode: "steer" };
+        // The SDK also acks a message that a stopped run took but never read.
+        if (outcome === "complete_delivered" && !this.taskClosed) {
+          return { delivered: true, mode: "steer" };
+        }
       } catch (error) {
         return { delivered: false, reason: scrubSecrets(errorMessage(error)) };
       }
       // `revert_to_followup`: the run could not take it mid-turn.
     }
-    if (this.ended || this.aborted) {
+    if (this.ended || this.aborted || this.taskClosed) {
       return { delivered: false, reason: `${this.info.harness} session already completed` };
     }
     // Resolves when the next run carrying `text` is accepted, or as

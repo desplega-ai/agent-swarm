@@ -13,6 +13,8 @@ import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
  */
 interface ScriptedRun {
   messages: SDKMessage[];
+  /** `onDelta` updates played after the messages. A cancel drops the rest. */
+  deltas?: { type: string; [key: string]: unknown }[];
   status?: "finished" | "error" | "cancelled";
   error?: string;
   result?: string;
@@ -20,6 +22,8 @@ interface ScriptedRun {
   toolRounds?: number;
   gate?: Promise<void>;
   steerOutcome?: "complete_delivered" | "revert_to_followup";
+  /** Holds the steer acknowledgement open. */
+  steerGate?: Promise<void>;
   /** Holds `send()` itself open, before the run exists. */
   sendGate?: Promise<void>;
 }
@@ -48,7 +52,10 @@ function usage(input: number, cacheRead: number, output: number): TokenUsage {
 mock.module("@cursor/sdk", () => {
   let agentCount = 0;
   class FakeRun {
+    readonly agentId = "agent";
     status: "running" | "finished" | "error" | "cancelled" = "running";
+    // As measured on 1.6.1: a cancelled run reports the model calls completed before the cancel.
+    private callUsage: TokenUsage | undefined;
     private cancelledRelease: (() => void) | undefined;
     private readonly cancelGate = new Promise<void>((resolve) => {
       this.cancelledRelease = resolve;
@@ -63,6 +70,20 @@ mock.module("@cursor/sdk", () => {
         this.onDelta?.({ update: { type: "tool-requests-listed" } });
       }
       for (const message of this.spec.messages) yield message;
+      for (const update of this.spec.deltas ?? []) {
+        if (this.status === "cancelled") break;
+        if (update.type === "model-call-completed") {
+          const call = update.usage as TokenUsage;
+          this.callUsage = this.callUsage
+            ? {
+                ...call,
+                inputTokens: this.callUsage.inputTokens + call.inputTokens,
+                outputTokens: this.callUsage.outputTokens + call.outputTokens,
+              }
+            : call;
+        }
+        this.onDelta?.({ update });
+      }
       if (this.spec.gate) await Promise.race([this.spec.gate, this.cancelGate]);
     }
     async wait() {
@@ -72,16 +93,18 @@ mock.module("@cursor/sdk", () => {
         status: this.status,
         result: this.status === "finished" ? this.spec.result : undefined,
         error: this.spec.error ? { message: this.spec.error } : undefined,
-        usage: this.spec.usage,
+        usage: this.callUsage ?? this.spec.usage,
       };
     }
     async cancel() {
+      if (this.status !== "running") return;
       sdk.cancelled += 1;
       this.status = "cancelled";
       this.cancelledRelease?.();
     }
     async steer(text: string) {
       sdk.steered.push(text);
+      if (this.spec.steerGate) await this.spec.steerGate;
       return this.spec.steerOutcome ?? "complete_delivered";
     }
   }
@@ -655,6 +678,164 @@ describe("CursorAdapter sessions", () => {
     expect(sdk.cancelled).toBe(1);
     expect(result.isError).toBe(true);
     expect(result.failureReason).toBe("cursor session aborted");
+  });
+
+  test("logs one line per thought", async () => {
+    const think = (text: string, thinking_duration_ms?: number): SDKMessage => ({
+      ...base,
+      type: "thinking",
+      text,
+      ...(thinking_duration_ms === undefined ? {} : { thinking_duration_ms }),
+    });
+    sdk.script = [
+      {
+        messages: [
+          think("The"),
+          think(" user"),
+          think("", 12),
+          think("Next"),
+          { ...base, type: "status", status: "RUNNING" },
+          think("cut"),
+        ],
+      },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const events = collect(session);
+    await session.waitForCompletion();
+    const lines = events.flatMap((e) => (e.type === "raw_log" ? [JSON.parse(e.content)] : []));
+    expect(lines.slice(1).map((l) => [l.type, l.text, l.thinking_duration_ms])).toEqual([
+      ["thinking", "The user", 12],
+      ["thinking", "Next", undefined],
+      ["status", undefined, undefined],
+      ["thinking", "cut", undefined],
+    ]);
+  });
+
+  const OWN_TASK = "22222222-2222-4222-8222-222222222222";
+  const call = (input: number): { type: string; usage: TokenUsage } => ({
+    type: "model-call-completed",
+    usage: usage(input, 0, 10),
+  });
+  // Update shapes recorded from a live 1.6.1 run.
+  const closing = (
+    args: Record<string, unknown>,
+    result: unknown = {
+      status: "success",
+      value: { content: [{ text: { text: "marked as completed." } }], isError: false },
+    },
+    tool: { providerIdentifier?: string; toolName?: string } = {},
+  ) => ({
+    type: "tool-call-completed",
+    callId: "c1",
+    toolCall: {
+      type: "mcp",
+      args: {
+        providerIdentifier: "agent-swarm",
+        toolName: "store-progress",
+        ...tool,
+        args,
+      },
+      result,
+    },
+  });
+
+  test.each([
+    ["store-progress", { taskId: OWN_TASK, status: "completed" }],
+    ["store-progress", { status: "failed" }],
+    ["defer-task", { taskId: OWN_TASK, summary: "s", note: "n" }],
+  ])("%s %j stops the run as a normal completion with its full usage", async (toolName, args) => {
+    sdk.script = [
+      {
+        messages: [],
+        toolRounds: 2,
+        deltas: [call(100), closing(args, undefined, { toolName }), call(200), call(300)],
+        gate: new Promise(() => {}),
+      },
+      { messages: [], result: "must not run" },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const events = collect(session);
+    const queued = session.deliverSteering!({ mode: "queue", text: "queued" });
+    const result = await session.waitForCompletion();
+
+    expect(sdk.cancelled).toBe(1);
+    expect(result).toMatchObject({ exitCode: 0, isError: false, failureReason: undefined });
+    // The closing call's own 200 tokens count; the next call never ran.
+    expect(result.cost).toMatchObject({ inputTokens: 300, outputTokens: 20, isError: false });
+    expect(events.filter((e) => e.type === "error")).toEqual([]);
+    // Two model calls, no reply call.
+    expect(events.find((e) => e.type === "context_usage")).toMatchObject({
+      contextUsedTokens: 160,
+    });
+    const statuses = events.flatMap((e) =>
+      e.type === "raw_log" && e.content.includes('"type":"status"')
+        ? [JSON.parse(e.content).status]
+        : [],
+    );
+    expect(statuses).toEqual(["FINISHED"]);
+    expect(await queued).toMatchObject({ delivered: false });
+    expect(sdk.sent).toHaveLength(1);
+  });
+
+  test.each([
+    [
+      "rejected",
+      closing(
+        { status: "completed" },
+        { status: "success", value: { content: [], isError: true } },
+      ),
+    ],
+    [
+      "failed",
+      closing(
+        { status: "completed" },
+        { status: "error", error: { message: "Tool execution error" } },
+      ),
+    ],
+    [
+      "other task's",
+      closing({ taskId: "33333333-3333-4333-8333-333333333333", status: "completed" }),
+    ],
+    ["progress-only", closing({ taskId: OWN_TASK, progress: "halfway" })],
+    [
+      "other server's",
+      closing({ status: "completed" }, undefined, { providerIdentifier: "other-swarm" }),
+    ],
+  ])("a %s call keeps the session running", async (_name, update) => {
+    sdk.script = [
+      { messages: [], deltas: [update, call(100), call(200)], result: "kept going" },
+      { messages: [], result: "after queue" },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const queued = session.deliverSteering!({ mode: "queue", text: "queued" });
+    const result = await session.waitForCompletion();
+    expect(sdk.cancelled).toBe(0);
+    expect(await queued).toEqual({ delivered: true, mode: "queue" });
+    expect(result).toMatchObject({ exitCode: 0, output: "after queue" });
+  });
+
+  test("a steer acked by a stopped run is undelivered, and a runner abort still reports one", async () => {
+    let releaseSteer!: () => void;
+    const steerGate = new Promise<void>((resolve) => {
+      releaseSteer = resolve;
+    });
+    // The run is held between the closing call and its usage.
+    sdk.script = [
+      {
+        messages: [],
+        deltas: [closing({ status: "completed" })],
+        gate: new Promise(() => {}),
+        steerGate,
+      },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const steered = session.deliverSteering!({ mode: "steer", text: "too late" });
+    await Bun.sleep(5);
+    releaseSteer();
+    expect(await steered).toMatchObject({ delivered: false });
+    await session.abort("cancelled");
+    const result = await session.waitForCompletion();
+    expect(result).toMatchObject({ exitCode: 1, failureReason: "cursor session aborted" });
   });
 
   test("a failed run is an error with Cursor's message", async () => {
