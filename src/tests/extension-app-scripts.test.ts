@@ -215,6 +215,19 @@ describe("package scripts of extension apps", () => {
       { placeholder: "[REDACTED:MAIL]", allowedHosts: ["mail.example.com"], reason: "expired" },
     ];
     const userConfig = { CRM_TOKEN: { value: "crm-token-value", isSecret: true } };
+    const binding = (configKey: string, value: string) => ({
+      configKey,
+      allowedHosts: ["a.b"],
+      headerTemplate: `Authorization: Bearer [REDACTED:${configKey}]`,
+      scope: "agent" as const,
+      scopeId: agentId,
+      active: true,
+      authKind: "config" as const,
+      placeholder: `[REDACTED:${configKey}]`,
+      value,
+    });
+    const crm = binding("CRM_TOKEN", "crm-token-value");
+    const agentFsKey = "agent-fs-key-value";
     const http = {
       slug: "crm",
       kind: "graphql" as const,
@@ -224,7 +237,11 @@ describe("package scripts of extension apps", () => {
     const broker = spyOn(
       credentialBroker,
       "buildScriptCredentialBindingsWithFailures",
-    ).mockResolvedValue({ egressSecrets: [], failedBindings, userConfig });
+    ).mockResolvedValue({
+      egressSecrets: [binding("AGENT_FS_API_KEY", agentFsKey), crm],
+      failedBindings,
+      userConfig: { ...userConfig, AGENT_FS_API_KEY: { value: agentFsKey, isSecret: true } },
+    });
     const connections = spyOn(
       scriptConnections,
       "getScriptApiConnectionDescriptors",
@@ -239,7 +256,10 @@ describe("package scripts of extension apps", () => {
       expect(await action(app)).toMatchObject({ status: 200 });
       expect(broker).toHaveBeenCalledWith({ agentId });
       const input = runScript.mock.calls[1]?.[0];
-      expect(input).toMatchObject({ agentId: "", failedBindings, userConfig, mcpConnections: [] });
+      expect(input).toMatchObject({ agentId: "", failedBindings, mcpConnections: [] });
+      // agent-fs is left out, and so is its key.
+      expect(input?.userConfig).toEqual(userConfig);
+      expect(input?.egressSecrets).toEqual([crm]);
       expect(input?.apiConnections).toEqual([http]);
 
       broker.mockRejectedValue(new Error("cannot read the config"));

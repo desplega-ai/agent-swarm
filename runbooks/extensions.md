@@ -722,7 +722,7 @@ Script credentials after the move. The scripts of a legacy installation ran as i
 | `ctx.swarm.config.get("<KEY>")` | Yes, the real value | No: `undefined` |
 | `ctx.api.<slug>`, OpenAPI and GraphQL connections | Yes | No |
 | `ctx.api.<slug>` for a SQL connection, `ctx.mcp.<slug>` | No: they call back to the API with an agent identity, which the run does not have | No |
-| `ctx.fs`, `ctx.sh` (agent-fs) | No | No |
+| `ctx.fs`, `ctx.sh` (agent-fs), and its key `AGENT_FS_API_KEY` | No | No |
 
 The identity on `ctx.swarm` does not change: the run presents the extension credential, and the runtime grants decide each call. The run never gets a key to the swarm API. The reserved keys (`API_KEY`, `AGENT_SWARM_API_KEY`, ...) and the API-only keys never resolve (`src/be/swarm-config-guard.ts`). A config value or a binding that holds the swarm API key or a swarm token (`aswt_`, `aseph_`, `aseext_`) under another name is left out too. When the credentials cannot be resolved, the run fails. A failed OAuth refresh fails only the requests that use that binding, with an error that names the authorization.
 

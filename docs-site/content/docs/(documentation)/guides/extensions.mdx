@@ -316,7 +316,7 @@ The scripts of an installation that moved this way keep the tokens that they cou
 - `ctx.swarm.config.get("KEY")`.
 - `ctx.api.<slug>` for OpenAPI and GraphQL connections.
 
-They cannot use SQL connections, MCP connections (`ctx.mcp`) or agent-fs (`ctx.fs`, `ctx.sh`). They never get the swarm API key or a swarm token, also when a setting with another name holds one. `ctx.swarm` calls still need runtime grants. The scripts of an extension that was first installed with the current identity get no credentials and no connections.
+They cannot use SQL connections, MCP connections (`ctx.mcp`) or agent-fs (`ctx.fs`, `ctx.sh`, and the key `AGENT_FS_API_KEY`). They never get the swarm API key or a swarm token, also when a setting with another name holds one. `ctx.swarm` calls still need runtime grants. The scripts of an extension that was first installed with the current identity get no credentials and no connections.
 
 Tasks created by an extension also skip that extension's own handlers.
 

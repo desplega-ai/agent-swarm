@@ -2,6 +2,7 @@ import { createConcurrencyGate, scriptTimeLeftMs } from "@desplega/extensions/ru
 import { type ExtensionRunBinding, mintExtensionCredential } from "../../extensions/principal";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
+import { AGENT_FS_API_KEY_CONFIG } from "../../scripts-runtime/script-fs";
 import { recordScriptRun, type ScriptRunTrigger } from "../../telemetry-activity";
 import { getApiKey } from "../../utils/api-key";
 import type { ScriptRunProvenance } from "../../utils/request-auth-context";
@@ -173,6 +174,10 @@ export async function runScriptAsUserWithRunCredential(
  */
 const extensionScriptRuns = createConcurrencyGate();
 
+/** Keys that a script of an extension never gets, also after the move from legacy mode. */
+const isWithheld = (key: string, value: string) =>
+  key.toUpperCase() === AGENT_FS_API_KEY_CONFIG || opensSwarmApi(value);
+
 /** The bearers of the swarm API other than its key: a user, an agent or an extension token. */
 const SWARM_TOKEN = /(?:aswt|aseph|aseext)_[A-Za-z0-9]{20,}/;
 
@@ -193,8 +198,8 @@ function opensSwarmApi(value: string): boolean {
  * get nothing.
  *
  * MCP and SQL connections call back to the API with an agent identity, which the run does not
- * have, so they are left out. So is agent-fs. An error here fails the run: it never starts
- * without the credentials.
+ * have, so they are left out. So is agent-fs, with its key. An error here fails the run: it
+ * never starts without the credentials.
  */
 async function extensionScriptCredentials(
   extensionId: string,
@@ -211,10 +216,14 @@ async function extensionScriptCredentials(
   const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
   const connections = await getScriptApiConnectionDescriptors({ agentId });
   return {
-    egressSecrets: credentials.egressSecrets.filter((entry) => !opensSwarmApi(entry.value)),
+    egressSecrets: credentials.egressSecrets.filter(
+      (entry) => !isWithheld(entry.configKey, entry.value),
+    ),
     failedBindings: credentials.failedBindings,
     userConfig: Object.fromEntries(
-      Object.entries(credentials.userConfig).filter(([, entry]) => !opensSwarmApi(entry.value)),
+      Object.entries(credentials.userConfig).filter(
+        ([key, entry]) => !isWithheld(key, entry.value),
+      ),
     ),
     apiConnections: connections.filter((connection) => connection.kind !== "sql"),
   };
