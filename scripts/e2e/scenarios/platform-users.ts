@@ -899,7 +899,10 @@ export const platformUsersAccess: Scenario = {
       Bun.deepEquals(asRecord(principal.user).avatar, avatar),
       "whoami returns the saved avatar for a personal aswt_ token",
     );
-    expect(asRecord(principal.grants).grantsAll === true, "an admin user grants everything");
+    expect(
+      asRecord(principal.grants).grantsAll === true,
+      "an admin user grants everything",
+    );
     expect(
       Bun.deepEquals(asRecord(principal.grants).sections, operatorSections),
       "a grant-all user sees the same pages as the operator",
