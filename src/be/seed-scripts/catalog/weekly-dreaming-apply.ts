@@ -1,10 +1,11 @@
 import type { ScriptContext } from "swarm-sdk";
 import * as z from "zod";
-import { contentHexSql, degraded, flag, fromHex, GATHER_TRUNC, kvGet, kvSet, laneValue, NOT_EXTENSION, NS, q, readJson, resolveWin, setting, toHex, toolError, toolOk, writeChecked } from "./weekly-dreaming-prelude";
+import { degraded, flag, fromHex, GATHER_TRUNC, hexSql, kvGet, kvSet, laneValue, NOT_EXTENSION, NS, q, readText, resolveWin, setting, sha256, toHex, toolError, toolOk, writeChecked } from "./weekly-dreaming-prelude";
 
 export const argsSchema = z.object({
   win: z.any().optional(),
   mem: z.any().optional().describe("Output of the memory judge"),
+  gather: z.any().optional().describe("Result of weekly-dreaming-memory-gather"),
   dryRun: z.any().optional(),
   runId: z.string().optional(),
   cap: z.number().int().positive().optional().describe("Above this many writes the run applies none. Default 40"),
@@ -33,7 +34,7 @@ function blocked(f: any, gathered: Map<string, any> | null, earlier: Map<string,
   if (f.action === "edit" && !isExact(f) && (typeof f.newContent !== "string" || f.newContent.trim().length < 20)) return { reason: "edit without newContent or oldString/newString" };
   if (isExact(f) && f.oldString.length < 8) return { reason: "exact edit: oldString under 8 characters" };
   if (JSON.stringify([f.newContent, f.newString, f.oldString]).includes("[REDACTED:")) return { reason: "edit text carries a scrubber marker" };
-  if (!gathered) return { reason: "gather snapshot missing", guard: "evidence" };
+  if (!gathered) return { reason: "gather snapshot missing or changed since the gather", guard: "evidence" };
   const g = gathered.get(f.memoryId);
   if (!g) return { reason: "memory not in this run's gather snapshot", guard: "evidence" };
   if (f.source === "live_lookup" && !g.liveFacts?.length && !LIVE_CHECK_RE.test(String(f.truth ?? ""))) return { reason: "live_lookup with no live fact and no recorded check", guard: "evidence" };
@@ -48,8 +49,8 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
   const maxDeletes = a.maxDeletes ?? 10;
   const dryRun = flag(a.dryRun) === true;
   const runId = setting(a.runId) || null;
-  const backupKey = `backup/${win.runDate}`;
-  const applyKey = `apply/${win.runDate}`;
+  const backupKey = `weekly/backup/${win.runDate}`;
+  const applyKey = `weekly/apply/${win.runDate}`;
   const nothing = async (status: string, reason: string, extra: any = {}) => {
     const out = { status, reason, runDate: win.runDate, dryRun, applied: 0, skipped: 0, failed: 0, backupKey: null, writes: [], ...extra };
     if (!dryRun) await writeChecked(ctx, `${win.outDir}apply.json`, JSON.stringify(out, null, 2));
@@ -65,13 +66,25 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
   const mem = laneValue(a.mem);
   if (!mem.ok) return await nothing("skipped", `memory lane failed: ${mem.error}`);
   const file = setting(mem.value?.findingsFile) || `${win.outDir}memory-findings.json`;
-  const raw = await readJson(ctx, file);
-  if (raw === undefined) throw new Error(`APPLY_NO_FINDINGS: ${file} is missing or not JSON`);
+  const text = await readText(ctx, file);
+  if (text === undefined) throw new Error(`APPLY_NO_FINDINGS: ${file} is missing`);
+  // Every agent can write to the drive and these edits run as the lead, so only the bytes the judge reported count.
+  if ((await sha256(text)) !== setting(mem.value?.findingsSha256).toLowerCase()) {
+    throw new Error(`APPLY_FINDINGS_CHANGED: ${file} does not match the findingsSha256 the memory judge returned, so nothing was written`);
+  }
+  let raw: any;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(`APPLY_NO_FINDINGS: ${file} is not JSON`);
+  }
   const findings: any[] = Array.isArray(raw) ? raw : (raw?.findings ?? []);
 
-  // The gather snapshot is what the judge saw. Without it nothing is written.
-  const snapshot = await readJson(ctx, `${win.outDir}memory-candidates.json`);
-  const gathered = snapshot?.candidates ? new Map<string, any>(snapshot.candidates.map((c: any) => [c.id, c])) : null;
+  // The gather snapshot is what the judge saw. Without the exact file the gather wrote, nothing is written.
+  const snapshot = await readText(ctx, `${win.outDir}memory-candidates.json`);
+  const gathered = snapshot !== undefined && (await sha256(snapshot)) === laneValue(a.gather).value?.sha256
+    ? new Map<string, any>(JSON.parse(snapshot).candidates.map((c: any) => [c.id, c]))
+    : null;
 
   const skipped: any[] = [];
   const skip = (f: any, reason: string, guard?: string) => {
@@ -93,8 +106,9 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
   }
 
   const items: any[] = [];
+  let bytesOk = true;
   for (const f of targets) {
-    const row = (await q(ctx, `SELECT id, "agentId", scope, name, key, version, "contentHash", coalesce("totalChunks", 1) AS chunks, length(content) AS len, ${contentHexSql(ctx)} AS hex FROM agent_memory WHERE id = $1 AND ${NOT_EXTENSION}`, [f.memoryId]))[0];
+    const row = (await q(ctx, `SELECT id, "agentId", scope, name, key, version, "contentHash", coalesce("totalChunks", 1) AS chunks, length(content) AS len, ${hexSql(ctx, "content")} AS hex FROM agent_memory WHERE id = $1 AND ${NOT_EXTENSION}`, [f.memoryId]))[0];
     if (!row) { skip(f, "memory not found"); continue; }
     if (Number(row.chunks) > 1) { skip(f, "multi-chunk memory: manual", "multi-chunk"); continue; }
     if (row.scope !== "swarm") { skip(f, `scope ${row.scope}`); continue; }
@@ -102,6 +116,7 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
     const g = gathered!.get(f.memoryId);
     if (Number(g.version) !== Number(row.version) || (g.contentHash && g.contentHash !== row.contentHash)) { skip(f, `changed since the gather (v${g.version}, now v${row.version})`, "modified"); continue; }
     const orig = fromHex(row.hex);
+    bytesOk &&= toHex(orig) === row.hex;
     const len = Number(row.len);
     let newContent: string | null = null;
     if (isExact(f)) {
@@ -115,13 +130,13 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
       if (f.action === "edit") newContent = f.newContent;
     }
     items.push({
-      findingId: f.id, risk: f.risk, memoryId: row.id, agentId: row.agentId, scope: row.scope, name: row.name, key: row.key, version: Number(row.version), contentHash: row.contentHash, contentHex: row.hex,
+      findingId: f.id, risk: f.risk, memoryId: row.id, agentId: row.agentId, scope: row.scope, name: row.name, key: row.key, version: Number(row.version), contentHash: row.contentHash, content: orig,
       action: f.action, mode: f.action === "delete" ? null : isExact(f) ? "exact" : "replace", oldString: isExact(f) ? f.oldString : undefined, newString: isExact(f) ? f.newString : undefined, newContent,
     });
   }
 
   const controls: any = {
-    hexOk: fromHex(toHex("añ€😀")) === "añ€😀" && items.every((b) => toHex(fromHex(b.contentHex)) === b.contentHex),
+    hexOk: fromHex(toHex("añ€😀")) === "añ€😀" && bytesOk,
     uniqueAtOk: uniqueAt("a-b-a", "b") === 2 && uniqueAt("a-b-a", "a") === -1 && uniqueAt("abc", "z") === -1,
   };
   if (!controls.hexOk || !controls.uniqueAtOk) throw new Error(`APPLY_CONTROLS_FAILED: ${JSON.stringify(controls)}`);
@@ -136,7 +151,7 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
     const merged = [...kept, ...items.filter((b) => !kept.some((k) => k.memoryId === b.memoryId)).map((b) => ({ ...b, runId }))];
     await kvSet(ctx, backupKey, { runDate: win.runDate, createdAt: old?.createdAt ?? new Date().toISOString(), items: merged });
     const stored: any[] = (await kvGet(ctx, backupKey))?.items ?? [];
-    if (stored.length !== merged.length || merged.some((b, i) => stored[i].memoryId !== b.memoryId || stored[i].contentHex !== b.contentHex)) {
+    if (stored.length !== merged.length || merged.some((b, i) => stored[i].memoryId !== b.memoryId || stored[i].content !== b.content)) {
       throw new Error("APPLY_BACKUP_UNVERIFIED: the stored backup does not match, so nothing was written");
     }
     controls.backupVerified = true;

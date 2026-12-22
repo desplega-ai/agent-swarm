@@ -1,6 +1,6 @@
 import type { ScriptContext } from "swarm-sdk";
 import * as z from "zod";
-import { afs, fileMd, flag, isLive, kvSet, laneValue, q, readJson, readText, resolveWin, ROOT, type Win } from "./weekly-dreaming-prelude";
+import { afs, fileMd, flag, isLive, kvSet, laneValue, q, readJson, readText, resolveWin, ROOT, sha256, type Win } from "./weekly-dreaming-prelude";
 
 export const argsSchema = z.object({
   win: z.any().optional(),
@@ -54,7 +54,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
       : existing ? `skill "${name}" already exists`
       : null;
     if (reason) excluded.push({ slug, reason });
-    else drafts.push({ slug, name, label: String(d?.label ?? slug), asks: (d?.askTaskIds ?? []).length, draftPath });
+    else drafts.push({ slug, name, label: String(d?.label ?? slug), asks: (d?.askTaskIds ?? []).length, draftPath, sha256: await sha256(md) });
   }
 
   const out = { excluded, drafts };
@@ -63,8 +63,8 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
   if (!win.approverUserId) return none("approverUserId is not set, so no approval was opened and nothing is installed", { excluded, wouldAsk: drafts });
 
   const description = [
-    `Weekly dreaming drafted these skills from repeated asks. Tick the ones to install as swarm skills, which every agent gets. Approve installs only the ticked drafts. Reject, or no answer in 6 days, installs nothing.`, ``,
-    ...drafts.map((d) => `- ${fileMd(win, d.slug, d.draftPath)}: ${d.label} (${d.asks} asks)`), ``,
+    `Weekly dreaming drafted these skills from repeated asks. Tick the ones to install as swarm skills, which every agent gets. Approve installs only the ticked drafts. Reject, or no answer in 6 days, installs nothing. A draft whose file changes after this message is not installed.`, ``,
+    ...drafts.map((d) => `- ${fileMd(win, d.slug, d.draftPath)}: ${d.label} (${d.asks} asks, sha256 \`${d.sha256.slice(0, 12)}\`)`), ``,
     fileMd(win, "Report", `${win.outDir}report.md`),
   ].join("\n");
   const questions = [
@@ -76,7 +76,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
     },
   ];
   const title = `Weekly dreaming ${win.runDate}: install ${drafts.length} skill draft${drafts.length === 1 ? "" : "s"} for every agent?`;
-  await kvSet(ctx, `skills/${win.runDate}`, { status: "awaiting-approval", runDate: win.runDate, ...out });
+  await kvSet(ctx, `weekly/skills/${win.runDate}`, { status: "awaiting-approval", runDate: win.runDate, ...out });
   // postDm false opens the approval without a Slack card.
   return { runDate: win.runDate, count: drafts.length, ...out, title, questions, notified: isLive(a) };
 }

@@ -1,6 +1,6 @@
 import type { ScriptContext } from "swarm-sdk";
 import * as z from "zod";
-import { allRows, countRows, degraded, fileUrl, GATHER_TRUNC, NOT_EXTENSION, prevRun, readJson, resolveWin, rowsByIds, writeChecked } from "./weekly-dreaming-prelude";
+import { allRows, countRows, degraded, fileUrl, GATHER_TRUNC, NOT_EXTENSION, prevRun, readJson, resolveWin, rowsByIds, sha256, writeChecked } from "./weekly-dreaming-prelude";
 
 export const argsSchema = z.object({
   win: z.any().optional(),
@@ -185,8 +185,9 @@ async function main(a: z.infer<typeof argsSchema>, ctx: ScriptContext) {
     carried: carriedIds.size, carriedGone: carried.length - carriedIds.size, candidates: candidates.length, truncatedCandidates: candidates.filter((c) => c.truncated).length,
   };
   const file = `${win.outDir}memory-candidates.json`;
-  await writeChecked(ctx, file, JSON.stringify({ runDate: win.runDate, window: { start: win.windowStart, end: win.windowEnd }, generatedAt: now, carriedFrom: prev?.dir ?? null, counts, carriedFindings: carried, candidates }));
-  return { ok: true, runDate: win.runDate, file, link: fileUrl(win, file), counts, liveFacts: { scripts: scripts.length, schedules: schedules.length, workflows: workflows.length, skills: skills.length, configKeys: configKeys.size, prsResolved: prLookup.resolved }, controls };
+  const text = JSON.stringify({ runDate: win.runDate, window: { start: win.windowStart, end: win.windowEnd }, generatedAt: now, carriedFrom: prev?.dir ?? null, counts, carriedFindings: carried, candidates });
+  await writeChecked(ctx, file, text);
+  return { ok: true, runDate: win.runDate, file, sha256: await sha256(text), link: fileUrl(win, file), counts, liveFacts: { scripts: scripts.length, schedules: schedules.length, workflows: workflows.length, skills: skills.length, configKeys: configKeys.size, prsResolved: prLookup.resolved }, controls };
 }
 
 export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, ctx: ScriptContext) {

@@ -1,6 +1,6 @@
 import type { ScriptContext } from "swarm-sdk";
 import * as z from "zod";
-import { contentHexSql, fromHex, kvGet, kvSet, NOT_EXTENSION, q, resolveWin, toHex, toolError, toolOk, writeChecked } from "./weekly-dreaming-prelude";
+import { hexSql, kvGet, kvSet, NOT_EXTENSION, q, resolveWin, toHex, toolError, toolOk, writeChecked } from "./weekly-dreaming-prelude";
 
 export const argsSchema = z.object({
   runDate: z.string().describe("Run date (YYYY-MM-DD) whose memory writes to undo"),
@@ -19,11 +19,11 @@ export default async function (rawArgs: z.infer<typeof argsSchema>, ctx: ScriptC
   const execute = a.execute === true;
   const swarm: any = ctx.swarm;
   const liveRow = async (id: string) =>
-    (await q(ctx, `SELECT version, ${contentHexSql(ctx)} AS hex FROM agent_memory WHERE id = $1 AND ${NOT_EXTENSION}`, [id]))[0] ?? null;
+    (await q(ctx, `SELECT version, ${hexSql(ctx, "content")} AS hex FROM agent_memory WHERE id = $1 AND ${NOT_EXTENSION}`, [id]))[0] ?? null;
 
-  const backup = await kvGet(ctx, `backup/${win.runDate}`);
+  const backup = await kvGet(ctx, `weekly/backup/${win.runDate}`);
   if (!Array.isArray(backup?.items)) throw new Error(`ROLLBACK_NO_BACKUP: no memory backup for ${win.runDate}`);
-  const ledger = await kvGet(ctx, `apply/${win.runDate}`);
+  const ledger = await kvGet(ctx, `weekly/apply/${win.runDate}`);
   const landed = new Set<string>((ledger?.writes ?? []).filter((w: any) => w.ok).map((w: any) => w.memoryId));
 
   const items: any[] = [];
@@ -36,12 +36,12 @@ export default async function (rawArgs: z.infer<typeof argsSchema>, ctx: ScriptC
     if (ledger && !landed.has(b.memoryId)) reason = "the run did not write this memory";
     else if (b.action === "delete") reason = live ? "still present: nothing to restore" : null;
     else if (!live) reason = "gone since the run: manual";
-    else if (live.hex === b.contentHex) reason = "already holds the backup content";
+    else if (live.hex === toHex(b.content)) reason = "already holds the backup content";
     else if (!wrote.includes(live.hex)) reason = "edited again after the run: manual";
     const it: any = { memoryId: b.memoryId, findingId: b.findingId, name: b.name, action: b.action, plan: reason ? "skip" : b.action === "delete" ? "recreate" : "restore-in-place", reason };
     if (execute && !reason) {
       const intent = `weekly-dreaming rollback ${win.runDate} finding ${b.findingId}`;
-      const content = fromHex(b.contentHex);
+      const content = b.content;
       try {
         let res: any;
         if (b.action === "delete") {
@@ -54,7 +54,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema>, ctx: ScriptC
           it.newId = b.memoryId;
         }
         if (!toolOk(res)) throw new Error(toolError(res));
-        it.verified = !!it.newId && (await liveRow(it.newId))?.hex === b.contentHex;
+        it.verified = !!it.newId && (await liveRow(it.newId))?.hex === toHex(content);
         if (!it.verified) it.error = "the restored content does not match the backup";
       } catch (e: any) {
         it.verified = false;
@@ -68,7 +68,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema>, ctx: ScriptC
   const failed = execute ? planned.filter((x) => !x.verified).length : 0;
   const out = { ok: failed === 0, runDate: win.runDate, execute, backupItems: backup.items.length, planned: planned.length, restored: items.filter((x) => x.verified).length, failed, items };
   if (execute) {
-    await kvSet(ctx, `rollback/${win.runDate}`, { ...out, at: new Date().toISOString() });
+    await kvSet(ctx, `weekly/rollback/${win.runDate}`, { ...out, at: new Date().toISOString() });
     await writeChecked(ctx, `${win.outDir}rollback.json`, JSON.stringify(out, null, 2));
   }
   return out;

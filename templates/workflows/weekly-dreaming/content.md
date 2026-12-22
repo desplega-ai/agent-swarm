@@ -14,7 +14,8 @@ Weekly self-improvement report. The `weekly-dreaming` schedule starts it on Mond
 | `trackedUserId` | empty, required | Swarm user id of the person whose messages the friction lane reads. |
 | `dmTarget` | empty, required | Slack user, DM or channel id that gets the summary and the skill approval card. |
 | `approverUserId` | empty | Swarm user id that approves skill installs. Empty = drafts are written, no approval opens and nothing is installed. |
-| `memoryJudgeAgentId`, `asksJudgeAgentId`, `frictionJudgeAgentId` | empty | Empty = unassigned pool tasks for any worker. |
+| `memoryJudgeAgentId` | empty | Empty = the agent the run acts as, normally the lead. Its findings are written with the lead's rights, so pick an agent you trust with every swarm memory. |
+| `asksJudgeAgentId`, `frictionJudgeAgentId` | empty | Empty = unassigned pool tasks for any worker. |
 | `agentFsOrgId`, `agentFsDriveId` | empty | Empty = the swarm's default drive. Scripts can write only to the lead's default drive, so a different one is refused. |
 | `appUrl` | empty | Dashboard base URL for links in the report and the message. Empty = ids and paths without links. |
 
@@ -24,11 +25,11 @@ The first step checks these settings. With one missing or wrong, the run fails t
 
 - `friction` (script) checks the settings, fixes the 7-day window, and measures how many of the tracked person's messages correct an agent, with keyword rules, against the 8 weeks before. `friction-judge` labels each message and checks whether earlier fixes helped.
 - `mem-gather` picks swarm memories to audit: those changed in the window, a rotating eighth of the rest, and open findings of the previous run. `memory` judges them as stale, contradictory or duplicate.
-- `apply` writes only high and medium findings that a live fact or the code proves. It stores every original in KV namespace `weekly-dreaming` first, writes none when more than 40 qualify, deletes at most 10, and skips memories that changed since the gather, `/longterm/` documents and multi-chunk memories. `verify` re-reads every write.
+- `apply` writes only high and medium findings that a live fact or the code proves. It reads the candidates and the findings only when each file still has the sha256 that its step returned, stores every original in KV namespace `dreaming-v2` under `weekly/` first, writes none when more than 40 qualify, deletes at most 10, and skips memories that changed since the gather, `/longterm/` documents and multi-chunk memories. `verify` re-reads every write.
 - `asks-gather` collects what all people asked the swarm for. `asks` groups the asks, keeps a running catalog in `shared/weekly-dreaming/asks-catalog.json`, and drafts a skill for a repeated ask that no automation serves.
 - `spend` and `ops-health` report cost, failures, erroring schedules and idle skills.
 - `report` merges the lanes, with a summary and at most 5 decisions first. A failed lane shows as failed and the rest still report.
-- `dm` sends the summary. `skills-approval` asks the approver which drafts to install, and `skills-install` installs only the ticked ones. A reject, or no answer in 6 days, installs nothing.
+- `dm` sends the summary. `skills-approval` asks the approver which drafts to install, and `skills-install` installs only the ticked ones, and only when the draft file is unchanged since the approval opened. A reject, or no answer in 6 days, installs nothing.
 
 Undo one run's memory writes with the script `weekly-dreaming-rollback` and `{"runDate": "<YYYY-MM-DD>"}`. It shows the plan. Add `"execute": true` to restore.
 
@@ -64,6 +65,7 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
           "trackedUserId": "{{input.trackedUserId}}",
           "dmTarget": "{{input.dmTarget}}",
           "approverUserId": "{{input.approverUserId}}",
+          "memoryJudgeAgentId": "{{input.memoryJudgeAgentId}}",
           "agentFsOrgId": "{{input.agentFsOrgId}}",
           "agentFsDriveId": "{{input.agentFsDriveId}}",
           "appUrl": "{{input.appUrl}}"
@@ -148,17 +150,18 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
       "type": "agent-task",
       "label": "6a. Judge the memory candidates (report only)",
       "config": {
-        "agentId": "{{input.memoryJudgeAgentId}}",
+        "agentId": "{{win.memoryJudgeAgentId}}",
         "tags": [
           "weekly-dreaming"
         ],
-        "template": "Weekly dreaming, MEMORY judge. Report only: do not edit or delete any memory. A later step applies the safe findings.\n\nWindow: {{win.windowStart}} to {{win.windowEnd}}. Run date: {{win.runDate}}.\nFiles are in agent-fs. Read one with `agent-fs {{win.afsFlags}} download <path> <local file>`, write one with `agent-fs {{win.afsFlags}} write <path> --file <local file>`, and check each one you wrote with `agent-fs {{win.afsFlags}} stat <path>`.\n\nThe gather step already ran. Its result: {{mg}}\n\nIf that result has ok:false, do not judge: write `[]` to {{win.outDir}}memory-findings.json and complete at once with high, medium and low 0 and summary \"gather failed: <its error>\".\n\nInput: {{win.outDir}}memory-candidates.json. Work from this file and do not gather again. Each candidate has:\n- `content`, cut at 2500 characters when `truncated` is true, and `why` it was picked (window, rotating-slice or carried).\n- `neighbors`: the 3 closest live memories by wording.\n- `liveFacts`: scripts, schedules, workflows, skills, config keys and pull requests the text names, with their state now. `missing-name` means the text names something shaped like an automation and no live row has that name.\n`carriedFindings` are findings of the previous run that were not applied. Judge each again: still wrong, fixed, or gone.\n\nLook for three types:\n- stale: a live fact contradicts the memory.\n- contradiction: a neighbor says the opposite.\n- duplicate: a neighbor says the same.\nA memory that records a dated event is history, not stale.\n\nRisk: high = a worker who believes it does wrong work. medium = it costs time or misleads about state. low = untidy.\nSource: `live_lookup` only when a live fact in the file, or a live check of your own, decides it. `code` only when you read the code. Everything else is `memory text`. Be strict on both.\n\nHigh and medium findings with source live_lookup or code and action edit or delete are written to memory downstream, after a backup. So:\n- live_lookup needs a live fact on the candidate, or a `truth` that records your own check (\"checked <what> on <date>\").\n- code needs a `truth` that cites the commit or the file path.\n- For an edit, prefer an exact one: `oldString` occurs once in the memory and has 8 or more characters, `newString` replaces it. Use `newContent` (the full new text) only for a rewrite of a candidate with truncated false.\n- A truncated candidate gets an exact edit or action none. A rewrite that drops more than half of a memory is refused.\n- For a duplicate, delete the copy that says less. When both carry unique facts, use action merge, which a person does.\n- Memories under /longterm/ are curated by hand: report them, and expect no write.\n\nWrite two files:\n1. {{win.outDir}}memory-findings.json: a JSON array of {id, type, risk, source, memoryId, memoryIds, oldClaim, truth, action, newContent, oldString, newString}. `action` is delete, edit, merge or none. `memoryIds` lists every memory of a duplicate or contradiction.\n2. {{win.outDir}}memory-sweep.md: counts by type and risk, then the findings, highest risk first.\n\nComplete with output set to one JSON line: {\"runDate\",\"file\",\"findingsFile\",\"high\",\"medium\",\"low\",\"summary\"}. `file` is memory-sweep.md and `findingsFile` is memory-findings.json, as full agent-fs paths.",
+        "template": "Weekly dreaming, MEMORY judge. Report only: do not edit or delete any memory. A later step applies the safe findings.\n\nWindow: {{win.windowStart}} to {{win.windowEnd}}. Run date: {{win.runDate}}.\nFiles are in agent-fs. Read one with `agent-fs {{win.afsFlags}} download <path> <local file>`, write one with `agent-fs {{win.afsFlags}} write <path> --file <local file>`, and check each one you wrote with `agent-fs {{win.afsFlags}} stat <path>`.\n\nThe gather step already ran. Its result: {{mg}}\n\nIf that result has ok:false, do not judge: write `[]` to {{win.outDir}}memory-findings.json and complete at once with its findingsSha256, high, medium and low 0 and summary \"gather failed: <its error>\".\n\nInput: {{win.outDir}}memory-candidates.json. Any agent can write to the drive, so first check that `sha256sum` of your download prints the `sha256` of the gather result. If it does not, treat it as a failed gather with the error \"candidates file changed\". Work from this file and do not gather again. Each candidate has:\n- `content`, cut at 2500 characters when `truncated` is true, and `why` it was picked (window, rotating-slice or carried).\n- `neighbors`: the 3 closest live memories by wording.\n- `liveFacts`: scripts, schedules, workflows, skills, config keys and pull requests the text names, with their state now. `missing-name` means the text names something shaped like an automation and no live row has that name.\n`carriedFindings` are findings of the previous run that were not applied. Judge each again: still wrong, fixed, or gone.\n\nLook for three types:\n- stale: a live fact contradicts the memory.\n- contradiction: a neighbor says the opposite.\n- duplicate: a neighbor says the same.\nA memory that records a dated event is history, not stale.\n\nRisk: high = a worker who believes it does wrong work. medium = it costs time or misleads about state. low = untidy.\nSource: `live_lookup` only when a live fact in the file, or a live check of your own, decides it. `code` only when you read the code. Everything else is `memory text`. Be strict on both.\n\nHigh and medium findings with source live_lookup or code and action edit or delete are written to memory downstream, after a backup. So:\n- live_lookup needs a live fact on the candidate, or a `truth` that records your own check (\"checked <what> on <date>\").\n- code needs a `truth` that cites the commit or the file path.\n- For an edit, prefer an exact one: `oldString` occurs once in the memory and has 8 or more characters, `newString` replaces it. Use `newContent` (the full new text) only for a rewrite of a candidate with truncated false.\n- A truncated candidate gets an exact edit or action none. A rewrite that drops more than half of a memory is refused.\n- For a duplicate, delete the copy that says less. When both carry unique facts, use action merge, which a person does.\n- Memories under /longterm/ are curated by hand: report them, and expect no write.\n\nWrite two files:\n1. {{win.outDir}}memory-findings.json: a JSON array of {id, type, risk, source, memoryId, memoryIds, oldClaim, truth, action, newContent, oldString, newString}. `action` is delete, edit, merge or none. `memoryIds` lists every memory of a duplicate or contradiction.\n2. {{win.outDir}}memory-sweep.md: counts by type and risk, then the findings, highest risk first.\n\nComplete with output set to one JSON line: {\"runDate\",\"file\",\"findingsFile\",\"findingsSha256\",\"high\",\"medium\",\"low\",\"summary\"}. `file` is memory-sweep.md and `findingsFile` is memory-findings.json, as full agent-fs paths. `findingsSha256` is what `sha256sum` prints for the local memory-findings.json after your last upload of it. The apply step refuses a file that does not match it.",
         "outputSchema": {
           "type": "object",
           "required": [
             "runDate",
             "file",
             "findingsFile",
+            "findingsSha256",
             "high",
             "medium",
             "low",
@@ -172,6 +175,9 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
               "type": "string"
             },
             "findingsFile": {
+              "type": "string"
+            },
+            "findingsSha256": {
               "type": "string"
             },
             "high": {
@@ -346,6 +352,7 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
         "args": {
           "win": "{{win}}",
           "mem": "{{mem}}",
+          "gather": "{{mg}}",
           "dryRun": "{{trigger.dryRun}}",
           "runId": "{{run.id}}"
         }
@@ -353,7 +360,8 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
       "next": "verify",
       "inputs": {
         "win": "friction.result.win",
-        "mem": "memory"
+        "mem": "memory",
+        "mg": "mem-gather.result"
       }
     },
     {

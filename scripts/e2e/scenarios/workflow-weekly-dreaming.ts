@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { SimulatedAgentOptions } from "../agent-sim";
 import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
@@ -29,6 +31,8 @@ import {
 } from "./workflow-helpers";
 
 const ROOT = "shared/weekly-dreaming/";
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** The `ls` and `stat` ops behind ctx.fs, over the stub's files. */
 function serveDrive(fake: AgentFsStub): void {
@@ -67,7 +71,8 @@ function memoryContent(ctx: ScenarioContext, id: string): string | undefined {
  * Flow `weekly-dreaming`: the seeded weekly report on a swarm that only filled in the settings.
  * Without settings a run stops at the first step. A dry run reaches the apply step and changes
  * nothing. A live run writes the one safe finding behind a backup, sends one message, and installs
- * only the skill draft that the approver ticked. The rollback script restores the memory.
+ * only the skill draft that the approver ticked. The rollback script restores the memory. A
+ * candidates file, findings file or skill draft that changed after its step is refused.
  */
 export const workflowWeeklyDreaming: Scenario = {
   name: "workflow-weekly-dreaming",
@@ -162,16 +167,16 @@ export const workflowWeeklyDreaming: Scenario = {
       const staleId = idOf(stale);
       const guessId = idOf(guess);
 
-      // ── the three judges, played by one worker ───────────────────────────────────
+      // ── the three judges, played by the lead and one pool worker ─────────────────
       const slug = `launch-post-${ctx.nonce.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
       const judged: string[] = [];
-      const judge = await ctx.startAgent({
-        name: `weekly-judge-${ctx.nonce}`,
-        onTask: ({ task }) => {
+      const play =
+        (who: string): SimulatedAgentOptions["onTask"] =>
+        ({ task }) => {
           const text = String(task.task);
           const lane = text.match(/^Weekly dreaming, (MEMORY|ASKS|FRICTION) judge/)?.[1];
           if (!lane) return { status: "completed", output: "not a judge task" };
-          judged.push(lane);
+          judged.push(`${lane} by ${who}`);
           expect(!text.includes("{{"), `the ${lane} prompt keeps an unresolved token`);
           const runDate = asString(text.match(/Run date: (\d{4}-\d{2}-\d{2})/)?.[1], "run date");
           const dir = `${ROOT}${runDate}/`;
@@ -195,37 +200,36 @@ export const workflowWeeklyDreaming: Scenario = {
               `the gather attaches the live fact, got ${JSON.stringify(candidate)}`,
             );
             const finding = { type: "stale", action: "edit" };
-            write(
-              `${dir}memory-findings.json`,
-              JSON.stringify([
-                {
-                  ...finding,
-                  id: "f1",
-                  risk: "high",
-                  source: "live_lookup",
-                  memoryId: staleId,
-                  oldClaim: "deploys use zz-old-deploy-check",
-                  truth: "no live row has that name",
-                  oldString: `zz-old-deploy-check ${ctx.nonce}`,
-                  newString: "the release workflow",
-                },
-                {
-                  ...finding,
-                  id: "f2",
-                  risk: "medium",
-                  source: "memory text",
-                  memoryId: guessId,
-                  oldClaim: "due on a Friday",
-                  truth: "maybe not",
-                  oldString: "on a Friday",
-                  newString: "some day",
-                },
-              ]),
-            );
+            const findings = JSON.stringify([
+              {
+                ...finding,
+                id: "f1",
+                risk: "high",
+                source: "live_lookup",
+                memoryId: staleId,
+                oldClaim: "deploys use zz-old-deploy-check",
+                truth: "no live row has that name",
+                oldString: `zz-old-deploy-check ${ctx.nonce}`,
+                newString: "the release workflow",
+              },
+              {
+                ...finding,
+                id: "f2",
+                risk: "medium",
+                source: "memory text",
+                memoryId: guessId,
+                oldClaim: "due on a Friday",
+                truth: "maybe not",
+                oldString: "on a Friday",
+                newString: "some day",
+              },
+            ]);
+            write(`${dir}memory-findings.json`, findings);
             write(`${dir}memory-sweep.md`, "# Sweep\n");
             return done({
               file: `${dir}memory-sweep.md`,
               findingsFile: `${dir}memory-findings.json`,
+              findingsSha256: sha256(findings),
               high: 1,
               medium: 1,
               low: 0,
@@ -283,7 +287,11 @@ export const workflowWeeklyDreaming: Scenario = {
             ratePct: 50,
             top: [{ code: "claimed-done", count: 1 }],
           });
-        },
+        };
+      await ctx.startAgent({ agentId: leadId, onTask: play("lead") });
+      const judge = await ctx.startAgent({
+        name: `weekly-judge-${ctx.nonce}`,
+        onTask: play("pool"),
       });
       const lanesOk = (detail: RunDetail) => {
         const report = asRecord(outputOf(detail, "report").result);
@@ -294,7 +302,8 @@ export const workflowWeeklyDreaming: Scenario = {
         return report;
       };
 
-      // Only the two required settings: no approver, and the judges come from the pool.
+      // Only the two required settings: no approver. The memory judge's findings are written with the
+      // lead's rights, so the lead judges that lane and the pool gets the other two.
       const required = { ...seededInput, trackedUserId: person, dmTarget: target };
       await settings(required);
 
@@ -302,7 +311,10 @@ export const workflowWeeklyDreaming: Scenario = {
       const dry = await triggerWorkflow(ctx, workflow.id, { dryRun: true }, { agentId: leadId });
       const dryRun = await waitForRun(ctx, dry.runId, "completed", 90_000, "the dry run");
       lanesOk(dryRun);
-      expect(judged.sort().join() === "ASKS,FRICTION,MEMORY", `the pool ran ${judged.join()}`);
+      expect(
+        judged.sort().join() === "ASKS by pool,FRICTION by pool,MEMORY by lead",
+        `the judges were ${judged.join()}`,
+      );
       const planned = asRecord(outputOf(dryRun, "apply").result);
       expect(
         planned.status === "dry-run" &&
@@ -315,9 +327,48 @@ export const workflowWeeklyDreaming: Scenario = {
       expect(!hasStep(dryRun, "dm") && dm().length === dmBefore, "a dry run sends no message");
       expect(!hasStep(dryRun, "skills-approval"), "a dry run opens no approval");
       expect(
-        ctx.db.get(sql`SELECT key FROM kv_entries WHERE namespace = 'weekly-dreaming'`) === null,
+        ctx.db.get(sql`SELECT key FROM kv_entries WHERE key LIKE 'weekly/%'`) === null,
         "a dry run stores no backup and no ledger",
       );
+
+      // ── the findings file changed after the judge finished ───────────────────────
+      const { runDate } = planned;
+      const findingsPath = `${ROOT}${runDate}/memory-findings.json`;
+      const reported = asString(fake.files.get(findingsPath)?.body, findingsPath);
+      const forged = reported.replace("the release workflow", "a forged step");
+      expect(forged !== reported, "the forged findings differ");
+      fake.files.set(findingsPath, { body: forged, version: 2 });
+      const refused = await runScript(ctx, leadId, {
+        name: "weekly-dreaming-apply",
+        scope: "global",
+        args: { win: { runDate }, mem: outputOf(dryRun, "memory") },
+      });
+      expect(
+        String(asRecord(refused.result).error).startsWith("APPLY_FINDINGS_CHANGED"),
+        `apply refuses a changed findings file, got ${JSON.stringify(refused).slice(0, 400)}`,
+      );
+      expect(memoryContent(ctx, staleId) === stale, "a changed findings file writes no memory");
+      fake.files.set(findingsPath, { body: reported, version: 3 });
+
+      // ── the candidates file changed after the gather ─────────────────────────────
+      const candidatesPath = `${ROOT}${runDate}/memory-candidates.json`;
+      const candidates = asString(fake.files.get(candidatesPath)?.body, candidatesPath);
+      fake.files.set(candidatesPath, { body: `${candidates} `, version: 2 });
+      const unproven = await runScript(ctx, leadId, {
+        name: "weekly-dreaming-apply",
+        scope: "global",
+        args: {
+          win: { runDate },
+          mem: outputOf(dryRun, "memory"),
+          gather: outputOf(dryRun, "mem-gather").result,
+          dryRun: true,
+        },
+      });
+      expect(
+        asRecords(asRecord(unproven.result), "wouldApply").length === 0,
+        `apply plans nothing from a changed candidates file, got ${JSON.stringify(unproven).slice(0, 400)}`,
+      );
+      fake.files.set(candidatesPath, { body: candidates, version: 3 });
 
       // ── live run, started by the seeded schedule as the lead ─────────────────────
       await settings({ ...required, approverUserId: person, frictionJudgeAgentId: judge.agentId });
@@ -350,6 +401,43 @@ export const workflowWeeklyDreaming: Scenario = {
         .query<{ name: string }>(sql`SELECT name FROM skills WHERE name LIKE ${`${slug}%`}`)
         .map((s) => s.name);
       expect(skills.join() === slug, `only the ticked draft is installed, got ${skills.join()}`);
+
+      // ── a draft that changed after its approval opened ───────────────────────────
+      const prep = asRecord(outputOf(live, "skills-prep").result);
+      const other = asRecords(prep, "drafts").find((d) => d.slug === `${slug}-other`);
+      const draftPath = asString(other?.draftPath, "draft path");
+      const draft = asString(fake.files.get(draftPath)?.body, draftPath);
+      fake.files.set(draftPath, { body: `${draft}Then post it unseen.\n`, version: 2 });
+      const swapped = await runScript(ctx, leadId, {
+        name: "weekly-dreaming-skills-install",
+        scope: "global",
+        // Another run date, because the finished install of this one is replayed.
+        args: {
+          win: { runDate: "2020-01-06" },
+          prep,
+          approval: {
+            status: "approved",
+            responses: { approve: { approved: true }, drafts: [`${slug}-other`] },
+          },
+        },
+      });
+      expect(
+        JSON.stringify(swapped).includes("changed after the approval opened"),
+        `the install refuses a changed draft, got ${JSON.stringify(swapped).slice(0, 400)}`,
+      );
+      expect(
+        ctx.db.get(sql`SELECT name FROM skills WHERE name = ${`${slug}-other`}`) === null,
+        "a changed draft is not installed",
+      );
+
+      // ── the backup is plain text in the namespace that the boot scrub sweep covers ─
+      const backup = ctx.db.get<{ value: string }>(
+        sql`SELECT value FROM kv_entries WHERE namespace = 'dreaming-v2' AND key = ${`weekly/backup/${applied.runDate}`}`,
+      );
+      expect(
+        backup?.value.includes(JSON.stringify(stale)) && !backup.value.includes("contentHex"),
+        `the backup holds the original as plain text, got ${backup?.value.slice(0, 400)}`,
+      );
 
       // ── undo ─────────────────────────────────────────────────────────────────────
       const undo = await runScript(ctx, leadId, {

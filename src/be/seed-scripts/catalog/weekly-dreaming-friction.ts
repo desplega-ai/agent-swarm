@@ -22,6 +22,7 @@ export const argsSchema = z.object({
   trackedUserId: z.string().optional().describe("Swarm user id of the person whose messages and requests are tracked. Required"),
   dmTarget: z.string().optional().describe("Slack user, DM or channel id that gets the weekly message. Required"),
   approverUserId: z.string().optional().describe("Swarm user id that approves skill installs. Empty: drafts are written, nothing is installed"),
+  memoryJudgeAgentId: z.string().optional().describe("Agent that judges the memory lane. Empty: the agent the run acts as"),
   agentFsOrgId: z.string().optional().describe("agent-fs org. Empty: the swarm's default"),
   agentFsDriveId: z.string().optional().describe("agent-fs drive. Empty: the swarm's default"),
   appUrl: z.string().optional().describe("Dashboard base URL for links. Empty: ids and paths without links"),
@@ -44,6 +45,11 @@ async function settingsAndWindow(a: z.infer<typeof argsSchema>, ctx: any): Promi
   for (const [name, id] of [["trackedUserId", tracked], ["approverUserId", approver]]) {
     if (id && !(await q(ctx, `SELECT id FROM users WHERE id = $1`, [id])).length) problems.push(`${name} "${id}" is not a user of this swarm`);
   }
+
+  // The apply step writes the memory judge's findings with this run's rights, so a pool worker never judges by default.
+  const me: any = setting(a.memoryJudgeAgentId) ? null : await ctx.swarm.agent_info();
+  const memoryJudge = setting(a.memoryJudgeAgentId) || String(me?.data?.id ?? me?.id ?? "");
+  if (!memoryJudge) problems.push("the run acts as no agent: start it as the lead, or set memoryJudgeAgentId");
 
   try {
     await ctx.fs.readdir("/afs");
@@ -76,6 +82,7 @@ async function settingsAndWindow(a: z.infer<typeof argsSchema>, ctx: any): Promi
     trackedUserId: tracked,
     dmTarget,
     approverUserId: approver,
+    memoryJudgeAgentId: memoryJudge,
     appUrl,
     filesUrl: appUrl && known ? `${appUrl}/file/~/${place.agentFsOrgId}/${place.agentFsDriveId}/` : "",
     afsFlags: known ? `--org ${place.agentFsOrgId} --drive ${place.agentFsDriveId}` : "",

@@ -1,6 +1,6 @@
 import type { ScriptContext } from "swarm-sdk";
 import * as z from "zod";
-import { flag, kvGet, kvSet, laneValue, q, readText, resolveWin, toolError, toolOk, writeChecked } from "./weekly-dreaming-prelude";
+import { flag, kvGet, kvSet, laneValue, q, readText, resolveWin, sha256, toolError, toolOk, writeChecked } from "./weekly-dreaming-prelude";
 
 export const argsSchema = z.object({
   win: z.any().optional(),
@@ -19,7 +19,7 @@ function withoutStatus(md: string): string {
 export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, ctx: ScriptContext) {
   const a = argsSchema.parse(rawArgs ?? {});
   const win = resolveWin(a);
-  const key = `skills/${win.runDate}`;
+  const key = `weekly/skills/${win.runDate}`;
   if (flag(a.dryRun) === true) return { status: "dry-run", runDate: win.runDate, installed: 0, results: [] };
   const before = await kvGet(ctx, key);
   if (before?.status === "done") return { ...before, replayed: true };
@@ -31,7 +31,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
   const requestId = typeof hitl?.requestId === "string" ? hitl.requestId : null;
   const approved = status === "approved" && hitl?.responses?.approve?.approved === true;
   const ticked: string[] = Array.isArray(hitl?.responses?.drafts) ? hitl.responses.drafts.map(String) : [];
-  const drafts: any[] = laneValue(a.prep).value?.drafts ?? before?.drafts ?? [];
+  const drafts: any[] = laneValue(a.prep).value?.drafts ?? [];
   const liveSkill = async (name: string) => (await q(ctx, `SELECT id FROM skills WHERE name = $1 AND scope IN ('swarm', 'global') LIMIT 1`, [name]))[0]?.id ?? null;
 
   const results: any[] = [];
@@ -45,7 +45,8 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
       result.skillId = await liveSkill(d.name);
       if (result.skillId) { result.reason = "already exists"; continue; }
       if (!md) throw new Error("draft file missing");
-      if (md.includes("[REDACTED:")) throw new Error("draft carries a scrubber marker");
+      // Every agent can write to the drive, so only the bytes that skills-prep read before the approval are installed.
+      if ((await sha256(md)) !== d.sha256) throw new Error("the draft file changed after the approval opened");
       const res: any = await ctx.swarm.skill_create({ content: withoutStatus(md), scope: "swarm" });
       if (!toolOk(res)) throw new Error(toolError(res));
       result.skillId = await liveSkill(d.name);

@@ -1,6 +1,6 @@
 import type { ScriptContext } from "swarm-sdk";
 import * as z from "zod";
-import { contentHexSql, degraded, flag, kvGet, laneValue, NOT_EXTENSION, q, resolveWin, toHex, writeChecked } from "./weekly-dreaming-prelude";
+import { degraded, flag, hexSql, kvGet, laneValue, NOT_EXTENSION, q, resolveWin, toHex, writeChecked } from "./weekly-dreaming-prelude";
 
 export const argsSchema = z.object({
   win: z.any().optional(),
@@ -11,11 +11,11 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
   const win = resolveWin(a);
   const upstream = laneValue(a.apply);
   const contentHex = async (id: string): Promise<string | null> =>
-    (await q(ctx, `SELECT ${contentHexSql(ctx)} AS hex FROM agent_memory WHERE id = $1 AND ${NOT_EXTENSION}`, [id]))[0]?.hex ?? null;
+    (await q(ctx, `SELECT ${hexSql(ctx, "content")} AS hex FROM agent_memory WHERE id = $1 AND ${NOT_EXTENSION}`, [id]))[0]?.hex ?? null;
 
   // The ledger holds the content apply wrote. A dry run wrote nothing, whatever an earlier run of the same day left there.
   const dryRun = flag(upstream.value?.dryRun) === true;
-  const ledger = dryRun ? null : await kvGet(ctx, `apply/${win.runDate}`);
+  const ledger = dryRun ? null : await kvGet(ctx, `weekly/apply/${win.runDate}`);
   const writes: any[] = ledger?.writes ?? [];
 
   // The checker itself must work: a live row reads back, a made-up id does not, and other content does not match.

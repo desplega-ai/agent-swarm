@@ -1,8 +1,11 @@
 // Shared by every weekly-dreaming-* script. index.ts bundles this file into each of them at seed time.
 
 export const ROOT = "shared/weekly-dreaming";
-/** KV namespace of the memory backup, the apply ledger and the skill approval state. */
-export const NS = "weekly-dreaming";
+/**
+ * KV namespace of the memory backup, the apply ledger and the skill approval state, under keys that start with
+ * "weekly/". The boot scrub sweep covers this namespace, so a value later registered as a secret is redacted here too.
+ */
+export const NS = "dreaming-v2";
 
 /** The run window plus the settings later steps need. weekly-dreaming-friction builds it; the other steps get it as args.win. */
 export type Win = {
@@ -13,6 +16,8 @@ export type Win = {
   trackedUserId: string;
   dmTarget: string;
   approverUserId: string;
+  /** Judges the memory lane. Set by the first step, never empty in a run. */
+  memoryJudgeAgentId: string;
   /** Dashboard base URL for task, run and approval links. Empty: ids without links. */
   appUrl: string;
   /** agent-fs web URL of the drive root, with a trailing slash. Empty: plain paths. */
@@ -59,6 +64,7 @@ export function resolveWin(a: any): Win {
     trackedUserId: setting(w.trackedUserId),
     dmTarget: setting(w.dmTarget),
     approverUserId: setting(w.approverUserId),
+    memoryJudgeAgentId: setting(w.memoryJudgeAgentId),
     appUrl: setting(w.appUrl),
     filesUrl: setting(w.filesUrl),
     afsFlags: setting(w.afsFlags),
@@ -145,11 +151,11 @@ export function tailSql(col: string, n: number): string {
   return `substr(${col}, CASE WHEN length(${col}) > ${n} THEN length(${col}) - ${n - 1} ELSE 1 END)`;
 }
 
-/** A memory's content as lowercase hex. The query response scrubs secret-shaped text, and hex passes unchanged. */
-export function contentHexSql(ctx: any): string {
+/** A text column as lowercase hex. The query response scrubs secret-shaped text, and hex passes unchanged. */
+export function hexSql(ctx: any, col: string): string {
   return ctx.db.dialect === "postgres"
-    ? "encode(convert_to(content, 'UTF8'), 'hex')"
-    : "lower(hex(CAST(content AS BLOB)))";
+    ? `encode(convert_to(${col}, 'UTF8'), 'hex')`
+    : `lower(hex(CAST(${col} AS BLOB)))`;
 }
 export function fromHex(hex: string): string {
   const bytes = (hex.match(/../g) ?? []).map((h) => Number.parseInt(h, 16));
@@ -159,10 +165,19 @@ export function toHex(s: string): string {
   return Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** A stored value, or null when the key does not exist. A failed read throws: it must never look like "no backup yet". */
+export async function sha256(s: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A stored value, or null when the key does not exist. Read as hex, because kv_get scrubs secret-shaped text and a
+ * restore needs the exact bytes. A failed read throws: it must never look like "no backup yet".
+ */
 export async function kvGet(ctx: any, key: string): Promise<any> {
-  const r = await ctx.swarm.kv_getOrNull({ namespace: NS, key });
-  return r?.data?.value ?? r?.value ?? null;
+  const sql = `SELECT ${hexSql(ctx, "value")} AS hex FROM kv_entries WHERE namespace = $1 AND key = $2`;
+  const row = (await q(ctx, sql, [NS, key]))[0];
+  return row ? JSON.parse(fromHex(row.hex)) : null;
 }
 export async function kvSet(ctx: any, key: string, value: unknown): Promise<void> {
   const r = await ctx.swarm.kv_set({ namespace: NS, key, value });
