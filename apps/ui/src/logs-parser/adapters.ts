@@ -1350,7 +1350,15 @@ export function normalizeCursor(ordered: DecodedRecord[]): NormalizedItem[] {
       }
       case "thinking": {
         const thought = asString(ev.text);
-        if (thought) items.push(makeItem(d, "reasoning", { role: "assistant", text: thought }));
+        if (!thought) break;
+        // Streamed in small chunks too: one row until another event adds a row.
+        const last = items.at(-1);
+        if (last?.kind === "reasoning") {
+          last.text = `${last.text ?? ""}${thought}`;
+          last.coveredRecIds = [...(last.coveredRecIds ?? []), d.rec.id];
+        } else {
+          items.push(makeItem(d, "reasoning", { role: "assistant", text: thought }));
+        }
         break;
       }
       case "user": {

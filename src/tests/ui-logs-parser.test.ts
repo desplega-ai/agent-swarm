@@ -550,6 +550,37 @@ describe("ui logs parser", () => {
       },
     ]);
   });
+
+  test.each(["cursor", "grok"])("%s: one reasoning row per uninterrupted thinking run", (cli) => {
+    const base = { agent_id: "a", run_id: "r" };
+    const think = (text: string) => ({ ...base, type: "thinking", text });
+    const events = [
+      think("The"),
+      think(" user"),
+      think("\n\n"),
+      // Neither adds a row, so neither ends the run.
+      { ...base, type: "thinking", text: "", thinking_duration_ms: 12 },
+      { ...base, type: "usage", usage: { inputTokens: 1, outputTokens: 1 } },
+      think("wants"),
+      { ...base, type: "tool_call", call_id: "c1", name: "shell", status: "running", args: {} },
+      think("Next"),
+      {
+        ...base,
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+      },
+      think("After"),
+    ];
+    const { items } = normalizeSessionLogs(events.map((e, i) => log(`l${i}`, cli, i, e)));
+    expect(items.map((item) => [item.kind, item.text])).toEqual([
+      ["reasoning", "The user\n\nwants"],
+      ["tool_call", undefined],
+      ["reasoning", "Next"],
+      ["text", "Done"],
+      ["reasoning", "After"],
+    ]);
+    expect(items[0]).toMatchObject({ recId: "l0", coveredRecIds: ["l1", "l2", "l5"] });
+  });
 });
 
 // Exercise both deployed viewers with the exact production advisory and controls.
