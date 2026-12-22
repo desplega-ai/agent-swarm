@@ -959,24 +959,21 @@ test("an installed extension opens its app from its page", async ({
       sent.push(route.request().postDataJSON());
       await route.fulfill({ status: 204 });
     });
+    const views = () => sent.filter(({ event }) => event.startsWith("extension."));
+    const viewed = {
+      event: "extension.viewed",
+      properties: { extension_name: name, extension_source: "inline" },
+    };
+    const opened = { event: "extension.app_opened", properties: { extension_name: name } };
+    // One event for the page of the extension and one for its app, however often they render.
     await page.goto(`/marketplace/${name}`);
+    await expect.poll(views).toEqual([viewed]);
     await page.getByRole("link", { name: "Open app" }).click();
     await expect(page).toHaveURL(new RegExp(`/apps/${appId}`));
-    // One event for the page of the extension and one for its app, however often they render.
-    await expect
-      .poll(() => sent.filter(({ event }) => event.startsWith("extension.")))
-      .toEqual([
-        {
-          event: "extension.viewed",
-          properties: { extension_name: name, extension_source: "inline" },
-        },
-        { event: "extension.app_opened", properties: { extension_name: name } },
-      ]);
+    await expect.poll(views).toEqual([viewed, opened]);
     sent.length = 0;
     await page.reload();
-    await expect
-      .poll(() => sent)
-      .toContainEqual({ event: "extension.app_opened", properties: { extension_name: name } });
+    await expect.poll(views).toEqual([opened]);
     await clean.assertClean();
   } finally {
     await removeIfInstalled(api, name);
