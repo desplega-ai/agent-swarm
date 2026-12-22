@@ -494,14 +494,14 @@ test("a legacy install shows the grants of its active version read-only, and a s
     const card = page.getByTestId("extension-runtime-access");
     await expect(card.getByTestId("extension-identity")).toContainText("Runs as a legacy agent");
     await expect(card).toContainText(
-      "It runs as the legacy agent, so grants do not apply to it. They apply after a version that runs as the extension becomes active.",
+      "It runs as the legacy agent, so grants do not apply now. An upgrade keeps the operations that its code uses today, except those that give an extension less access and those that an admin removed. Any other operation keeps the new version staged.",
     );
     // Its code calls get-tasks without a grant, which a legacy install ignores.
     await expect(card).not.toContainText("Needs grants");
     const active = card.getByTestId("runtime-grants-v1");
     await expect(
       active.getByTestId("runtime-operation").filter({ hasText: "get-tasks" }),
-    ).toContainText("not granted");
+    ).toContainText("Not needed yet");
     await expect(active.getByRole("checkbox")).toHaveCount(0);
     await expect(active.getByRole("button")).toHaveCount(0);
 

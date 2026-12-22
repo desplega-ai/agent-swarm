@@ -93,7 +93,7 @@ describe("buildExtensionCatalog listing validation and resolution", () => {
       expect(entry.listing.contentHash).toBe(
         bundleContentHash(entry.manifest, canonicalFiles(entry.files)),
       );
-      expect(entry.listing.operations).toEqual(scanRuntimeOperations(entry.files).used);
+      expect(entry.listing.operations).toEqual(scanRuntimeOperations(entry.files, entry.manifest.assets.hooks).used);
     }
 
     const digestAssets = catalog["task-digest"]!.listing.assets;

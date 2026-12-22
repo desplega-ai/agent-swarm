@@ -81,6 +81,17 @@ export const EXTENSION_SCOPE_OPERATIONS = [
   TASK_CONTENT_READ_OPERATION,
 ] as const;
 
+/**
+ * The operations that give an extension the same answers as the legacy `ext:` agent it ran as
+ * before. The first upgrade of a legacy installation keeps only these without an admin, and an
+ * exact shared `ext:` namespace: a `pre` hook fails open, so a gate that reads less would silently
+ * stop to block. Add an operation here only after you compared both paths. An operation that is
+ * not listed waits for an admin. Not listed on purpose: `get-tasks`, because it ignores the filters
+ * that only GET /api/tasks has (`agentId`, `offset`, `source`).
+ */
+export const EXTENSION_EQUAL_REACH_OPERATIONS: readonly (typeof EXTENSION_RUNTIME_OPERATIONS)[number][] =
+  ["db-query", "get-config", "slack-post", "system-one-decide", TASK_CONTENT_READ_OPERATION];
+
 /** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
 export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   Record<(typeof EXTENSION_RUNTIME_OPERATIONS)[number], string>
@@ -88,7 +99,7 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "db-query":
     "Run read queries on the swarm database. Can read every memory, private ones included.",
   "get-config": "Read swarm configuration values, with secrets masked",
-  "get-tasks": "List and read every task",
+  "get-tasks": "List and read every task, with only the filters of get-tasks",
   "slack-post": "Post a message or card to Slack (channels and direct messages) as this extension",
   "system-one-decide": "Ask System One for a decision",
   "send-task":
@@ -488,4 +499,24 @@ export function isGrantableRuntimeOperation(operation: string): boolean {
     operation.startsWith(SHARED_STATE_GRANT_PREFIX) &&
     SHARED_STATE_NAMESPACE.test(operation.slice(SHARED_STATE_GRANT_PREFIX.length))
   );
+}
+
+/** True for a grantable operation that is not in EXTENSION_EQUAL_REACH_OPERATIONS. */
+export function reachesLessThanLegacy(operation: string): boolean {
+  return (
+    isGrantableRuntimeOperation(operation) &&
+    !operation.startsWith(SHARED_STATE_GRANT_PREFIX) &&
+    !(EXTENSION_EQUAL_REACH_OPERATIONS as readonly string[]).includes(operation)
+  );
+}
+
+/** `operation`, with the reason when a legacy installation loses reach on it: `name (reason)`. */
+export function withReachReason(operation: string): string {
+  if (!reachesLessThanLegacy(operation)) return operation;
+  const does =
+    EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS[
+      operation as (typeof EXTENSION_RUNTIME_OPERATIONS)[number]
+    ];
+  const [first = ""] = does.split(/\.(?:\s|$)/);
+  return `${operation} (less than the legacy agent can do: ${first.charAt(0).toLowerCase()}${first.slice(1)})`;
 }
