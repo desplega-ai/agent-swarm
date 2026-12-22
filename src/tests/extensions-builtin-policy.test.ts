@@ -241,14 +241,30 @@ describe("built-in install policy and source boundaries", () => {
       expect(after?.version).toBe(before?.version);
     }
 
-    // No install path may write source "registry" yet.
+    // Only the migration writes "legacy".
     await expect(
       installExtension({
         manifest: prefixedManifest,
         files: unprefixedBuiltinFiles,
-        source: "registry" as never,
+        source: "legacy" as never,
       }),
-    ).rejects.toThrow("Invalid extension source: registry");
+    ).rejects.toThrow("Invalid extension source: legacy");
+  });
+
+  test("registry content and content of another source never share a row", async () => {
+    const install = (source: "catalog" | "inline" | "registry") =>
+      installExtension({ manifest: prefixedManifest, files: unprefixedBuiltinFiles, source });
+    for (const [first, second] of [
+      ["registry", "inline"],
+      ["registry", "catalog"],
+      ["inline", "registry"],
+      ["catalog", "registry"],
+    ] as const) {
+      await getDbClient().run("DELETE FROM extensions");
+      await install(first);
+      await expect(install(second)).rejects.toBeInstanceOf(ExtensionSourceConflictError);
+      expect((await getExtensionByName(prefixedManifest.name))?.source).toBe(first);
+    }
   });
 
   test("source builtin upgrades its own row and blocks catalog or inline overwrites", async () => {

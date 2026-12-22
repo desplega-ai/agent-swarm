@@ -2479,7 +2479,7 @@ export interface Extension {
   identityMode?: ExtensionIdentityMode;
   /**
    * Where the installation came from: `catalog`, `inline`, `builtin`, `registry`
-   * (reserved for a planned remote registry), or `legacy` (installed before migration 467).
+   * (the remote extension registry), or `legacy` (installed before migration 467).
    * Absent on an older API.
    */
   source?: ExtensionSource;
