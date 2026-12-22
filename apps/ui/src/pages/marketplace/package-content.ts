@@ -41,7 +41,10 @@ function useBundledFiles(name: string | undefined): PackageFiles | null | undefi
 export interface PackageHook {
   event: string;
   file: string;
-  source: string;
+  /** Null for a registry extension that is not installed: its code is not here yet. */
+  source: string | null;
+  /** What the publisher says that the hook does. */
+  summary?: string;
   /** The code is the hook file that this release ships under this name. */
   bundled: boolean;
 }
@@ -194,6 +197,20 @@ export interface PackageContent {
   items: PackageItem[];
 }
 
+/** What a registry extension adds, as the registry lists it: names and texts, no code. */
+function listedContent(listed: NonNullable<MarketplacePackage["listed"]>): PackageContent {
+  return {
+    hooks: listed.events.map((event) => ({
+      event,
+      file: "",
+      source: null,
+      summary: listed.hooks?.find((hook) => hook.event === event)?.summary,
+      bundled: false,
+    })),
+    items: [],
+  };
+}
+
 export interface PackageDetailData {
   /** Undefined while it loads. Null when this dashboard has no files for this version. */
   content: PackageContent | null | undefined;
@@ -217,15 +234,17 @@ export function usePackageContent(pkg: MarketplacePackage | undefined): PackageD
   // The files of this release also say whether installed hook code is the code that it ships.
   const bundled = useBundledFiles(pkg?.name);
   const failed = Boolean(pkg?.installed) && installed.isError && !installed.data;
+  const listed = pkg?.installed ? null : pkg?.listed;
   const source = pkg?.installed ? (failed ? null : installed.data) : bundled;
   const current =
     source && !pkg?.installed && source.manifest.version !== pkg?.version ? null : source;
   const content = useMemo(() => {
+    if (listed) return listedContent(listed);
     if (!current) return current;
     // The hook examples depend on the release files: the content waits for them.
     if (bundled === undefined) return undefined;
     return { hooks: packageHooks(current, bundled), items: packageItems(current) };
-  }, [current, bundled]);
+  }, [current, bundled, listed]);
   const grants = !pkg?.installed
     ? undefined
     : installed.data

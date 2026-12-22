@@ -1,4 +1,4 @@
-import { ArrowLeft, BadgeCheck, PackageX, Settings2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CircleAlert, PackageX, Settings2, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
@@ -15,8 +15,13 @@ import { exampleGraphData } from "./example-data";
 import { ExampleFlow } from "./example-flow";
 import { HookList } from "./hook-list";
 import { InstallButton } from "./install-button";
-import { ItemSections } from "./item-sections";
-import { type MarketplacePackage, useMarketplace } from "./marketplace-data";
+import { ItemSections, ListedItems } from "./item-sections";
+import {
+  INSTALL_NEEDS_ADMIN,
+  type MarketplacePackage,
+  useMarketplacePackage,
+  useMayInstall,
+} from "./marketplace-data";
 import { useBrowseHref } from "./marketplace-nav";
 import { type PackageDetailData, usePackageContent } from "./package-content";
 import {
@@ -28,6 +33,7 @@ import {
   OriginBadge,
   PublisherMark,
   StatusBadge,
+  VerifiedMark,
 } from "./package-parts";
 import { coverSrcOf, PackageIcon, useCoverLook } from "./package-visuals";
 import { Block, LoadFailed } from "./page-block";
@@ -74,20 +80,22 @@ function shownVersion(pkg: MarketplacePackage): string {
 }
 
 function facts(pkg: MarketplacePackage): [string, ReactNode][] {
-  const builtIn = pkg.origin === "built-in";
+  const [source, updates] = {
+    "built-in": [
+      pkg.installed && !pkg.installed.confirmed
+        ? "Installed before sources were recorded"
+        : "Shipped with this server",
+      "With the server version",
+    ],
+    registry: ["The extension registry", "From the registry"],
+    custom: ["Installed on this swarm only", "Manual"],
+  }[pkg.origin];
   return [
     ["Version", shownVersion(pkg)],
     ["Publisher", <PublisherMark key="publisher" pkg={pkg} check />],
-    [
-      "Source",
-      !builtIn
-        ? "Installed on this swarm only"
-        : pkg.installed && !pkg.installed.confirmed
-          ? "Installed before sources were recorded"
-          : "Shipped with this server",
-    ],
+    ["Source", source],
     ["Category", pkg.category],
-    ["Updates", builtIn ? "With the server version" : "Manual"],
+    ["Updates", updates],
   ];
 }
 
@@ -113,7 +121,9 @@ function AccessSection({
       </p>
     );
   }
-  if (!pkg.installed) return <AccessList operations={pkg.operations} />;
+  if (!pkg.installed) {
+    return <AccessList operations={pkg.operations} afterInstall={pkg.permissionsAfterInstall} />;
+  }
   if (grants === undefined) return <Skeleton className="h-16 w-full" />;
   if (grants === null) {
     return (
@@ -152,6 +162,7 @@ function AccessPanel({
   onRetry: () => void;
   onInstall: () => void;
 }) {
+  const mayInstall = useMayInstall(pkg);
   return (
     <Card className="gap-0 overflow-hidden p-0 lg:sticky lg:top-[5.5rem] lg:h-[calc(100cqh-6.5rem)]">
       <div className="border-b border-border px-4 py-3">
@@ -159,7 +170,9 @@ function AccessPanel({
         <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
           {pkg.installed
             ? "Its swarm API permissions now."
-            : "The install grants these swarm API operations."}
+            : pkg.permissionsAfterInstall
+              ? "Its swarm API permissions."
+              : "The install grants these swarm API operations."}
         </p>
       </div>
 
@@ -201,8 +214,12 @@ function AccessPanel({
               </Link>
             </Button>
           </>
-        ) : (
+        ) : mayInstall ? (
           <InstallButton className="w-full" onClick={onInstall} />
+        ) : (
+          <p className="w-full py-1.5 text-center text-sm text-muted-foreground">
+            {INSTALL_NEEDS_ADMIN}. Send them the link of this page.
+          </p>
         )}
       </div>
     </Card>
@@ -221,9 +238,10 @@ export default function MarketplacePackagePage() {
 function PackageDetail() {
   const browseHref = useBrowseHref();
   const { name } = useParams<{ name: string }>();
-  const { packages, isLoading, ready, error, retry } = useMarketplace();
+  const { pkg, packages, isLoading, ready, error, retry, registryError, retryRegistry } =
+    useMarketplacePackage(name);
   const [installOpen, setInstallOpen] = useState(false);
-  const pkg = packages.find((entry) => entry.name === name);
+  const mayInstall = useMayInstall(pkg);
   const cover = useCoverLook(pkg);
   const detail = usePackageContent(pkg);
   const { content, grants } = detail;
@@ -249,11 +267,24 @@ function PackageDetail() {
             Marketplace
           </Link>
         </Button>
-        <EmptyState
-          icon={PackageX}
-          title="Extension not found"
-          description={`The marketplace has no extension named ${name ?? ""}.`}
-        />
+        {registryError ? (
+          <EmptyState
+            icon={CircleAlert}
+            title="The extension did not load"
+            description={registryError.message}
+            action={
+              <Button type="button" size="sm" variant="outline" onClick={retryRegistry}>
+                Try again
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={PackageX}
+            title="Extension not found"
+            description={`The marketplace has no extension named ${name ?? ""}.`}
+          />
+        )}
       </div>
     );
   }
@@ -280,12 +311,7 @@ function PackageDetail() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h1 className="truncate text-base font-semibold leading-6">{pkg.title}</h1>
-            {pkg.origin === "built-in" ? (
-              <BadgeCheck
-                aria-label="Made by the Agent Swarm team"
-                className="size-4 shrink-0 text-status-info-strong"
-              />
-            ) : null}
+            <VerifiedMark pkg={pkg} className="size-4" />
             <StatusBadge pkg={pkg} />
           </div>
           <p className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4 text-muted-foreground">
@@ -305,9 +331,9 @@ function PackageDetail() {
         <div className="flex shrink-0 items-center gap-2 lg:hidden">
           {pkg.installed ? (
             <EnableSwitch pkg={pkg} id={pkg.installed.id} enabled={pkg.installed.enabled} />
-          ) : (
+          ) : mayInstall ? (
             <InstallButton onClick={() => setInstallOpen(true)} />
-          )}
+          ) : null}
         </div>
       </header>
 
@@ -399,6 +425,7 @@ function PackageDetail() {
                 <HookList pkg={pkg} hooks={content.hooks} />
               </Block>
               <ItemSections pkg={pkg} items={content.items} />
+              {pkg.installed ? null : <ListedItems pkg={pkg} />}
             </>
           ) : null}
 
