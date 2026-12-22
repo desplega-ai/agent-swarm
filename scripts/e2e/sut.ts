@@ -177,7 +177,8 @@ async function launch(
 async function waitForHealth(sut: Sut, keep: boolean): Promise<void> {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (sut.process.exitCode !== null) break;
+    // A process that a signal ended has no exit code.
+    if (sut.process.exitCode !== null || sut.process.signalCode !== null) break;
     try {
       const response = await fetch(`${sut.baseUrl}/health`);
       if (response.status === 200) return;

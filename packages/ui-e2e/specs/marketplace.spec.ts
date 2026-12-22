@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
@@ -267,7 +267,7 @@ async function nodesOutsideCanvas(graph: Locator): Promise<number> {
 }
 
 function sidebarLink(page: Page) {
-  return page.getByRole("link", { name: /^Marketplace/ });
+  return page.getByRole("link", { name: /^Giveaway/ });
 }
 
 /** The Marketplace entry of Cmd+K for the typed text. Leaves the palette open. */
@@ -275,7 +275,7 @@ async function paletteEntry(page: Page): Promise<Locator> {
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog");
   await palette.getByRole("combobox").fill("marketplace");
-  return palette.getByRole("option", { name: /^Marketplace/ });
+  return palette.getByRole("option", { name: /^Giveaway/ });
 }
 
 // The flag is one global row of the worker's API, so these tests run in order.
@@ -298,7 +298,11 @@ test("the marketplace is hidden until its feature flag is on", async ({ page, ap
   // Cmd+K opens the page, so Recent holds it afterwards.
   await (await paletteEntry(page)).first().click();
   await expect(page).toHaveURL(/\/marketplace$/);
-  await expect(page.getByRole("heading", { name: "Available" })).toBeVisible();
+  await expect(page.getByLabel("Search extensions")).toBeVisible();
+  // The breadcrumb uses the same name as the sidebar.
+  await expect(
+    page.getByRole("navigation", { name: "Breadcrumb" }).getByText("Giveaway"),
+  ).toBeVisible();
 
   // The browser now holds a stored "on". The flag goes off elsewhere, and the server answers
   // late: nothing of the Marketplace may show before or after that answer.
@@ -308,7 +312,7 @@ test("the marketplace is hidden until its feature flag is on", async ({ page, ap
     await route.fallback();
   });
   await page.goto("/marketplace");
-  await expect(page.getByRole("heading", { name: "Available" })).toBeHidden();
+  await expect(page.getByLabel("Search extensions")).toBeHidden();
   await expect(sidebarLink(page)).toHaveCount(0);
   await expect(page).not.toHaveURL(/marketplace/);
   await expect(sidebarLink(page)).toHaveCount(0);
@@ -316,9 +320,7 @@ test("the marketplace is hidden until its feature flag is on", async ({ page, ap
   // Neither the search nor Recent keeps the page.
   await expect(await paletteEntry(page)).toHaveCount(0);
   await page.getByRole("dialog").getByRole("combobox").fill("");
-  await expect(page.getByRole("dialog").getByRole("option", { name: /^Marketplace/ })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("dialog").getByRole("option", { name: /^Giveaway/ })).toHaveCount(0);
 });
 
 test("the page offers a retry when the configuration does not load", async ({
@@ -335,10 +337,10 @@ test("the page offers a retry when the configuration does not load", async ({
     );
     await page.goto("/marketplace");
     await expect(page.getByText("This page did not load")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole("heading", { name: "Available" })).toBeHidden();
+    await expect(page.getByLabel("Search extensions")).toBeHidden();
     down = false;
     await page.getByRole("button", { name: "Try again" }).click();
-    await expect(page.getByRole("heading", { name: "Available" })).toBeVisible();
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
   } finally {
     await setFlag(api, "false");
   }
@@ -368,14 +370,14 @@ test("the browse page searches, filters, resets and keeps its state on return", 
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
 
-    // A text with no result, on the Available tab. The reset shows all, and stays so.
-    await page.getByRole("radio", { name: /^Available/ }).click();
-    await expect(page).toHaveURL(/tab=available/);
+    // A text with no result, on the Installed tab. The reset shows all, and stays so.
+    await page.getByRole("radio", { name: /^Installed/ }).click();
+    await expect(page).toHaveURL(/tab=installed/);
     await page.getByLabel("Search extensions").fill("no-such-extension");
     await expect(page.getByText("No extension matches")).toBeVisible();
     await expect(page).toHaveURL(/q=no-such-extension/);
     await page.getByRole("button", { name: "Show all extensions" }).click();
-    await expect(page.getByRole("heading", { name: "Available" })).toBeVisible();
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
     await page.waitForTimeout(500);
     await expect(page.getByText("No extension matches")).toBeHidden();
     expect(new URL(page.url()).search).toBe("");
@@ -406,25 +408,28 @@ test("the browse page searches, filters, resets and keeps its state on return", 
     // Search, tab and view go to the URL, and Back from an extension returns to them.
     // Each step waits for its URL: a click in the instant of the delayed write of the search
     // text can lose one of the two.
+    await api.post("/api/extensions/install", { template: "task-digest" });
+    await page.reload();
     await page.getByLabel("Search extensions").fill("digest");
     await expect(page).toHaveURL(/q=digest/);
-    await page.getByRole("radio", { name: /^Available/ }).click();
-    await expect(page).toHaveURL(/tab=available/);
+    await page.getByRole("radio", { name: /^Installed/ }).click();
+    await expect(page).toHaveURL(/tab=installed/);
     await page.getByRole("radio", { name: "Grid" }).click();
     await expect(page).toHaveURL(/view=grid/);
     await expect(page.getByRole("link", { name: /Task digest/ })).toHaveCount(1);
     await page.getByRole("link", { name: /Task digest/ }).click();
     await expect(page.getByRole("heading", { name: "Task digest", level: 1 })).toBeVisible();
-    await page.getByRole("link", { name: "Back to the Marketplace" }).click();
+    await page.getByRole("link", { name: "Back to the Giveaway" }).click();
     await expect(page).toHaveURL(/\/marketplace\?/);
     const params = new URL(page.url()).searchParams;
     expect([params.get("q"), params.get("tab"), params.get("view")]).toEqual([
       "digest",
-      "available",
+      "installed",
       "grid",
     ]);
     await expect(page.getByLabel("Search extensions")).toHaveValue("digest");
   } finally {
+    await removeIfInstalled(api, "task-digest");
     await setFlag(api, "false");
   }
 });
@@ -622,7 +627,7 @@ test("a failed refresh offers a retry, and no second install", async ({ page, ap
     listsDown = true;
     await dialog.getByRole("button", { name: "Allow and install" }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("The Marketplace did not load")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("The Giveaway did not load")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
     listsDown = false;
     await page.getByRole("button", { name: "Try again" }).click();
@@ -674,7 +679,7 @@ test("the page shows an installation only as far as the server proves it", async
         : route.fallback(),
     );
     await page.goto("/marketplace/notify-on-complete");
-    await expect(page.getByText("The Marketplace did not load")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("The Giveaway did not load")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
 
     // The list answers without the row. The catalog says that it is installed: no install.
@@ -793,7 +798,7 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     const page = await admin.open();
     await removeIfInstalled(api, "task-digest");
     // The two sources share one list. The category finds the extensions of both.
-    await page.goto("/marketplace?tab=available&view=list");
+    await page.goto("/marketplace?view=list");
     await page.getByLabel("Search extensions").fill("reporting");
     const probe = page.getByRole("listitem").filter({ hasText: "Registry probe" });
     await expect(probe).toContainText("Registry");
@@ -880,7 +885,7 @@ test("a person who is not an admin sees a registry extension, and no install", a
   try {
     await removeIfInstalled(api, PROBE);
     const reader = await (await asUser(viewer.id)).open();
-    await reader.goto("/marketplace?tab=available&view=list");
+    await reader.goto("/marketplace?view=list");
     const probe = reader.getByRole("listitem").filter({ hasText: "Registry probe" });
     await expect(probe).toContainText("An admin can install it");
     await expect(probe.getByRole("button", { name: "Install" })).toHaveCount(0);
@@ -899,6 +904,73 @@ test("a person who is not an admin sees a registry extension, and no install", a
   }
 });
 
+test("an installed extension opens its app from its page", async ({
+  page,
+  api,
+  request,
+  swarm,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const inlineFlag = await allowInlineInstall(api, request, swarm);
+  const name = "e2e-app-probe";
+  let appId: string | undefined;
+  try {
+    await removeIfInstalled(api, name);
+    const { extension } = await api.post<{ extension: Row }>("/api/extensions/install", {
+      manifest: {
+        name,
+        description: "Ships a board",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: {
+        "apps/board.json": JSON.stringify({
+          format: "swarm-app-bundle/v1",
+          app: {
+            id: randomUUID(),
+            name: `${name}-board`,
+            definition: {
+              models: { note: { columns: { text: { kind: "string" } } } },
+              queries: {},
+              actions: {},
+              pages: {
+                main: {
+                  title: "Main",
+                  root: "root",
+                  elements: { root: { type: "Stack", props: {}, children: [] } },
+                },
+              },
+              defaultPage: "main",
+            },
+          },
+          rows: {},
+          scripts: [],
+        }),
+      },
+    });
+    const { assets } = await api.get<{ assets: { kind: string; id: string }[] }>(
+      `/api/extensions/${extension.id}`,
+    );
+    appId = assets.find((asset) => asset.kind === "app")?.id;
+    expect(appId).toBeTruthy();
+
+    await page.goto(`/marketplace/${name}`);
+    await page.getByRole("link", { name: "Open app" }).click();
+    await expect(page).toHaveURL(new RegExp(`/apps/${appId}`));
+    await clean.assertClean();
+  } finally {
+    await removeIfInstalled(api, name);
+    // An uninstall can keep the app.
+    if (appId) await api.delete(`/api/apps/${appId}`).catch(() => undefined);
+    await api.delete(`/api/config/${inlineFlag}`);
+    await setFlag(api, "false");
+  }
+});
+
 test("the built-in extensions show when the registry is off or down", async ({
   page,
   api,
@@ -908,7 +980,7 @@ test("the built-in extensions show when the registry is off or down", async ({
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "true");
   // The browser tests run with the registry off.
-  await page.goto("/marketplace?tab=available");
+  await page.goto("/marketplace");
   await expect(page.getByText("The extension registry is off on this server")).toBeVisible();
   await expect(page.getByRole("link", { name: "Task digest" })).toBeVisible();
 
