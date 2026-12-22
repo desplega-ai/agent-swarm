@@ -568,9 +568,16 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
  * Asset checks run first, outside the transaction. Assets are written only when the installed
  * version is the active one; a staged version gets them on activation. A failed grant write
  * rolls back the install.
+ * `enableNew` also turns on what this install adds, in that transaction: a new installation, and
+ * the assets that an update adds to an enabled one. An asset that the operator turned off stays
+ * off. Only for an extension without hooks: nothing is loaded here.
  */
 export async function installExtensionWithAssets(
-  input: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
+  input: InstallExtensionArgs & {
+    grant?: InstallGrant;
+    builtinMeta?: BuiltinAssetMetadata;
+    enableNew?: boolean;
+  },
 ): Promise<InstallWithAssetsResult> {
   const existing = await getExtensionByName(input.manifest.name);
   const args = { ...input, manifest: withoutNewReleaseLabel(input, existing) };
@@ -661,6 +668,12 @@ export async function installExtensionWithAssets(
               builtinMeta: txBuiltinMeta,
             })
           : null;
+      if (args.enableNew && (installed.isNew || (extension.enabled && assets?.created.length)))
+        await setAssetsEnabled(extension.id, true, args.createdBy);
+      if (args.enableNew && installed.isNew) {
+        const enabled = await recordEnabled(extension.id, undefined, args.createdBy);
+        return { ...installed, extension: enabled ?? extension, assets, autoGranted };
+      }
       return { ...installed, assets, autoGranted };
     }),
   );

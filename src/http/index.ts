@@ -851,10 +851,11 @@ try {
 // version-aware: a pristine entity updates when its source changes, a
 // user-modified one is preserved. Script embeddings are deferred to a
 // post-listen backfill so boot doesn't block on embedding provider calls.
-// See src/be/seed for the framework.
+// See src/be/seed for the framework. With BUILTIN_EXTENSIONS_INSTALL on (experimental), a fresh
+// database gets the same content as built-in extensions instead.
 try {
-  const { runAllSeeders } = await import("../be/seed");
-  await runAllSeeders({ scriptEmbeddingMode: "skip" });
+  const { seedBuiltInContent } = await import("../be/extensions/builtin-install");
+  await seedBuiltInContent();
 } catch (err) {
   console.error("[startup] Failed to seed built-in entities:", err);
 }
