@@ -628,7 +628,7 @@ async function scheduledWorkflowPrincipal(
 ): Promise<string | undefined> {
   if (schedule.createdByAgentId) return schedule.createdByAgentId;
   if (workflow.createdByAgentId) return undefined;
-  // A built-in extension's workflow is proven by its active version, never by `seed_state`, which
+  // A built-in extension's workflow is proven by its stored versions, never by `seed_state`, which
   // can still hold the hash of a seed from before the extension took the workflow over.
   const { builtinWorkflowRunsAsLead } = await import("@/extensions/managed-run");
   const builtin = await builtinWorkflowRunsAsLead(workflow);

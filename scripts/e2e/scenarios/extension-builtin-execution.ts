@@ -282,7 +282,7 @@ export const extensionBuiltinExecution: Scenario = {
       const runEditedScript = await callFromWorker("use-edited", edited.script);
       const refused = await expectRunStatus(fctx, await runEditedScript(), "failed");
       expect(
-        JSON.stringify(refused.steps).includes("differs from the active version of built-in"),
+        JSON.stringify(refused.steps).includes("differs from what built-in extension"),
         `the edited built-in script: ${JSON.stringify(refused.steps).slice(0, 600)}`,
       );
 

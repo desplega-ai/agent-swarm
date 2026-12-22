@@ -8,6 +8,7 @@ import {
   versionShips,
 } from "../be/extensions/assets";
 import { getExtensionVersion } from "../be/extensions/db";
+import { getScript } from "../be/scripts/db";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
 import type { Workflow } from "../types";
@@ -58,10 +59,13 @@ async function requirePristine(
 
 /**
  * The proof that an asset is unedited built-in content, all of it from stored state: `owner` has
- * the source `builtin` (only the boot installer writes it) and is enabled, its tracking row
- * manages this asset, the live content is what the installer wrote, and the active version ships
- * that content. What the caller is about to run must be that content too. False when any part is
- * missing: the asset then runs with the rules of an ordinary extension.
+ * the source `builtin` and is enabled, its tracking row manages this asset, the live content is
+ * what the installer wrote, and a stored version of this extension ships that content. That can be
+ * an older version than the active one: an upgrade leaves the assets of a switched-off kind
+ * (SEED_SCRIPTS_ENABLED=false) as they are. Only a `builtin` install writes a version of a
+ * built-in extension (`installExtension`, src/be/extensions/db.ts). What the caller is about to
+ * run must be that content too. False when any part is missing: the asset then runs with the rules
+ * of an ordinary extension.
  */
 export async function isVerifiedBuiltinAsset(
   owner: PrincipalAssetOwner,
@@ -78,12 +82,10 @@ export async function isVerifiedBuiltinAsset(
     return false;
   }
   if ("definition" in asset && workflowHash(liveWorkflowSpec(asset)) !== live.hash) return false;
-  return versionShips(
-    await getExtensionVersion(owner.extensionId, activeVersion),
-    source,
-    row,
-    live,
-  );
+  const active = await getExtensionVersion(owner.extensionId, activeVersion);
+  if (versionShips(active, source, row, live)) return true;
+  const stored = await getStorage().repos.extensions.listVersions(owner.extensionId);
+  return stored.some((version) => versionShips(version, source, row, live));
 }
 
 /**
@@ -127,21 +129,30 @@ async function verifiedScriptBinding(
 /**
  * The verified run of a scheduled script, or null when no principal-mode installation manages
  * the schedule, or it is unedited built-in content: then it runs as before. Throws when the run
- * cannot be verified.
+ * cannot be verified, and when a built-in schedule names a script that its extension does not
+ * manage: the schedule has no creator, so that script would run with the operator key.
  */
 export async function scheduledScriptBinding(schedule: {
   id: string;
   name: string;
   scriptName?: string | null;
 }): Promise<VerifiedScriptRun | null> {
+  const refuse = scheduleRefusal(schedule);
   const owner = await restrictedAssetOwner("schedule", { id: schedule.id });
-  if (!owner) return null;
+  if (!owner) {
+    const manager = await principalAssetOwner("schedule", schedule.id);
+    if (!manager) return null;
+    const name = schedule.scriptName ?? "";
+    const script = await getScript({ name, scope: "global" });
+    const target = script && (await principalAssetOwner("script", script.id));
+    if (target?.extensionId === manager.extensionId) return null;
+    throw refuse(manager, `its script "${name}" is not a script that the extension manages`);
+  }
   return await verifiedScriptBinding(
     owner,
     { kind: "schedule", id: schedule.id },
     schedule.scriptName,
-    (reason) =>
-      new Error(`Schedule "${schedule.name}" of extension "${owner.name}" did not run: ${reason}`),
+    (reason) => refuse(owner, reason),
   );
 }
 
@@ -266,25 +277,33 @@ export async function workflowTaskExtension(
  * Checks the fire of a workflow-target schedule that a principal-mode installation manages:
  * the schedule is pristine and its workflow is one that the same installation manages, so the
  * run pins that extension and its active version (src/workflows/run-principal.ts). Returns the
- * installation, or null when no principal-mode installation manages the schedule: then it fires
- * as before. Throws when the fire cannot be verified, so the run never starts with another
- * identity.
+ * installation, or null when no principal-mode installation manages the schedule, or it is
+ * unedited built-in content: then it fires as before. Throws when the fire cannot be verified, so
+ * the run never starts with another identity.
+ *
+ * A built-in schedule may fire a workflow that its extension does not manage only as the creator
+ * of that workflow. Without a creator the run would have the operator key, and any worker can edit
+ * a workflow that the extension no longer manages.
  */
 export async function scheduledWorkflowExtension(
   schedule: { id: string; name: string },
-  workflow: Pick<Workflow, "id" | "name">,
+  workflow: Pick<Workflow, "id" | "name" | "createdByAgentId">,
 ): Promise<PrincipalAssetOwner | null> {
   const refuse = scheduleRefusal(schedule);
   const owner = await verifiedAssetOwner("schedule", schedule, refuse);
-  if (!owner) return null;
+  const manager = owner ?? (await principalAssetOwner("schedule", schedule.id));
+  if (!manager) return null;
   const target = await principalAssetOwner("workflow", workflow.id);
-  if (target?.extensionId !== owner.extensionId) {
-    throw refuse(
-      owner,
-      `its workflow "${workflow.name}" is not a workflow that the extension manages. Detach the schedule too, or restore the workflow`,
-    );
-  }
-  return owner;
+  if (target?.extensionId === manager.extensionId) return owner;
+  if (!owner && workflow.createdByAgentId) return null;
+  throw refuse(
+    manager,
+    `its workflow "${workflow.name}" is not a workflow that the extension manages. ${
+      owner
+        ? "Detach the schedule too, or restore the workflow"
+        : "Create a schedule of your own for this workflow"
+    }`,
+  );
 }
 
 /**

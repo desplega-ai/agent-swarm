@@ -386,7 +386,7 @@ export async function principalScriptRefusal(script: {
   const owner = await restrictedAssetOwner("script", script);
   if (!owner) return null;
   if (owner.record.source === "builtin") {
-    return `script "${script.name}" differs from the active version of built-in extension "${owner.name}", or that extension is disabled`;
+    return `script "${script.name}" differs from what built-in extension "${owner.name}" installed, or that extension is disabled`;
   }
   return (
     `script "${script.name}" belongs to extension "${owner.name}" and runs only as that extension, ` +

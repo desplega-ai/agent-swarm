@@ -210,14 +210,16 @@ An unedited asset of a built-in extension runs with the rules of a seeded asset 
 1. The extension has `source: "builtin"` and is enabled.
 2. Its tracking row manages this asset ID and name.
 3. The live content is what the installer wrote.
-4. The active version ships that content, and the caller runs that content.
+4. A stored version of the same extension ships that content, and the caller runs that content. It can be an older version: an upgrade with `SEED_SCRIPTS_ENABLED=false` or `SEED_WORKFLOWS_ENABLED=false` activates a new version and leaves those assets as they are. Only a `builtin` install can write a version of a built-in extension (`installExtension`, `src/be/extensions/db.ts`).
 
 | Asset | With the proof | Without the proof |
 |---|---|---|
 | Script (`app-sync-run`, the heartbeat gate, a workflow node, an app, a script API) | runs as its caller. A scheduled `app-sync-run` syncs in-process | refused |
-| Schedule | fires as a creator-less schedule | the rules of an ordinary extension: refused when edited |
+| Schedule | fires as a creator-less schedule, when its extension manages the target too | the rules of an ordinary extension: refused when edited |
 | Workflow, started by an agent or a person | runs as the agent that started it, inline script nodes included | runs as the extension, so an edited workflow cannot run a script |
 | Workflow, fired by a creator-less schedule | runs as the Lead, while it has no install params | does not fire |
+
+A built-in schedule does not fire a script that its extension does not manage, or a workflow that its extension does not manage and that has no `createdByAgentId`. Such a run would have the operator key, and any worker can edit a `replaced` workflow. A workflow with a creator runs as that agent.
 
 A `replaced` asset is the user's own content and follows the rules for user content. An ordinary extension (`legacy`, `catalog`, `inline`, `registry`) never gets these rules, whatever its names or content.
 

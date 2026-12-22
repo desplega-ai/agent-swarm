@@ -1,7 +1,8 @@
 /**
  * An unedited asset of a built-in extension runs with the rules of the same seeded asset that no
  * extension owns (`restrictedAssetOwner` in src/extensions/principal.ts). Without the proof (an
- * edited, replaced or renamed asset, an inactive version, a disabled extension, another source),
+ * edited, replaced or renamed asset, content that no stored version of the extension ships, a
+ * disabled extension, another source),
  * the rules of an ordinary extension, or of the user's own content, apply.
  *
  * The script runner is stubbed: it records who each run acts as. Runs on SQLite, and on Postgres
@@ -19,7 +20,7 @@ import {
   updateScheduledTask,
   updateWorkflow,
 } from "../be/db";
-import { markAssetReplaced } from "../be/extensions/assets";
+import { isPristine, markAssetReplaced, trackedAssetLive } from "../be/extensions/assets";
 import { installExtension } from "../be/extensions/db";
 import { getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
@@ -185,13 +186,13 @@ async function markReplaced(kind: Kind, name: string) {
   await markAssetReplaced(rows.find((row) => row.kind === kind && row.name === name)!, null);
 }
 
-/** A stored version 2 with other content for each asset, active without its assets written. */
-async function activateOtherVersion() {
+/** Version 2 of the package, with other content for each asset. */
+function otherVersion() {
   const other = JSON.parse(FILES["workflows/dreaming.json"]);
   other.definition.nodes[0].id = "gather-v2";
   const next = manifest("2.0.0");
   next.assets.schedules![0]!.args = { appId: "other" };
-  await installExtension({
+  return {
     manifest: next,
     files: {
       "scripts/app-sync-run.ts": EDITED,
@@ -199,9 +200,9 @@ async function activateOtherVersion() {
       "scripts/collect.ts": EDITED,
       "workflows/dreaming.json": JSON.stringify(other),
     },
-    source: "builtin",
+    source: "builtin" as const,
     activate: true,
-  });
+  };
 }
 
 for (const engine of [sqlite(), postgres()])
@@ -375,13 +376,64 @@ for (const engine of [sqlite(), postgres()])
       await expect(runs(fireDreaming)).rejects.toThrow("differs from the installed package");
     }, 60_000);
 
-    test("content of a version that is not active runs as the extension or not at all", async () => {
-      await activateOtherVersion();
-      expect(await runs(fireSync)).toEqual(["extension"]);
-      // Both versions ship this schedule, so only its workflow lacks the proof.
-      await expect(runs(fireDreaming)).rejects.toThrow("will not run as the lead");
-      expect(await runs(() => trigger(leadId))).toEqual(["extension"]);
+    test("unedited content of an older stored version keeps the built-in rules", async () => {
+      const before = await observe();
+      // Version 2 is active, and none of its assets is written.
+      await installExtension(otherVersion());
+      expect(await observe()).toEqual(before);
+    }, 60_000);
+
+    test.each([
+      ["scripts", "script", ["workflow", "schedule"]],
+      ["workflows", "workflow", ["script", "schedule"]],
+    ] as const)(
+      "an upgrade with the %s switched off keeps them running",
+      async (_, off, on) => {
+        const hashes = async () => ({
+          script: (await script("dreaming-gather")).contentHash,
+          workflow: JSON.stringify((await workflow()).definition),
+        });
+        const before = await hashes();
+        const { extension } = await installExtensionWithAssets({
+          ...otherVersion(),
+          builtinMeta: { enabledKinds: new Set(on) },
+        });
+        expect(extension.activeVersion).toBe(2);
+        const after = await hashes();
+        expect(after[off]).toBe(before[off]);
+        const other = off === "script" ? "workflow" : "script";
+        expect(after[other]).not.toBe(before[other]);
+
+        expect(await runs(fireGate)).toEqual([leadId]);
+        expect(await runs(fireDreaming)).toEqual([leadId]);
+        expect(await runs(() => trigger(workerId))).toEqual([workerId]);
+        expect(await runs(fireSync)).toEqual([
+          off === "script" ? "in-process sync as schedule" : "schedule",
+        ]);
+      },
+      60_000,
+    );
+
+    test("content that only another built-in extension ships proves nothing", async () => {
+      const foreign = otherVersion();
+      foreign.manifest.name = "swarm-other";
+      await installExtension(foreign);
+      // Even with a tracking row that matches the live content.
+      for (const name of ["app-sync-run", "heartbeat-jev-gate", "dreaming-gather"]) {
+        await setSource(name, EDITED);
+        const row = (await getStorage().repos.extensions.listAssets(extensionId)).find(
+          (asset) => asset.kind === "script" && asset.name === name,
+        )!;
+        const live = (await trackedAssetLive(row))!;
+        await db().run(
+          sql`UPDATE extension_assets SET "seededHash" = ${live.hash} WHERE "assetId" = ${row.assetId}`,
+        );
+        expect(isPristine({ ...row, seededHash: live.hash }, live)).toBe(true);
+      }
       await expect(runs(fireGate)).rejects.toThrow('built-in extension "swarm-dreaming"');
+      await expect(runs(fireSync)).rejects.toThrow('built-in extension "swarm-dreaming"');
+      await installExtension(otherVersion());
+      expect(await runs(fireGate)).toEqual([leadId]);
     }, 60_000);
 
     test("a disabled built-in extension proves nothing", async () => {
@@ -415,6 +467,22 @@ for (const engine of [sqlite(), postgres()])
       }
       expect(await runs(fireSync)).toEqual(["schedule"]);
       expect(await runs(fireDreaming)).toEqual(["workflow"]);
+    }, 60_000);
+
+    test("a built-in schedule never fires a replaced target with the operator key", async () => {
+      await markReplaced("workflow", "dreaming");
+      await expect(runs(fireDreaming)).rejects.toThrow("not a workflow that the extension manages");
+      const edited = await workflow();
+      edited.definition.nodes[0]!.name = "Edited by a worker";
+      await updateWorkflow(edited.id, { definition: edited.definition }, workerId);
+      await expect(runs(fireDreaming)).rejects.toThrow("not a workflow that the extension manages");
+      // A workflow with a creator runs as that agent, never with the operator key.
+      await db().run(sql`UPDATE workflows SET "createdByAgentId" = ${workerId}`);
+      expect(await runs(fireDreaming)).toEqual([workerId]);
+
+      await setSource("app-sync-run", EDITED);
+      await markReplaced("script", "app-sync-run");
+      await expect(runs(fireSync)).rejects.toThrow("not a script that the extension manages");
     }, 60_000);
 
     test("a renamed asset and a same-name copy get no built-in rules", async () => {
