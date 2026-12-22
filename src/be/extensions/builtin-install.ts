@@ -4,8 +4,9 @@
  * always did. On: the installer writes the same content as six `source: "builtin"` extensions, and
  * the four content seeders do not run on that boot.
  *
- * It never adopts an existing swarm. It runs only on a database with no swarm content, or on one
- * that it set up before (runbooks/extensions.md, "Boot installer of the built-in extensions").
+ * It never adopts an existing swarm: it only reports what an adoption would do
+ * (`builtin-adopt.ts`). It runs only on a database with no swarm content, or on one that it set up
+ * before (runbooks/extensions.md, "Boot installer of the built-in extensions").
  */
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
 import { installExtensionWithAssets } from "../../extensions/lifecycle";
@@ -20,6 +21,7 @@ import {
   isSeedWorkflowsEnabled,
 } from "../seed/seed-toggle";
 import { getStorage } from "../storage";
+import { logBuiltinAdoption } from "./builtin-adopt";
 import {
   type BuiltinCatalogEntry,
   composeBuiltinCatalog,
@@ -43,7 +45,13 @@ export type BuiltinInstallReport = {
 /** Land the built-in content at boot: through the installer when it may run, else the seeders. */
 export async function seedBuiltInContent(): Promise<void> {
   const options = { scriptEmbeddingMode: "skip" } as const;
-  if (!isEnvFlagEnabled("BUILTIN_EXTENSIONS_INSTALL", false) || !(await mayInstall())) {
+  if (!isEnvFlagEnabled("BUILTIN_EXTENSIONS_INSTALL", false)) {
+    await runAllSeeders(options);
+    return;
+  }
+  if (!(await mayInstall())) {
+    // Before the seeders: they update the rows that the report compares.
+    await logBuiltinAdoption();
     await runAllSeeders(options);
     return;
   }

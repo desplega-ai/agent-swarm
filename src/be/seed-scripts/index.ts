@@ -17,8 +17,9 @@
 
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
+import type { ScriptRecord } from "../../types";
 import { computeContentHash } from "../db";
-import { getScript, upsertScriptByName } from "../scripts/db";
+import { getScript, getScriptVersion, upsertScriptByName } from "../scripts/db";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
@@ -561,6 +562,28 @@ export async function modifiedSeededMemoryReaderScripts(): Promise<string[]> {
   return modified.sort();
 }
 
+/** Marks each `script_versions` row that the seeder wrote. */
+const SEED_CHANGE_REASON = "Seeded from the built-in scripts catalog (src/be/seed-scripts)";
+
+/**
+ * The seed hash of a script covers its source only. This checks the rest of what
+ * `scriptsSeeder.apply` writes. The description and intent may be those of `seed`, or those of
+ * the version the seeder wrote with the live source: an edit of only these two adds no version,
+ * and the seeder keeps the old ones when only they change in the catalog.
+ */
+export async function scriptMetadataAsSeeded(
+  script: ScriptRecord,
+  seed: SeedScript,
+): Promise<boolean> {
+  if (script.fsMode !== "none" || script.isScratch || script.executor !== null) return false;
+  if (computeContentHash(script.source) !== script.contentHash) return false;
+  const written = await getScriptVersion({ scriptId: script.id, contentHash: script.contentHash });
+  const known = written?.changeReason === SEED_CHANGE_REASON ? [seed, written] : [seed];
+  return known.some(
+    ({ description, intent }) => script.description === description && script.intent === intent,
+  );
+}
+
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };
 
@@ -617,7 +640,7 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
       agentId: null,
       isScratch: false,
       typeChecked: true,
-      changeReason: "Seeded from the built-in scripts catalog (src/be/seed-scripts)",
+      changeReason: SEED_CHANGE_REASON,
       embeddingMode: opts?.scriptEmbeddingMode ?? "sync",
     });
   },

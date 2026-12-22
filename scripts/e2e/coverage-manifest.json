@@ -497,6 +497,10 @@
       "description": "BUILTIN_EXTENSIONS_INSTALL on a fresh database: the six built-in extensions hold the same scripts, skills, workflows and schedules as the seeders write (content, enabled state, cron, time zone, next run, creator); a second boot writes nothing; the Lead and a worker see the same skills, a creator-less schedule starts the dreaming workflow as the Lead and a script schedule runs as schedule; the same holds after the switch goes off again; a swarm that the seeders set up is refused and keeps its seeders",
       "scenarios": ["builtin-extensions-fresh"]
     },
+    "builtin-extensions-adoption-report": {
+      "description": "BUILTIN_EXTENSIONS_INSTALL on a swarm that the seeders set up: the API installs nothing and logs what an adoption would do. Rows with only operator settings changed (cron, time zone, interval, enabled, placeholder value, workflow input, a disabled skill) and an unedited older script count as manage; an edited task prompt, workflow definition, script source, script description, script fsMode, skill content or skill model, and a row with no seeder record, are kept copies; a schedule whose workflow or script is a kept copy is kept too; a row or name of another extension is a conflict; a deleted schedule is a create; an agent's own script or skill of the same name does not count; the log holds no operator value, and no row changes except by the seeders, which run as before",
+      "scenarios": ["builtin-extensions-adoption-report"]
+    },
     "extension-reboot-retry-creator": {
       "description": "The reboot retry of a task that a granted principal-mode extension sent keeps the extension's actor ID as creator: the worker claims the task, the API restarts, and the boot sweep fails it and creates the retry",
       "scenarios": ["extension-reboot-retry-creator"]

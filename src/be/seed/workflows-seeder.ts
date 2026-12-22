@@ -204,7 +204,7 @@ export function loadSeedWorkflows(
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-async function findWorkflowByName(name: string): Promise<Workflow | null> {
+export async function findWorkflowByName(name: string): Promise<Workflow | null> {
   return (await listWorkflows()).find((workflow) => workflow.name === name) ?? null;
 }
 
@@ -323,9 +323,10 @@ export function createWorkflowsSeeder(
       }));
     },
 
-    async upstreamHash(item): Promise<string | null> {
-      const existing = await findWorkflowByName(item.key);
-      if (!existing) return null;
+    async upstreamHash(item, opts): Promise<string | null> {
+      const row = await findWorkflowByName(item.key);
+      if (!row) return null;
+      const existing = opts?.seededParams ? { ...row, params: item.workflow.params } : row;
       const liveHash = workflowSeedHash(workflowFromRow(existing));
       if (liveHash === item.contentHash) return liveHash;
       // The runner calls a workflow pristine when this equals the recorded

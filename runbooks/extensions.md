@@ -208,7 +208,7 @@ The installer decides from stored state only (`mayInstall`):
 |---|---|
 | Fresh: no agent, task, script, skill, workflow, schedule or extension, and no `seed_state` row of a content seeder | Installs |
 | Has an extension with `source: "builtin"` (the installer set it up before) | Updates it to the content of the release. Unchanged content writes nothing |
-| Anything else (a swarm in use) | Refuses, logs one line, and the seeders run. The installer does not adopt an existing swarm |
+| Anything else (a swarm in use) | Refuses, logs the [adoption report](#adoption-report), and the seeders run. The installer does not adopt an existing swarm |
 
 - Order: `swarm-core` first, then the optional extensions. Checks run before the transaction. Then one transaction for each extension writes its version and assets, and enables it.
 - Failure: that extension keeps its previous state, and the boot continues. If `swarm-core` fails, the others are deferred. The log names what is missing, with the prefix `[builtin-extensions]`. The run log has an entry `lifecycle.boot-install.failed` or `lifecycle.boot-install.deferred`, on the extension itself or on `swarm-core`. With neither installed, only the log has it. The next boot tries again. After a failed first boot with nothing installed, an agent that registers makes the database "in use", and the next boot runs the seeders.
@@ -223,6 +223,39 @@ Differences from a seeded swarm:
 - One bad script fails its whole extension. The seeder skips only that script.
 - An update moves the cron of a schedule that the operator did not change. The seeder never does. If the schedule kind was off during the release that changed the cron, the schedule keeps its old cron.
 - An update that changes the timing of a schedule whose time zone is a parameter without a value turns the schedule off.
+
+#### Adoption report
+
+An adoption would hand the seeded rows of an existing swarm to the built-in extensions. It is not implemented: today the API only reports what it would do (`src/be/extensions/builtin-adopt.ts`). To see the report, set `BUILTIN_EXTENSIONS_INSTALL=true` on a swarm in use and restart the API. The report writes nothing. After it, the seeders run as before, so this is safe on a swarm that you do not want to change. A failed report logs one error and the boot continues.
+
+```
+[builtin-extensions] adoption report, nothing was changed: manage=123 keep-copy=2 create=1 conflict=0
+[builtin-extensions] keep-copy workflow "dreaming" (<id>): its content was edited
+[builtin-extensions] keep-copy schedule "dreaming-daily" (<id>): its extension would not manage the workflow "dreaming" that it runs
+[builtin-extensions] create schedule "gtm-weekly-review"
+```
+
+It has names, IDs and fixed reasons only, never content or values. A kind that a `SEED_<KIND>_ENABLED` switch leaves out is not in it.
+
+| Outcome | When | Later |
+|---|---|---|
+| `manage` | The live content is what the seeder wrote, in this release or an older one. Operator settings may differ: cron, interval, time zone, on or off, placeholder values, and the input, description, triggers and cooldown of a workflow | The extension manages the row, and it keeps these settings |
+| `keep-copy` | The content was edited, or there is no proof that the seeder wrote it | The row stays the user's own, and updates skip it |
+| `create` | No live row has the name | The extension creates it |
+| `conflict` | Another extension manages the row, or has the name of the built-in extension | Nothing until an operator resolves it |
+
+The proof is the hash in `seed_state`, or a hash in `adoptHashes` of the seeded script. The seeders' own comparison decides (`Seeder.upstreamHash`, `isPristineSeed`), with two additions:
+
+- That hash covers `params`, so a row with a placeholder value looks edited to the seeders. The report compares a copy that has the original `params`.
+- It does not cover everything that the extension would own. So the report also checks the description, intent, `fsMode`, scratch flag and executor of a script (`scriptMetadataAsSeeded`), every other field of a skill except on or off (`skillMetadataAsSeeded`), and that a schedule still recurs. An older description of a script counts as seeded when the script version that the seeder wrote has it.
+
+Cases that are `keep-copy` on purpose:
+
+- A row with no `seed_state` record, also when it equals the current content. The seeders record such a row on that same boot, so the next report has it as `manage`.
+- A schedule with changed tags: the seed hash covers them.
+- A schedule whose script or workflow its extension would not manage. A built-in schedule does not fire such a target (see "Execution rules of built-in assets"), so it would stop with no notice. This also holds when the target has a creator, when the kind of the target is switched off, and when the schedule itself is missing: then it has no live row, and it is not created.
+
+Only a global script and a swarm skill with no owner count. An agent's own script or skill with the same name is another row.
 
 #### Turn the switch off
 
