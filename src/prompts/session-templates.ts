@@ -161,9 +161,9 @@ Load the \`swarm-docs\` skill only when a person asks for something no skill, wo
   category: "system",
 });
 
-// Lead extension pointer. base-prompt.ts appends it only when the API server
-// registers the extension tools and the lead has the `extension-discovery` skill (or the skill
-// list is unknown). An operator override with an empty body switches it off.
+// Lead extension pointer. base-prompt.ts appends it only while `AS_FF_MARKETPLACE`
+// is on, the API server registers the extension tools, and the lead has the
+// `extension-discovery` skill (or the skill list is unknown). An operator override with an empty body switches it off.
 registerTemplate({
   eventType: "system.agent.lead.extensions",
   header: "",

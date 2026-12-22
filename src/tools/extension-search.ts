@@ -15,6 +15,7 @@ import {
   toolOk,
 } from "@/tools/utils";
 import { getAppUrl } from "@/utils/constants";
+import { isMarketplaceEnabled } from "@/utils/env-flag";
 import { proxyExtensionsApi } from "./extension-common";
 
 const MAX_RESULTS = 20;
@@ -65,10 +66,10 @@ function oneLine(text: string): string {
 }
 
 /** At most MAX_LIST entries, and the number of the others: a hidden permission must show. */
-function shortList(entries: string[]): string[] {
+function shortList(entries: string[], linked: boolean): string[] {
   const shown = entries.slice(0, MAX_LIST).map(oneLine);
   const hidden = entries.length - shown.length;
-  return hidden > 0 ? [...shown, `${hidden} more, see the link`] : shown;
+  return hidden > 0 ? [...shown, `${hidden} more${linked ? ", see the link" : ""}`] : shown;
 }
 
 function operationText(operation: string): string {
@@ -82,6 +83,7 @@ function operationText(operation: string): string {
 }
 
 function result({ name, installed, updateAvailable, listing }: Item, source: Source) {
+  const linked = isMarketplaceEnabled();
   return {
     name,
     title: oneLine(listing.title),
@@ -90,10 +92,13 @@ function result({ name, installed, updateAvailable, listing }: Item, source: Sou
     installed: installed !== null,
     enabled: installed?.enabled ?? false,
     updateAvailable,
-    mayDo: shortList(listing.operations.map(operationText)),
+    mayDo: shortList(listing.operations.map(operationText), linked),
     // The label only: `keys` and `integration` name configuration.
-    needs: shortList(listing.needs.map((need) => need.label)),
-    link: `${getAppUrl()}/marketplace/${name}`,
+    needs: shortList(
+      listing.needs.map((need) => need.label),
+      linked,
+    ),
+    ...(linked ? { link: `${getAppUrl()}/marketplace/${name}` } : {}),
   };
 }
 
@@ -203,22 +208,29 @@ export const registerExtensionSearchTool = (server: McpServer) => {
       for (const [key, value] of Object.entries(registryQuery)) {
         if (value !== undefined) params.set(key, String(value));
       }
+      const marketplace = isMarketplaceEnabled();
       const [catalog, remote] = await Promise.all([
         getExtensions("/api/extensions/catalog", requestInfo),
         // Whatever goes wrong with the registry, the built-in results stay.
-        getExtensions(`/api/extensions/registry?${params}`, requestInfo).catch(() => null),
+        // With the marketplace page off, nobody can install a registry extension: do not ask.
+        marketplace
+          ? getExtensions(`/api/extensions/registry?${params}`, requestInfo).catch(() => null)
+          : null,
       ]);
       if (!catalog.ok || !catalog.data) return toolErr(catalog.message);
-      const registry = remote?.ok && remote.data ? remote.data.status : "unavailable";
+      const answered = remote?.ok && remote.data ? remote.data.status : "unavailable";
+      const registry = marketplace ? answered : "disabled";
       const extensions = bestMatches(
         { "built-in": catalog.data.extensions, registry: remote?.data?.extensions ?? [] },
         { query, category, limit },
       );
-      const note = {
-        ok: "",
-        unavailable: " Only built-in ones: the extension registry did not answer.",
-        disabled: " Only built-in ones: the extension registry is turned off.",
-      }[registry];
+      const note = marketplace
+        ? {
+            ok: "",
+            unavailable: " Only built-in ones: the extension registry did not answer.",
+            disabled: " Only built-in ones: the extension registry is turned off.",
+          }[registry]
+        : " The marketplace page is turned off on this swarm: an admin installs extensions in Settings, Extensions.";
       return toolOk(`Found ${extensions.length} extension(s).${note}`, {
         data: { registry, extensions },
       });

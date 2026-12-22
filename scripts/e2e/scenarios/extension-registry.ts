@@ -108,21 +108,28 @@ export const extensionRegistry: Scenario = {
       const leadId = await registerLead(ctx, `${name}-lead`);
 
       // Only a person may choose where extension code comes from.
-      const config = (value: string) => ({ scope: "global", key: "EXTENSION_REGISTRY_URL", value });
+      const config = (value: string, key = "EXTENSION_REGISTRY_URL") => ({
+        scope: "global",
+        key,
+        value,
+      });
       expectStatus(
         await ctx.api("PUT", "/api/config", { agentId: leadId, body: config(registry.origin) }),
         [403],
         "a Lead changes the registry URL",
       );
-      let configId = "";
-      const setRegistry = async (value: string) => {
-        const stored = await ctx.api("PUT", "/api/config", { ...asAdmin, body: config(value) });
-        expectStatus(stored, [200, 201], "an admin sets the registry URL");
-        configId = asString(asRecord(stored.json).id, "config id");
+      const configIds = new Set<string>();
+      const setConfig = async (value: string, key?: string) => {
+        const body = config(value, key);
+        const stored = await ctx.api("PUT", "/api/config", { ...asAdmin, body });
+        expectStatus(stored, [200, 201], `an admin sets ${body.key}`);
+        configIds.add(asString(asRecord(stored.json).id, "config id"));
         expectStatus(await ctx.api("POST", "/api/config/reload", { body: {} }), [200], "reload");
       };
-      cleanup.add("delete the registry URL", async () => {
-        if (configId) await ctx.api("DELETE", `/api/config/${configId}`, asAdmin);
+      const setRegistry = (value: string) => setConfig(value);
+      const setMarketplace = (value: string) => setConfig(value, "AS_FF_MARKETPLACE");
+      cleanup.add("delete the configuration", async () => {
+        for (const id of configIds) await ctx.api("DELETE", `/api/config/${id}`, asAdmin);
         await ctx.api("POST", "/api/config/reload", { body: {} });
       });
       await setRegistry(`${registry.origin}/`);
@@ -155,6 +162,32 @@ export const extensionRegistry: Scenario = {
         }
       };
       const workerId = await registerWorker(ctx, `${name}-worker`);
+
+      // ── The marketplace page is off, then on, with no restart ────────────────
+      const hasDiscoverySkill = async () => {
+        const response = await ctx.api("GET", `/api/agents/${leadId}/skills`);
+        expectStatus(response, [200], "skills of the Lead");
+        return asRecords(response.json, "skills").some((s) => s.name === "extension-discovery");
+      };
+      const expectMarketplaceOff = async (label: string) => {
+        const asked = registry.requests.length;
+        const found = await search(leadId, { query: "task digest" });
+        const digest = asRecord(found.find("task-digest"));
+        expect(
+          digest.source === "built-in" &&
+            !("link" in digest) &&
+            found.find(name) === undefined &&
+            registry.requests.length === asked &&
+            found.text.includes(
+              "The marketplace page is turned off on this swarm: an admin installs extensions in Settings, Extensions.",
+            ),
+          `${label}: extension-search must give built-in results with no link: ${found.text}`,
+        );
+        expect(!(await hasDiscoverySkill()), `${label}: the skill must not be listed`);
+      };
+      await expectMarketplaceOff("no flag");
+      await setMarketplace("true");
+      expect(await hasDiscoverySkill(), "marketplace on: the skill must be listed");
 
       // ── List and detail ──────────────────────────────────────────────────────
       const listed = await list("?q=prob&category=Reporting&limit=5");
@@ -396,6 +429,8 @@ export const extensionRegistry: Scenario = {
       await expectNoRegistry("unavailable", "a registry that is down");
       await setRegistry("");
       await expectNoRegistry("disabled", "an empty registry URL");
+      await setMarketplace("false");
+      await expectMarketplaceOff("flag set to false");
     });
   },
 };

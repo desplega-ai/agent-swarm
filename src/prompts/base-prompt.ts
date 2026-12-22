@@ -33,7 +33,7 @@ import {
   getAppUrl,
   resolveAgentFsLinkBase,
 } from "../utils/constants";
-import { isEnvFlagEnabled } from "../utils/env-flag";
+import { isEnvFlagEnabled, isMarketplaceEnabled } from "../utils/env-flag";
 import { TOOLS_MD_PATH, WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
 import { isSteeringEnabled } from "../utils/steering-enabled";
 import { matchesDefaultClaudeMd, matchesDefaultIdentityMd } from "./defaults";
@@ -427,9 +427,11 @@ export const getBasePromptWithParts = async (
       section("system.agent.lead.docs", grown());
     }
 
-    // Lead extension pointer: `extension-search` registers under the `scripts` capability.
+    // Lead extension pointer: `extension-search` registers under the `scripts` capability, and
+    // its links open only while the marketplace is on.
     if (
       role === "lead" &&
+      isMarketplaceEnabled() &&
       serverHasCapability("scripts", false) &&
       hasSkill(args.skillsSummary, "extension-discovery")
     ) {

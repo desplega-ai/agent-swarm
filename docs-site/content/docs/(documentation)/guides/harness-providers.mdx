@@ -976,7 +976,7 @@ Composed by `getBasePrompt(args)` in [`src/prompts/base-prompt.ts`](https://gith
 | Template `system.agent.lead.channel_thread` | `## Use-case channel thread` | Lead only, not scripts-only, Slack prompt tools enabled (same gate as `## Slack`) or the `chat-sdk` capability |
 | Template `system.agent.steering` | `## Live task steering` | `STEERING_ENABLED`, adapter `steerModes`, `core` capability |
 | Template `system.agent.tools_skills` (skills + MCP server lines interpolated) | `## Tools and skills` | MCP. Count + discovery pointer for harnesses with native skill discovery (claude, pi), enumerated list otherwise |
-| Template `system.agent.lead.extensions` | One paragraph, no heading: when to load `extension-discovery` | Lead only, MCP, `scripts` capability reported by the server, `extension-discovery` skill installed (or the skill list is unknown) |
+| Template `system.agent.lead.extensions` | One paragraph, no heading: when to load `extension-discovery` | Lead only, MCP, `AS_FF_MARKETPLACE` on, `scripts` capability reported by the server, `extension-discovery` skill installed (or the skill list is unknown) |
 | `agentClaudeMd` | `## Your notes (CLAUDE.md)` (truncated at 20k) | Local environment, provider claude/codex/opencode/pi, content differs from the generated default. Claude excludes both `~/.claude/CLAUDE.md` and `/workspace/CLAUDE.md` from its memory load via `claudeMdExcludes`, so this is its only copy; the hook still writes `~/.claude/CLAUDE.md` as the file the agent edits |
 | `SYSTEM_PROMPT` env / `--system-prompt` | Appended | Operator config |
 

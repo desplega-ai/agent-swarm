@@ -201,6 +201,7 @@ import {
 } from "../utils/config-env-export";
 import { MASKED_SECRET_VALUE } from "../utils/config-secrets";
 import { deriveProviderFromKeyType } from "../utils/credentials";
+import { isMarketplaceEnabled } from "../utils/env-flag";
 import type { RateLimitWindowTelemetry, SpendCap } from "../utils/error-tracker";
 import { getGitHubHostForSql } from "../utils/github-host";
 import { extractGitHubPullRequestUrls } from "../utils/github-pull-request";
@@ -8510,8 +8511,11 @@ export async function getAgentSkills(
 
   // Deduplicate by name — personal skills take precedence (already sorted first)
   const seen = new Set<string>();
+  // The seeded skill tells agents to give marketplace links, which are dead while the page is off.
+  const hideDiscovery = !isMarketplaceEnabled();
   return rows
     .filter((r) => {
+      if (hideDiscovery && r.systemDefault === 1 && r.name === "extension-discovery") return false;
       if (seen.has(r.name)) return false;
       seen.add(r.name);
       return true;

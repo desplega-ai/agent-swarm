@@ -45,6 +45,7 @@ const ENV_KEYS = [
   "DASHBOARD_URL",
   "SCRIPTS_ONLY_MCP",
   "UI_SPEC_ENABLED",
+  "AS_FF_MARKETPLACE",
 ] as const;
 
 const originalEnv = new Map<string, string | undefined>(
@@ -683,6 +684,10 @@ describe("getBasePrompt: lead extension pointer", () => {
     serverCapabilities: ["core", "scripts"],
   };
 
+  beforeEach(() => {
+    process.env.AS_FF_MARKETPLACE = "true";
+  });
+
   test("a lead gets one line under 40 words, also while its skill list is unknown", async () => {
     const line = (await getBasePrompt(lead)).split("\n").find((text) => text.includes(POINTER));
     expect(line?.split(/\s+/).length).toBeLessThan(40);
@@ -701,6 +706,12 @@ describe("getBasePrompt: lead extension pointer", () => {
     ["a lead without the skill", { skillsSummary: [{ name: "commit", description: "" }] }],
   ])("%s gets no line", async (_label, args) => {
     expect(await getBasePrompt({ ...lead, ...args })).not.toContain(POINTER);
+  });
+
+  test.each([undefined, "false"])("AS_FF_MARKETPLACE %s: no line", async (value) => {
+    if (value === undefined) delete process.env.AS_FF_MARKETPLACE;
+    else process.env.AS_FF_MARKETPLACE = value;
+    expect(await getBasePrompt(lead)).not.toContain(POINTER);
   });
 });
 

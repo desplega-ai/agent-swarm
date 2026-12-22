@@ -22,15 +22,16 @@ function item(name: string, listing: Row = {}, extra: Row = {}) {
 let catalog: unknown[];
 let registry: () => Response;
 let requested: string[];
-let savedAppUrl: string | undefined;
+let savedEnv: NodeJS.ProcessEnv;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 
 beforeEach(() => {
   catalog = [];
   registry = () => Response.json({ status: "ok", message: null, extensions: [] });
   requested = [];
-  savedAppUrl = process.env.APP_URL;
+  savedEnv = { APP_URL: process.env.APP_URL, AS_FF_MARKETPLACE: process.env.AS_FF_MARKETPLACE };
   process.env.APP_URL = "https://swarm.example.com/";
+  process.env.AS_FF_MARKETPLACE = "true";
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL) => {
     const url = new URL(String(input));
     requested.push(url.pathname + url.search);
@@ -40,8 +41,10 @@ beforeEach(() => {
 
 afterEach(() => {
   fetchSpy.mockRestore();
-  if (savedAppUrl === undefined) delete process.env.APP_URL;
-  else process.env.APP_URL = savedAppUrl;
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
 });
 
 async function search(args: Row = {}) {
@@ -123,6 +126,24 @@ describe("extension-search", () => {
     const found = await search({ query: "digest" });
     expect(found).toMatchObject({ isError: false, registry: status, names: ["task-digest"] });
     expect(String(found.message)).toContain("Only built-in ones");
+  });
+
+  test("marketplace off: built-in results with no link, and the registry is not asked", async () => {
+    delete process.env.AS_FF_MARKETPLACE;
+    const operations = Array.from({ length: 9 }, (_, index) => `op-${index}`);
+    catalog = [item("task-digest", { operations })];
+    registry = () => Response.json({ status: "ok", extensions: [item("remote-digest")] });
+    const found = await search({ query: "digest" });
+    expect(found).toMatchObject({
+      isError: false,
+      registry: "disabled",
+      names: ["task-digest"],
+      message:
+        "Found 1 extension(s). The marketplace page is turned off on this swarm: an admin installs extensions in Settings, Extensions.",
+    });
+    expect(found.extensions[0]).not.toHaveProperty("link");
+    expect((found.extensions[0]?.mayDo as string[]).at(-1)).toBe("1 more");
+    expect(requested).toEqual(["/api/extensions/catalog"]);
   });
 
   test("ranks both lists together, and neither hides the other", async () => {

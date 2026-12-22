@@ -74,7 +74,7 @@ An unknown template returns 404 `extension_template_not_found`.
 `GET /api/extensions/catalog` lists the templates with asset counts, README, installed state, and each extension's resolved `listing`.
 `GET /api/extensions/catalog/{name}` returns one catalog extension with the same fields plus `manifest` and `files` (404 when unknown), with the same read permission as the catalog list.
 The `extension-catalog` MCP tool lists the templates with asset counts and installed state.
-`extension-search` (`src/tools/extension-search.ts`) ranks the catalog and the registry list together for agents and gives the marketplace link. The Lead line `system.agent.lead.extensions` points to the `extension-discovery` skill, which holds the rules.
+`extension-search` (`src/tools/extension-search.ts`) ranks the catalog and the registry list together for agents and gives the marketplace link. The Lead line `system.agent.lead.extensions` points to the `extension-discovery` skill, which holds the rules. While `AS_FF_MARKETPLACE` is off, the line and the skill are hidden, and the tool gives built-in results with no link (`isMarketplaceEnabled` in `src/utils/env-flag.ts`).
 The dashboard catalog page is `/settings/extensions/new`.
 
 The install route performs these checks:

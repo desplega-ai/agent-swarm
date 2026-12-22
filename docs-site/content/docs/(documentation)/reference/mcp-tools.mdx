@@ -1429,7 +1429,8 @@ Search the built-in extensions and the extension registry in one call. Every age
 it installs nothing. Each result has `name`, `title`, `description`, `source` (`built-in` or
 `registry`), `installed`, `enabled`, `updateAvailable`, `mayDo`, `needs` (labels only) and `link`,
 the marketplace page where an admin installs it. The `registry` field is `ok`, `unavailable` or
-`disabled`. When it is not `ok`, the results hold only built-in extensions.
+`disabled`. When it is not `ok`, the results hold only built-in extensions. While `AS_FF_MARKETPLACE`
+is off, the results hold only built-in extensions and no `link`.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
