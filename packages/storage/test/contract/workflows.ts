@@ -643,6 +643,23 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.deleteWorkflow("w2")).toBe(0);
     });
 
+    test("listActiveRunTriggers: running and waiting runs of the named workflow, newest first", async () => {
+      await workflow("w1");
+      await workflow("w2");
+      await run("old");
+      await run("new", { status: "waiting" });
+      await run("done", { status: "completed" });
+      await run("other", { workflowId: "w2" });
+      await storage.executor.run(
+        sql`UPDATE workflow_runs SET "startedAt" = ${T1} WHERE id = 'new'`,
+      );
+      expect(await repo.listActiveRunTriggers("w1")).toEqual([
+        { id: "new", triggerData: '{"a":1}' },
+        { id: "old", triggerData: '{"a":1}' },
+      ]);
+      expect(await repo.listActiveRunTriggers("none")).toEqual([]);
+    });
+
     test("run rows: insert, update, list pages, counts, latest", async () => {
       await workflow("w1");
       const row = await repo.insertRun({

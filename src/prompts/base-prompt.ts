@@ -33,7 +33,7 @@ import {
   getAppUrl,
   resolveAgentFsLinkBase,
 } from "../utils/constants";
-import { isEnvFlagEnabled } from "../utils/env-flag";
+import { isEnvFlagEnabled, isMarketplaceEnabled } from "../utils/env-flag";
 import { TOOLS_MD_PATH, WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
 import { isSteeringEnabled } from "../utils/steering-enabled";
 import { matchesDefaultClaudeMd, matchesDefaultIdentityMd } from "./defaults";
@@ -423,20 +423,30 @@ export const getBasePromptWithParts = async (
     // Lead docs pointer: only when the lead has the `swarm-docs` skill. The
     // skill list is unknown on claude-managed (the cloud sandbox owns skill
     // delivery) and before the first skill load, so render it then.
-    if (role === "lead" && hasSwarmDocsSkill(args.skillsSummary)) {
+    if (role === "lead" && hasSkill(args.skillsSummary, "swarm-docs")) {
       const docsResult = await resolveTemplateAsync("system.agent.lead.docs", {});
       prompt += docsResult.text;
       section("system.agent.lead.docs", grown());
     }
 
-    if (role === "lead" && args.installedExtensions?.length) {
-      const extensionsResult = await resolveTemplateAsync(
-        "system.agent.lead.installed_extensions",
-        {
-          extension_list: renderInstalledExtensions(args.installedExtensions),
-        },
-      );
+    // Lead extension pointer: `extension-search` registers under the `scripts` capability, and
+    // its links open only while the marketplace is on.
+    if (
+      role === "lead" &&
+      isMarketplaceEnabled() &&
+      serverHasCapability("scripts", false) &&
+      hasSkill(args.skillsSummary, "extension-discovery")
+    ) {
+      const extensionsResult = await resolveTemplateAsync("system.agent.lead.extensions", {});
       prompt += extensionsResult.text;
+      section("system.agent.lead.extensions", grown());
+    }
+
+    if (role === "lead" && args.installedExtensions?.length) {
+      const installedResult = await resolveTemplateAsync("system.agent.lead.installed_extensions", {
+        extension_list: renderInstalledExtensions(args.installedExtensions),
+      });
+      prompt += installedResult.text;
       section("system.agent.lead.installed_extensions", grown());
     }
   }
@@ -613,9 +623,9 @@ function renderInstalledExtensions(extensions: { name: string; description: stri
   );
 }
 
-/** True when the skill list includes `swarm-docs`, or when the list is unknown. */
-function hasSwarmDocsSkill(skills: { name: string }[] | undefined): boolean {
-  return skills === undefined || skills.some((skill) => skill.name === "swarm-docs");
+/** True when the skill list includes `name`, or when the list is unknown. */
+function hasSkill(skills: { name: string }[] | undefined, name: string): boolean {
+  return skills === undefined || skills.some((skill) => skill.name === name);
 }
 
 /**

@@ -503,6 +503,7 @@ If a script, schedule, workflow, or skill with the same name already exists outs
 The skill check covers skills in every scope.
 
 The Settings page provides install, edit, activation, version, and run-log controls.
+Agents find an extension with `extension-search` and give an admin its marketplace link. The `extension-discovery` skill tells them when to look. While the marketplace page is off (`AS_FF_MARKETPLACE`), agents do not get the skill, and the tool lists only built-in extensions, with no link.
 Agents can use the `extension-catalog`, `extension-install`, `extension-list`, `extension-enable`, `extension-disable`, `extension-activate-version`, and `extension-delete` MCP tools.
 The script SDK exposes the same names with underscores, such as `ctx.swarm.extension_enable({ id })`.
 Enable, disable, and activate-version require a lead, operator, or dashboard user. Workers can create extensions and update or delete only their own disabled drafts. Delete refuses enabled extensions; an authorized caller must disable them first.

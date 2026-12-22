@@ -232,6 +232,12 @@ export const uiDevLocal: Scenario = {
     });
     expectStatus(user, [200], "create the source dashboard user");
     const userId = asString(asRecord(asRecord(user.json).user).id, "user id");
+    // Granted explicitly: only the first user of a DB is an admin by default.
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "make the source dashboard user an admin",
+    );
     const cleanup: [string, string][] = [];
     const scriptName = `e2e-ui-dev-local-${ctx.nonce}`;
     try {

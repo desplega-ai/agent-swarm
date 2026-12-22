@@ -274,7 +274,7 @@ export const DEFERRED_TOOLS = new Set([
   "board-update-elements",
   "board-remove-elements",
 
-  // Reusable scripts and extensions (14)
+  // Reusable scripts and extensions (15)
   "script-upsert",
   "script-delete",
   "script-apis",
@@ -289,6 +289,7 @@ export const DEFERRED_TOOLS = new Set([
   "extension-catalog",
   "extension-install",
   "extension-list",
+  "extension-search",
   "runtime-pool-list",
   "runtime-pool-upsert",
   "runtime-pool-delete",

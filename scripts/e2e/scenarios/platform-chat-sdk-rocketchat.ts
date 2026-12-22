@@ -1,14 +1,8 @@
 import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
-import {
-  callTool,
-  deleteConfig,
-  expectToolOk,
-  putConfig,
-  registerAgent,
-  reloadConfig,
-} from "./platform-helpers";
+import { registerLead } from "./core-helpers";
+import { callTool, deleteConfig, expectToolOk, putConfig, reloadConfig } from "./platform-helpers";
 
 // Rocket.Chat through the in-repo Chat SDK adapter: config validation, the Outgoing WebHook
 // token check, a mention becoming a chat task, the unmapped sender queue, and a REST reply
@@ -21,7 +15,7 @@ export const platformChatSdkRocketchat: Scenario = {
   name: "platform-chat-sdk-rocketchat",
   order: 654,
   async run(ctx) {
-    const leadId = await registerAgent(ctx, "rocketchat-lead", { lead: true });
+    const leadId = await registerLead(ctx, "rocketchat");
     const lead = await ctx.connectMcp(leadId);
     const token = `rc-token-${crypto.randomUUID()}`;
     const webhookToken = `rc-webhook-${crypto.randomUUID()}`;

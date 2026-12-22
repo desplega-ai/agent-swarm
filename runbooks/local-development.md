@@ -116,7 +116,7 @@ MANAGED_AGENT_ID=agent_...                    # from claude-managed-setup
 MANAGED_ENVIRONMENT_ID=env_...                # from claude-managed-setup
 MCP_BASE_URL=https://api.swarm.example.com    # MUST be HTTPS-public — Anthropic's
                                               # sandbox calls /mcp from the cloud
-MANAGED_AGENT_MODEL=claude-sonnet-4-6         # optional, default in setup CLI
+MANAGED_AGENT_MODEL=claude-sonnet-5-6         # optional, default in setup CLI
 ```
 
 `MCP_BASE_URL` must be HTTPS-public so Anthropic's managed sandbox can reach `/mcp` — same constraint already documented above for Jira webhook setup. Use ngrok / Cloudflare Tunnel in dev. The adapter and the docker-entrypoint both fail-fast if `MCP_BASE_URL` is unset or doesn't start with `https://`.

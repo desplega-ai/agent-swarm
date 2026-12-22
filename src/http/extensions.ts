@@ -259,6 +259,9 @@ const ExtensionCatalogItemSchema = z
     installed: z
       .object({ id: z.string(), version: z.number().int(), enabled: z.boolean() })
       .nullable(),
+    updateAvailable: z
+      .boolean()
+      .describe("The extension is installed from the catalog with an older version."),
     listing: ResolvedExtensionListingSchema,
   })
   .openapi("ExtensionCatalogItem");
@@ -809,6 +812,11 @@ function redactExtension<T extends { configJson: string }>(extension: T): T {
   return { ...extension, configJson: scrubSecrets(extension.configJson) };
 }
 
+/** The newest stored version is older than `version`, the one on offer. */
+function isOlder(row: Extension, version: string): boolean {
+  return Bun.semver.order(JSON.parse(row.manifestJson).version, version) < 0;
+}
+
 function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | undefined) {
   const { hooks: _hooks, ...declared } = entry.manifest.assets;
   return {
@@ -821,6 +829,12 @@ function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | unde
     ),
     readme: entry.readme,
     installed: row ? { id: row.id, version: row.version, enabled: row.enabled } : null,
+    // An inline or registry install of the same name is not the catalog extension.
+    updateAvailable:
+      row !== undefined &&
+      row.source !== "inline" &&
+      row.source !== "registry" &&
+      isOlder(row, entry.manifest.version),
     listing: entry.listing,
   };
 }
@@ -835,9 +849,7 @@ function registryItemResponse(summary: RegistryExtensionSummary, row: Extension 
     // The registry does not decide its own origin.
     listing: { ...listing, source: "registry" as const },
     updatedAt,
-    updateAvailable:
-      row?.source === "registry" &&
-      Bun.semver.order(JSON.parse(row.manifestJson).version, listing.version) < 0,
+    updateAvailable: row?.source === "registry" && isOlder(row, listing.version),
   };
 }
 

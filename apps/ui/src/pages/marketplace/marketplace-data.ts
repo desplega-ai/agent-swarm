@@ -1,8 +1,22 @@
-import { type LucideIcon, Package } from "lucide-react";
+import { Bell, type LucideIcon, Package, ShieldCheck } from "lucide-react";
 import { useMemo } from "react";
-import { useExtensionCatalog, useExtensions } from "@/api/hooks/use-extensions";
-import type { Extension, ExtensionCatalogItem, ExtensionManifest } from "@/api/types";
+import {
+  useExtensionCatalog,
+  useExtensionRegistry,
+  useExtensions,
+  useRegistryExtension,
+} from "@/api/hooks/use-extensions";
+import type {
+  Extension,
+  ExtensionCatalogItem,
+  ExtensionInstallSource,
+  ExtensionManifest,
+  ExtensionRegistryDetail,
+  ExtensionRegistryItem,
+  ExtensionRegistryListing,
+} from "@/api/types";
 import { compareSemver } from "@/lib/semver";
+import { useCan } from "@/lib/use-can";
 import {
   PACKAGE_LISTINGS,
   type PackageListing,
@@ -10,8 +24,11 @@ import {
   type PackageSetting,
 } from "./package-listings";
 
-/** `built-in` ships with this server. `custom` is on this swarm only, from an inline install. */
-export type PackageOrigin = "built-in" | "custom";
+/**
+ * `built-in` ships with this server. `registry` comes from the remote extension registry.
+ * `custom` is on this swarm only, from an inline install.
+ */
+export type PackageOrigin = "built-in" | "registry" | "custom";
 
 export interface InstalledPackage {
   id: string;
@@ -42,10 +59,21 @@ export interface MarketplacePackage {
   category: string;
   icon: LucideIcon;
   origin: PackageOrigin;
+  /** Who made it. Null when nothing names a publisher. */
+  publisher: { name: string; verified: boolean } | null;
+  /** What an install or an update sends: the exact content that this entry describes. */
+  source: ExtensionInstallSource;
+  /** More words that the search finds. */
+  keywords: string[];
   /** "Hooks", "1 script": what it ships. */
   kinds: string[];
   /** What an install grants. Null when this dashboard does not know it for this version. */
   operations: string[] | null;
+  /**
+   * The registry lists no operation for it. That is not the same as none: the registry misses
+   * some that the code uses. Only the server knows them, after the install.
+   */
+  permissionsAfterInstall: boolean;
   needs: PackageNeed[];
   settings: PackageSetting[];
   moreSettings: number;
@@ -53,6 +81,8 @@ export interface MarketplacePackage {
   /** What the operator must know before the extension is on. */
   enableWarning: string | null;
   readme: string | null;
+  /** The hooks and the items by name, for a registry extension: its code is not here yet. */
+  listed: Pick<ExtensionRegistryListing, "hooks" | "events" | "assets"> | null;
   installed: InstalledPackage | null;
   update: PackageUpdate | null;
 }
@@ -122,6 +152,10 @@ function isForeign(row: Extension, catalogVersion: string): boolean {
 
 function describe(name: string, listing: PackageListing | undefined) {
   return {
+    source: { template: name },
+    keywords: [],
+    permissionsAfterInstall: false,
+    listed: null,
     title: listing?.title ?? titleOf(name),
     category: listing?.category ?? "Other",
     icon: listing?.icon ?? Package,
@@ -144,6 +178,7 @@ export function catalogPackage(
     description: item.description,
     version: item.version,
     origin: "built-in",
+    publisher: { name: "Agent Swarm", verified: true },
     // The catalog counts the items and not the hooks: an extension with no items has hooks only.
     kinds: kindLabels(item.assets, listing !== undefined || Object.keys(item.assets).length === 0),
     // The server can hold another version of the extension than this dashboard knows.
@@ -165,7 +200,64 @@ export function catalogPackage(
   };
 }
 
-/** An installed extension that is not in the catalog of this server. */
+/** The registry sends no icon image yet: a glyph for the categories that it uses. */
+const REGISTRY_ICONS: Record<string, LucideIcon> = {
+  Notifications: Bell,
+  Governance: ShieldCheck,
+};
+
+/** "agent-profile" and 2 to "2 agent profiles". */
+function assetLabels(assets: ExtensionRegistryListing["assets"]): string[] {
+  const counts = new Map<string, number>();
+  for (const { kind } of assets) {
+    if (kind !== "hooks") counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  return [...counts].map(
+    ([kind, count]) => `${count} ${kind.replaceAll("-", " ")}${count === 1 ? "" : "s"}`,
+  );
+}
+
+/** An extension of the remote registry, with its installation when it has one. */
+export function registryPackage(
+  item: ExtensionRegistryItem | ExtensionRegistryDetail,
+  row: Extension | undefined,
+): MarketplacePackage {
+  const { listing } = item;
+  const settings = listing.settings ?? [];
+  const shown = settings.filter((setting) => setting.required || !setting.advanced);
+  const category = titleOf(listing.category ?? "Other");
+  return {
+    name: item.name,
+    title: listing.title,
+    description: item.description,
+    version: item.version,
+    category,
+    icon: REGISTRY_ICONS[category] ?? Package,
+    origin: "registry",
+    publisher: { name: listing.publisher, verified: listing.verified },
+    source: {
+      registry: { name: item.name, version: item.version, contentHash: listing.contentHash },
+    },
+    keywords: [listing.publisher, ...(listing.tags ?? [])],
+    kinds: [...(listing.events.length > 0 ? ["Hooks"] : []), ...assetLabels(listing.assets)],
+    operations: listing.operations.length > 0 ? listing.operations : null,
+    permissionsAfterInstall: listing.operations.length === 0,
+    needs: listing.needs,
+    settings: shown.map(({ default: value, ...setting }) => ({
+      ...setting,
+      defaultValue: value === undefined ? undefined : String(value),
+    })),
+    moreSettings: settings.length - shown.length,
+    highlights: listing.highlights ?? [],
+    enableWarning: listing.enableWarning ?? null,
+    readme: "readme" in item ? item.readme : null,
+    listed: listing,
+    installed: row ? installedOf(row) : null,
+    update: row ? updateOf(row, item.version) : null,
+  };
+}
+
+/** An installed extension that neither the catalog nor the registry lists now. */
 export function customPackage(row: Extension): MarketplacePackage {
   const manifest = manifestOf(row);
   const { hooks, ...items } = manifest?.assets ?? {};
@@ -177,7 +269,8 @@ export function customPackage(row: Extension): MarketplacePackage {
     name: row.name,
     description: row.description,
     version: manifest?.version ?? `v${row.activeVersion}`,
-    origin: "custom",
+    origin: row.source === "registry" ? "registry" : "custom",
+    publisher: null,
     kinds: kindLabels(counts, hooks !== undefined),
     operations: null,
     readme: null,
@@ -195,6 +288,8 @@ export interface MarketplaceGroups {
 export function useMarketplace() {
   const catalog = useExtensionCatalog();
   const extensions = useExtensions();
+  // It never holds the page back: a registry that is down can take 10 s to answer.
+  const registry = useExtensionRegistry();
 
   const packages = useMemo(() => {
     const rows = new Map((extensions.data ?? []).map((row) => [row.name, row]));
@@ -206,8 +301,16 @@ export function useMarketplace() {
       rows.delete(item.name);
       builtIn.push(catalogPackage(item, row));
     }
-    return [...builtIn, ...[...rows.values()].map(customPackage)];
-  }, [catalog.data, extensions.data]);
+    const remote: MarketplacePackage[] = [];
+    for (const item of registry.data?.extensions ?? []) {
+      const row = rows.get(item.name);
+      // The name is taken by content from another source: the server refuses the install.
+      if (row && row.source !== "registry") continue;
+      rows.delete(item.name);
+      remote.push(registryPackage(item, row));
+    }
+    return [...builtIn, ...remote, ...[...rows.values()].map(customPackage)];
+  }, [catalog.data, extensions.data, registry.data]);
 
   const groups = useMemo<MarketplaceGroups>(
     () => ({
@@ -231,6 +334,10 @@ export function useMarketplace() {
       // A failed refresh leaves old lists: an install or a removal after them does not show.
       !catalog.isError &&
       !extensions.isError,
+    /** Whether the registry extensions are in the list, and why not. */
+    registry: registry.isPending
+      ? ("loading" as const)
+      : (registry.data?.status ?? ("unavailable" as const)),
     error: catalog.error ?? extensions.error,
     retry: () => {
       void catalog.refetch();
@@ -239,8 +346,49 @@ export function useMarketplace() {
   };
 }
 
+/**
+ * One extension by name, for its page. The registry has more about its own extensions than the
+ * list says, and a link to one of them works before the list is here.
+ */
+export function useMarketplacePackage(name: string | undefined) {
+  const marketplace = useMarketplace();
+  const { data: rows } = useExtensions();
+  const listed = marketplace.packages.find((entry) => entry.name === name);
+  const remote = useRegistryExtension(name, {
+    enabled: marketplace.ready && (!listed || listed.origin === "registry"),
+  });
+  const detail = !listed || listed.origin === "registry" ? remote.data : null;
+  const pkg = useMemo(
+    () =>
+      detail
+        ? registryPackage(
+            detail,
+            rows?.find((row) => row.name === detail.name),
+          )
+        : listed,
+    [detail, listed, rows],
+  );
+  return {
+    ...marketplace,
+    pkg,
+    isLoading: marketplace.isLoading || (!pkg && remote.isFetching),
+    /** The registry did not say whether it has this name. */
+    registryError: pkg ? null : remote.error,
+    retryRegistry: () => void remote.refetch(),
+  };
+}
+
+export const INSTALL_NEEDS_ADMIN = "An admin can install it";
+
+/** Only an admin may install from the registry. The server refuses every other caller. */
+export function useMayInstall(pkg: MarketplacePackage | undefined): boolean {
+  const admin = useCan("extension.grant");
+  return admin || pkg?.origin !== "registry";
+}
+
 export function accessSummary(pkg: MarketplacePackage): string {
   if (pkg.installed?.legacy) return "Runs with Lead rights";
+  if (pkg.permissionsAfterInstall && !pkg.installed) return "Permissions show after install";
   // The listing describes the catalog content. Nothing proves that this install is that content.
   if (!pkg.operations || (pkg.installed && !pkg.installed.confirmed)) return "See its permissions";
   const count = pkg.operations.length;
@@ -289,6 +437,8 @@ const CATEGORY_HUES: Record<string, number> = {
   Guardrails: 28,
   Operations: 152,
   Reporting: 252,
+  Notifications: 200,
+  Governance: 340,
 };
 
 /** The color of an extension, as an oklch hue. One hue per category, moved a little by the name. */

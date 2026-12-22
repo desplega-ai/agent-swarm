@@ -162,6 +162,19 @@ Load the \`swarm-docs\` skill only when a person asks for something no skill, wo
   category: "system",
 });
 
+// Lead extension pointer. base-prompt.ts appends it only while `AS_FF_MARKETPLACE`
+// is on, the API server registers the extension tools, and the lead has the
+// `extension-discovery` skill (or the skill list is unknown). An operator override with an empty body switches it off.
+registerTemplate({
+  eventType: "system.agent.lead.extensions",
+  header: "",
+  defaultBody: `
+Extensions are the preferred way to add something to this swarm. When a person asks for something it cannot do yet, or about an integration, and before you build a new script, workflow or schedule for a recurring need, load the \`extension-discovery\` skill and search. If an extension fits, offer it first. Offer a playbook from \`swarm-docs\` only when none fits.
+`,
+  variables: [],
+  category: "system",
+});
+
 // Lead list of the extensions that are on. base-prompt.ts appends it while there is one.
 // An operator override with an empty body switches it off.
 registerTemplate({

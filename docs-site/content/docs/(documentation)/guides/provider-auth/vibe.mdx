@@ -25,7 +25,7 @@ The full worker image (`worker-full`) installs `vibe-acp` at `/usr/local/bin/vib
 
 ## Sessions
 
-Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks and connectors off, skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Vibe picks its default model (Mistral Large); `MODEL_OVERRIDE` selects another Mistral model id. Steering and session resume are not supported.
+Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks, connectors, telemetry, and crash reports off; skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Vibe picks its default model (Mistral Large); `MODEL_OVERRIDE` selects another Mistral model id. Steering and session resume are not supported.
 
 ## Limits
 

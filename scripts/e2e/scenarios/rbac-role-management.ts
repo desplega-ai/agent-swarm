@@ -4,6 +4,7 @@ import { editDbFixture, loadDbFixture, sql } from "../db";
 import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { createUser, expectToolOk, registerLead, retireAgent, withMcp } from "./core-helpers";
+import { adminToken } from "./extension-helpers";
 import { toolText } from "./script-helpers";
 
 const rolesPath = "/api/rbac/roles";
@@ -166,9 +167,8 @@ export const rbacRoleManagement: Scenario = {
   async run(ctx) {
     const { api } = ctx;
     const name = `custom-${ctx.nonce}`;
-    const admin = await createUser(ctx, "Role Admin");
+    const { userId: admin, token: adminKey } = await adminToken(api, `Role Admin ${ctx.nonce}`);
     const holder = await createUser(ctx, "Role Holder");
-    const adminKey = await mintUserToken(api, admin);
     const holderKey = await mintUserToken(api, holder);
     const initialLevels = { "sessions-tasks": "view", scripts: "manage" };
     const initialSections = ["sessions", "scripts"];

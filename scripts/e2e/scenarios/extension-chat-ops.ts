@@ -527,6 +527,7 @@ export const extensionChatOps: Scenario = {
         api: sut.api,
         db: sut.db,
         connectMcp: sut.connectMcp,
+        baseUrl: sut.baseUrl,
         slack: slack.mock,
       };
 

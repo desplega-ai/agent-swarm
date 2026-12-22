@@ -1438,6 +1438,7 @@ export async function provisionAgentFsAfterRegistration(opts: {
  * - AGENT_FS_LINK_TARGET — read by the prompt builder for the file-link base.
  * - APP_URL: read by the prompt builder for the file-link base (the dashboard
  *   by default when set).
+ * - AS_FF_MARKETPLACE: read by the prompt builder to gate the Lead's extension line.
  *
  * CLAUDE_TRANSPORT stays in the per-session environment. Caching a scoped
  * value here would prevent deletion from restoring the configured default.
@@ -1461,6 +1462,7 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   "APP_URL",
   // An explicit false keeps prompt file links on the live app (resolveAgentFsLinkBase).
   "COMB_ENABLED",
+  "AS_FF_MARKETPLACE",
   // Gate the public-ranking `ranking.usage` emit, so clearing the website or
   // turning the setting off stops it on running workers.
   "SWARM_ORG_WEBSITE",
