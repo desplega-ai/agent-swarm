@@ -594,6 +594,75 @@ fail();
     }
   });
 
+  test("keeps an account email that the CLI output splits out of the error", async () => {
+    const dir = makeTempDir("fake-agy-login-split-");
+    const fakeAgy = join(dir, "agy");
+    const chunksFile = join(dir, "chunks.json");
+    await Bun.write(
+      fakeAgy,
+      `#!${process.execPath}
+import { readFileSync, writeSync } from "node:fs";
+for (const [fd, text] of JSON.parse(readFileSync(${JSON.stringify(chunksFile)}, "utf8"))) {
+  writeSync(fd, text);
+  await Bun.sleep(20);
+}
+process.exit(3);
+`,
+    );
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    // Only the address has the letters z and j, so any part of it that stays is visible.
+    const address = "zjz-jz@jzj.zj";
+    const splits = [3, 6, 7, 9]; // in the name, before the @, after the @, in the domain
+    const breaks = [
+      "\n",
+      "\r\n",
+      "  \r\n    ",
+      " │\n│ ",
+      "\x1b[0m\x1b[31m",
+      "\x1b[K\n\x1b[2G",
+      "\u200b",
+    ];
+    const refused = (email: string): [number, string][] => [
+      [2, `Account ${email} (login) was refused\n`],
+    ];
+    const cases: [number, string][][] = [
+      ...splits.flatMap((at) =>
+        breaks.map((br) => refused(address.slice(0, at) + br + address.slice(at))),
+      ),
+      ...["zjz-jz%40\njzj.zj", "zjz-jz\r\n%40jzj.zj", "zjz-jz%4\n0jzj.zj", "zjz-jz%2540jzj.zj"].map(
+        (email) => refused(`x (login_hint=${email})`),
+      ),
+      refused("zjz\n-jz\n@jz\nj.zj"),
+      refused("zjz-jz @ jzj.zj"),
+      refused("z'j&z=j@jzj.zj"),
+      // The plan prompt wraps, also in its own text.
+      [[2, "Select a plan for zjz-\njz@jzj\n.zj:\n  1. Personal\nThe plan was refused\n"]],
+      [[2, "Select a plan\r\nfor zjz-jz@\r\njzj.zj:\r\n  1. Personal\r\nThe plan was refused\r\n"]],
+      // The cut to 400 characters falls inside the address.
+      [[2, `Account zjz-jz@\njzj.zj was refused ${"a".repeat(383)}`]],
+      // The other stream writes in the middle of the address.
+      [
+        [1, "Account zjz-jz@"],
+        [2, "The login was refused\n"],
+        [1, "jzj.zj failed\n"],
+      ],
+      // The output buffer starts in the middle of the address.
+      [[2, `zjz-jz@jzj.zj ${"\x1b[0m".repeat(4091)} was refused`]],
+    ];
+
+    for (const chunks of cases) {
+      await Bun.write(chunksFile, JSON.stringify(chunks));
+      const failed = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+      const text = await failed.text();
+      const label = JSON.stringify(chunks).slice(0, 200);
+      expect(failed.status, label).toBe(502);
+      expect(text, label).toContain("was refused");
+      expect(text, label).not.toMatch(/[zj]/i);
+    }
+  }, 30_000);
+
   test("lists accounts in numeric slot order and rejects worker tokens", async () => {
     const secondCreds = makeCreds("second@example.test", "2");
     await upsertSwarmConfig({

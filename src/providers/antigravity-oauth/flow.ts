@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   detachedProcessGroup,
   registerProcessGroup,
@@ -305,12 +306,53 @@ export async function exchangeDirectGoogleAuthCode(params: {
   };
 }
 
+const AGY_OUTPUT_LIMIT = 16_384;
+const AT_SIGN = String.raw`(?:@|%(?:25)*40|\\u0040)`;
+const HAS_AT_SIGN = new RegExp(AT_SIGN, "i");
+const STARTS_WITH_AT_SIGN = new RegExp(`^${AT_SIGN}`, "i");
+const ENDS_WITH_AT_SIGN = new RegExp(`${AT_SIGN}$`, "i");
+
+/**
+ * Remove account emails from `agy` output, also when the output wraps them.
+ *
+ * A wrapped address looks the same as an address next to another word. So this
+ * does not match the address itself: words that only a line break separates
+ * count as one word, and a word with an at sign goes away as a whole. That can
+ * hide a harmless word at a line edge, but never leaves a part of the address.
+ */
+function redactAccountEmails(output: string): string {
+  const text = stripVTControlCharacters(output)
+    // Invisible characters. The line breaks and tabs stay.
+    .replace(/\uFEFF|(?![\s\u0085])[\p{Cc}\p{Cf}]/gu, "")
+    // Box borders around a wrapped line.
+    .replace(/[\u2500-\u257F]/g, " ")
+    .replace(/\s*[\r\n\v\f\u0085\u2028\u2029][\s\u0085]*/g, "\n")
+    .trim()
+    .replace(/Select\s+a\s+plan\s+for\s[^:]*:?/gi, "Select a plan for [REDACTED:account]: ");
+  const words = text.split(/[^\S\n]+/);
+  // A full buffer can start in the middle of an address.
+  if (output.length >= AGY_OUTPUT_LIMIT) words[0] = "";
+  const joined = words.map((word) => word.replaceAll("\n", ""));
+  return words
+    .map((word, i) =>
+      HAS_AT_SIGN.test(joined[i] ?? "") ||
+      ENDS_WITH_AT_SIGN.test(joined[i - 1] ?? "") ||
+      STARTS_WITH_AT_SIGN.test(joined[i + 1] ?? "")
+        ? "[REDACTED:account]"
+        : word,
+    )
+    .join(" ")
+    .trim();
+}
+
 /** The end of the `agy` output for an error text, without secrets or account names. */
-function cliErrorSnippet(output: string): string {
-  return scrubSecrets(output.trim())
-    .replace(/Select a plan for [^\r\n]*/g, "Select a plan for [REDACTED:account]:")
-    .replace(/[^\s"'<>()=:,;&]+(?:@|%40)[^\s"'<>()=:,;&]+/gi, "[REDACTED:account]")
-    .slice(-400);
+function cliErrorSnippet(captured: { stdout: string; stderr: string }): string {
+  // Redact each stream alone: the other stream can write in the middle of an address.
+  const text = [captured.stdout, captured.stderr]
+    .map(redactAccountEmails)
+    .filter(Boolean)
+    .join("\n");
+  return scrubSecrets(text).slice(-400);
 }
 
 export interface AgyCliOAuthSession {
@@ -377,7 +419,7 @@ export async function startAgyCliOAuthSession(
   );
 
   let cleanupPromise: Promise<void> | undefined;
-  let capturedOutput = "";
+  const captured = { stdout: "", stderr: "" };
   let resolvePlans: ((plans: string[]) => void) | undefined;
   const planPrompt = new Promise<string[]>((resolve) => {
     resolvePlans = resolve;
@@ -429,26 +471,23 @@ export async function startAgyCliOAuthSession(
       plans.some((plan, index) => Number(plan[1]) !== index + 1)
     )
       return;
-    resolvePlans(plans.map((plan) => plan[2]?.trim() ?? ""));
+    resolvePlans(plans.map((plan) => redactAccountEmails(plan[2] ?? "")));
     resolvePlans = undefined;
   };
 
-  const readStream = async (stream: ReadableStream<Uint8Array> | null) => {
+  const readStream = async (name: "stdout" | "stderr") => {
+    const stream = proc[name];
     if (!stream) return;
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let lineBuffer = "";
-    let output = "";
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         const text = decoder.decode(value, { stream: true });
-        if (opts.unified && resolvePlans) {
-          output = (output + text).slice(-16_384);
-          tryExtractPlans(output);
-        }
-        capturedOutput = (capturedOutput + text).slice(-16_384);
+        captured[name] = (captured[name] + text).slice(-AGY_OUTPUT_LIMIT);
+        tryExtractPlans(captured[name]);
         lineBuffer += text;
         let idx = lineBuffer.indexOf("\n");
         while (idx !== -1) {
@@ -460,7 +499,7 @@ export async function startAgyCliOAuthSession(
       }
       const tail = decoder.decode();
       if (tail) {
-        capturedOutput += tail;
+        captured[name] += tail;
         lineBuffer += tail;
       }
       if (lineBuffer.trim()) {
@@ -471,8 +510,8 @@ export async function startAgyCliOAuthSession(
     }
   };
 
-  const stdoutDone = readStream(proc.stdout);
-  const stderrDone = readStream(proc.stderr);
+  const stdoutDone = readStream("stdout");
+  const stderrDone = readStream("stderr");
 
   const exitPromise = proc.exited.then(async (code) => {
     await Promise.allSettled([stdoutDone, stderrDone]);
@@ -480,7 +519,7 @@ export async function startAgyCliOAuthSession(
       const cb = rejectUrl;
       resolveUrl = null;
       rejectUrl = null;
-      const snippet = cliErrorSnippet(capturedOutput);
+      const snippet = cliErrorSnippet(captured);
       cb(
         new Error(`Antigravity login exited early (code ${code})${snippet ? `: ${snippet}` : ""}`),
       );
@@ -521,7 +560,7 @@ export async function startAgyCliOAuthSession(
         }),
       ]);
       if (code !== 0) {
-        const snippet = cliErrorSnippet(capturedOutput);
+        const snippet = cliErrorSnippet(captured);
         throw new Error(`Antigravity login failed (exit ${code})${snippet ? `: ${snippet}` : ""}`);
       }
       const creds = await readAntigravityTokenFile(tempHome);
