@@ -282,10 +282,20 @@
       },
       "additionalProperties": false
     },
-    "setupTask": {
-      "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
-      "type": "string",
-      "minLength": 1
+    "setup": {
+      "description": "One-time setup of an installation, run at its first enable.",
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text."
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
     },
     "homepage": {
       "type": "string",

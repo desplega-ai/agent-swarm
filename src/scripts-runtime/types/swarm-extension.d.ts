@@ -480,8 +480,10 @@ declare module "swarm-extension" {
       agentProfiles?: readonly ExtensionAgentProfileAsset[];
       apps?: readonly ExtensionAppAsset[];
     };
-    /** Markdown prompt of the one-time setup task that the Lead gets at the first enable. */
-    setupTask?: string;
+    /** One-time setup at the first enable. `task` is the Markdown prompt of the Lead's task. */
+    setup?: {
+      task: string;
+    };
     homepage?: string;
     author?: string;
     /** Tool-call sources this extension's tool handlers receive. Default `["mcp"]`. */

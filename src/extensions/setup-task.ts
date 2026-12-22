@@ -1,5 +1,5 @@
 /**
- * The one-time setup task of an extension that declares `setupTask`
+ * The one-time setup task of an extension that declares `setup.task`
  * (runbooks/extensions.md, "Setup task"). The Lead gets it, created as the extension with the
  * rules of an agent-task schedule: sender line first, no requester, never memory.
  */
@@ -27,12 +27,9 @@ export async function createExtensionSetupTask(extensionId: string): Promise<str
     if (!record?.enabled || record.setupTaskId != null) return;
     const version = await getExtensionVersion(record.id, record.activeVersion);
     if (!version) return;
-    const { setupTask } = parseStoredExtensionManifest(
-      record.source,
-      JSON.parse(version.manifestJson),
-    );
-    if (setupTask === undefined) return;
-    const prompt = (JSON.parse(version.filesJson) as Record<string, string>)[setupTask] ?? "";
+    const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson));
+    if (setup === undefined) return;
+    const prompt = (JSON.parse(version.filesJson) as Record<string, string>)[setup.task] ?? "";
 
     const lead = await getLeadAgent();
     if (!lead) throw new Error("no Lead agent is registered");

@@ -5,7 +5,7 @@ import { adminToken, installInline } from "./extension-helpers";
 import { Cleanup, callTool, expectToolOk, registerLead, retireAgent } from "./platformb-helpers";
 
 /**
- * `setupTask`: the Lead gets one task at the first enable of an installation.
+ * `setup.task`: the Lead gets one task at the first enable of an installation.
  *
  * A blocking gate fails the first create: the enable still succeeds, the run log shows the
  * error, and a second enable retries. Two concurrent enables then create one task, and a
@@ -25,7 +25,7 @@ function radar(name: string, version: string) {
       description: "Setup task probe",
       version,
       runtime: "api",
-      setupTask: "prompts/setup.md",
+      setup: { task: "prompts/setup.md" },
       assets: {
         scripts: [{ name: `${name}-collect`, file: "scripts/collect.ts", description: "Collect" }],
         schedules: [
@@ -140,7 +140,8 @@ export const extensionSetupTask: Scenario = {
           task: string;
         }>(
           sql`SELECT id, "agentId", "creatorAgentId", "requestedByUserId", created_by, task
-              FROM agent_tasks WHERE tags LIKE ${`%"extension:${name}"%`} AND tags LIKE '%extension-setup%'`,
+              FROM agent_tasks WHERE CAST(tags AS TEXT) LIKE ${`%"extension:${name}"%`}
+                AND CAST(tags AS TEXT) LIKE '%extension-setup%'`,
         );
       const runs = () =>
         ctx.db.query<{ action: string }>(

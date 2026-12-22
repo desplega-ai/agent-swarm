@@ -576,14 +576,15 @@ Only a user can change it through config. With RBAC enabled, the user must be an
 
 ## Setup task
 
-An extension can ask the Lead to set it up. Add `setupTask`, the path of a Markdown prompt file:
+An extension can ask the Lead to set it up. Add `setup.task`, the path of a Markdown prompt file:
 
 ```yaml
 name: competitor-radar
 description: Weekly competitor update
 version: 1.0.0
 runtime: api
-setupTask: prompts/setup.md
+setup:
+  task: prompts/setup.md
 assets:
   scripts:
     - name: competitor-radar-collect

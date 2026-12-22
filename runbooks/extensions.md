@@ -164,16 +164,17 @@ The catalog generator and install enforce them.
 
 ### Setup task
 
-`setupTask` names a Markdown (`.md`) prompt file of the extension. It is optional and not an asset. A manifest without it keeps its content hash.
+`setup.task` names a Markdown (`.md`) prompt file of the extension. `setup` is optional and not an asset. A manifest without it keeps its content hash. `setup` is a strict object with fixed keys, not a list of steps: `task` is the only key today, and an empty `setup` or an unknown key is refused.
 
 ```yaml
 name: competitor-radar
-setupTask: prompts/setup.md
+setup:
+  task: prompts/setup.md
 ```
 
 The first time the extension is enabled, the Lead gets one task with that prompt (`src/extensions/setup-task.ts`). No hook and no runtime grant are needed. Install and activation refuse an empty prompt and one that holds text that looks like a secret.
 
-- **Once per installation.** `extensions.setupTaskId` (migration 470) holds the task. Enable claims it with a compare-and-set in the transaction that creates the task, so disable and enable, an upgrade, an API start and concurrent enables create no second one. An uninstall and a new install is a new installation. An upgrade that adds `setupTask` to an installation that never got a task creates it when that version loads.
+- **Once per installation.** `extensions.setupTaskId` (migration 470) holds the task. Enable claims it with a compare-and-set in the transaction that creates the task, so disable and enable, an upgrade, an API start and concurrent enables create no second one. An uninstall and a new install is a new installation. An upgrade that adds `setup.task` to an installation that never got a task creates it when that version loads.
 - **Identity.** The rules of an agent-task schedule: the extension is the creator, the text starts with the sender line, no requester, never memory. Its tags are `extension-setup` and `extension:<name>`. Other extensions' `pre.task.create` hooks judge it with the origin `extension:<name>`: they can block or edit it, and the Lead stays the assignee. A dashboard user who enables with a user token is recorded in the task's `created_by` audit column, not as requester, so the task borrows no rights or connections of that person.
 - **Failure.** No Lead, a blocking hook or a failed write does not fail the enable. The run log gets a `lifecycle.setup-task` entry with `action: "error"`. Retry: enable the extension again (also when it is already enabled), or restart the API.
 - **Approval.** The Lead can call `request-human-input` from the task. The answer arrives as a `hitl-follow-up` task of the Lead, a child of the setup task. No message is sent for a request on a task with no requester: it waits on the dashboard. A request without a timeout is cancelled after `APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS` days (default 7) with no follow-up task.
@@ -720,7 +721,7 @@ Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 
 #### Image rollback
 
-An image from before migration 470 does not know `setupTask`. Its strict manifest schema refuses the field, so it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setupTask`.
+An image from before migration 470 does not know `setup`. Its strict manifest schema refuses the field, so it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup`.
 
 An image from before migration 463 (main before step 6a) has no identity mode. Its enable, `activate-version` and install call `ensureExtensionAgent` for every installation. So one enable, activation or reinstall on that image gives a principal-mode installation an `ext:<name>` agent, with Lead equivalence. Before you roll the image back past this release, disable or uninstall every principal-mode installation (`identityMode: principal` in `GET /api/extensions`). Or accept the trust model of that image for them.
 

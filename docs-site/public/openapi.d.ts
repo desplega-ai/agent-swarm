@@ -36122,8 +36122,11 @@ export interface components {
                     file: string;
                 }[];
             };
-            /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
-            setupTask?: string;
+            /** @description One-time setup of an installation, run at its first enable. */
+            setup?: {
+                /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+                task: string;
+            };
             /** Format: uri */
             homepage?: string;
             author?: string;
@@ -36475,8 +36478,11 @@ export interface components {
                     file: string;
                 }[];
             };
-            /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
-            setupTask?: string;
+            /** @description One-time setup of an installation, run at its first enable. */
+            setup?: {
+                /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+                task: string;
+            };
             /** Format: uri */
             homepage?: string;
             author?: string;

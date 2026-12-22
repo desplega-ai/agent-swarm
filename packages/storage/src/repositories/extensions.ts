@@ -434,7 +434,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   async claimSetupTask(id: string): Promise<boolean> {
     const row = await this.db.get<{ id: string }>(sql`
       UPDATE extensions SET "setupTaskId" = ''
-      WHERE id = ${id} AND enabled = ${1} AND "setupTaskId" IS NULL
+      WHERE id = ${id} AND enabled = ${true} AND "setupTaskId" IS NULL
       RETURNING id`);
     return row !== null;
   }

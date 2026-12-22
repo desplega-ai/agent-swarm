@@ -608,13 +608,14 @@ export async function preflightAssets(
     workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
   }
 
-  if (manifest.setupTask !== undefined) {
-    const prompt = files[manifest.setupTask];
+  if (manifest.setup !== undefined) {
+    const { task } = manifest.setup;
+    const prompt = files[task];
     if (!prompt?.trim()) {
-      diagnostics.push(`setupTask: prompt "${manifest.setupTask}" is empty or missing`);
+      diagnostics.push(`setup.task: prompt "${task}" is empty or missing`);
     } else if (scrubSecrets(prompt) !== prompt) {
       diagnostics.push(
-        `setupTask: prompt "${manifest.setupTask}" holds text that looks like a secret. Remove it.`,
+        `setup.task: prompt "${task}" holds text that looks like a secret. Remove it.`,
       );
     }
   }
