@@ -608,8 +608,8 @@ const MAX_EXTENSION_TEXT = 90;
  * set does. The text comes from the publisher: one line of bounded length.
  */
 function renderInstalledExtensions(extensions: { name: string; description: string }[]): string {
-  const lines = extensions
-    .toSorted((a, b) => (a.name < b.name ? -1 : 1))
+  const lines = [...extensions]
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
     .slice(0, MAX_LISTED_EXTENSIONS)
     .map(({ name, description }) => {
       const text = description.replace(/\s+/g, " ").trim();
