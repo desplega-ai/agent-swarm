@@ -198,6 +198,8 @@ async function startRegistry(admin: Api) {
         edges: [
           { id: "a", source: "in", target: "ext", tone: "incoming" },
           { id: "b", source: "ext", target: "out", tone: "done" },
+          // The registry does not refuse a loop: the page must still draw it.
+          { id: "c", source: "out", target: "in", tone: "done" },
         ],
       },
       needs: [],
