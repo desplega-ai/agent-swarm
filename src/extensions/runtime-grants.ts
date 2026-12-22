@@ -131,6 +131,8 @@ export type VersionRuntimeOperations = {
   ungranted: string[];
   /** SDK operations that the code calls and no grant allows: always denied. */
   unsupported: string[];
+  /** Uses of `swarm` that the scan cannot match to an operation, in words: maybe denied. */
+  unmapped: string[];
 };
 
 const SOURCE_FILE = /\.(?:ts|mts|js|mjs)$/;
@@ -410,6 +412,21 @@ function bindingNeedsGrant(
   return false;
 }
 
+/** A use of the SDK object `swarm` as a value, also under another name or key. */
+function isSwarmUse(node: ts.Node): boolean {
+  if (ts.isIdentifier(node)) return node.text === "swarm" && isValueReference(node);
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === "swarm";
+  if (ts.isElementAccessExpression(node)) {
+    const key = literalText(node.argumentExpression);
+    const target = unwrap(node.expression);
+    return key === "swarm" || (key === null && ts.isIdentifier(target) && target.text === "ctx");
+  }
+  // `{ swarm: other }` gives it another name. `{ swarm }` in a pattern keeps the name.
+  if (!ts.isBindingElement(node) && !ts.isPropertyAssignment(node)) return false;
+  const name = ts.isBindingElement(node) ? node.propertyName : node.name;
+  return name !== undefined && propertyNameText(name) === "swarm";
+}
+
 function isInsideTypeNode(node: ts.Node): boolean {
   for (let cur = node.parent; cur; cur = cur.parent) {
     if (ts.isTypeNode(cur)) return true;
@@ -508,19 +525,24 @@ function hookHandlerNeedsTaskContent(
  * the call that declares the name. A `const` of the same name in another function grants
  * nothing, and a parameter, a `let` or a function of that name hides an outer `const`. So does
  * a `var` anywhere in the function or module, also inside a block.
- * It finds only calls written out on a `swarm` receiver. A call that it misses (a computed
- * method name, an aliased receiver, a namespace built at run time) gets no automatic grant, and
- * the runtime check still denies it.
+ * It finds only calls written out on a `swarm` receiver. `unmapped` names every other use of
+ * `swarm` (a computed method name, an aliased receiver), and each KV or memory call whose
+ * namespace or scope no grant covers or the text does not show. Such a call gets no automatic
+ * grant and the runtime check may deny it, so its version needs consent to become active.
+ * `const swarm = ctx.swarm` keeps the name, and so does `ctx.swarm` passed to a function of the
+ * same file as its parameter `swarm`: the scan finds the calls on them.
  */
 export function scanRuntimeOperations(files: Record<string, string>): {
   used: string[];
   unsupported: string[];
+  unmapped: string[];
 } {
   const methods = SDK_TOOL_NAME_MAP as Record<string, string>;
   const grantable = EXTENSION_RUNTIME_OPERATIONS as readonly string[];
   const state = EXTENSION_STATE_OPERATIONS as readonly string[];
   const used = new Set<string>();
   const unsupported = new Set<string>();
+  const unmapped = new Set<string>();
   for (const [path, content] of Object.entries(files)) {
     if (!SOURCE_FILE.test(path)) continue;
     const source = ts.createSourceFile(
@@ -533,13 +555,17 @@ export function scanRuntimeOperations(files: Record<string, string>): {
     // Per scope, each name it declares: the string of a `const` literal, or null for any other
     // declaration (a `let`, a parameter, a function, a `const` with another initializer).
     const bindings = new Map<ts.Node, Map<string, string | null>>();
-    const bind = (scope: ts.Node, name: string, value: string | null): void => {
+    // The function that a name means, or null when the file declares the name in another way too.
+    const functions = new Map<string, ts.SignatureDeclaration | null>();
+    const bind = (scope: ts.Node, name: string, value: string | null, from?: ts.Node): void => {
+      functions.set(name, from && ts.isFunctionLike(from) && !functions.has(name) ? from : null);
       const names = bindings.get(scope) ?? new Map<string, string | null>();
       // Two declarations of one name in one scope (a `var` twice): the value is not known.
       bindings.set(scope, names.set(name, names.has(name) ? null : value));
     };
-    const kvArguments: ts.Expression[] = [];
-    const memorySearchArguments: Array<ts.Expression | undefined> = [];
+    const kvCalls: ts.CallExpression[] = [];
+    const memorySearchCalls: ts.CallExpression[] = [];
+    const swarmUses: ts.Node[] = [];
     const hookRegistrations: Array<{ eventArg: ts.Expression; handlerArg: ts.Expression }> = [];
     const taskEventLiterals: ts.Expression[] = [];
     const visit = (node: ts.Node): void => {
@@ -551,7 +577,8 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         const isVar = list !== undefined && (list.flags & ts.NodeFlags.BlockScoped) === 0;
         const scope = isVar ? functionScopeOf(node) : scopeOf(node);
         for (const name of boundNames(node.name)) {
-          bind(scope, name, ts.isIdentifier(node.name) ? value : null);
+          const from = constant && node.initializer ? unwrap(node.initializer) : undefined;
+          bind(scope, name, ts.isIdentifier(node.name) ? value : null, from);
         }
       } else if (ts.isParameter(node)) {
         for (const name of boundNames(node.name)) bind(scopeOf(node), name, null);
@@ -559,8 +586,9 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
         node.name !== undefined
       ) {
-        bind(scopeOf(node), node.name.text, null);
+        bind(scopeOf(node), node.name.text, null, node);
       }
+      if (isSwarmUse(node)) swarmUses.push(node);
       if (
         (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
         isTaskContentEvent(node.text as never) &&
@@ -575,9 +603,9 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       ) {
         const tool = methods[node.expression.name.text];
         if (tool && state.includes(tool)) {
-          if (node.arguments[0]) kvArguments.push(node.arguments[0]);
+          kvCalls.push(node);
         } else if (tool === "memory-search") {
-          memorySearchArguments.push(node.arguments[0]);
+          memorySearchCalls.push(node);
         } else if (tool && grantable.includes(tool)) used.add(tool);
         else if (tool) unsupported.add(tool);
       }
@@ -604,35 +632,67 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       }
       return null;
     };
-    const readObjectString = (argument: ts.Expression, propName: string): string | null => {
-      const options = unwrap(argument);
-      if (!ts.isObjectLiteralExpression(options)) return null;
+    /**
+     * The string of property `propName` in an object literal argument. `isKnown` is false when the
+     * text does not show it: another expression, a spread, a computed name or a computed value.
+     */
+    const readObjectString = (argument: ts.Expression | undefined, propName: string) => {
+      const options = argument && unwrap(argument);
+      let value: string | null = null;
+      if (!options || !ts.isObjectLiteralExpression(options)) return { value, isKnown: !options };
+      let isKnown = true;
       for (const property of options.properties) {
-        let value: ts.Expression | null = null;
-        if (
-          ts.isPropertyAssignment(property) &&
-          (ts.isIdentifier(property.name) ||
-            ts.isStringLiteral(property.name) ||
-            ts.isNoSubstitutionTemplateLiteral(property.name)) &&
-          property.name.text === propName
-        ) {
-          value = unwrap(property.initializer);
-        } else if (ts.isShorthandPropertyAssignment(property) && property.name.text === propName) {
-          value = property.name;
-        }
-        if (!value) continue;
-        return literalText(value) ?? (ts.isIdentifier(value) ? resolve(value) : null);
+        const name = property.name && propertyNameText(property.name);
+        if (!name) isKnown = false;
+        if (name !== propName) continue;
+        const item = unwrap(
+          (ts.isPropertyAssignment(property)
+            ? property.initializer
+            : property.name) as ts.Expression,
+        );
+        value = literalText(item) ?? (ts.isIdentifier(item) ? resolve(item) : null);
+        if (value === null) isKnown = false;
       }
-      return null;
+      return { value, isKnown };
     };
-    for (const argument of kvArguments) {
-      const namespace = readObjectString(argument, "namespace");
-      if (namespace === null) continue;
-      const grant = `${SHARED_STATE_GRANT_PREFIX}${namespace}`;
-      if (namespace.startsWith("ext:") && isGrantableRuntimeOperation(grant)) used.add(grant);
+    const report = (node: ts.Node, why: string): void => {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      const text = node.getText(source).replace(/\s+/g, " ").slice(0, 80);
+      unmapped.add(`${text} (${path}:${line}, ${why})`);
+    };
+    for (const use of swarmUses) {
+      const outer = unwrapUp(use);
+      const { parent } = outer;
+      const method = ts.isElementAccessExpression(use) ? null : propertyAccessOf(use);
+      const call = method?.access.parent;
+      const isDirectCall =
+        call &&
+        ts.isCallExpression(call) &&
+        call.expression === method.access &&
+        method.name in methods;
+      // The declaration that takes the value: `const swarm = ...`, or a parameter `swarm`.
+      let target: ts.Node | undefined = parent;
+      if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression)) {
+        const index = parent.arguments.indexOf(outer as ts.Expression);
+        const isKnown = !parent.arguments.slice(0, index).some(ts.isSpreadElement);
+        target = isKnown ? functions.get(parent.expression.text)?.parameters[index] : undefined;
+      }
+      const keepsName =
+        target &&
+        (ts.isVariableDeclaration(target) || (ts.isParameter(target) && !target.dotDotDotToken)) &&
+        target.name.getText(source) === "swarm";
+      if (!isDirectCall && !keepsName) report(parent, "not a direct call of a known method");
     }
-    for (const argument of memorySearchArguments) {
-      const scope = argument ? readObjectString(argument, "scope") : null;
+    for (const call of kvCalls) {
+      const { value, isKnown } = readObjectString(call.arguments[0], "namespace");
+      const grant = `${SHARED_STATE_GRANT_PREFIX}${value}`;
+      const isShared = isGrantableRuntimeOperation(grant);
+      if (isShared) used.add(grant);
+      if (!isShared || !isKnown) report(call, "no grant covers its namespace, or it is not known");
+    }
+    for (const call of memorySearchCalls) {
+      const { value: scope, isKnown } = readObjectString(call.arguments[0], "scope");
+      if (!isKnown) report(call, "its scope is not known");
       if (scope === "swarm") {
         used.add("memory-read-swarm");
       } else if (scope === "all") {
@@ -671,7 +731,8 @@ export function scanRuntimeOperations(files: Record<string, string>): {
       }
     }
   }
-  return { used: [...used].sort(), unsupported: [...unsupported].sort() };
+  const sorted = (names: Set<string>) => [...names].sort();
+  return { used: sorted(used), unsupported: sorted(unsupported), unmapped: sorted(unmapped) };
 }
 
 /** What `version` uses and is granted. Null when the version is not stored. */
@@ -690,14 +751,15 @@ export async function versionRuntimeOperations(
     granted,
     ungranted: scanned.used.filter((operation) => !granted.includes(operation)),
     unsupported: scanned.unsupported,
+    unmapped: scanned.unmapped,
   };
 }
 
 /**
  * The operations that `version` would use without a grant once it is active: its ungranted and
- * its unsupported operations, sorted. Empty when it would still run as a legacy installation
- * (a legacy installation that activates a version stored before migration 463), which ignores
- * grants. Null when the version is not stored.
+ * its unsupported operations, and its `unmapped` calls, sorted. Empty when it would still run as
+ * a legacy installation (a legacy installation that activates a version stored before migration
+ * 463), which ignores grants. Null when the version is not stored.
  */
 export async function missingRuntimeGrants(
   extension: Pick<Extension, "id" | "identityMode">,
@@ -707,7 +769,9 @@ export async function missingRuntimeGrants(
   if (!snapshot) return null;
   if (extension.identityMode === "legacy" && snapshot.identityMode !== "principal") return [];
   const operations = await versionRuntimeOperations(extension.id, version);
-  return operations ? [...operations.ungranted, ...operations.unsupported].sort() : null;
+  return operations
+    ? [...operations.ungranted, ...operations.unsupported, ...operations.unmapped].sort()
+    : null;
 }
 
 /** The runtime operations of the active version and of a staged one, for the extension detail. */
@@ -926,12 +990,8 @@ export async function lockRuntimeGrants(extensionId: string): Promise<void> {
   });
 }
 
-/** What the code of a legacy installation's active version uses. Empty when it cannot be read. */
-function legacyUsedOperations(
-  extension: Pick<Extension, "identityMode">,
-  filesJson: string,
-): string[] {
-  if (extension.identityMode !== "legacy") return [];
+/** What the code of a stored version uses. Empty when it cannot be read. */
+function usedOperations(filesJson: string): string[] {
   try {
     return scanRuntimeOperations(JSON.parse(filesJson) as Record<string, string>).used;
   } catch {
@@ -963,8 +1023,7 @@ export async function keptRuntimeGrants(
   const { maintenance } = getStorage().repos;
   const from = `version ${extension.activeVersion}`;
   const { rows } = await versionGrants(extension.id, extension.activeVersion, snapshot.contentHash);
-  const legacyUsed =
-    operations.length > 0 ? legacyUsedOperations(extension, snapshot.filesJson) : [];
+  const legacyUsed = extension.identityMode === "legacy" ? usedOperations(snapshot.filesJson) : [];
   const kept: KeptGrant[] = [];
   for (const operation of [...new Set([...operations, TASK_CONTENT_READ_OPERATION])].sort()) {
     const row = rows.find((item) => item.operation === operation);
@@ -1132,7 +1191,12 @@ export async function replaceRuntimeGrants(input: {
     if (snapshot?.contentHash !== input.contentHash) throw stale();
     await assertMemoryWriteGrantsAllowed(operations);
     await lockRuntimeGrants(extension.id);
+    // The new list is complete: what the version holds, or what its code uses, and the list
+    // leaves out is removed, as with a PATCH. Without this, an upgrade could keep it.
     const had = (await versionGrants(extension.id, input.version, input.contentHash)).operations;
+    const removed = [...had, ...usedOperations(snapshot.filesJson)].filter(
+      (operation) => !operations.includes(operation),
+    );
     // The repository locks the extension row, so an activation runs before or after this write.
     const written = await storage.repos.extensions.replacePermissions({
       extensionId: extension.id,
@@ -1143,25 +1207,13 @@ export async function replaceRuntimeGrants(input: {
       now: new Date().toISOString(),
     });
     if (!written) throw stale();
-    if (
-      had.includes(TASK_CONTENT_READ_OPERATION) &&
-      !operations.includes(TASK_CONTENT_READ_OPERATION)
-    ) {
+    if (removed.includes(TASK_CONTENT_READ_OPERATION)) {
       await storage.repos.extensions.deletePermissionOperation(
         extension.id,
         TASK_CONTENT_READ_OPERATION,
       );
     }
-    // The new list is complete: what a legacy active version uses and the list leaves out is
-    // removed too, although it had no grant row.
-    const hadInCode =
-      input.version === extension.activeVersion
-        ? legacyUsedOperations(extension, snapshot.filesJson)
-        : [];
-    await markGrantsRemoved(
-      extension.id,
-      [...had, ...hadInCode].filter((operation) => !operations.includes(operation)),
-    );
+    await markGrantsRemoved(extension.id, removed);
     await clearRemovedGrants(extension.id, operations);
     await recordGrantChange(extension, input.version, "replaced", operations);
     return await activeRuntimeGrants(extension);
@@ -1259,16 +1311,10 @@ export async function revokeRuntimeGrants(extensionId: string): Promise<RuntimeG
     const extension = await getExtensionById(extensionId);
     if (!extension) throw new RuntimeGrantError("Extension not found", 404);
     await lockRuntimeGrants(extension.id);
-    for (const version of await listExtensionVersions(extension.id)) {
-      const { operations } = await versionGrants(
-        extension.id,
-        version.version,
-        version.contentHash,
-      );
-      await markGrantsRemoved(extension.id, operations);
-      if (version.version === extension.activeVersion) {
-        await markGrantsRemoved(extension.id, legacyUsedOperations(extension, version.filesJson));
-      }
+    for (const { version, contentHash, filesJson } of await listExtensionVersions(extension.id)) {
+      const { operations } = await versionGrants(extension.id, version, contentHash);
+      const used = version === extension.activeVersion ? usedOperations(filesJson) : [];
+      await markGrantsRemoved(extension.id, [...operations, ...used]);
     }
     await getStorage().repos.extensions.deletePermissions(extension.id);
     await recordGrantChange(extension, extension.activeVersion, "revoked", []);

@@ -167,6 +167,11 @@ export function installGrantsNotice(
   if (unsupported.length > 0) {
     reasons.push(`No grant allows ${unsupported.join(", ")}, which its code calls.`);
   }
+  if (ops?.unmapped?.length) {
+    reasons.push(
+      `No grant can be matched to these calls, so they may be denied: ${ops.unmapped.join("; ")}.`,
+    );
+  }
   if (staged) {
     if (result.autoGrantSkipped) reasons.push(result.autoGrantSkipped);
     if (ungranted.length > 0) {

@@ -58,7 +58,7 @@ export const extensionToolOutputSchema = swarmToolOutputSchema({
     .array(z.string())
     .optional()
     .describe(
-      "Operations that wait for an admin: the staged version uses them and the extension does not have them yet.",
+      "Operations that wait for an admin: the staged version uses them and the extension does not have them yet. Also calls in its code that the scan cannot match to a grant.",
     ),
   unsupported: z
     .array(z.string())
@@ -112,6 +112,12 @@ export function grantSummary(body: unknown, install: boolean) {
     sentences.push(`Kept from the previous version: ${carriedGrants.join(", ")}.`);
   }
   if (autoGrantSkipped) sentences.push(autoGrantSkipped);
+  const unmapped = stringList(operations.unmapped);
+  if (!staged && unmapped.length > 0) {
+    sentences.push(
+      `No grant can be matched to these calls, so they may be denied: ${unmapped.join("; ")}.`,
+    );
+  }
   if (staged) {
     const reasons = [
       ...(ungranted.length > 0 ? [`no grant for ${ungranted.join(", ")}`] : []),

@@ -279,7 +279,7 @@ export function RuntimeAccessCard({
   });
   const activeMissing = activeApplies ? missingOperations(active) : [];
   const legacyNote =
-    "It runs as the legacy agent, so grants do not apply now. An upgrade keeps the operations that its code uses today, and only a new operation waits for an admin.";
+    "It runs as the legacy agent, so grants do not apply now. An upgrade keeps the supported operations that its code uses today, except those an admin removed. Any other operation keeps the new version staged.";
 
   return (
     <Card data-testid="extension-runtime-access">

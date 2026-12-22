@@ -2514,6 +2514,8 @@ export interface ExtensionVersionRuntimeOperations {
   ungranted: string[];
   /** Operations the code names that no grant allows. */
   unsupported: string[];
+  /** Calls that the scan cannot match to a grant, in words. Absent on an older API. */
+  unmapped?: string[];
 }
 
 /** `GET`/`PUT /api/extensions/{id}/runtime-grants`. */

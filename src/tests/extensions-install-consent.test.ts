@@ -258,7 +258,10 @@ beforeEach(async () => {
 });
 
 describe("the scan that decides automatic grants reads the syntax, not the text", () => {
-  const scan = (source: string) => scanRuntimeOperations({ "hooks.ts": source });
+  const scan = (source: string) => {
+    const { used, unsupported } = scanRuntimeOperations({ "hooks.ts": source });
+    return { used, unsupported };
+  };
   const none = { used: [], unsupported: [] };
 
   test("a comment names nothing", () => {
@@ -1497,6 +1500,89 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     expect((await activate(lead(), id, 2)).body.operations).toEqual(["cancel-task"]);
   });
 
+  // `pre` hooks fail open: a legacy gate whose KV call the extension may not make stops to block.
+  const GATE_STATS = 'ctx.swarm.kv_incr({ namespace: "gate-stats", key: "total" })';
+
+  test("a call that no grant can be matched to keeps a legacy gate staged for a Lead", async () => {
+    const id = await legacyInstall("keep-unmapped", [DB_QUERY, GATE_STATS]);
+    const v2 = await bundle("keep-unmapped", [DB_QUERY, GATE_STATS], "1.1.0");
+    const staged = await installInline(lead(), v2);
+    const reported = `${GATE_STATS} (hooks.ts:6, no grant covers its namespace, or it is not known)`;
+    expect(staged.body).toMatchObject({
+      extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
+      carriedGrants: [],
+      waitingOperations: [reported],
+      runtimeOperations: { unmapped: [reported], unsupported: [] },
+    });
+    expect(grantSummary(staged.body, true).text).toContain(`no grant for ${reported}. An admin`);
+    // The same content again, and the activation, change nothing.
+    expect((await installInline(lead(), v2)).body).toMatchObject({
+      extension: { activeVersion: 1 },
+      waitingOperations: [reported],
+    });
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual([reported]);
+    expect(await operations(id, 2)).toEqual([]);
+    // The admin's activation is consent, and its text still names the call.
+    const activated = await activate(admin, id, 2);
+    expect(activated.body).toMatchObject({
+      extension: { activeVersion: 2 },
+      autoGranted: ["db-query"],
+      runtimeOperations: { unmapped: [reported] },
+    });
+    expect(grantSummary(activated.body, false).text).toContain(`may be denied: ${reported}`);
+    // An admin's install activates at once too, also when its code uses nothing grantable.
+    const next = await installInline(admin, await bundle("keep-unmapped", [GATE_STATS], "1.2.0"));
+    expect(next.body).toMatchObject({ extension: { activeVersion: 3 }, waitingOperations: [] });
+    // A Lead's rollback or upgrade without a call to keep still waits.
+    expect((await activate(lead(), id, 2)).body.operations).toEqual(["db-query", reported].sort());
+    const last = await installInline(lead(), await bundle("keep-unmapped", [GATE_STATS], "1.3.0"));
+    expect(last.body).toMatchObject({ extension: { version: 4, activeVersion: 3 } });
+  });
+
+  test("the scan reports each use of swarm that it cannot map, and no harmless one", () => {
+    const unmapped = (source: string) => scanRuntimeOperations({ "hooks.ts": source }).unmapped;
+    for (const source of [
+      "const s = ctx.swarm; s.task_list({})",
+      "ctx.swarm[method]({})",
+      'ctx["swarm"].task_list({})',
+      "ctx[key].task_list({})",
+      "const { swarm: s } = ctx",
+      "const { db_query } = ctx.swarm",
+      "let s; ({ swarm: s } = ctx)",
+      "const q = ctx.swarm.db_query",
+      "ctx.swarm.db_query.call(null, {})",
+      "ctx.swarm.no_such_method()",
+      "elsewhere(ctx.swarm)",
+      "function h(sdk: Swarm) { sdk.task_list({}) } h(ctx.swarm)",
+      "const h = (...swarm) => swarm[0]; h(ctx.swarm)",
+      "function h(swarm) {} { const h = (s) => s.task_list({}); h(ctx.swarm) }",
+      GATE_STATS,
+      'ctx.swarm.kv_get({ key: "k" })',
+      "ctx.swarm.kv_get(options)",
+      'ctx.swarm.kv_get({ namespace: "ext:a", ...options })',
+      'ctx.swarm.kv_get({ namespace: `ext:${name}`, key: "k" })',
+      "ctx.swarm.memory_search({ scope })",
+      "ctx.swarm.memory_search(options)",
+    ]) {
+      expect([source, unmapped(source).length > 0]).toEqual([source, true]);
+    }
+    for (const source of [
+      "const swarm = ctx.swarm; swarm.task_list({})",
+      "const { swarm } = ctx; swarm.task_list({})",
+      "function h(c: ApiCtx) { return c.swarm.task_list({}) } h(ctx)",
+      "const h = async (swarm: Swarm, id: string) => swarm.task_get({ id }); h(ctx.swarm, id)",
+      'import type { SwarmSdk } from "swarm-sdk"; type S = ApiCtx["swarm"]; type T = typeof ctx.swarm',
+      "await Promise.all([(ctx.swarm as any)!.db_query({}), ctx.swarm?.task_list?.({})])",
+      'const NS = "ext:a"; ctx.swarm.kv_get({ namespace: NS, key })',
+      'ctx.swarm.memory_search({ query, scope: "all" })',
+      'log({ scope: "swarm" }); // ctx.swarm[x]',
+    ]) {
+      expect([source, unmapped(source)]).toEqual([source, []]);
+    }
+  });
+
   test("force keeps its meaning: it activates and grants nothing", async () => {
     const id = await principalInstall("keep-force", [DB_QUERY]);
     await disableExtension(id);
@@ -1535,6 +1621,25 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     await installInline(lead(), await bundle("removed-staged", [CONFIG_GET], "1.2.0"));
     expect(await operations(id, 1)).toEqual(["db-query", "get-config"]);
     expect((await activate(lead(), id, 3)).body.operations).toEqual(["get-config"]);
+  });
+
+  test("the complete list that an admin writes for a staged version wins", async () => {
+    const id = await principalInstall("put-staged", [DB_QUERY, CONFIG_GET]);
+    await disableExtension(id);
+    const calls = [DB_QUERY, CONFIG_GET];
+    await installInline(lead(), await bundle("put-staged", calls, "1.1.0"));
+    const { contentHash } = (await getExtensionVersion(id, 2))!;
+    const target = { extensionId: id, version: 2, contentHash, actor: ADMIN };
+    await replaceRuntimeGrants({ ...target, operations: ["db-query"] });
+    // Version 1 still holds get-config, and version 2 never had it: the list left it out.
+    expect(await operations(id, 1)).toEqual(["db-query", "get-config"]);
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["get-config"]);
+    // A list that names it grants it.
+    await replaceRuntimeGrants({ ...target, operations: ["db-query", "get-config"] });
+    expect((await activate(lead(), id, 2)).status).toBe(200);
+    expect(await operations(id, 2)).toEqual(["db-query", "get-config"]);
   });
 
   test("a removal on a legacy extension counts, by PATCH, PUT and DELETE", async () => {

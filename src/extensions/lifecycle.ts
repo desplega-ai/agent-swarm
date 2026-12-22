@@ -253,6 +253,7 @@ export async function disableExtension(
  * operation that no grant allows (`unsupported`), or one that the extension does not have yet,
  * while the caller may not grant and the version is not catalog content. Nothing changed. An
  * admin grants them, or activate with `force`.
+ * Without consent, a call that the scan cannot match to a grant (`unmapped`) refuses it too.
  * `granted` is the current grant list of the version, to show: a client adds grants with a
  * change (PATCH), never with a replace built from it.
  * `ungranted` is what its code uses without a grant now: `force` grants none of it.
@@ -364,15 +365,15 @@ export async function activateVersionWithGrants(
   }
   const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
   // The operations to grant: the ungranted ones, never an unsupported one.
-  const ungranted = missing.length
-    ? ((await versionRuntimeOperations(id, version))?.ungranted ?? [])
-    : [];
+  const code = missing.length > 0 ? await versionRuntimeOperations(id, version) : null;
+  const ungranted = code?.ungranted ?? [];
+  const unmapped = code?.unmapped ?? [];
   const neededGated = gatedMemoryWriteOperations(ungranted);
   const modifiedMemoryScripts =
     runsAsExtension && neededGated.length > 0 ? await modifiedSeededMemoryReaderScripts() : [];
   // The catalog check reads the content itself, not only the hash stored next to it.
   const consent =
-    opts.grant && ungranted.length > 0
+    opts.grant && ungranted.length + unmapped.length > 0
       ? grantConsent(
           current.name,
           snapshotContentHash(current.source, snapshot),
@@ -386,8 +387,8 @@ export async function activateVersionWithGrants(
       ? []
       : (await keptRuntimeGrants(current, ungranted))
           .map((grant) => grant.operation)
-          .filter((operation) => ungranted.includes(operation))
-          .filter((operation) => !modifiedMemoryScripts.length || !neededGated.includes(operation));
+          .filter((name) => ungranted.includes(name))
+          .filter((name) => !modifiedMemoryScripts.length || !neededGated.includes(name));
   const grantPlan = plannedRuntimeGrants(
     version,
     existingGranted,
@@ -399,21 +400,17 @@ export async function activateVersionWithGrants(
   // Another version would run as the extension: refuse while its code uses operations that it
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
-    const left = missing.filter((operation) => !grantPlan.operations.includes(operation));
+    // The legacy agent may make a call that the scan cannot match, and the extension may not: a
+    // `pre` hook would then stop to block. Only consent activates such a version.
+    const settled = consent ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
+    const left = missing.filter((operation) => !settled.includes(operation));
     if (left.length > 0) {
-      const now = await versionRuntimeOperations(id, version);
       const detail =
         grantPlan.skipped ??
         (modifiedMemoryScripts.length > 0
           ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
           : null);
-      throw new ExtensionGrantsMissingError(
-        version,
-        left,
-        now?.granted ?? [],
-        now?.ungranted ?? [],
-        detail,
-      );
+      throw new ExtensionGrantsMissingError(version, left, code?.granted ?? [], ungranted, detail);
     }
   }
 
@@ -486,12 +483,8 @@ export async function activateVersionWithGrants(
           policy: txPolicy,
           builtinMeta: txBuiltinMeta,
         });
-        return {
-          extension: row,
-          autoGranted,
-          carriedGrants,
-          autoGrantSkipped: grantPlan.skipped,
-        };
+        const autoGrantSkipped = grantPlan.skipped;
+        return { extension: row, autoGranted, carriedGrants, autoGrantSkipped };
       }),
     );
     if (!activated)
