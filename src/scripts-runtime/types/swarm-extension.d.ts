@@ -137,6 +137,7 @@ declare module "swarm-extension" {
             | "amp"
             | "devin"
             | "acp"
+            | "vibe"
             | undefined;
           leadOnly?: boolean | undefined;
         }
@@ -341,6 +342,7 @@ declare module "swarm-extension" {
       | "amp"
       | "devin"
       | "acp"
+      | "vibe"
       | undefined;
     providerMeta?: Record<string, unknown> | undefined;
     harnessVariant?: string | undefined;
@@ -365,6 +367,7 @@ declare module "swarm-extension" {
             | "amp"
             | "devin"
             | "acp"
+            | "vibe"
             | undefined;
           leadOnly?: boolean | undefined;
         }

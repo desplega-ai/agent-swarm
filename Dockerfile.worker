@@ -786,6 +786,26 @@ RUN case "$TARGETARCH" in \
     && GROK_HOME=/tmp/grok-home GROK_DISABLE_AUTOUPDATER=1 /usr/local/bin/grok --version | grep -q "^grok ${GROK_VERSION} " \
     && rm -rf /tmp/grok.tgz /tmp/grok.br /tmp/grok-home /root/.cache /root/.grok
 
+# Mistral Vibe ACP server (`vibe-acp`, Apache-2.0), the `vibe` harness: the
+# release's PyInstaller bundle (binary plus _internal/), verified against the
+# pinned SHA-512, under /opt with a symlink on PATH. Bump VIBE_VERSION and both
+# pins together.
+ARG VIBE_VERSION=3.2.7
+ARG VIBE_SHA512_AMD64=b6cdc74529b4f4176ea2f027cf70ae8bad3f449eb67e2fd9aa5c5be66467af4353dd93a632e80c4f7e7cff38a7a698b900335963330c045ed2d14fdb5577444f
+ARG VIBE_SHA512_ARM64=6a05ef3822b719ee91802da79e5f24c830cc4050ce34381e9698133c80d53b1d8e75bdc0fbb709cd3a2e4119d8b05911d4c75029b16020406fe7e41423328f3b
+RUN case "$TARGETARCH" in \
+      amd64) vibe_arch=x86_64; vibe_sha512="$VIBE_SHA512_AMD64" ;; \
+      arm64) vibe_arch=aarch64; vibe_sha512="$VIBE_SHA512_ARM64" ;; \
+      *) echo "Unsupported vibe architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://github.com/mistralai/mistral-vibe/releases/download/v${VIBE_VERSION}/vibe-acp-linux-${vibe_arch}-${VIBE_VERSION}.tar.gz" -o /tmp/vibe.tgz \
+    && echo "${vibe_sha512}  /tmp/vibe.tgz" | sha512sum -c - \
+    && mkdir -p /opt/vibe-acp \
+    && tar -xzf /tmp/vibe.tgz --no-same-owner -C /opt/vibe-acp \
+    && ln -sf /opt/vibe-acp/vibe-acp /usr/local/bin/vibe-acp \
+    && HOME=/tmp/vibe-home VIBE_HOME=/tmp/vibe-home /usr/local/bin/vibe-acp --version | grep -qx "vibe-acp ${VIBE_VERSION}" \
+    && rm -rf /tmp/vibe.tgz /tmp/vibe-home
+
 # Gemini CLI (Apache-2.0) for HARNESS_PROVIDER=acp with ACP_TARGET=gemini; the
 # adapter launches `gemini --acp`. Its own prefix keeps the ~100 MB install out
 # of the shared global-deps layer. Lifecycle scripts are not needed for ACP.

@@ -63,6 +63,8 @@ const ADAPTERS: Record<string, Adapter> = {
   fx: normalizeAcp,
   // Antigravity runs native `agy --output-format stream-json`.
   antigravity: normalizeAntigravity,
+  // Vibe runs on the ACP client (`vibe-acp`), so its session logs are ACP updates.
+  vibe: normalizeAcp,
 };
 
 export function normalizeSessionLogs(logs: SessionLogRecord[]): TranscriptParseResult {
