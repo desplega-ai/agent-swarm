@@ -3651,7 +3651,7 @@ export interface RateLimitWindow {
     Record<"durationMins" | "resetsAt" | "label" | "normalModelSlug", string>
   >;
   durationMins?: number;
-  source?: "claude" | "codex" | "antigravity";
+  source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
   limitId?: string;
   label?: string;
   /** Display metadata only: it does not prove which models the quota charges. */
