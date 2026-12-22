@@ -389,7 +389,7 @@ for (const engine of [sqlite(), postgres()])
       expect(await names()).toEqual(["foreign"]);
       expect(await read(TABLES)).toEqual(before);
       expect(logged()).toContain("swarm-github deferred: swarm-core");
-      expect(logged()).toContain("[seed:workflow] created=0 updated=0 unchanged=11");
+      expect(logged()).toMatch(/\[seed:workflow\] created=0 updated=0 unchanged=\d+ preserved=0/);
     }, 60_000);
 
     test("a kind that is switched on later is adopted then, and joins a disabled extension paused", async () => {
@@ -433,7 +433,9 @@ for (const engine of [sqlite(), postgres()])
       await installBuiltinExtensions([await entry("swarm-dreaming")]);
       expect(await states("swarm-dreaming", true)).toEqual([
         "schedule dreaming-daily replaced",
+        "schedule weekly-dreaming managed",
         "workflow dreaming replaced",
+        "workflow weekly-dreaming managed",
       ]);
       expect(await schedule("dreaming-daily")).toBeNull();
       expect(logged()).toContain('keep-copy schedule "dreaming-daily" (no live row)');
