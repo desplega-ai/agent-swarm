@@ -2015,7 +2015,6 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "The remote registry that the marketplace lists extensions from. Only an admin can install one, and only an admin can change this URL: an installed extension runs as trusted code in the API process. Leave blank to turn the registry off.",
         kind: "string",
         defaultValue: "https://registry.agent-swarm.dev",
-        placeholder: "https://registry.agent-swarm.dev",
         docsUrl: `${DOCS}guides/extensions#remote-registry`,
       },
       {

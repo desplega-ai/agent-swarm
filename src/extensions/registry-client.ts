@@ -75,9 +75,8 @@ async function request<T>(
   const parsed = schema.safeParse(JSON.parse(await readText(response)));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    throw new Error(
-      `its answer does not match the contract (${issue?.path.join(".")}: ${issue?.message})`,
-    );
+    const field = issue?.path.join(".") || "answer";
+    throw new Error(`its answer does not match the contract (${field}: ${issue?.message})`);
   }
   return parsed.data;
 }
@@ -109,13 +108,6 @@ async function registryGet<T>(path: string, schema: z.ZodType<T>): Promise<T> {
   }
 }
 
-function mismatch(name: string): ExtensionRegistryError {
-  return new ExtensionRegistryError(
-    "registry_unavailable",
-    `The extension registry is unavailable: it answered with another extension than "${name}".`,
-  );
-}
-
 export async function listRegistryExtensions(
   query: RegistryListExtensionsQuery,
 ): Promise<RegistryExtensionSummary[]> {
@@ -123,27 +115,26 @@ export async function listRegistryExtensions(
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) params.set(key, String(value));
   }
-  const path = params.size > 0 ? `?${params}` : "";
-  return (await registryGet(path, RegistryExtensionListResponseSchema)).extensions;
+  return (await registryGet(`?${params}`, RegistryExtensionListResponseSchema)).extensions;
 }
 
-export async function getRegistryExtension(name: string): Promise<RegistryExtensionDetail> {
-  const detail = await registryGet(`/${name}`, RegistryExtensionDetailSchema);
-  if (detail.name !== name) throw mismatch(name);
-  return detail;
+export function getRegistryExtension(name: string): Promise<RegistryExtensionDetail> {
+  return registryGet(
+    `/${name}`,
+    RegistryExtensionDetailSchema.refine((detail) => detail.name === name, "another extension"),
+  );
 }
 
 /** The manifest and files of one version. The caller checks the content hash. */
-export async function getRegistryExtensionVersion(
+export function getRegistryExtensionVersion(
   name: string,
   version: string,
 ): Promise<RegistryExtensionVersionResponse> {
-  const answer = await registryGet(
+  return registryGet(
     `/${name}/versions/${encodeURIComponent(version)}`,
-    RegistryExtensionVersionResponseSchema,
+    RegistryExtensionVersionResponseSchema.refine(
+      ({ manifest }) => manifest.name === name && manifest.version === version,
+      "another extension or version",
+    ),
   );
-  if (answer.manifest.name !== name || answer.manifest.version !== version) {
-    throw mismatch(`${name}@${version}`);
-  }
-  return answer;
 }

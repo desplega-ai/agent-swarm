@@ -264,8 +264,11 @@ export const extensionRegistry: Scenario = {
       expectStatus(stale, [409], "install with the hash of another content");
       answer = () => jsonResponse({ ...v1, files: { "hooks.ts": "export default () => {};\n" } });
       const swapped = await install(v1);
+      answer = () => jsonResponse(v2);
+      const other = await install({ ...v1, contentHash: v2.contentHash });
       answer = null;
       expectStatus(swapped, [409], "install of files that changed under the same hash");
+      expectStatus(other, [503], "an answer that holds another version");
       for (const response of [stale, swapped]) {
         expect(
           asRecord(response.json).error === "registry_content_mismatch",

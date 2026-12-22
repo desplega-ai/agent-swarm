@@ -838,9 +838,8 @@ async function refuseRegistryInstall(
   agentId: string | undefined,
   name: string,
 ): Promise<boolean> {
-  const principal = await extensionPrincipal(req, agentId);
   const isAdmin = can({
-    principal,
+    principal: await extensionPrincipal(req, agentId),
     verb: "extension.grant",
     resource: { kind: "none" },
     source: "http",
@@ -1061,11 +1060,11 @@ export async function handleExtensions(
       return true;
     }
     if (!parsed) return true;
-    const { registry } = parsed.body;
+    const { template: templateName, registry } = parsed.body;
+    const { manifest: inlineManifest, files: inlineFiles } = parsed.body;
     if (registry && (await refuseRegistryInstall(req, res, agentId, registry.name))) return true;
     // An install creates the extension's workflow, schedule and skill.
     if (await refuseRestrictedWrite(req, res, agentId, "workflow.write.any")) return true;
-    const { template: templateName, manifest: inlineManifest, files: inlineFiles } = parsed.body;
     let source: { manifest: ExtensionManifest; files: Record<string, string> };
     let installSource: "catalog" | "registry" | "inline";
     if (inlineManifest !== undefined && inlineFiles !== undefined) {
