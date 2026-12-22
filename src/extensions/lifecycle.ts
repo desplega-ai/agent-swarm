@@ -71,7 +71,13 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "./runtime-grants";
-import { createExtensionSetupTask } from "./setup-task";
+import {
+  forgetSetupScriptRun,
+  isSetupScriptStale,
+  setupScriptsMayRun,
+  startExtensionSetup,
+  stopSetupScripts,
+} from "./setup-script";
 
 const EXTENSION_RELOAD_INTERVAL_MS = 30_000;
 
@@ -94,6 +100,7 @@ export class ExtensionLifecycleError extends Error {
 
 export function setExtensionLoopbackBaseUrl(url: string): void {
   loopbackBaseUrl = url;
+  setupScriptsMayRun();
 }
 
 export function getExtensionLoopbackBaseUrl(): string {
@@ -163,7 +170,12 @@ async function recordLifecycleRequest(
 
 export async function enableExtension(
   id: string,
-  opts: { by?: string | null; agentId?: string; deferSetupTask?: boolean } = {},
+  opts: {
+    by?: string | null;
+    agentId?: string;
+    /** `defer`: the caller starts the setup later. `no-retry`: a failed setup script stays failed. */
+    setup?: "defer" | "no-retry";
+  } = {},
 ): Promise<Extension> {
   initExtensionPostBridge();
   let record = await getExtensionById(id);
@@ -202,9 +214,10 @@ export async function enableExtension(
     await removeRegistered(id);
     throw error;
   }
-  // After the enable is stored: a failed task never fails or undoes it.
-  const setupTaskId = opts.deferSetupTask ? undefined : await createExtensionSetupTask(id);
-  return setupTaskId ? { ...enabled, setupTaskId } : enabled;
+  // After the enable is stored: a failed setup never fails or undoes it.
+  if (opts.setup === "defer") return enabled;
+  await startExtensionSetup(id, opts.setup !== "no-retry");
+  return (await getExtensionById(id)) ?? enabled;
 }
 
 /** Store the enabled state. A row that already holds it stays as it is, also its `updatedAt`. */
@@ -266,7 +279,7 @@ async function stopEnabledExtension(
     updatedBy: opts.by,
   });
   if (!disabled) throw new ExtensionLifecycleError("Extension not found", 404);
-  return disabled;
+  return await forgetSetupScriptRun(disabled);
 }
 
 /**
@@ -275,7 +288,8 @@ async function stopEnabledExtension(
  * operation that no grant allows (`unsupported`), or one that the extension does not have yet,
  * while the caller may not grant and the version is not catalog content. Nothing changed. An
  * admin grants them, or activate with `force`.
- * Without consent, a call that the scan cannot match to a grant (`unmapped`) refuses it too.
+ * A call that the scan cannot match to a grant (`unmapped`) refuses it too without consent, and
+ * on the first upgrade of a legacy installation also with consent.
  * `granted` is the current grant list of the version, to show: a client adds grants with a
  * change (PATCH), never with a replace built from it.
  * `ungranted` is what its code uses without a grant now: `force` grants none of it.
@@ -438,12 +452,20 @@ export async function activateVersionWithGrants(
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
     // The legacy agent may make a call that the scan cannot match, and the extension may not: a
-    // `pre` hook would then stop to block. Only consent activates such a version.
-    const settled = consent ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
+    // `pre` hook would then stop to block. Only consent activates such a version, and on the move
+    // of a legacy installation to principal mode, which no rollback undoes, only `force`.
+    const isFirstUpgrade = current.identityMode === "legacy";
+    const settled =
+      consent && !isFirstUpgrade ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
     const left = missing.filter((operation) => !settled.includes(operation));
     if (left.length > 0) {
-      const less = current.identityMode === "legacy" ? left.filter(reachesLessThanLegacy) : [];
+      const less = isFirstUpgrade ? left.filter(reachesLessThanLegacy) : [];
       const detail = [
+        ...(isFirstUpgrade && left.some((operation) => unmapped.includes(operation))
+          ? [
+              "No grant can be matched to some of these calls, and a rollback does not undo this first upgrade. Change them and install a new version.",
+            ]
+          : []),
         ...(less.length > 0 ? [`${less.map(withReachReason).join("; ")}.`] : []),
         grantPlan.skipped ??
           (modifiedMemoryScripts.length > 0
@@ -862,7 +884,7 @@ async function syncEnabledExtensions(extensions: Extension[]): Promise<void> {
     if (!registered && attemptedFingerprints.get(extension.id) === fingerprint) continue;
     attemptedFingerprints.set(extension.id, fingerprint);
     try {
-      await enableExtension(extension.id);
+      await enableExtension(extension.id, { setup: "no-retry" });
     } catch (error) {
       console.error(
         `[extensions] Reload failed for ${extension.name}:`,
@@ -879,7 +901,10 @@ async function pollForExtensionChanges(): Promise<void> {
     lastObservedUpdate = observedUpdate;
     await syncEnabledExtensions(extensions);
   }
-  for (const extension of extensions) await pruneExtensionRuns(extension.id);
+  for (const extension of extensions) {
+    await pruneExtensionRuns(extension.id);
+    if (isSetupScriptStale(extension.setupScript)) await startExtensionSetup(extension.id);
+  }
 }
 
 function startReloadPoll(): void {
@@ -919,7 +944,7 @@ export async function loadEnabledExtensions(): Promise<void> {
     if (!extension.enabled) continue;
     attemptedFingerprints.set(extension.id, extensionFingerprint(extension));
     try {
-      await enableExtension(extension.id, { deferSetupTask: true });
+      await enableExtension(extension.id, { setup: "defer" });
     } catch (error) {
       console.error(
         `[extensions] Load failed for ${extension.name}:`,
@@ -929,7 +954,7 @@ export async function loadEnabledExtensions(): Promise<void> {
   }
   // Only now: the `pre.task.create` hooks of every extension are registered.
   for (const extension of extensions) {
-    if (extension.enabled) await createExtensionSetupTask(extension.id);
+    if (extension.enabled) await startExtensionSetup(extension.id);
   }
   lastObservedUpdate = maxUpdatedAt(await listExtensions());
   startReloadPoll();
@@ -942,6 +967,7 @@ export async function stopExtensionRuntime(): Promise<void> {
     reloadTimer = undefined;
   }
   await pollInFlight;
+  await stopSetupScripts();
   loopbackBaseUrl = undefined;
   teardownExtensionPostBridge();
   for (const loaded of listRegistered()) await removeRegistered(loaded.record.id);

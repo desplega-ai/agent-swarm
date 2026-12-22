@@ -20,14 +20,26 @@ import { Cleanup, registerLead, registerWorker } from "./platformb-helpers";
  * The SSRF guard allows loopback only because the SUT runs with NODE_ENV=test.
  */
 
-function release(name: string, version: string, prompt?: string) {
+function release(name: string, version: string, prompt?: string, script?: string) {
   const manifest = ExtensionManifestSchema.parse({
     name,
     description: "Registry probe",
     version,
     runtime: "api",
-    ...(prompt ? { setup: { task: "prompts/setup.md" } } : {}),
-    assets: { hooks: "hooks.ts" },
+    ...(prompt || script
+      ? {
+          setup: {
+            ...(script ? { script: { name: script, args: { days: 7 } } } : {}),
+            ...(prompt ? { task: "prompts/setup.md" } : {}),
+          },
+        }
+      : {}),
+    assets: {
+      hooks: "hooks.ts",
+      ...(script
+        ? { scripts: [{ name: script, file: "scripts/prepare.ts", description: "Prepare" }] }
+        : {}),
+    },
   });
   const files: Record<string, string> = {
     "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
@@ -43,6 +55,7 @@ const extension: SwarmExtension = (api) => {
 export default extension;
 `,
     ...(prompt ? { "prompts/setup.md": prompt } : {}),
+    ...(script ? { "scripts/prepare.ts": "export default async () => ({});\n" } : {}),
   };
   return { manifest, files, contentHash: bundleContentHash(manifest, files) };
 }
@@ -75,6 +88,9 @@ export const extensionRegistry: Scenario = {
     const v1 = release(name, "1.0.0");
     const v2 = release(name, "1.1.0");
     const withSetup = release(name, "1.2.0", "<b>Ask</b> a person for the list.\n");
+    const script = `${name}-prepare`;
+    const onlyScript = release(name, "1.3.0", undefined, script);
+    const both = release(name, "1.4.0", "Ask a person for the list.\n", script);
     let latest = v1;
     let answer: ((request: MockRequest) => Response) | null = null;
     const registry = startMockServer((request) => {
@@ -93,7 +109,7 @@ export const extensionRegistry: Scenario = {
           ],
         });
       }
-      const asked = [v1, v2, withSetup].find(
+      const asked = [v1, v2, withSetup, onlyScript, both].find(
         ({ manifest }) => request.path === `/v1/extensions/${name}/versions/${manifest.version}`,
       );
       return asked ? jsonResponse(asked) : jsonResponse({ error: "not found" }, 404);
@@ -255,6 +271,14 @@ export const extensionRegistry: Scenario = {
       await expectSetup(`${JSON.stringify({ task: prompt })} in 2`, "the prompt of the version");
       withSetup.files["prompts/setup.md"] = "Other text than the hash covers.";
       await expectSetup('{"task":null} in 2', "content of another hash is not shown");
+      const shownScript = `"script":${JSON.stringify({ name: script })}`;
+      latest = onlyScript;
+      await expectSetup(`{${shownScript}} in 1`, "only a script: no task, no request for files");
+      latest = both;
+      const bothPrompt = JSON.stringify(both.files["prompts/setup.md"]);
+      await expectSetup(`{${shownScript},"task":${bothPrompt}} in 2`, "the script and the prompt");
+      both.files["prompts/setup.md"] = "Other text than the hash covers.";
+      await expectSetup(`{${shownScript},"task":null} in 2`, "the script without its prompt");
       latest = v1;
 
       for (const missing of [`${name}-missing`, "task-digest"]) {

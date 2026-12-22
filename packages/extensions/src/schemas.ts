@@ -339,13 +339,25 @@ const ExtensionManifestBaseSchema = z
     // An object, not a list of steps: a later key needs no order or partial-failure rules.
     setup: z
       .object({
-        task: ExtensionBundlePathSchema.describe(
+        script: z
+          .object({
+            name: z.string().min(1).describe("The name of a script in `assets.scripts`."),
+            args: z.record(z.string(), z.unknown()).optional().describe("Fixed arguments."),
+          })
+          .strict()
+          .optional()
+          .describe(
+            "A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat.",
+          ),
+        task: ExtensionBundlePathSchema.optional().describe(
           "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
         ),
       })
       .strict()
       .optional()
-      .describe("One-time setup of an installation, run at its first enable."),
+      .describe(
+        "One-time setup of an installation, run at its first enable. Needs `script`, `task` or both.",
+      ),
     homepage: z.string().url().optional(),
     author: z.string().min(1).optional(),
     toolSources: z
@@ -375,7 +387,10 @@ function refineExtensionManifest(
       message: "An extension needs hooks or at least one asset",
     });
   }
-  if (manifest.setup !== undefined && !manifest.setup.task.endsWith(".md")) {
+  if (manifest.setup && !manifest.setup.script && manifest.setup.task === undefined) {
+    ctx.addIssue({ code: "custom", path: ["setup"], message: "setup needs a script or a task" });
+  }
+  if (manifest.setup?.task !== undefined && !manifest.setup.task.endsWith(".md")) {
     ctx.addIssue({
       code: "custom",
       path: ["setup", "task"],
@@ -398,6 +413,14 @@ function refineExtensionManifest(
   for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
     checkName("script", script.name, ["assets", "scripts", index, "name"]);
     scriptNames.add(script.name);
+  }
+  const setupScript = manifest.setup?.script?.name;
+  if (setupScript !== undefined && !scriptNames.has(setupScript)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["setup", "script", "name"],
+      message: `setup script "${setupScript}" is not declared in assets.scripts`,
+    });
   }
   for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
     checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);

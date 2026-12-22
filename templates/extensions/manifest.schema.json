@@ -283,18 +283,38 @@
       "additionalProperties": false
     },
     "setup": {
-      "description": "One-time setup of an installation, run at its first enable.",
+      "description": "One-time setup of an installation, run at its first enable. Needs `script`, `task` or both.",
       "type": "object",
       "properties": {
+        "script": {
+          "description": "A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The name of a script in `assets.scripts`."
+            },
+            "args": {
+              "description": "Fixed arguments.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
         "task": {
+          "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
           "type": "string",
-          "minLength": 1,
-          "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text."
+          "minLength": 1
         }
       },
-      "required": [
-        "task"
-      ],
       "additionalProperties": false
     },
     "homepage": {

@@ -9,10 +9,10 @@ import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
 import type { MarketplacePackage } from "./marketplace-data";
 
-/** `null`: enabling sends nothing. `unknown`: the server did not say. `undefined`: it loads. */
+/** `null`: enabling runs no setup. `unknown`: the server did not say. `undefined`: it loads. */
 type SetupState = ExtensionSetup | "unknown" | null | undefined;
 
-/** What enabling the extension sends to the Lead, for the version that an enable would run. */
+/** The one-time setup that enabling the extension runs, for the version that an enable would run. */
 export function usePackageSetup(pkg: MarketplacePackage | undefined) {
   const queryClient = useQueryClient();
   const fromRegistry = pkg?.origin === "registry" && !pkg.installed;
@@ -50,33 +50,45 @@ function settled(
   return query.isError ? "unknown" : undefined;
 }
 
-/** Says, before the enable, that it sends instructions to the Lead, and shows them. */
+/** Says, before the enable, that it runs a script, sends instructions to the Lead, or both. */
 export function SetupNote({ setup, onRetry }: { setup: SetupState; onRetry: () => void }) {
   if (!setup) return null;
-  const unknown = setup === "unknown";
-  const prompt = unknown ? null : setup.task?.trim();
+  if (setup === "unknown") {
+    return (
+      <AlertCallout
+        tone="warning"
+        role="note"
+        title="Enabling it may run a script or send instructions to the Lead"
+        action={<RetryButton onClick={onRetry} />}
+      >
+        The setup of this version did not load, so it cannot be shown here.
+      </AlertCallout>
+    );
+  }
+  const { script, task } = setup;
+  const sendsTask = task !== undefined;
+  const prompt = task?.trim();
   return (
     <AlertCallout
       tone="warning"
       role="note"
-      title={
-        unknown
-          ? "Enabling it may send instructions to the Lead"
-          : "Enabling it sends instructions to the Lead"
-      }
-      action={
-        prompt ? undefined : (
-          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
-        )
-      }
+      title={`Enabling it ${[script && "runs a setup script", sendsTask && "sends instructions to the Lead"].filter(Boolean).join(" and ")}`}
+      action={sendsTask && !prompt ? <RetryButton onClick={onRetry} /> : undefined}
     >
-      {unknown
-        ? "The setup of this version did not load, so it cannot be shown here."
-        : prompt
-          ? "The Lead gets this text as a task the first time the extension is enabled:"
-          : "The Lead gets a task the first time the extension is enabled. Its prompt could not be shown."}
+      {script ? (
+        <p>
+          The script <code className="font-mono break-all">{script.name}</code> runs once, the first
+          time the extension is enabled. It has only the permissions of the extension.
+        </p>
+      ) : null}
+      {sendsTask ? (
+        <p>
+          {script
+            ? "When the script succeeds, the Lead gets "
+            : "The first time the extension is enabled, the Lead gets "}
+          {prompt ? "this text as a task:" : "a task. Its prompt could not be shown."}
+        </p>
+      ) : null}
       {prompt ? (
         // Third-party text: all of it, as plain text. Markdown would hide its comments and load its images.
         <section
@@ -87,5 +99,13 @@ export function SetupNote({ setup, onRetry }: { setup: SetupState; onRetry: () =
         </section>
       ) : null}
     </AlertCallout>
+  );
+}
+
+function RetryButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button type="button" size="sm" variant="outline" onClick={onClick}>
+      Try again
+    </Button>
   );
 }

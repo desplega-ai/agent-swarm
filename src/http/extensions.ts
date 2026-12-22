@@ -46,6 +46,7 @@ import {
   getExtensionCatalog,
 } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
+import { createHeldUpgradeTask } from "../extensions/held-upgrade-task";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
 import {
   activateVersionWithGrants,
@@ -84,7 +85,7 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
-import { activeExtensionSetup, extensionSetup } from "../extensions/setup-task";
+import { extensionSetup, pendingExtensionSetup } from "../extensions/setup-task";
 import {
   can,
   decide,
@@ -178,7 +179,7 @@ const VersionRuntimeOperationsSchema = z
     unmapped: z
       .array(z.string())
       .describe(
-        "Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. Without consent, a version with one stays staged.",
+        "Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. A version with one stays staged without consent, and also with consent on the first upgrade of a legacy installation.",
       ),
   })
   .openapi("ExtensionVersionRuntimeOperations");
@@ -198,7 +199,7 @@ const CarriedGrantsSchema = z
 const WaitingOperationsSchema = z
   .array(z.string())
   .describe(
-    "Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, the unsupported ones, and without consent the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`). For a legacy installation, an operation that reaches less as an extension waits too, also when the active version uses it, and its entry is `name (reason)`. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant.",
+    "Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, the unsupported ones, and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) without consent, or on the first upgrade of a legacy installation. For a legacy installation, an operation that reaches less as an extension waits too, also when the active version uses it, and its entry is `name (reason)`. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant.",
   );
 
 const AutoGrantSkippedSchema = z
@@ -215,7 +216,7 @@ const installRoute = route({
   operationId: "extensions_install",
   summary: "Install an extension from the catalog, the registry or inline",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to, or when nobody consented and its code makes a call that the scan cannot match to a grant, or, on the first upgrade of a legacy installation, uses an operation that reaches less as an extension (`waitingOperations` names them all). An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to, or when nobody consented and its code makes a call that the scan cannot match to a grant, or, on the first upgrade of a legacy installation, uses an operation that reaches less as an extension (`waitingOperations` names them all). On that first upgrade, a call that the scan cannot match keeps the version staged for an admin too, because no rollback undoes the move to `principal`. When someone other than a Lead installed it, the Lead gets one task to repair such calls and the unsupported ones. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -255,7 +256,19 @@ const installRoute = route({
 
 const ExtensionSetupSchema = z
   .object({
-    task: z.string().nullable().describe("The prompt text. Null when it could not be read."),
+    script: z
+      .object({ name: z.string() })
+      .optional()
+      .describe(
+        "The script of the extension that runs once, as the extension, before the task. Absent when no script runs.",
+      ),
+    task: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "The prompt text of the Lead's task. Null when it could not be read. Absent when the Lead gets no task.",
+      ),
   })
   .openapi("ExtensionSetup");
 
@@ -275,7 +288,7 @@ const ExtensionCatalogItemSchema = z
       .describe("The extension is installed from the catalog with an older version."),
     listing: ResolvedExtensionListingSchema,
     setup: ExtensionSetupSchema.nullable().describe(
-      "The instructions that the first enable of this version sends to the Lead. Null when it sends none.",
+      "What the first enable of this version does once: run a script, send a task to the Lead, or both. Null when it does neither.",
     ),
   })
   .openapi("ExtensionCatalogItem");
@@ -372,7 +385,7 @@ const registryDetailRoute = route({
         readme: z.string().nullable(),
         versions: z.array(RegistryExtensionVersionSchema),
         setup: ExtensionSetupSchema.nullable().describe(
-          "The instructions that the first enable of the latest version sends to the Lead, read from the files of that version after the content hash check. Null when it sends none.",
+          "What the first enable of the latest version does once: run a script, send a task to the Lead, or both. The prompt comes from the files of that version after the content hash check. Null when it does neither.",
         ),
       }).openapi("ExtensionRegistryDetail"),
     },
@@ -445,7 +458,7 @@ const getRoute = route({
             "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
           ),
         setup: ExtensionSetupSchema.nullable().describe(
-          "The instructions that enabling the active version sends to the Lead. Null when it sends none, or when this installation already sent them.",
+          "What is left of the one-time setup of the active version: the next enable runs the script, sends the task to the Lead, or both. Null when there is no setup, or when it is done.",
         ),
         runtimeOperations: z
           .object({
@@ -603,7 +616,7 @@ const activateVersionRoute = route({
   operationId: "extensions_activate_version",
   summary: "Activate an extension version",
   description:
-    "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet), or without consent with a call that the scan cannot match to a grant, is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
+    "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet), or with a call that the scan cannot match to a grant (without consent, or when the activation moves a legacy installation to principal mode), is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
   tags: ["Extensions"],
   params: idParamsSchema,
   body: z
@@ -644,7 +657,7 @@ const activateVersionRoute = route({
           .array(z.string())
           .optional()
           .describe(
-            "The operations that the version's code uses and that it would not be granted: the unsupported ones, and when nobody consents the ungranted ones and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`)",
+            "The operations that the version's code uses and that it would not be granted: the unsupported ones, the ungranted ones when nobody consents, and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) when nobody consents or the activation moves a legacy installation to principal mode",
           ),
         granted: z
           .array(z.string())
@@ -856,7 +869,7 @@ function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | unde
       row.source !== "registry" &&
       isOlder(row, entry.manifest.version),
     listing: entry.listing,
-    setup: extensionSetup(entry.manifest, entry.files),
+    setup: extensionSetup(entry.manifest.setup ?? {}, entry.files),
   };
 }
 
@@ -934,13 +947,17 @@ async function registryInstallSource(registry: NonNullable<ExtensionInstallBody[
 }
 
 /** The detail answer of the registry has no files: read the prompt from the content that an install takes. */
-async function registrySetup({ name, version, contentHash }: RegistryExtensionSummary) {
+async function registrySetup(
+  setup: NonNullable<ExtensionManifest["setup"]>,
+  { name, version, contentHash }: RegistryExtensionSummary,
+) {
+  if (setup.task === undefined) return extensionSetup(setup, {});
   try {
     const { manifest, files } = await registryInstallSource({ name, version, contentHash });
-    return extensionSetup(manifest, files);
+    return extensionSetup(manifest.setup ?? {}, files);
   } catch (error) {
     if (!(error instanceof ExtensionRegistryError)) throw error;
-    return { task: null };
+    return extensionSetup(setup, {});
   }
 }
 
@@ -1290,11 +1307,14 @@ export async function handleExtensions(
       blockedOperations.length > 0 && modifiedMemoryScripts.length > 0
         ? seededMemoryScriptGateMessage(blockedOperations, modifiedMemoryScripts)
         : null;
-    // A call that the scan cannot match to a grant may be denied: only consent lets it pass.
-    const settled = consent ? [...plan.operations, ...scanned.unmapped] : plan.operations;
+    // A call that the scan cannot match to a grant may be denied: only consent lets it pass. On
+    // the first upgrade of a legacy installation consent does not: no rollback undoes that move.
+    const isFirstUpgrade = existing?.identityMode === "legacy";
+    const settled =
+      consent && !isFirstUpgrade ? [...plan.operations, ...scanned.unmapped] : plan.operations;
     const waitingOperations = missing
       .filter((operation) => !settled.includes(operation))
-      .map((name) => (existing?.identityMode === "legacy" ? withReachReason(name) : name));
+      .map((name) => (isFirstUpgrade ? withReachReason(name) : name));
     // The operator key, dashboard users and an agent that may activate (a Lead) activate an
     // upgrade of an enabled extension that waits for no grant.
     const mayActivate = () =>
@@ -1363,6 +1383,18 @@ export async function handleExtensions(
     // install repeats its content after a rollback. Not a newer stored version.
     const installedVersion =
       (await storedVersionWithContent(extension, contentHash)) ?? extension.version;
+    const isStaged = extension.activeVersion !== installedVersion;
+    const needsRepair = [...scanned.unsupported, ...scanned.unmapped].some((call) =>
+      waitingOperations.includes(call),
+    );
+    if (extension.identityMode === "legacy" && isStaged && extension.enabled && needsRepair) {
+      await createHeldUpgradeTask({
+        extension,
+        version: installedVersion,
+        installedByAgentId: principal.kind === "agent" ? principal.agentId : undefined,
+        requestedByUserId: principal.kind === "user" ? principal.userId : undefined,
+      });
+    }
     installRoute.respond(res, 200, {
       extension: redactExtension(extension),
       manifest: validation.manifest,
@@ -1371,7 +1403,7 @@ export async function handleExtensions(
       runtimeOperations: await versionRuntimeOperations(extension.id, installedVersion),
       autoGranted: result.autoGranted,
       carriedGrants: result.carriedGrants,
-      waitingOperations: extension.activeVersion === installedVersion ? [] : waitingOperations,
+      waitingOperations: isStaged ? waitingOperations : [],
       autoGrantSkipped: plan.skipped ?? gateSkipped,
     });
     return true;
@@ -1452,7 +1484,7 @@ export async function handleExtensions(
         manifest,
         readme,
         versions,
-        setup: manifest.setup ? await registrySetup(summary) : null,
+        setup: manifest.setup ? await registrySetup(manifest.setup, summary) : null,
       });
     } catch (error) {
       respondRegistryError(res, error);
@@ -1507,7 +1539,7 @@ export async function handleExtensions(
       manifest: parseStoredExtensionManifest(extension.source, JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
-      setup: extension.setupTaskId == null ? await activeExtensionSetup(extension) : null,
+      setup: await pendingExtensionSetup(extension),
       runtimeOperations: await extensionRuntimeOperations(extension),
     });
     return true;

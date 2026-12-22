@@ -93,17 +93,35 @@ describe("extension manifest format", () => {
     ).toEqual([]);
   });
 
-  test("setup is an object with a required task and no other key", () => {
+  test("setup is an object with a script, a task or both, and no other key", () => {
     const withSetup = (extra: Record<string, unknown>) => issues({ ...base(), ...extra });
     expect(withSetup({ setup: { task: "prompts/setup.md" } })).toEqual([]);
-    expect(withSetup({ setup: {} }).length).toBeGreaterThan(0);
-    expect(withSetup({ setup: { task: "prompts/setup.md", script: "x" } })).toContain(
-      'Unrecognized key: "script"',
+    expect(withSetup({ setup: {} })).toContain("setup needs a script or a task");
+    expect(withSetup({ setup: { task: "prompts/setup.md", steps: [] } })).toContain(
+      'Unrecognized key: "steps"',
     );
     expect(withSetup({ setup: ["prompts/setup.md"] }).length).toBeGreaterThan(0);
     expect(withSetup({ setup: { task: "prompts/setup.txt" } })).toContain(
       "setup.task must be the path of a Markdown (.md) file",
     );
     expect(withSetup({ setupTask: "prompts/setup.md" })).toContain('Unrecognized key: "setupTask"');
+  });
+
+  test("setup.script names a script of assets.scripts, with optional fixed args", () => {
+    const name = `${base().name}-prepare`;
+    const withScript = (script: unknown, extra: Record<string, unknown> = {}) =>
+      issues({
+        ...base(),
+        setup: { script, ...extra },
+        assets: { scripts: [{ name, file: "scripts/prepare.ts", description: "Prepare" }] },
+      });
+    expect(withScript({ name })).toEqual([]);
+    expect(withScript({ name, args: { days: 7 } }, { task: "prompts/setup.md" })).toEqual([]);
+    expect(withScript({ name: "other" })).toContain(
+      'setup script "other" is not declared in assets.scripts',
+    );
+    expect(withScript(name).length).toBeGreaterThan(0);
+    expect(withScript({ name, args: [1] }).length).toBeGreaterThan(0);
+    expect(withScript({ name, timeoutMs: 1 })).toContain('Unrecognized key: "timeoutMs"');
   });
 });

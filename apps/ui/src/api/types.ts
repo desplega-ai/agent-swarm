@@ -2446,10 +2446,12 @@ export interface ExtensionManifest {
   author?: string;
 }
 
-/** What the first enable of an extension sends to the Lead. */
+/** What the first enable of an extension does once: at least one of the two. */
 export interface ExtensionSetup {
-  /** The prompt text. Null when the server could not read it. */
-  task: string | null;
+  /** A script of the extension. It runs first, as the extension. */
+  script?: { name: string };
+  /** The prompt text of the Lead's task. Null when the server could not read it. */
+  task?: string | null;
 }
 
 /** Row served by `GET /api/extensions/catalog` — a predefined bundle from `templates/extensions/`. */
@@ -2465,7 +2467,7 @@ export interface ExtensionCatalogItem {
   /** README markdown, when the template ships one. */
   readme: string | null;
   installed: { id: string; version: number; enabled: boolean } | null;
-  /** Null when an enable sends nothing. Absent on an older API. */
+  /** Null when the extension has no setup. Absent on an older API. */
   setup?: ExtensionSetup | null;
 }
 
@@ -2517,7 +2519,7 @@ export interface ExtensionRegistryList {
 /** `GET /api/extensions/registry/{name}`. */
 export interface ExtensionRegistryDetail extends ExtensionRegistryItem {
   readme: string | null;
-  /** Null when an enable sends nothing. Absent on an older API. */
+  /** Null when the extension has no setup. Absent on an older API. */
   setup?: ExtensionSetup | null;
 }
 
@@ -2645,7 +2647,7 @@ export interface ExtensionBundle {
     active: ExtensionVersionRuntimeOperations | null;
     staged: ExtensionVersionRuntimeOperations | null;
   };
-  /** Of the active version. Null when an enable sends nothing, or already did. Absent on an older API. */
+  /** What is left for the next enable of the active version. Null when nothing is. Absent on an older API. */
   setup?: ExtensionSetup | null;
 }
 
