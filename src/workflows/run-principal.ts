@@ -1,6 +1,6 @@
 import { getAgentById } from "../be/db/agents";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
-import { principalAssetOwner } from "../extensions/principal";
+import { restrictedAssetOwner } from "../extensions/principal";
 import type { Workflow } from "../types";
 
 export type WorkflowRunPrincipal =
@@ -29,8 +29,9 @@ export async function decideWorkflowRunPrincipal(
   triggeredByExtension?: { extensionId: string; version: number },
 ): Promise<WorkflowRunPrincipal> {
   // A principal-mode extension's workflow runs as that extension, never as an agent, the
-  // operator key or the caller that triggered the run.
-  const owner = workflow ? await principalAssetOwner("workflow", workflow.id) : null;
+  // operator key or the caller that triggered the run. An unedited built-in workflow has no such
+  // owner: it follows the creator rules below, as a seeded one.
+  const owner = workflow ? await restrictedAssetOwner("workflow", workflow) : null;
   // An extension starts only its own workflow, as its active version: a workflow that left its
   // package, or a version that is no longer active, after the check gets no run.
   if (

@@ -34,6 +34,7 @@ import {
   agentProfileHash,
   appHash,
   appOrderHash,
+  computeContentHash,
   hashOf,
   scheduleHash,
   scriptHash,
@@ -1708,6 +1709,34 @@ export function baselineFinder(
     );
     return allItems.find(wrote);
   };
+}
+
+/**
+ * True when the stored version `snapshot` ships the content of `live` under the row's name. It
+ * reads the snapshot, not the row's `seededHash`: a row can still hold the content of an older
+ * version. False for an unreadable snapshot and for a kind that runs nothing.
+ */
+export function versionShips(
+  snapshot: { manifestJson: string; filesJson: string } | null,
+  source: ExtensionSource,
+  row: Pick<ExtensionAssetRow, "kind" | "name">,
+  live: Live,
+): boolean {
+  if (!snapshot) return false;
+  if (row.kind !== "script") {
+    return versionItems(snapshot, source).some(
+      (item) => item.kind === row.kind && item.name === row.name && item.hash === live.hash,
+    );
+  }
+  try {
+    const manifest = parseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
+    const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+    const file = manifest.assets.scripts?.find((script) => script.name === row.name)?.file;
+    const text = file === undefined ? undefined : files[file];
+    return text !== undefined && computeContentHash(text) === live.contentHash;
+  } catch {
+    return false;
+  }
 }
 
 /** The live asset under the row's name, only while it is still the tracked asset ID. */

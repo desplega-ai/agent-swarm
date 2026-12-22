@@ -7,7 +7,7 @@
 import { getAgentById } from "../be/db/agents";
 import { getWorkflowRunRootId, getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getUserGrant } from "../be/rbac-roles";
-import { principalAssetOwner } from "../extensions/principal";
+import { restrictedAssetOwner } from "../extensions/principal";
 import { can, isRbacEnabled } from "../rbac";
 import type { RbacPrincipal } from "../rbac/types";
 import { isOntologyEventName, type TriggerConfig, type Workflow } from "../types";
@@ -20,10 +20,13 @@ type EventTrigger = Extract<TriggerConfig, { type: "event" }>;
 /**
  * The workflow's creator: its agent, else its person, else the operator key. A workflow that a
  * principal-mode extension's package manages runs as that extension, which holds no read grant
- * for rows or tasks: it is refused (a guest), never its installer or the operator key.
+ * for rows or tasks: it is refused (a guest), never its installer or the operator key. An
+ * unedited built-in workflow has no such owner (`restrictedAssetOwner`).
  */
 async function creatorPrincipal(workflow: Creator): Promise<RbacPrincipal> {
-  if (workflow.id && (await principalAssetOwner("workflow", workflow.id))) return { kind: "guest" };
+  if (workflow.id && (await restrictedAssetOwner("workflow", { id: workflow.id }))) {
+    return { kind: "guest" };
+  }
   if (workflow.createdByAgentId) {
     const agent = await getAgentById(workflow.createdByAgentId);
     return {

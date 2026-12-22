@@ -121,3 +121,32 @@ export function parseStoredExtensionManifest(
   if (!parsed.success) throw parsed.error;
   return parsed.data;
 }
+
+/** Built-in extension names reserved by the swarm (Plan 1b Phase 2). */
+export const RESERVED_BUILTIN_EXTENSION_NAMES = [
+  "swarm-core",
+  "swarm-dev-workflow",
+  "swarm-dreaming",
+  "swarm-reports",
+  "swarm-github",
+  "swarm-integrations",
+] as const;
+
+export type ReservedBuiltinExtensionName = (typeof RESERVED_BUILTIN_EXTENSION_NAMES)[number];
+
+/** Built-in extensions that cannot be disabled (Plan 1b Phase 2). */
+export const REQUIRED_BUILTIN_EXTENSION_NAMES = ["swarm-core"] as const;
+
+const RESERVED_BUILTIN_NAME_SET: ReadonlySet<string> = new Set(RESERVED_BUILTIN_EXTENSION_NAMES);
+const REQUIRED_BUILTIN_NAME_SET: ReadonlySet<string> = new Set(REQUIRED_BUILTIN_EXTENSION_NAMES);
+
+export function isReservedBuiltinName(name: string): name is ReservedBuiltinExtensionName {
+  return RESERVED_BUILTIN_NAME_SET.has(name);
+}
+
+/** True only for a `source: "builtin"` row whose name is in `REQUIRED_BUILTIN_EXTENSION_NAMES`. */
+export function isRequiredBuiltinExtension(
+  extension: Pick<{ name: string; source: ExtensionSource }, "name" | "source">,
+): boolean {
+  return extension.source === "builtin" && REQUIRED_BUILTIN_NAME_SET.has(extension.name);
+}

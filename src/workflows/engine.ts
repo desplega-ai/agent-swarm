@@ -26,7 +26,7 @@ import {
 } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
-import { principalAssetOwner } from "../extensions/principal";
+import { restrictedAssetOwner } from "../extensions/principal";
 import { telemetry } from "../telemetry";
 import type {
   ScriptRunCapture,
@@ -247,7 +247,7 @@ export async function startWorkflowExecution(
     if (workflow.cooldown && (await shouldSkipCooldown(workflow.id, workflow.cooldown))) {
       initial = { status: "skipped", error: "cooldown", finishedAt: new Date().toISOString() };
     } else {
-      initial = await buildInitialRunState(workflow, triggerData, registry, options);
+      initial = await buildInitialRunState(workflow, triggerData, registry, options, pinSource);
     }
   }
 
@@ -330,6 +330,7 @@ async function buildInitialRunState(
   triggerData: unknown,
   registry: ExecutorRegistry,
   options: WorkflowExecutionOptions,
+  pinSource: Workflow,
 ): Promise<InitialRunState> {
   // An executor that cannot run (for example a system-one-decision node with no API key) fails
   // the run here, before any node has side effects, instead of partway through.
@@ -357,7 +358,7 @@ async function buildInitialRunState(
     // A run that acts as an extension (its package manages the workflow) never resolves input
     // with the server's authority: the package script would get the secret or env value.
     const refKeys = serverRefInputKeys(workflow.input, workflow.params);
-    if (refKeys.length > 0 && (await principalAssetOwner("workflow", workflow.id))) {
+    if (refKeys.length > 0 && (await restrictedAssetOwner("workflow", pinSource))) {
       return {
         status: "failed",
         error: extensionServerRefInputMessage(refKeys),

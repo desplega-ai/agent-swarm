@@ -214,6 +214,7 @@ const detachAssetRoute = route({
     400: { description: "The kind is agent-profile, which cannot be detached" },
     403: { description: "Not the extension's owner, a lead, the operator or a user" },
     404: { description: "Asset not found, or no extension manages it" },
+    409: { description: "Assets of a built-in extension cannot be detached" },
   },
   rbac: { permission: "extension.asset.detach" },
 });
