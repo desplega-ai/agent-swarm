@@ -14,6 +14,7 @@ import {
 import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { ExtensionNameSchema } from "@desplega/extensions/schemas";
 import { z } from "zod";
+import { extensionSetupState, rerunExtensionSetup } from "@/extensions/setup-task";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import {
   ExtensionAppLocksChangedError,
@@ -439,10 +440,44 @@ const getRoute = route({
             ),
           })
           .describe("What the active and a staged version use and are granted"),
+        setup: z
+          .object({
+            task: z.object({ id: z.string(), status: z.string() }).nullable(),
+            approval: z
+              .object({ id: z.string(), title: z.string(), status: z.string() })
+              .nullable(),
+            canRunAgain: z.boolean(),
+          })
+          .nullable()
+          .describe(
+            "Where the setup stands: its running or last task and its pending or newest approval request. Null when the extension declares no setup.",
+          ),
       }),
     },
     404: { description: "Extension not found" },
   },
+});
+
+const setupRunRoute = route({
+  method: "post",
+  path: "/api/extensions/{id}/setup/run",
+  pattern: ["api", "extensions", null, "setup", "run"],
+  operationId: "extensions_setup_run",
+  summary: "Run the setup of an extension again",
+  description:
+    "Creates a new setup task after a setup that nobody finished: a cancelled or timed-out approval, a failed or cancelled task, or no task yet. Concurrent calls create one task. Available to everyone who may enable extensions.",
+  tags: ["Extensions"],
+  params: idParamsSchema,
+  responses: {
+    200: { description: "The new setup task", schema: z.object({ taskId: z.string() }) },
+    403: { description: "Permission denied" },
+    404: { description: "Extension not found" },
+    409: {
+      description:
+        "The setup is still running or finished, the extension is off or declares none, or the task was not created (see the run log)",
+    },
+  },
+  rbac: { permission: "extension.activate" },
 });
 
 const versionsRoute = route({
@@ -1479,6 +1514,7 @@ export async function handleExtensions(
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
       runtimeOperations: await extensionRuntimeOperations(extension),
+      setup: await extensionSetupState(extension),
     });
     return true;
   }
@@ -1669,6 +1705,23 @@ export async function handleExtensions(
     } catch (error) {
       respondLifecycleError(res, error);
     }
+    return true;
+  }
+
+  if (setupRunRoute.match(req.method, pathSegments)) {
+    const parsed = await setupRunRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    if (!(await requirePermission(req, res, agentId, "extension.activate"))) return true;
+    if (!(await getExtensionById(parsed.params.id))) {
+      jsonError(res, "Extension not found", 404);
+      return true;
+    }
+    const taskId = await rerunExtensionSetup(parsed.params.id);
+    if (!taskId) {
+      jsonError(res, "The setup was not started. Reload the page to see where it stands.", 409);
+      return true;
+    }
+    setupRunRoute.respond(res, 200, { taskId });
     return true;
   }
 

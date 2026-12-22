@@ -62,6 +62,7 @@ import { autoGrantedSentence, versionRunsAs } from "@/lib/runtime-operations";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
 import { GrantsMissingDialog, RuntimeAccessCard } from "./extension-runtime-access";
+import { ExtensionSetupCard } from "./extension-setup-card";
 
 /** Status to badge variant. `error` and `auto-disabled` both need attention. */
 export function statusBadgeVariant(
@@ -757,6 +758,8 @@ export function ExtensionDetail({
           </AlertDescription>
         </Alert>
       )}
+
+      {bundle.setup && <ExtensionSetupCard extensionId={extension.id} setup={bundle.setup} />}
 
       {bundle.runtimeOperations && (
         <RuntimeAccessCard

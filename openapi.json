@@ -30616,6 +30616,63 @@
                         "staged"
                       ],
                       "description": "What the active and a staged version use and are granted"
+                    },
+                    "setup": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "task": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "status"
+                          ]
+                        },
+                        "approval": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title",
+                            "status"
+                          ]
+                        },
+                        "canRunAgain": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "approval",
+                        "canRunAgain"
+                      ],
+                      "description": "Where the setup stands: its running or last task and its pending or newest approval request. Null when the extension declares no setup."
                     }
                   },
                   "required": [
@@ -30623,7 +30680,8 @@
                     "manifest",
                     "files",
                     "assets",
-                    "runtimeOperations"
+                    "runtimeOperations",
+                    "setup"
                   ]
                 }
               }
@@ -30882,6 +30940,85 @@
           },
           "409": {
             "description": "Built-in extensions cannot be uninstalled, enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/extensions/{id}/setup/run": {
+      "post": {
+        "operationId": "extensions_setup_run",
+        "summary": "Run the setup of an extension again",
+        "description": "Creates a new setup task after a setup that nobody finished: a cancelled or timed-out approval, a failed or cancelled task, or no task yet. Concurrent calls create one task. Available to everyone who may enable extensions.",
+        "tags": [
+          "Extensions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "extension.activate"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The new setup task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskId"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Extension not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The setup is still running or finished, the extension is off or declares none, or the task was not created (see the run log)",
             "content": {
               "application/json": {
                 "schema": {

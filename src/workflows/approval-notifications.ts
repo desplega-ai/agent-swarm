@@ -86,6 +86,8 @@ export interface ApprovalNotificationChannel {
    * `answerApprovalFromChat`.
    */
   answerer?: "requester";
+  /** One line that says why this person got the card. Slack only. */
+  about?: string;
 }
 
 export interface ApprovalNotificationsInput {
@@ -228,6 +230,14 @@ export async function dispatchApprovalNotifications(
               text: questionsText,
             },
           },
+          ...(notification.about
+            ? [
+                {
+                  type: "context",
+                  elements: [{ type: "mrkdwn", text: escapeSlackMrkdwn(notification.about) }],
+                },
+              ]
+            : []),
           {
             type: "actions",
             elements: [

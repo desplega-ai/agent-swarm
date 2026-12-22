@@ -2635,6 +2635,16 @@ export interface ExtensionBundle {
     active: ExtensionVersionRuntimeOperations | null;
     staged: ExtensionVersionRuntimeOperations | null;
   };
+  /** Where the setup stands. Null without one, absent on an older API. */
+  setup?: ExtensionSetupState | null;
+}
+
+export interface ExtensionSetupState {
+  /** The task of the setup that still runs, else the one that finished last. */
+  task: { id: string; status: string } | null;
+  /** The approval request that waits, else the newest one. */
+  approval: { id: string; title: string; status: string } | null;
+  canRunAgain: boolean;
 }
 
 /** What to install: a catalog name, or the registry content that the admin saw. */

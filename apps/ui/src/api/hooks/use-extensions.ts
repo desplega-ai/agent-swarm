@@ -36,6 +36,8 @@ export function useExtension(
     queryKey: ["extension", id],
     queryFn: () => api.fetchExtension(id as string),
     enabled: enabled && !!id,
+    // A setup moves on its own: the Lead asks, a person answers, a sweep cancels.
+    refetchInterval: (query) => (query.state.data?.setup ? RUNS_REFETCH_MS : false),
   });
 }
 
@@ -184,6 +186,15 @@ export function useEnableExtension(id: string) {
   return useMutation({
     mutationFn: () => api.enableExtension(id),
     onSuccess: () => invalidate(id),
+  });
+}
+
+export function useRunExtensionSetup(id: string) {
+  const invalidate = useExtensionInvalidator();
+  return useMutation({
+    mutationFn: () => api.runExtensionSetup(id),
+    // Also on a refusal: the page shows a state that changed meanwhile.
+    onSettled: () => invalidate(id),
   });
 }
 

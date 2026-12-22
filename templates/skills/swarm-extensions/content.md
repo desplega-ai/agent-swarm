@@ -105,9 +105,9 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 
 ### Setup task (one time, for the Lead)
 
-A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.md" }` (top level, beside `assets`; include the file in `files`). The first enable of the installation sends the Lead one task with that prompt. No hooks and no grant. It never fires twice. If it fails (no Lead, a blocking hook), enable still succeeds, the run log shows a `lifecycle.setup-task` error, and enabling again retries.
+A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.md" }` (top level, beside `assets`; include the file in `files`). The first enable of the installation sends the Lead one task with that prompt. No hooks and no grant. It never fires twice on its own: after a cancelled or timed-out approval or a failed task, a person can run it again from the extension page, so write the prompt to be safe to repeat. If it fails (no Lead, a blocking hook), enable still succeeds, the run log shows a `lifecycle.setup-task` error, and enabling again retries.
 
-Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (share the returned URL: no message is sent), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
+Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (the person who enabled the extension with a user token and has a linked chat account gets the link; otherwise share the returned URL), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
 
 ### Catalog template reference (promotion only)
 

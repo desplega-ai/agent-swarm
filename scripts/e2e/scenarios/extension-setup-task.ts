@@ -2,7 +2,14 @@ import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { adminToken, installInline } from "./extension-helpers";
-import { Cleanup, callTool, expectToolOk, registerLead, retireAgent } from "./platformb-helpers";
+import {
+  Cleanup,
+  callTool,
+  expectToolOk,
+  registerLead,
+  registerWorker,
+  retireAgent,
+} from "./platformb-helpers";
 
 /**
  * `setup.task`: the Lead gets one task at the first enable of an installation.
@@ -11,7 +18,7 @@ import { Cleanup, callTool, expectToolOk, registerLead, retireAgent } from "./pl
  * error, and a second enable retries. Two concurrent enables then create one task, and a
  * disable and enable, an upgrade and an API restart create no second one. From that task the
  * Lead asks a person, saves the values with `update-schedule` and turns the schedule on, which
- * stays managed by the extension.
+ * stays managed by the extension. A cancelled setup runs again once, on request.
  */
 
 const PROMPT = "Draft the competitor list, ask a person, then turn on the weekly update.\n";
@@ -271,6 +278,51 @@ export const extensionSetupTask: Scenario = {
           .sort()
           .join() === "continue,error",
         `runs ${JSON.stringify(runs())}`,
+      );
+
+      // Run the setup again: the page reads the state, then asks for one new task.
+      const setup = async () =>
+        asRecord(asRecord((await ctx.api("GET", `/api/extensions/${radarId}`)).json).setup);
+      const runAgain = (who: { apiKey?: string; agentId?: string }) =>
+        ctx.api("POST", `/api/extensions/${radarId}/setup/run`, who);
+      expect((await setup()).canRunAgain === false, "a live setup may run again");
+      expectStatus(await runAgain({ apiKey: admin.token }), [409], "run while the setup is live");
+      for (const open of ctx.db.query<{ id: string }>(
+        sql`SELECT id FROM agent_tasks WHERE (id = ${task.id} OR "parentTaskId" = ${task.id})
+              AND status NOT IN ('completed', 'failed', 'cancelled')`,
+      )) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${open.id}/cancel`, { body: {} }),
+          [200],
+          "cancel the setup",
+        );
+      }
+      const stopped = await setup();
+      expect(
+        stopped.canRunAgain === true && asRecord(stopped.approval).id === requestId,
+        `state after a cancelled setup ${JSON.stringify(stopped)}`,
+      );
+      const worker = await registerWorker(ctx, `${name}-worker`);
+      cleanup.add("retire the worker", () => retireAgent(ctx, worker));
+      expectStatus(await runAgain({ agentId: worker }), [403], "a worker runs the setup");
+      const both = await Promise.all([
+        runAgain({ apiKey: admin.token }),
+        runAgain({ apiKey: admin.token }),
+      ]);
+      expect(
+        both
+          .map((response) => response.status)
+          .sort()
+          .join() === "200,409",
+        `two runs at once: ${both.map((response) => response.status)}`,
+      );
+      const rerun = tasks().filter((row) => row.id !== task.id);
+      expect(
+        rerun.length === 1 &&
+          rerun[0]!.requestedByUserId === null &&
+          rerun[0]!.created_by === admin.userId &&
+          rerun[0]!.task.includes(PROMPT.trim()),
+        `new setup task ${JSON.stringify(rerun)}`,
       );
     });
   },

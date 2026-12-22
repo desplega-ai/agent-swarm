@@ -10079,6 +10079,26 @@ export interface paths {
         patch: operations["extensions_update"];
         trace?: never;
     };
+    "/api/extensions/{id}/setup/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the setup of an extension again
+         * @description Creates a new setup task after a setup that nobody finished: a cancelled or timed-out approval, a failed or cancelled task, or no task yet. Concurrent calls create one task. Available to everyone who may enable extensions.
+         */
+        post: operations["extensions_setup_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/extensions/{id}/versions": {
         parameters: {
             query?: never;
@@ -38570,6 +38590,19 @@ export interface operations {
                             active: components["schemas"]["ExtensionVersionRuntimeOperations"];
                             staged: components["schemas"]["ExtensionVersionRuntimeOperations"] & unknown;
                         };
+                        /** @description Where the setup stands: its running or last task and its pending or newest approval request. Null when the extension declares no setup. */
+                        setup: {
+                            task: {
+                                id: string;
+                                status: string;
+                            } | null;
+                            approval: {
+                                id: string;
+                                title: string;
+                                status: string;
+                            } | null;
+                            canRunAgain: boolean;
+                        } | null;
                     };
                 };
             };
@@ -38708,6 +38741,57 @@ export interface operations {
                 };
             };
             /** @description Built-in extensions cannot be modified */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_setup_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new setup task */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        taskId: string;
+                    };
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The setup is still running or finished, the extension is off or declares none, or the task was not created (see the run log) */
             409: {
                 headers: {
                     [name: string]: unknown;
