@@ -82,7 +82,7 @@ export interface MarketplacePackage {
   enableWarning: string | null;
   readme: string | null;
   /** The hooks and the items by name, for a registry extension: its code is not here yet. */
-  listed: Pick<ExtensionRegistryListing, "hooks" | "events" | "assets"> | null;
+  listed: Pick<ExtensionRegistryListing, "hooks" | "events" | "assets" | "icon" | "cover"> | null;
   installed: InstalledPackage | null;
   update: PackageUpdate | null;
 }
@@ -200,7 +200,7 @@ export function catalogPackage(
   };
 }
 
-/** The registry sends no icon image yet: a glyph for the categories that it uses. */
+/** The glyphs of the registry categories, for a listing with no icon image. */
 const REGISTRY_ICONS: Record<string, LucideIcon> = {
   Notifications: Bell,
   Governance: ShieldCheck,
