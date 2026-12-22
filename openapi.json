@@ -29479,7 +29479,7 @@
       "post": {
         "operationId": "extensions_install",
         "summary": "Install an extension from the catalog or inline",
-        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to (`waitingOperations`). An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
         "tags": [
           "Extensions"
         ],
@@ -29671,14 +29671,28 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay."
+                      "description": "Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. Grants kept from the active version are in `carriedGrants`, not here."
+                    },
+                    "carriedGrants": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Runtime operations that this upgrade kept without new consent, sorted: the version uses them, and the extension already had them. That means the active version held the grant, or its code used the operation while it ran as a legacy agent. A grant that an admin removed is never kept. Each one is in a `lifecycle.runtime-grants.carried` run with its reason. Empty when nothing was kept, for a rollback, and for a version that stays staged."
+                    },
+                    "waitingOperations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, and the unsupported ones. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant."
                     },
                     "autoGrantSkipped": {
                       "type": [
                         "string",
                         "null"
                       ],
-                      "description": "Why this call granted nothing although someone consents: the version would hold more runtime grants than the limit. The install or activation then goes on as without consent. Null otherwise."
+                      "description": "Why this call did not add or keep grants that it could otherwise: the version would hold more runtime grants than the limit, or an edited copy of a seeded memory script blocks a memory write grant. The install or activation then goes on without them. Null otherwise."
                     }
                   },
                   "required": [
@@ -29688,6 +29702,8 @@
                     "assets",
                     "runtimeOperations",
                     "autoGranted",
+                    "carriedGrants",
+                    "waitingOperations",
                     "autoGrantSkipped"
                   ]
                 }
@@ -30505,7 +30521,7 @@
       "post": {
         "operationId": "extensions_activate_version",
         "summary": "Activate an extension version",
-        "description": "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). A version that would still run as the extension with operations it is not granted (an unsupported operation, or a caller who may not grant with other content) is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
+        "description": "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet) is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
         "tags": [
           "Extensions"
         ],
@@ -30577,20 +30593,28 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay."
+                      "description": "Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. Grants kept from the active version are in `carriedGrants`, not here."
+                    },
+                    "carriedGrants": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Runtime operations that this upgrade kept without new consent, sorted: the version uses them, and the extension already had them. That means the active version held the grant, or its code used the operation while it ran as a legacy agent. A grant that an admin removed is never kept. Each one is in a `lifecycle.runtime-grants.carried` run with its reason. Empty when nothing was kept, for a rollback, and for a version that stays staged."
                     },
                     "autoGrantSkipped": {
                       "type": [
                         "string",
                         "null"
                       ],
-                      "description": "Why this call granted nothing although someone consents: the version would hold more runtime grants than the limit. The install or activation then goes on as without consent. Null otherwise."
+                      "description": "Why this call did not add or keep grants that it could otherwise: the version would hold more runtime grants than the limit, or an edited copy of a seeded memory script blocks a memory write grant. The install or activation then goes on without them. Null otherwise."
                     }
                   },
                   "required": [
                     "extension",
                     "runtimeOperations",
                     "autoGranted",
+                    "carriedGrants",
                     "autoGrantSkipped"
                   ]
                 }
@@ -30725,7 +30749,7 @@
       "put": {
         "operationId": "extensions_runtime_grants_replace",
         "summary": "Replace the runtime grants of an extension",
-        "description": "Replaces the grants of one stored version with `operations` (at most 64). An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.",
+        "description": "Replaces the grants of one stored version with `operations` (at most 64). An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, `PATCH` or `DELETE` removed. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.",
         "tags": [
           "Extensions"
         ],

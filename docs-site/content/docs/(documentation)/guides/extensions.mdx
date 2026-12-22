@@ -356,7 +356,7 @@ Grants that the version already has stay as they are.
 A grant from catalog content records no person: the run log names the catalog as the reason.
 When the version would hold more than 64 grants, the call grants nothing and says why in `autoGrantSkipped`.
 The configuration (`config`) is not part of the catalog content: whoever installs a template chooses it.
-Any other caller, for example a lead that installs an inline extension or a changed copy of a template, grants nothing: an admin grants what the hooks need, or their calls are denied.
+Any other caller, for example a lead that installs an inline extension or a changed copy of a template, grants nothing new: an admin grants what the hooks need, or their calls are denied.
 The task requester is never consent, because a lead can name any requester on a task that it creates.
 
 | Operation | What it allows |
@@ -422,12 +422,12 @@ curl -X DELETE "$API/api/extensions/<id>/runtime-grants" \
 ```
 
 A version that is not stored, or another content hash, returns 409. An unknown operation returns 400.
-When another version becomes active, by an upgrade or a rollback, the extension loses the grants of every other version, and the grants prepared for the new version apply.
+When another version becomes active, by an upgrade or a rollback, the extension loses the grants of every other version, and the grants prepared for the new version apply, with those that an upgrade keeps (see below).
 An older version never gets its old grants back. Before a rollback, review that version (`GET /api/extensions/{id}/versions`) and prepare its grants.
 Uninstall deletes the grants.
 
 `GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
-`activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or a caller that may not grant with content that is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+`activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or one that the extension does not have yet, when the caller may not grant and the content is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
 An admin activates it or grants them to that version first, or send `"force": true` to activate it without them (`force` grants nothing):
 
 ```bash
@@ -440,9 +440,25 @@ curl -X POST "$API/api/extensions/<id>/activate-version" \
 The 409 answer also has `granted`, the grants of that version now, and `ungranted`, the supported operations that its code uses without a grant. Add the missing operations with `PATCH` and `add`, not with a `PUT` built from `granted`: another admin can change the grants meanwhile. To force an activation and keep the supported calls working, add `ungranted` first.
 
 A new version that the operator key or a dashboard user installs over an enabled extension becomes active at once, when its code uses no operation without a grant after the grants of the install.
-A lead that may activate does the same for catalog content.
+A lead that may activate does the same.
 Otherwise the new version stays staged and the current version keeps running: an admin activates it, or grants the staged version first.
+The install response names the operations that wait for an admin in `waitingOperations`.
 Code that uses an unsupported operation always stays staged.
+
+### An upgrade keeps its grants
+
+An upgrade without an admin keeps the grants that the extension already has, for the operations that the new code uses.
+Only an operation that the extension does not have yet waits for an admin.
+
+For example, version 12 uses `db-query` and `get-config`, and a lead installs version 13 with a wording fix.
+Version 13 becomes active at once with those two grants.
+If version 13 also calls `slack_post`, it stays staged, and the response names only `slack-post`.
+
+- An extension with `identityMode: legacy` has no grants yet. It keeps the operations that the code of its active version uses.
+- A grant that an admin removed stays removed, until an admin grants it again. This also holds for a removal on a staged version and on a legacy installation.
+- A rollback to an older version keeps nothing. `force: true` keeps only `task-content-read`.
+- `memory-store` and `memory-edit` are not kept while an edited copy of a seeded memory script exists.
+- The response lists the kept grants in `carriedGrants`. The run log names each one with its reason in a `lifecycle.runtime-grants.carried` row.
 
 ## Install and operate
 

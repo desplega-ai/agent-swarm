@@ -41,8 +41,9 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  *
  * A legacy install (from before migration 463, prepared in a fixture) behaves as before: it
  * acts through its `ext:` agent with Lead equivalence and only records denials, also after a
- * rollback to an older legacy version. A new version waits for its grants: the install stays
- * staged, and activating it is refused with 409 until an admin grants the staged version. Then
+ * rollback to an older legacy version. A new version that uses the same operations activates at
+ * once and keeps them as grants, without an admin. After an admin removed one, the new version
+ * stays staged, and activating it is refused with 409 until an admin grants that version. Then
  * it runs as the extension, with the state of its legacy agent copied into its own namespace,
  * and no new agent. A rollback to a legacy version keeps it a principal: that version needs its
  * own grants (prepared before the rollback) or `force`.
@@ -1590,6 +1591,9 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
   const stateId = `legacy-state-${mark}`;
   const gateName = `e2e-gate-${mark}`;
   const gateId = `gate-${mark}`;
+  const keepMark = `${mark}k`;
+  const keepName = `e2e-legacy-keep-${mark}`;
+  const keepId = `legacy-keep-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
     const legacyFixture = await legacyExtensionsFixture(`extension-principal-${mark}`, [
@@ -1609,6 +1613,13 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
         name: stateName,
         manifest: manifest(stateName, "1.0.0"),
         files: { "hooks.ts": stateHooks(mark, "legacy-state") },
+        enabled: true,
+      },
+      {
+        id: keepId,
+        name: keepName,
+        manifest: manifest(keepName, "1.0.0"),
+        files: { "hooks.ts": hooks(keepMark, "keep-legacy") },
         enabled: true,
       },
       {
@@ -1702,7 +1713,46 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     );
     expect(checked(legacyNamespace) === "2", `legacy state: ${checked(legacyNamespace)}`);
 
-    // ---------------------------------------------------------------- an upgrade waits for its grants
+    // ---------------------------------------------------------------- an upgrade keeps what the legacy code used
+    // The operator key may not grant with RBAC on, and nobody else consents.
+    const keepUpgrade = await api("POST", "/api/extensions/install", {
+      body: {
+        manifest: manifest(keepName, "1.1.0"),
+        files: { "hooks.ts": hooks(keepMark, "keep-v2") },
+      },
+    });
+    expectStatus(keepUpgrade, [200], "upgrade a legacy install with the same operations");
+    const keepBody = asRecord(keepUpgrade.json);
+    expect(
+      asRecord(keepBody.extension).activeVersion === 2 &&
+        asRecord(keepBody.extension).identityMode === "principal" &&
+        JSON.stringify(keepBody.autoGranted) === "[]" &&
+        JSON.stringify(keepBody.carriedGrants) === JSON.stringify(["db-query"]),
+      `the upgrade did not keep db-query: ${JSON.stringify(keepBody)}`,
+    );
+    expectToolError(
+      await probe(connectMcp, workerId, `${keepMark}-gate`),
+      "the upgraded install runs as itself with the kept grant",
+      "keep-v2: checked 1",
+    );
+
+    // ---------------------------------------------------------------- an upgrade waits for a removed grant
+    // An admin takes db-query away from the legacy install: no upgrade brings it back.
+    const admin = await adminToken(api, `Legacy admin ${mark}`);
+    const legacyGrants = asRecord((await api("GET", `/api/extensions/${id}/runtime-grants`)).json);
+    expectStatus(
+      await api("PATCH", `/api/extensions/${id}/runtime-grants`, {
+        apiKey: admin.token,
+        body: {
+          version: 1,
+          contentHash: legacyGrants.activeContentHash,
+          add: [],
+          remove: ["db-query"],
+        },
+      }),
+      [200],
+      "admin removes db-query from the legacy install",
+    );
     const installV3 = await api("POST", "/api/extensions/install", {
       body: { manifest: manifest(name, "2.0.0"), files: { "hooks.ts": hooks(mark, "v3") } },
     });
@@ -1735,7 +1785,6 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     );
 
     // ---------------------------------------------------------------- an admin grants the staged version
-    const admin = await adminToken(api, `Legacy admin ${mark}`);
     const before = asRecord((await api("GET", `/api/extensions/${id}/runtime-grants`)).json);
     const stagedGrants = asRecord(before.staged);
     expect(
@@ -1842,7 +1891,13 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     );
     expect(checked(ownNamespace) === "5", `state after the rollback: ${checked(ownNamespace)}`);
 
-    // Version 3 lost its grant when version 1 became active: only force activates it now.
+    // Version 3 lost its grant when version 1 became active, and an admin now revokes the grants
+    // of version 1 too: there is nothing to keep, so only force activates version 3.
+    expectStatus(
+      await api("DELETE", `/api/extensions/${id}/runtime-grants`, { apiKey: admin.token }),
+      [200],
+      "admin revokes the grants",
+    );
     expectRefused(await activate(3), 3, "activate version 3 again without its grant");
     // A grant that does not cover the call still refuses, and the 409 lists the grants that
     // the version has, so that a client can keep them in the replace.
