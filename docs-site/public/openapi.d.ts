@@ -7818,7 +7818,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex" | "antigravity";
+                                source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8187,7 +8187,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex" | "antigravity";
+                                        source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;

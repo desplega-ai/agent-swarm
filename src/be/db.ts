@@ -232,6 +232,7 @@ import {
 } from "../utils/secret-scrubber";
 import {
   codexPlanFromClaim,
+  MISTRAL_PLAN_WINDOW,
   planAllowsModelFamily,
   SUBSCRIPTION_KEY_TYPES,
 } from "../utils/subscription-plans";
@@ -4298,6 +4299,11 @@ export async function getSessionCostSummary(opts: {
   // `session_costs` deliberately carries no `userId` column — a task can be
   // re-attributed after the fact, so the human requester is resolved by joining
   // through the task (same shape as `getDailySpendForUser`).
+  const mistralPlanKeys = new Set(
+    (await getKeyStatuses("MISTRAL_API_KEY"))
+      .filter((key) => MISTRAL_PLAN_WINDOW in key.rateLimitWindows)
+      .map((key) => key.keySuffix),
+  );
   const filter: SessionCostSummaryFilter = {
     startDate: opts.startDate,
     endDate: opts.endDate,
@@ -4308,7 +4314,11 @@ export async function getSessionCostSummary(opts: {
         : opts.userId
           ? { kind: "user", userId: opts.userId }
           : undefined,
-    subscriptionKeyTypes: SUBSCRIPTION_KEY_TYPES,
+    // shortcut: totals split by key type, so a pool with plan and pay-as-you-go Mistral keys
+    // counts whole as subscription. Filter by suffix when someone mixes them.
+    subscriptionKeyTypes: mistralPlanKeys.size
+      ? [...SUBSCRIPTION_KEY_TYPES, "MISTRAL_API_KEY"]
+      : SUBSCRIPTION_KEY_TYPES,
   };
   const totalsRow = await getStorage().repos.sessions.costSummaryTotals(filter);
 
@@ -4368,7 +4378,10 @@ export async function getSessionCostSummary(opts: {
       return {
         ...row,
         name: label?.name ?? null,
-        subscription: row.keyType !== null && SUBSCRIPTION_KEY_TYPES.includes(row.keyType),
+        subscription:
+          row.keyType === "MISTRAL_API_KEY"
+            ? mistralPlanKeys.has(row.keySuffix ?? "")
+            : row.keyType !== null && SUBSCRIPTION_KEY_TYPES.includes(row.keyType),
         plan: label?.plan ?? null,
         planSource: label?.planSource ?? null,
       };

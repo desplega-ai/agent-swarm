@@ -62,6 +62,7 @@ import {
   quotaWarning,
 } from "@/lib/provider-quota";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { MISTRAL_PLAN_WINDOW } from "../../../../../src/utils/subscription-plans";
 import { KeyQuotaDetails, QuotaBar } from "./key-quota-details";
 
 /**
@@ -259,7 +260,9 @@ export function PoolKeyRow({
   const isCodex = k.keyType === "CODEX_OAUTH";
   const isAntigravity = k.keyType === "ANTIGRAVITY_OAUTH";
   const isOAuthAccount = isCodex || isAntigravity;
-  const subscription = isSubscriptionKeyType(k.keyType);
+  const subscription =
+    isSubscriptionKeyType(k.keyType) ||
+    k.statuses.some((row) => MISTRAL_PLAN_WINDOW in row.rateLimitWindows);
   const status = k.status;
   const plan = planDisplay(k, plans?.plans);
   const windows = currentQuotaWindows(k.statuses, nowMs);
