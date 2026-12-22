@@ -599,6 +599,10 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
  * `keep` names the operations that the caller expects the upgrade to keep without new consent
  * (`keptRuntimeGrants`). They are written only when this install activates the version: a staged
  * version holds no kept grant, so a removal on the active version still counts.
+ *
+ * `beforeAssets` runs in the transaction, when the extension row exists and its assets are not
+ * written yet. The boot installer adopts the seeded assets there (`builtin-adopt.ts`). A
+ * transaction can run twice, so it must have no effect outside the database.
  */
 export async function installExtensionWithAssets(
   input: InstallExtensionArgs & {
@@ -606,6 +610,7 @@ export async function installExtensionWithAssets(
     keep?: readonly string[];
     builtinMeta?: BuiltinAssetMetadata;
     enableNew?: boolean;
+    beforeAssets?: (installed: InstallExtensionResult) => Promise<void>;
   },
 ): Promise<InstallWithAssetsResult> {
   const existing = await getExtensionByName(input.manifest.name);
@@ -689,6 +694,7 @@ export async function installExtensionWithAssets(
       await carryLegacyState(before, extension);
       const previousVersion = before?.activeVersion ?? null;
       const agentId = await legacyAgentId(extension);
+      await args.beforeAssets?.(installed);
       const assets =
         extension.activeVersion === extension.version
           ? await reconcileAssets({

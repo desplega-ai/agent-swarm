@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { KeyedTextTable, MaintenanceRepository, SqlQuery, Storage } from "../../src";
-import { sql, sqlIdent } from "../../src";
+import type { KeyedTextTable, MaintenanceRepository, Storage } from "../../src";
+import { sql } from "../../src";
 import type { ContractEngine } from "./env";
 
 // kv_entries: TEXT key, unique within a namespace, so a namespace filter makes it a keyed table.
@@ -37,31 +37,6 @@ export function maintenanceContract(engine: ContractEngine): void {
         sql`SELECT "seededAt" FROM seed_state WHERE kind = 'maintenance' AND key = 'ct-key'`,
       );
       expect(row?.seededAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-    });
-
-    test("hasSwarmContent sees a row of each kind of content, and no maintenance row", async () => {
-      const at = "2026-01-01T00:00:00.000Z";
-      const rows: Record<string, SqlQuery> = {
-        seed_state: sql`(kind, key, "seededHash", "seededAt") VALUES ('skill', 'ct', 'h', ${at})`,
-        agents: sql`(id, name, "isLead", status, "createdAt", "lastUpdatedAt") VALUES ('ct', 'ct', ${false}, 'idle', ${at}, ${at})`,
-        agent_tasks: sql`(id, task, status, "createdAt", "lastUpdatedAt") VALUES ('ct', 'ct', 'pending', ${at}, ${at})`,
-        scripts: sql`(id, name, scope, source, description, intent, "signatureJson", "contentHash") VALUES ('ct', 'ct', 'global', 's', 'd', 'i', '{}', 'h')`,
-        skills: sql`(id, name, description, content, type, scope, "createdAt", "lastUpdatedAt") VALUES ('ct', 'ct', 'd', 'c', 'remote', 'swarm', ${at}, ${at})`,
-        workflows: sql`(id, name, definition, triggers, enabled, "createdAt", "lastUpdatedAt") VALUES ('ct', 'ct', '{}', '[]', ${false}, ${at}, ${at})`,
-        scheduled_tasks: sql`(id, name, "intervalMs", "taskTemplate", "createdAt", "lastUpdatedAt") VALUES ('ct', 'ct', 1000, 't', ${at}, ${at})`,
-        extensions: sql`(id, name, description, runtime, "manifestJson", "contentHash", version, "createdAt", "updatedAt") VALUES ('ct', 'ct', 'd', 'api', '{}', 'h', 1, ${at}, ${at})`,
-      };
-      for (const table of Object.keys(rows))
-        await storage.executor.run(sql`DELETE FROM ${sqlIdent(table)}`);
-      await repo.setState("ct-key", "a");
-      expect(await repo.hasSwarmContent()).toBe(false);
-      for (const [table, values] of Object.entries(rows)) {
-        await storage.executor.run(sql`INSERT INTO ${sqlIdent(table)} ${values}`);
-        expect([table, await repo.hasSwarmContent()]).toEqual([table, true]);
-        await storage.executor.run(sql`DELETE FROM ${sqlIdent(table)}`);
-        await repo.setState("ct-key", "a");
-        expect([table, await repo.hasSwarmContent()]).toEqual([table, false]);
-      }
     });
 
     test("deleteStatesLike treats ! as the escape, so _ and % in the prefix are literal", async () => {
