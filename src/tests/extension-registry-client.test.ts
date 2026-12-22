@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { getRegistryExtension, listRegistryExtensions } from "../extensions/registry-client";
+import {
+  getRegistryExtension,
+  getRegistryExtensionVersion,
+  listRegistryExtensions,
+} from "../extensions/registry-client";
 
 /**
  * The limits of a registry request that no black-box run can reach in reasonable time or at all:
- * the 10 s timeout, the 5 MB limit of a streamed answer, and the SSRF guard outside dev and test.
+ * the 10 s timeout, the 5 MB limit of a streamed answer, the limit of JSON values, and the SSRF guard outside dev and test.
  * The routes are in scripts/e2e/scenarios/extension-registry.ts.
  */
 
@@ -70,6 +74,27 @@ describe("extension registry client", () => {
       message: "The extension registry is unavailable: its answer is larger than 5 MB.",
     });
     expect(sent).toBeLessThan(64);
+  });
+
+  test("an answer with too many values is refused before the schema check", async () => {
+    // 1.7 million invalid items in 5 MB. The schema check alone took 25 s and 6 GB for them.
+    const items = Array(1_700_000).fill("{}").join(",");
+    const body = Bun.gzipSync(`{"extensions":[${items}]}`);
+    respond = () => new Response(body, { headers: { "Content-Encoding": "gzip" } });
+    const memoryBefore = process.memoryUsage().rss;
+    const start = performance.now();
+    for (const read of [
+      () => listRegistryExtensions({}),
+      () => getRegistryExtension("probe"),
+      () => getRegistryExtensionVersion("probe", "1.0.0"),
+    ]) {
+      await expect(read()).rejects.toMatchObject({
+        code: "registry_unavailable",
+        message: "The extension registry is unavailable: its answer holds too many values.",
+      });
+    }
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(process.memoryUsage().rss - memoryBefore).toBeLessThan(1024 ** 3);
   });
 
   test("outside dev and test, a private registry address is refused before any request", async () => {

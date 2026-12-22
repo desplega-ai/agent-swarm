@@ -822,10 +822,10 @@ function isShippedExtensionName(name: string): boolean {
   return getCatalogEntry(name) !== null || isBuiltinGroupName(name);
 }
 
-function respondRegistryError(res: ServerResponse, error: unknown): void {
+function respondRegistryError(res: ServerResponse, error: unknown): null {
   if (!(error instanceof ExtensionRegistryError)) throw error;
-  const status = error.code === "registry_extension_not_found" ? 404 : 503;
-  json(res, { error: error.code, message: error.message }, status);
+  json(res, { error: error.code, message: error.message }, error.status);
+  return null;
 }
 
 /**
@@ -856,38 +856,27 @@ async function refuseRegistryInstall(
   return true;
 }
 
-/** Fetch and verify the content of a registry install. Null after it answered with a refusal. */
-async function registryInstallSource(
-  res: ServerResponse,
-  { name, version, contentHash }: NonNullable<ExtensionInstallBody["registry"]>,
-): Promise<{ manifest: ExtensionManifest; files: Record<string, string> } | null> {
+/** Fetch and verify the content of a registry install. */
+async function registryInstallSource({
+  name,
+  version,
+  contentHash,
+}: NonNullable<ExtensionInstallBody["registry"]>) {
   if (isShippedExtensionName(name)) {
-    json(
-      res,
-      {
-        error: "registry_name_reserved",
-        message: `"${name}" is the name of an extension that ships with Agent Swarm. A registry extension cannot use it.`,
-      },
+    throw new ExtensionRegistryError(
+      "registry_name_reserved",
+      `"${name}" is the name of an extension that ships with Agent Swarm. A registry extension cannot use it.`,
       409,
     );
-    return null;
   }
-  try {
-    const fetched = await getRegistryExtensionVersion(name, version);
-    const verified = verifyBundleHash(fetched, contentHash);
-    if (verified.ok) return { manifest: verified.manifest, files: fetched.files };
-    json(
-      res,
-      {
-        error: "registry_content_mismatch",
-        message: `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
-      },
-      409,
-    );
-  } catch (error) {
-    respondRegistryError(res, error);
-  }
-  return null;
+  const fetched = await getRegistryExtensionVersion(name, version);
+  const verified = verifyBundleHash(fetched, contentHash);
+  if (verified.ok) return { manifest: verified.manifest, files: fetched.files };
+  throw new ExtensionRegistryError(
+    "registry_content_mismatch",
+    `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
+    409,
+  );
 }
 
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
@@ -1073,7 +1062,9 @@ export async function handleExtensions(
       source = { manifest: inlineManifest, files: inlineFiles };
       installSource = "inline";
     } else if (registry) {
-      const fetched = await registryInstallSource(res, registry);
+      const fetched = await registryInstallSource(registry).catch((error) =>
+        respondRegistryError(res, error),
+      );
       if (!fetched) return true;
       source = fetched;
       installSource = "registry";

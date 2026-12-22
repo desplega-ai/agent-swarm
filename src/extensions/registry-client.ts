@@ -1,8 +1,8 @@
 /**
  * Client of the remote extension registry (contract: `@desplega/extensions/registry`).
  *
- * Every request passes the SSRF guard, ends after 10 s, reads at most 5 MB, and its answer must
- * match the contract schema. The API calls the registry only while it answers a registry route
+ * Every request passes the SSRF guard, ends after 10 s, reads at most 5 MB and 50,000 JSON values,
+ * and its answer must match the contract schema. The API calls the registry only while it answers a registry route
  * or a registry install, never at boot, so a registry that is down breaks nothing else.
  */
 import {
@@ -22,11 +22,13 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+const MAX_JSON_VALUES = 50_000;
 
 export class ExtensionRegistryError extends Error {
   constructor(
-    readonly code: "registry_disabled" | "registry_unavailable" | "registry_extension_not_found",
+    readonly code: string,
     message: string,
+    readonly status = 503,
   ) {
     super(message);
     this.name = "ExtensionRegistryError";
@@ -50,6 +52,21 @@ async function readText(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/**
+ * The schema check builds several error objects for each invalid value in one synchronous step.
+ * Without this limit, a small compressed answer blocks the API and takes gigabytes of memory.
+ */
+function assertFewValues(answer: unknown): void {
+  const values = [answer];
+  // The loop also visits the values that it appends.
+  for (const value of values) {
+    if (typeof value !== "object" || value === null) continue;
+    for (const child of Object.values(value)) {
+      if (values.push(child) > MAX_JSON_VALUES) throw new Error("its answer holds too many values");
+    }
+  }
+}
+
 async function request<T>(
   base: string,
   path: string,
@@ -68,11 +85,14 @@ async function request<T>(
       throw new ExtensionRegistryError(
         "registry_extension_not_found",
         "The extension registry does not have this extension or version.",
+        404,
       );
     }
     throw new Error(`it answered ${response.status}`);
   }
-  const parsed = schema.safeParse(JSON.parse(await readText(response)));
+  const answer: unknown = JSON.parse(await readText(response));
+  assertFewValues(answer);
+  const parsed = schema.safeParse(answer);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = issue?.path.join(".") || "answer";
