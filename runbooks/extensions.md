@@ -826,7 +826,7 @@ The grantable operations are in `packages/extensions/src/runtime-operations.ts`:
 `GET` is readable like the other extension routes.
 `PUT` and `DELETE` need the `extension.grant` permission (`admin-user` rule in `src/rbac/legacy-policy.ts`):
 
-- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`.
+- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`. A dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`), on every extension route, when that user is an active admin. The header is ignored with an `X-Agent-ID` and in a page session. The permission audit then names the user, with the reason `operator key, acting as this user`. Anyone who holds the operator key can send this header, as they can already mint a token of that user.
 - With RBAC off, the operator key and dashboard users may change grants, so swarms without user accounts keep working.
 - Agents get 403 in both modes, Leads and extension agents too.
 

@@ -394,7 +394,7 @@ At most 8 script runs of an extension are in progress at once, per API process. 
 No grant ever opens configuration and secrets, people, roles and credentials, the extension and runtime pool tools, or a write of scripts, workflows, schedules, skills, MCP servers, prompt templates, app schemas, pages or Slack channels. Every other tool is denied too.
 
 Anyone who can read extensions can read their grants.
-With RBAC on, only a user with the admin role can change grants: the operator key gets 403, so each change names a person.
+With RBAC on, only a user with the admin role can change grants, so each change names a person. The operator key alone gets 403. A dashboard on the operator key acts as the user picked in it, when that user is an admin.
 With RBAC off, the operator key can change them too.
 Agents, leads included, always get 403.
 

@@ -38,6 +38,7 @@ import {
   parseStoredExtensionManifest,
 } from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
+import { getUserGrant } from "../be/rbac-roles";
 import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
 import {
   type ExtensionCatalogEntry,
@@ -85,6 +86,8 @@ import {
 } from "../extensions/runtime-grants";
 import {
   can,
+  decide,
+  isRbacEnabled,
   LEGACY_RULES,
   type PermissionVerb,
   type RbacPrincipal,
@@ -106,6 +109,7 @@ import { getAppUrl } from "../utils/constants";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { resolveDashboardUser } from "./asset-key-write";
 import { agentFirstPrincipal, refuseRestrictedWrite } from "./request-principal";
 import { route } from "./route-def";
 import { json, jsonError } from "./utils";
@@ -676,7 +680,7 @@ const RUNTIME_GRANTS_NOTE = `Supported operations: ${EXTENSION_RUNTIME_OPERATION
 
 /** Who may change grants (the `extension.grant` rule in src/rbac/legacy-policy.ts). */
 const RUNTIME_GRANTS_WRITERS =
-  "With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.";
+  "With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.";
 
 const runtimeGrantsGetRoute = route({
   method: "get",
@@ -949,12 +953,31 @@ function preserveRedactedConfigValues(
 /**
  * Prefer the supplied X-Agent-ID even when the request carries the shared API key.
  * This prevents agents from using that key to bypass the route's declared RBAC permission.
+ *
+ * A dashboard on the operator key acts as the user it picked (`X-Swarm-User-Id`) when that user
+ * is an admin, so a grant names a person. Any other picked user leaves the request the operator's.
  */
 async function extensionPrincipal(
   req: IncomingMessage,
   callerAgentId: string | undefined,
 ): Promise<RbacPrincipal> {
+  const picked = await resolveDashboardUser(req, callerAgentId);
+  if (picked) {
+    const principal: RbacPrincipal = {
+      kind: "user",
+      userId: picked.id,
+      grant: isRbacEnabled() ? await getUserGrant(picked.id) : undefined,
+      viaOperatorKey: true,
+    };
+    if (decide({ principal, verb: "extension.grant", source: "http" }).allow) return principal;
+  }
   return agentFirstPrincipal(req, callerAgentId, { unauthenticatedFallback: "anonymous-agent" });
+}
+
+/** The person to record for a change that `principal` may make. */
+async function auditUserId(req: IncomingMessage, principal: RbacPrincipal): Promise<string | null> {
+  if (principal.kind === "user") return principal.userId;
+  return resolveHttpAuditUserId(req, principal.kind === "agent" ? principal.agentId : undefined);
 }
 
 /**
@@ -1160,7 +1183,7 @@ export async function handleExtensions(
       return true;
     }
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
-    const updatedBy = await resolveHttpAuditUserId(req, writerAgentId);
+    const updatedBy = await auditUserId(req, principal);
     const contentHash = bundleContentHash(validation.manifest, canonicalFiles(source.files));
     const scanned = scanRuntimeOperations(source.files, validation.manifest.assets.hooks);
     // Install is consent: a caller who may grant, or catalog content of this image, grants the
@@ -1464,14 +1487,15 @@ export async function handleExtensions(
     if (!parsed) return true;
     // The permission check runs before the lookup, so an agent learns nothing about ids.
     const resource: RbacResource = { kind: "extension", extensionId: parsed.params.id };
-    if (!(await requirePermission(req, res, agentId, "extension.grant", resource))) return true;
+    const principal = await requirePermission(req, res, agentId, "extension.grant", resource);
+    if (!principal) return true;
     try {
       const grants = await replaceRuntimeGrants({
         extensionId: parsed.params.id,
         version: parsed.body.version,
         contentHash: parsed.body.contentHash,
         operations: parsed.body.operations,
-        actor: await resolveHttpAuditUserId(req, undefined),
+        actor: await auditUserId(req, principal),
       });
       runtimeGrantsPutRoute.respond(res, 200, grants);
     } catch (error) {
@@ -1485,7 +1509,8 @@ export async function handleExtensions(
     const parsed = await runtimeGrantsPatchRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const resource: RbacResource = { kind: "extension", extensionId: parsed.params.id };
-    if (!(await requirePermission(req, res, agentId, "extension.grant", resource))) return true;
+    const principal = await requirePermission(req, res, agentId, "extension.grant", resource);
+    if (!principal) return true;
     try {
       const grants = await changeRuntimeGrants({
         extensionId: parsed.params.id,
@@ -1493,7 +1518,7 @@ export async function handleExtensions(
         contentHash: parsed.body.contentHash,
         add: parsed.body.add ?? [],
         remove: parsed.body.remove ?? [],
-        actor: await resolveHttpAuditUserId(req, undefined),
+        actor: await auditUserId(req, principal),
       });
       runtimeGrantsPatchRoute.respond(res, 200, grants);
     } catch (error) {
@@ -1539,7 +1564,6 @@ export async function handleExtensions(
       );
       return true;
     }
-    const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     const ownerOnly = ownerOnlyAgentId(principal);
     // PATCH reloads live code; ordinary owners may edit only disabled drafts.
     if (
@@ -1557,7 +1581,7 @@ export async function handleExtensions(
       extension = await updateExtensionMeta(parsed.params.id, {
         ...parsed.body,
         ...(config === undefined ? {} : { config }),
-        updatedBy: await resolveHttpAuditUserId(req, writerAgentId),
+        updatedBy: await auditUserId(req, principal),
         ownerOnly,
       });
     } catch (error) {
@@ -1625,7 +1649,7 @@ export async function handleExtensions(
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     try {
       const extension = await enableExtension(parsed.params.id, {
-        by: await resolveHttpAuditUserId(req, writerAgentId),
+        by: await auditUserId(req, principal),
         agentId: writerAgentId,
       });
       enableRoute.respond(res, 200, { extension: redactExtension(extension) });
@@ -1643,7 +1667,7 @@ export async function handleExtensions(
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     try {
       const extension = await disableExtension(parsed.params.id, {
-        by: await resolveHttpAuditUserId(req, writerAgentId),
+        by: await auditUserId(req, principal),
         agentId: writerAgentId,
       });
       disableRoute.respond(res, 200, { extension: redactExtension(extension) });
@@ -1659,7 +1683,7 @@ export async function handleExtensions(
     const principal = await requirePermission(req, res, agentId, "extension.activate");
     if (!principal) return true;
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
-    const by = await resolveHttpAuditUserId(req, writerAgentId);
+    const by = await auditUserId(req, principal);
     try {
       // Activation is consent too: a caller who may grant, or catalog content of this image.
       const { extension, ...grants } = await activateVersionWithGrants(
