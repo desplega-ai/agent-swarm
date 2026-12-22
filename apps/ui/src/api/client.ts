@@ -167,6 +167,7 @@ import type {
   ScriptVersion,
   SessionCostsResponse,
   SessionDetailResponse,
+  SessionExtrasResponse,
   SessionLog,
   SessionLogsResponse,
   SessionMoveResult,
@@ -4498,14 +4499,22 @@ class ApiClient {
   }
 
   /** The error carries the HTTP `status` (403: the caller has no access to this session). */
-  async getSession(rootTaskId: string): Promise<SessionDetailResponse> {
-    const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}`;
+  async getSession(rootTaskId: string, view?: "core"): Promise<SessionDetailResponse> {
+    const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}${view ? `?view=${view}` : ""}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) {
       throw Object.assign(new Error(`Failed to fetch session: ${res.status}`), {
         status: res.status,
       });
     }
+    return res.json();
+  }
+
+  /** What `getSession(id, "core")` leaves out, for every task of the session in one request. */
+  async getSessionExtras(rootTaskId: string): Promise<SessionExtrasResponse> {
+    const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}/extras`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to fetch session extras: ${res.status}`);
     return res.json();
   }
 

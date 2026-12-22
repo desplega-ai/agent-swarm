@@ -92,7 +92,7 @@ export const WorkerStep = memo(function WorkerStep({
     ? Date.parse(last.finishedAt ?? last.lastUpdatedAt)
     : now;
   return (
-    <div data-slot="worker-step" className="min-w-0">
+    <div data-slot="worker-step" data-shows-task={last.id} className="min-w-0">
       <button
         type="button"
         aria-expanded={open}
