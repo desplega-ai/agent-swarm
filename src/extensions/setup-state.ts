@@ -3,7 +3,7 @@
  * (runbooks/extensions.md, "Setup").
  */
 
-import { getExtensionById } from "@/be/extensions/db";
+import { getExtensionById, getExtensionVersion } from "@/be/extensions/db";
 import { parseStoredExtensionManifest } from "@/be/extensions/install-policy";
 import { getStorage } from "@/be/storage";
 import { type Extension, TERMINAL_TASK_STATUSES } from "@/types";
@@ -18,13 +18,16 @@ export interface ExtensionSetupState {
   canRunAgain: boolean;
 }
 
-function setupOf(record: Extension) {
-  return parseStoredExtensionManifest(record.source, JSON.parse(record.manifestJson)).setup;
+/** The setup of the active version: `record.manifestJson` may hold a staged one. */
+async function setupOf(record: Extension) {
+  const version = await getExtensionVersion(record.id, record.activeVersion);
+  if (!version) return;
+  return parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson)).setup;
 }
 
 /** True when the setup declares a script that has not completed. It comes before the task. */
-function scriptLeft(record: Extension): boolean {
-  return setupOf(record)?.script !== undefined && record.setupScript?.status !== "completed";
+function scriptLeft(record: Extension, setup: Awaited<ReturnType<typeof setupOf>>): boolean {
+  return setup?.script !== undefined && record.setupScript?.status !== "completed";
 }
 
 /**
@@ -32,11 +35,11 @@ function scriptLeft(record: Extension): boolean {
  * follow-ups). Null when the active version declares no setup.
  */
 export async function extensionSetupState(record: Extension): Promise<ExtensionSetupState | null> {
-  const setup = setupOf(record);
+  const setup = await setupOf(record);
   if (setup === undefined) return null;
   const scriptRuns =
     record.setupScript?.status === "running" && !isSetupScriptStale(record.setupScript);
-  const scriptCanRun = record.enabled && scriptLeft(record) && !scriptRuns;
+  const scriptCanRun = record.enabled && scriptLeft(record, setup) && !scriptRuns;
   const taskCanStart = record.enabled && !scriptRuns && setup.task !== undefined;
   const notStarted = { task: null, approval: null, canRunAgain: scriptCanRun || taskCanStart };
   if (record.setupTaskId == null) return notStarted;
@@ -80,7 +83,7 @@ export async function rerunExtensionSetup(
 ): Promise<{ scriptRunId: string } | { taskId: string } | undefined> {
   const record = await getExtensionById(extensionId);
   if (!record || !(await extensionSetupState(record))?.canRunAgain) return;
-  if (scriptLeft(record)) {
+  if (scriptLeft(record, await setupOf(record))) {
     const scriptRunId = await startExtensionSetup(extensionId);
     return scriptRunId ? { scriptRunId } : undefined;
   }

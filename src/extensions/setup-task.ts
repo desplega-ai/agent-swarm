@@ -22,7 +22,6 @@ import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
 const SETUP_TAG = "extension-setup";
 
 /**
-/**
  * Create the setup task when the enabled extension declares one and has none yet, and return
  * its ID. Never throws: a failure goes to the run log, and the next enable or API start tries
  * again. `startExtensionSetup` calls it once the setup script (if any) has completed.

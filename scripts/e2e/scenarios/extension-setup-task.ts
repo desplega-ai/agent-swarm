@@ -643,19 +643,46 @@ async function setupScript(ctx: ScenarioContext) {
       `after a failed script: ${JSON.stringify([failed, tasks(id), log(id)])}`,
     );
 
+    // A staged version without the script changes nothing: the active one still needs it.
+    const staged = prepared(mark);
+    staged.manifest.version = "2.0.0";
+    staged.manifest.setup = { task: "prompts/setup.md" } as typeof staged.manifest.setup;
+    // A Lead cannot grant the new operation, so the version waits.
+    staged.files["scripts/prepare.ts"] += `export const wait = (ctx: ScriptContext) =>
+  ctx.swarm.memory_search({ query: "x" });
+`;
+    const stagedResponse = await onA("POST", "/api/extensions/install", {
+      agentId: leadId,
+      body: staged,
+    });
+    expectStatus(stagedResponse, [200], "stage version 2");
+    expect(
+      asRecord(asRecord(stagedResponse.json).extension).activeVersion === 1,
+      `version 2 is not staged: ${JSON.stringify(stagedResponse.json)}`,
+    );
+    const whileStaged = await onA("POST", `/api/extensions/${id}/setup/run`, {
+      apiKey: admin.token,
+    });
+    expectStatus(whileStaged, [200], "run the setup with a staged version");
+    expect(
+      typeof asRecord(whileStaged.json).scriptRunId === "string" && tasks(id).length === 0,
+      `the staged version skipped the script: ${JSON.stringify(whileStaged.json)}`,
+    );
+    await reaches(id, "failed");
+
     // The retry, raced.
     await grantActiveVersion(onA, admin, id, ["db-query"]);
     await Promise.all([post(onA, id, "enable"), post(onB, id, "enable"), post(onA, id, "enable")]);
-    await finished(id, 2, "one run after three enables");
+    await finished(id, 3, "one run after three enables");
     const scriptRuns = db.query<{ id: string; agentId: string; status: string; output: string }>(
       sql`SELECT id, "agentId", status, output FROM script_runs WHERE "scriptName" = ${`${mark}-prepare`}
           ORDER BY "finishedAt"`,
     );
     expect(
-      scriptRuns.map((run) => run.status).join() === "failed,completed" &&
+      scriptRuns.map((run) => run.status).join() === "failed,failed,completed" &&
         scriptRuns.every((run) => run.agentId === `extension:${id}@1`) &&
-        scriptRuns[1]!.id === state(id).runId &&
-        JSON.parse(scriptRuns[1]!.output).secret === false &&
+        scriptRuns[2]!.id === state(id).runId &&
+        JSON.parse(scriptRuns[2]!.output).secret === false &&
         tasks(id)[0]!.requestedByUserId === null,
       `script runs ${JSON.stringify(scriptRuns)}, tasks ${JSON.stringify(tasks(id))}`,
     );
@@ -736,7 +763,7 @@ async function setupScript(ctx: ScenarioContext) {
     await finished(crashed, 2, "the reload poll after a crash");
 
     expect(
-      counted(id) === 2 && tasks(id).length === 1,
+      counted(id) === 3 && tasks(id).length === 1,
       `a later enable or start ran the setup again: ${counted(id)} runs`,
     );
   } finally {
