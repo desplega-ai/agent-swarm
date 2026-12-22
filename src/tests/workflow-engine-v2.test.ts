@@ -804,6 +804,59 @@ describe("Workflow Engine v2 (Phase 3)", () => {
       expect(nodeIds).not.toContain("action");
     });
 
+    test("a completed intermediate step is not a successful sibling of a failed validator", async () => {
+      const workflow = await makeWorkflow({
+        nodes: [
+          { id: "trigger", type: "echo", config: { message: "begin" }, next: "prepare" },
+          { id: "prepare", type: "echo", config: { message: "prepared" }, next: "check" },
+          {
+            id: "check",
+            type: "echo",
+            config: { message: "invalid" },
+            validation: { executor: "validate", config: { shouldFail: true }, mustPass: true },
+            next: "action",
+          },
+          { id: "action", type: "echo", config: { message: "unreachable" } },
+        ],
+      });
+
+      const runId = await startWorkflowExecution(workflow, {}, createTestRegistry());
+      const run = await getWorkflowRun(runId);
+      expect(run?.status).toBe("failed");
+      expect(run?.error).toContain("Failed nodes: check");
+      expect((await getWorkflowRunStepsByRunId(runId)).map((s) => s.nodeId)).toEqual([
+        "trigger",
+        "prepare",
+        "check",
+      ]);
+    });
+
+    test("a sibling that ends on an unmapped port still counts as a completed branch", async () => {
+      const workflow = await makeWorkflow({
+        nodes: [
+          { id: "start", type: "echo", config: { message: "begin" }, next: ["gate", "choose"] },
+          {
+            id: "gate",
+            type: "echo",
+            config: { message: "invalid" },
+            validation: { executor: "validate", config: { shouldFail: true }, mustPass: true },
+          },
+          {
+            id: "choose",
+            type: "property-match",
+            config: { conditions: [{ field: "start.echo", op: "eq", value: "other" }] },
+            next: { true: "unused" },
+          },
+          { id: "unused", type: "echo", config: { message: "unused" } },
+        ],
+      });
+      const runId = await startWorkflowExecution(workflow, {}, createTestRegistry());
+      const run = await getWorkflowRun(runId);
+      expect(run?.status).toBe("completed");
+      expect(run?.error).toContain("Partial failure: nodes [gate]");
+      expect(run?.context).not.toHaveProperty("unused");
+    });
+
     test("mustPass failure cancels only the failed branch, not parallel branches", async () => {
       const registry = createTestRegistry();
       const def: WorkflowDefinition = {
