@@ -34,7 +34,7 @@ function useGiveawaySignup() {
   );
 
   async function signUp(email: string) {
-    await notifyUs(SIGNUP_KEY, "wants updates after the Giveaway", email);
+    await notifyUs(SIGNUP_KEY, "Giveaway updates", email);
     // Telemetry gets the domain only, never the address.
     trackEvent(SIGNUP_KEY, "submit", { email_domain: domainOf(email) ?? undefined });
     if (userId) {

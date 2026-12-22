@@ -516,7 +516,7 @@ test("the Giveaway takes an email once, and remembers it", async ({ page, api, s
     await expect(banner.getByText("We keep you posted")).toBeVisible();
     expect(posts.at(-1)).toMatchObject({
       email: "me@acme.example",
-      message: "[notification] key=giveaway_updates wants updates after the Giveaway",
+      message: "[notification] key=giveaway_updates Giveaway updates",
     });
     await page.reload();
     await expect(banner.getByText("We keep you posted")).toBeVisible();
