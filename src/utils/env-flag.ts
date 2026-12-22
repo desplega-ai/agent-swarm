@@ -62,3 +62,11 @@ export function isEnvFlagEnabled(
 export function isSessionSummarySkipped(env: NodeJS.ProcessEnv = process.env): boolean {
   return isEnvFlagEnabled("SKIP_SESSION_SUMMARY", false, env);
 }
+
+/**
+ * Whether the dashboard shows the marketplace pages (`AS_FF_MARKETPLACE`, off by default). While
+ * it is off, no prompt, skill or tool may give an agent a link to them.
+ */
+export function isMarketplaceEnabled(): boolean {
+  return isEnvFlagEnabled("AS_FF_MARKETPLACE", false);
+}

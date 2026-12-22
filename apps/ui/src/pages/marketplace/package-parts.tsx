@@ -8,6 +8,7 @@ import {
   CircleCheck,
   Cpu,
   CreditCard,
+  Globe,
   HardDrive,
   Info,
   KeyRound,
@@ -45,7 +46,9 @@ import { Switch } from "@/components/ui/switch";
 import { getPresenceKeys, INTEGRATIONS } from "@/lib/integrations-catalog";
 import { deriveIntegrationStatus, findConfigForKey } from "@/lib/integrations-status";
 import { describeRuntimeOperation, installGrantsNotice } from "@/lib/runtime-operations";
+import { useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { OperatorKeyNote } from "@/pages/settings/extension-runtime-access";
 import {
   type MarketplacePackage,
   NEVER_ALLOWED,
@@ -65,23 +68,40 @@ export function PublisherMark({
   /** Show the verified check after the name. */
   check?: boolean;
 }) {
-  if (pkg.origin === "custom") return <span className="shrink-0">This swarm</span>;
+  if (!pkg.publisher) {
+    return (
+      <span className="shrink-0">{pkg.origin === "registry" ? "Registry" : "This swarm"}</span>
+    );
+  }
   return (
     <span className="inline-flex shrink-0 items-center gap-1">
-      <img src="/logo.png" alt="" className="size-4 shrink-0 object-contain" />
-      Agent Swarm
-      {check ? (
-        <BadgeCheck
-          aria-label="Made by the Agent Swarm team"
-          className="size-3.5 shrink-0 text-status-info-strong"
-        />
+      {pkg.origin === "built-in" ? (
+        <img src="/logo.png" alt="" className="size-4 shrink-0 object-contain" />
       ) : null}
+      {pkg.publisher.name}
+      {check ? <VerifiedMark pkg={pkg} /> : null}
     </span>
+  );
+}
+
+/** The check of a verified publisher. */
+export function VerifiedMark({ pkg, className }: { pkg: MarketplacePackage; className?: string }) {
+  if (!pkg.publisher?.verified) return null;
+  return (
+    <BadgeCheck
+      aria-label={
+        pkg.origin === "built-in"
+          ? "Made by the Agent Swarm team"
+          : `${pkg.publisher.name} is a verified publisher`
+      }
+      className={cn("size-3.5 shrink-0 text-status-info-strong", className)}
+    />
   );
 }
 
 const ORIGINS: Record<PackageOrigin, { label: string; icon: LucideIcon }> = {
   "built-in": { label: "Built-in", icon: HardDrive },
+  registry: { label: "Registry", icon: Globe },
   custom: { label: "Custom", icon: Package },
 };
 
@@ -192,7 +212,22 @@ function Row({
  * What the extension may do: a short label, with the full text one tap away. `null` operations are
  * unknown, which is not the same as none.
  */
-export function AccessList({ operations }: { operations: string[] | null }) {
+export function AccessList({
+  operations,
+  afterInstall = false,
+}: {
+  operations: string[] | null;
+  /** The registry lists none: the server shows them once the extension is installed. */
+  afterInstall?: boolean;
+}) {
+  if (afterInstall) {
+    return (
+      <p className="flex items-start gap-2.5 text-sm leading-5 text-muted-foreground">
+        <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        The install grants what its code uses. The server shows these permissions after the install.
+      </p>
+    );
+  }
   if (!operations) {
     return (
       <p className="flex items-start gap-2.5 text-sm leading-5 text-muted-foreground">
@@ -288,7 +323,7 @@ export function NeverList() {
   );
 }
 
-const NEED_ICONS: Record<PackageNeed["kind"], LucideIcon> = {
+const NEED_ICONS: Record<string, LucideIcon> = {
   secret: KeyRound,
   integration: Plug,
   subscription: CreditCard,
@@ -355,7 +390,7 @@ function NeedStatus({ need, state }: { need: PackageNeed; state: NeedState }) {
       </span>
     );
   }
-  const to = need.integration ? `/integrations/${need.integration}` : "/settings/secrets";
+  const to = integrationOf(need) ? `/integrations/${need.integration}` : "/settings/secrets";
   return (
     <Link
       to={to}
@@ -401,7 +436,7 @@ export function NeedsList({ pkg }: { pkg: MarketplacePackage }) {
           return (
             <Row
               key={need.label}
-              icon={NEED_ICONS[need.kind]}
+              icon={NEED_ICONS[need.kind] ?? CircleAlert}
               logo={integrationOf(need)?.logoSrc}
               info={<NeedStatus need={need} state={check.state} />}
             >
@@ -469,8 +504,8 @@ function useInstallFlow(
 ) {
   const queryClient = useQueryClient();
   const install = useInstallExtension();
-  // Off by default when the operator must do something first.
-  const [enable, setEnable] = useState(pkg.enableWarning === null);
+  // Off by default when the operator must do something first, or must see its permissions first.
+  const [enable, setEnable] = useState(pkg.enableWarning === null && !pkg.permissionsAfterInstall);
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(pkg.settings.map((s) => [s.key, s.defaultValue ?? ""])),
   );
@@ -488,7 +523,7 @@ function useInstallFlow(
   const required = settings.filter((setting) => setting.required);
   const missing = required.some((setting) => !values[setting.key]?.trim());
   // Install is consent: without the list of permissions there is nothing to consent to.
-  const unknown = pkg.operations === null;
+  const unknown = pkg.operations === null && !pkg.permissionsAfterInstall;
 
   async function turnOn(id: string) {
     setStep("enable");
@@ -525,7 +560,7 @@ function useInstallFlow(
       }
       setStep("install");
       const result = await install.mutateAsync({
-        template: pkg.name,
+        ...pkg.source,
         ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       if (enable && !(await turnOn(result.extension.id))) return;
@@ -588,6 +623,7 @@ function InstallFields({
   touch?: boolean;
 }) {
   const id = useId();
+  const { operatorTab } = useGrantsState();
   return (
     <>
       {flow.required.length > 0 ? (
@@ -636,10 +672,16 @@ function InstallFields({
         <Label htmlFor={`${id}-enable`} className="flex flex-col items-start gap-0.5">
           Turn it on right after the install
           <span className="text-xs font-normal text-muted-foreground">
-            Off, it stays installed and does nothing until you turn it on.
+            {pkg.permissionsAfterInstall
+              ? "Leave it off to see its permissions before it runs."
+              : "Off, it stays installed and does nothing until you turn it on."}
           </span>
         </Label>
       </div>
+
+      {pkg.origin === "registry" && operatorTab ? (
+        <OperatorKeyNote action="install from the registry" />
+      ) : null}
 
       {flow.error ? <AlertCallout tone="error">{flow.error}</AlertCallout> : null}
     </>
@@ -680,7 +722,7 @@ export function InstallDialog({
 }
 
 function InstallBody({
-  pkg,
+  pkg: current,
   onDone,
   onBusyChange,
 }: {
@@ -688,6 +730,9 @@ function InstallBody({
   onDone: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  // The content that the admin reads here is the content that the install sends, also when the
+  // lists refresh behind the dialog.
+  const [pkg] = useState(current);
   const touch = useOverlayKind() === "drawer";
   const navigate = useNavigate();
   const linkState = usePackageLinkState();
@@ -721,14 +766,20 @@ function InstallBody({
       >
         <section>
           <h3 className="mb-2.5 flex items-center gap-1.5 text-sm font-medium">
-            <ShieldCheck aria-hidden="true" className="size-4 text-status-success-strong" />
-            {flow.unknown
+            <ShieldCheck
+              aria-hidden="true"
+              className={cn(
+                "size-4",
+                pkg.operations ? "text-status-success-strong" : "text-muted-foreground",
+              )}
+            />
+            {pkg.operations === null
               ? "Its permissions"
               : pkg.operations?.length === 0
                 ? "It asks no permission"
                 : "The install allows it to"}
           </h3>
-          <AccessList operations={pkg.operations} />
+          <AccessList operations={pkg.operations} afterInstall={pkg.permissionsAfterInstall} />
           {flow.unknown ? (
             <AlertCallout tone="warning" className="mt-3">
               An install grants the permissions that the code uses. This dashboard cannot list them

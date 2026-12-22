@@ -394,7 +394,7 @@ At most 8 script runs of an extension are in progress at once, per API process. 
 No grant ever opens configuration and secrets, people, roles and credentials, the extension and runtime pool tools, or a write of scripts, workflows, schedules, skills, MCP servers, prompt templates, app schemas, pages or Slack channels. Every other tool is denied too.
 
 Anyone who can read extensions can read their grants.
-With RBAC on, only a user with the admin role can change grants: the operator key gets 403, so each change names a person.
+With RBAC on, only a user with the admin role can change grants, so each change names a person. The operator key alone gets 403. A dashboard on the operator key acts as the user picked in it, when that user is an admin.
 With RBAC off, the operator key can change them too.
 Agents, leads included, always get 403.
 
@@ -503,6 +503,7 @@ If a script, schedule, workflow, or skill with the same name already exists outs
 The skill check covers skills in every scope.
 
 The Settings page provides install, edit, activation, version, and run-log controls.
+Agents find an extension with `extension-search` and give an admin its marketplace link. The `extension-discovery` skill tells them when to look. While the marketplace page is off (`AS_FF_MARKETPLACE`), agents do not get the skill, and the tool lists only built-in extensions, with no link.
 Agents can use the `extension-catalog`, `extension-install`, `extension-list`, `extension-enable`, `extension-disable`, `extension-activate-version`, and `extension-delete` MCP tools.
 The script SDK exposes the same names with underscores, such as `ctx.swarm.extension_enable({ id })`.
 Enable, disable, and activate-version require a lead, operator, or dashboard user. Workers can create extensions and update or delete only their own disabled drafts. Delete refuses enabled extensions; an authorized caller must disable them first.

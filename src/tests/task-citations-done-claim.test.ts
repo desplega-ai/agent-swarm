@@ -9,6 +9,7 @@ import {
   doneClaim,
   renderTaskCitationSources,
   renderTaskCitations,
+  stripInvalidTaskCitations,
   type TaskCitation,
   taskCitationCaptionItems,
   taskCitationIssues,
@@ -349,4 +350,12 @@ describe("done claims and verification claims", () => {
       ]),
     ).toEqual(["https://button.example.com/", "https://spec.example.com/"]);
   });
+});
+
+test.each([
+  "Use `[citation:9]` here",
+  "```\n[citation:9]\n```",
+])("markers in code are not citations: %j", (text) => {
+  expect(taskCitationIssues(text, []).missingEntries).toEqual([]);
+  expect(stripInvalidTaskCitations(text, [])).toBe(text);
 });

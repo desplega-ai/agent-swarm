@@ -24,6 +24,7 @@ const SCRIPT_TOOL_NAMES = [
   "extension-catalog",
   "extension-install",
   "extension-list",
+  "extension-search",
   "get-script-run",
   "launch-script-run",
   "list-script-runs",

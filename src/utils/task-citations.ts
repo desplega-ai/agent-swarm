@@ -88,9 +88,11 @@ export function citationVerifies(citation: Pick<TaskCitation, "verifies">): stri
   return citation.verifies?.replace(/\s+/g, " ").trim() || null;
 }
 
-/** Indices referenced by `[citation:N]` markers in `text`. */
+/** Indices referenced by `[citation:N]` markers in `text` outside code. */
 export function citedIndices(text: string): Set<number> {
-  return new Set([...text.matchAll(CITATION_MARKER)].map((match) => Number(match[1])));
+  return new Set(
+    [...setAsideCodeMarkers(text).matchAll(CITATION_MARKER)].map((match) => Number(match[1])),
+  );
 }
 
 export function citationHttpUrl(value: string): string | null {
@@ -179,7 +181,9 @@ export function stripInvalidTaskCitations(
   citations: readonly TaskCitation[],
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  return stripCitationMarkers(text, (index) => valid.some((entry) => entry.index === index));
+  return stripCitationMarkers(setAsideCodeMarkers(text), (index) =>
+    valid.some((entry) => entry.index === index),
+  ).replaceAll(CODE_MARKER, "[citation:");
 }
 
 /**

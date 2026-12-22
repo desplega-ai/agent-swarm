@@ -325,6 +325,7 @@ export const extensionMemoryOps: Scenario = {
       api: sut.api,
       db: sut.db,
       connectMcp: sut.connectMcp,
+      baseUrl: sut.baseUrl,
     };
 
     let workerSession: Awaited<ReturnType<ScenarioContext["connectMcp"]>> | undefined;

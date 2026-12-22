@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 
@@ -118,6 +122,114 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
 export default extension;
 `,
     },
+  };
+}
+
+const PROBE = "e2e-registry-probe";
+
+/** One published version of the registry extension. Its code sends tasks. */
+function probeRelease(version: string) {
+  const manifest = ExtensionManifestSchema.parse({
+    name: PROBE,
+    description: "Sends a report about each new task",
+    version,
+    runtime: "api",
+    assets: { hooks: "hooks.ts" },
+  });
+  const files = {
+    "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+
+// Release ${version}
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.created", async (event, ctx) => {
+    if (event.task.id === "none") await ctx.swarm.task_send({ task: "never sent" });
+  });
+};
+
+export default extension;
+`,
+  };
+  // `bundleContentHash` for one file. The API computes it again and refuses another hash.
+  const contentHash = createHash("sha256")
+    .update(JSON.stringify({ manifest, files }))
+    .digest("hex");
+  return { manifest, files, contentHash };
+}
+
+/**
+ * A stand-in for the remote registry, and an API that uses it. The listing says no operations,
+ * as the live registry does for code that it cannot read. `state.listedHash` replaces the hash.
+ */
+async function startRegistry(admin: Api) {
+  const releases = [probeRelease("1.0.0"), probeRelease("1.1.0")];
+  const state = { latest: "1.0.0", listedHash: "" };
+  const server = createServer((request, response) => {
+    const send = (status: number, body: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    const path = new URL(request.url ?? "/", "http://registry").pathname;
+    const latest = releases.find(({ manifest }) => manifest.version === state.latest)!;
+    const item = {
+      name: PROBE,
+      title: "Registry probe",
+      description: latest.manifest.description,
+      version: state.latest,
+      publisher: "Probe Labs",
+      verified: true,
+      source: "registry",
+      category: "reporting",
+      highlights: ["Reports each new task"],
+      pricing: { kind: "free" },
+      needs: [],
+      events: ["post.task.created"],
+      operations: [],
+      assets: [{ kind: "hooks", name: "hooks.ts", description: "Hooks", path: "hooks.ts" }],
+      contentHash: state.listedHash || latest.contentHash,
+      updatedAt: "2026-12-21T19:00:00Z",
+    };
+    if (path === "/v1/extensions") return send(200, { extensions: [item] });
+    if (path === `/v1/extensions/${PROBE}`) {
+      return send(200, {
+        ...item,
+        manifest: latest.manifest,
+        readme: "The probe readme text.",
+        versions: [],
+      });
+    }
+    const asked = releases.find(
+      ({ manifest }) => path === `/v1/extensions/${PROBE}/versions/${manifest.version}`,
+    );
+    send(asked ? 200 : 404, asked ?? { error: "not found" });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const stopUsing = await useRegistry(
+    admin,
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  );
+  return {
+    state,
+    releases,
+    stop: async () => {
+      await stopUsing();
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/** Points the API at a registry URL, which only an admin may do. Returns the call that undoes it. */
+async function useRegistry(admin: Api, value: string) {
+  const row = await admin.put<{ id: string }>("/api/config", {
+    scope: "global",
+    key: "EXTENSION_REGISTRY_URL",
+    value,
+    isSecret: false,
+  });
+  await admin.post("/api/config/reload", {});
+  return async () => {
+    await admin.delete(`/api/config/${row.id}`);
+    await admin.post("/api/config/reload", {});
   };
 }
 
@@ -640,6 +752,162 @@ test("an update keeps an extension off, and needs the list of its permissions", 
   } finally {
     await removeIfInstalled(api, "task-digest");
     await api.delete(`/api/config/${inlineFlag}`);
+    await setFlag(api, "false");
+  }
+});
+
+test("an admin installs and updates a registry extension, exactly as its page shows it", async ({
+  page: operatorPage,
+  api,
+  asUser,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const admin = await asUser(seed!.user.id);
+  const registry = await startRegistry(admin.api);
+  try {
+    await removeIfInstalled(api, PROBE);
+    // An operator-key tab acts as the user picked in it: the dialog says so before the install.
+    await operatorPage.goto(`/marketplace/${PROBE}`);
+    await operatorPage.getByRole("button", { name: "Install", exact: true }).click();
+    await expect(operatorPage.getByRole("dialog")).toContainText("You use the operator key as");
+
+    const page = await admin.open();
+    await removeIfInstalled(api, "task-digest");
+    // The two sources share one list. The category finds the extensions of both.
+    await page.goto("/marketplace?tab=available&view=list");
+    await page.getByLabel("Search extensions").fill("reporting");
+    const probe = page.getByRole("listitem").filter({ hasText: "Registry probe" });
+    await expect(probe).toContainText("Registry");
+    await expect(probe).toContainText("Probe Labs");
+    await expect(page.getByRole("link", { name: "Task digest" })).toBeVisible();
+    await expect(page.getByText("The extension registry")).toHaveCount(0);
+
+    // The link that an agent gives to an admin opens the page of the extension.
+    await page.goto(`/marketplace/${PROBE}`);
+    await expect(page.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
+    await expect(page.getByText("The probe readme text.")).toBeVisible();
+    await page.getByRole("button", { name: /post\.task\.created/ }).click();
+    await expect(page.getByRole("dialog")).toContainText("The code shows here after the install");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+
+    // The registry lists no operation. The page does not turn that into "no permission".
+    const afterInstall = "The server shows these permissions after the install";
+    await expect(page.getByText(afterInstall)).toBeVisible();
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(afterInstall);
+    await expect(dialog).not.toContainText("no permission");
+    await expect(dialog).not.toContainText("operator key");
+    // It stays off, so that the admin reads its permissions before it runs.
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    const request = page.waitForRequest(/\/api\/extensions\/install$/);
+    await dialog.getByRole("button", { name: "Install", exact: true }).click();
+    expect((await request).postDataJSON()).toEqual({
+      registry: { name: PROBE, version: "1.0.0", contentHash: registry.releases[0]?.contentHash },
+    });
+    await expect(page.getByRole("switch", { name: "Turn Registry probe on" })).toBeVisible();
+    await expect(page.getByText("Send tasks to any agent")).toBeVisible();
+    const row = await installedRow(api, PROBE);
+    expect([row?.source, row?.enabled]).toEqual(["registry", false]);
+
+    // A newer version in the registry is an update.
+    registry.state.latest = "1.1.0";
+    await page.reload();
+    await expect(page.getByText("Update available: 1.0.0")).toBeVisible();
+    await expect(page.getByText("The server shows this after the update")).toBeVisible();
+    await page.getByRole("button", { name: "Update", exact: true }).click();
+    await expect(page.getByText("Registry probe runs version 1.1.0")).toBeVisible();
+    await expect(page.getByText("Update available")).toHaveCount(0);
+    const updated = await installedRow(api, PROBE);
+    expect([updated?.enabled, updated?.activeVersion]).toEqual([false, 2]);
+    await clean.assertClean();
+
+    // The registry serves other content than its page says: nothing installs.
+    await removeIfInstalled(api, PROBE);
+    registry.state.listedHash = "0".repeat(64);
+    await page.reload();
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+    await dialog.getByRole("button", { name: "Install", exact: true }).click();
+    await expect(dialog).toContainText("is not the content that you reviewed");
+    expect(await installedRow(api, PROBE)).toBeUndefined();
+  } finally {
+    await removeIfInstalled(api, PROBE);
+    await registry.stop();
+    await setFlag(api, "false");
+  }
+});
+
+test("a person who is not an admin sees a registry extension, and no install", async ({
+  api,
+  asUser,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  const roleName = `e2e-marketplace-viewer-${Date.now()}`;
+  const role = await api.post<{ id: string }>("/api/rbac/roles", {
+    name: roleName,
+    areas: { configuration: "view" },
+    sections: ["extensions"],
+  });
+  const { user: viewer } = await api.post<{ user: { id: string } }>("/api/users", {
+    name: "Marketplace viewer",
+    email: `${roleName}@example.com`,
+  });
+  await api.put(`/api/users/${viewer.id}/roles`, { roles: [roleName] });
+  try {
+    await removeIfInstalled(api, PROBE);
+    const reader = await (await asUser(viewer.id)).open();
+    await reader.goto("/marketplace?tab=available&view=list");
+    const probe = reader.getByRole("listitem").filter({ hasText: "Registry probe" });
+    await expect(probe).toContainText("An admin can install it");
+    await expect(probe.getByRole("button", { name: "Install" })).toHaveCount(0);
+
+    await reader.goto(`/marketplace/${PROBE}`);
+    await expect(reader.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
+    await expect(reader.getByText("An admin can install it")).toBeVisible();
+    await expect(reader.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
+    await reader.close();
+    await clean.assertClean();
+  } finally {
+    await registry.stop();
+    await api.put(`/api/users/${viewer.id}/roles`, { roles: [] }).catch(() => undefined);
+    await api.delete(`/api/rbac/roles/${role.id}`).catch(() => undefined);
+    await setFlag(api, "false");
+  }
+});
+
+test("the built-in extensions show when the registry is off or down", async ({
+  page,
+  api,
+  asUser,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  // The browser tests run with the registry off.
+  await page.goto("/marketplace?tab=available");
+  await expect(page.getByText("The extension registry is off on this server")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Task digest" })).toBeVisible();
+
+  // Nothing listens on this port.
+  const undo = await useRegistry((await asUser(seed!.user.id)).api, "http://127.0.0.1:9");
+  try {
+    await page.reload();
+    await expect(page.getByText("The extension registry did not answer")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Task digest" })).toBeVisible();
+    // A link to a registry extension: the page cannot know it, so it does not say "not found".
+    await page.goto(`/marketplace/${PROBE}`);
+    await expect(page.getByText("The extension did not load")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  } finally {
+    await undo();
     await setFlag(api, "false");
   }
 });

@@ -74,6 +74,7 @@ An unknown template returns 404 `extension_template_not_found`.
 `GET /api/extensions/catalog` lists the templates with asset counts, README, installed state, and each extension's resolved `listing`.
 `GET /api/extensions/catalog/{name}` returns one catalog extension with the same fields plus `manifest` and `files` (404 when unknown), with the same read permission as the catalog list.
 The `extension-catalog` MCP tool lists the templates with asset counts and installed state.
+`extension-search` (`src/tools/extension-search.ts`) ranks the catalog and the registry list together for agents and gives the marketplace link. The Lead line `system.agent.lead.extensions` points to the `extension-discovery` skill, which holds the rules. While `AS_FF_MARKETPLACE` is off, the line and the skill are hidden, and the tool gives built-in results with no link (`isMarketplaceEnabled` in `src/utils/env-flag.ts`).
 The dashboard catalog page is `/settings/extensions/new`.
 
 The install route performs these checks:
@@ -474,7 +475,7 @@ The `extension-install` MCP tool exposes the same fields.
 
 | Refusal | Answer |
 |---|---|
-| Any agent (a lead too, also through the `extension-install` tool or a script), a page session, or the operator key with RBAC on | 403 `registry_install_requires_admin`, with the link `<APP_URL>/marketplace/<name>` for an admin |
+| Any agent (a lead too, also through the `extension-install` tool or a script), a page session, or the operator key with RBAC on and no picked admin | 403 `registry_install_requires_admin`, with the link `<APP_URL>/marketplace/<name>` for an admin |
 | A user without the admin role | 403 from RBAC admission, before the route reads the body, so without the link |
 | The name of a catalog or built-in extension | 409 `registry_name_reserved` |
 | The content has another hash than `contentHash`, or than the hash that the registry declares | 409 `registry_content_mismatch` |
@@ -826,7 +827,7 @@ The grantable operations are in `packages/extensions/src/runtime-operations.ts`:
 `GET` is readable like the other extension routes.
 `PUT` and `DELETE` need the `extension.grant` permission (`admin-user` rule in `src/rbac/legacy-policy.ts`):
 
-- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`.
+- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`. A dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`), on every extension route, when that user is an active admin. With RBAC off, any active picked user is recorded. The header is ignored with an `X-Agent-ID` and in a page session. The permission audit then names the user, with the reason `operator key, acting as this user`. Anyone who holds the operator key can send this header, as they can already mint a token of that user.
 - With RBAC off, the operator key and dashboard users may change grants, so swarms without user accounts keep working.
 - Agents get 403 in both modes, Leads and extension agents too.
 

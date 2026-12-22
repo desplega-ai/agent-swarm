@@ -70,6 +70,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [extension-catalog](#extension-catalog)
   - [extension-install](#extension-install)
   - [extension-list](#extension-list)
+  - [extension-search](#extension-search)
   - [runtime-pool-list](#runtime-pool-list)
   - [runtime-pool-upsert](#runtime-pool-upsert)
   - [runtime-pool-delete](#runtime-pool-delete)
@@ -917,6 +918,18 @@ Detach a script, schedule, workflow or skill from the extension that manages it.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `enabledOnly` | `boolean` | No | - | Return only enabled extensions. |
+
+### extension-search
+
+**Extension Search**
+
+Search the extensions that an admin can add to this swarm: the built-in ones and the ones in the extension registry. Each result says what the extension may do, what it needs, whether it is installed, and its marketplace link. This tool installs nothing: give the link to an admin.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `query` | `string` | No | - | What the extension should do, in 1 to 3 keywords, for example `slack digest`. Omit it to browse. |
+| `category` | `string` | No | - | Only this category, for example Slack, Guardrails, Operations or Reporting. |
+| `limit` | `number` | No | 5 | Maximum number of results. |
 
 ### runtime-pool-list
 

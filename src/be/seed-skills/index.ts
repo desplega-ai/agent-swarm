@@ -117,6 +117,12 @@ import engineeringStandardsConfig from "../../../templates/skills/engineering-st
 import engineeringStandardsContent from "../../../templates/skills/engineering-standards/content.md" with {
   type: "text",
 };
+import extensionDiscoveryConfig from "../../../templates/skills/extension-discovery/config.json" with {
+  type: "text",
+};
+import extensionDiscoveryContent from "../../../templates/skills/extension-discovery/content.md" with {
+  type: "text",
+};
 import handoffConfig from "../../../templates/skills/handoff/config.json" with { type: "text" };
 import handoffContent from "../../../templates/skills/handoff/content.md" with { type: "text" };
 import heartbeatRunbookConfig from "../../../templates/skills/heartbeat-runbook/config.json" with {
@@ -331,6 +337,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: downloadTaskAttachmentConfig, body: downloadTaskAttachmentContent },
   { config: emailDomainHealthConfig, body: emailDomainHealthContent },
   { config: engineeringStandardsConfig, body: engineeringStandardsContent },
+  { config: extensionDiscoveryConfig, body: extensionDiscoveryContent },
   { config: handoffConfig, body: handoffContent },
   { config: heartbeatRunbookConfig, body: heartbeatRunbookContent },
   { config: implementingConfig, body: implementingContent },

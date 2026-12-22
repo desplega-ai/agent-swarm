@@ -1882,9 +1882,10 @@ export async function handleTasks(
     // (regardless of whether it's a root or a follow-up under a parentTaskId).
     // Without this, UI composer follow-ups land unassigned and never get
     // picked up. Mirrors Slack's pattern (slack/actions.ts uses lead?.id when
-    // there's no working agent).
+    // there's no working agent). An offer stays ownerless until its agent accepts:
+    // owned by the lead, the offered agent's /finish is refused and the offer sticks.
     let defaultAgentId = parsed.body.agentId || undefined;
-    if (!defaultAgentId && parsed.body.status !== "backlog") {
+    if (!defaultAgentId && !parsed.body.offeredTo && parsed.body.status !== "backlog") {
       const lead = await getLeadAgent();
       if (lead) defaultAgentId = lead.id;
     }
@@ -1893,7 +1894,7 @@ export async function handleTasks(
       model: splitLegacyModelAlias({ model: parsed.body.model, modelTier: parsed.body.modelTier })
         .model,
       allowCustomModel: parsed.body.allowCustomModel,
-      agentId: defaultAgentId,
+      agentId: defaultAgentId ?? parsed.body.offeredTo,
     });
     if (modelError) {
       jsonError(res, modelError, 400);
@@ -1996,7 +1997,7 @@ export async function handleTasks(
       profile: parsed.body.profile,
       modelGroup: parsed.body.modelGroup,
       ...splitLegacyModelAlias({ model: parsed.body.model, modelTier: parsed.body.modelTier }),
-      agentId: defaultAgentId,
+      agentId: defaultAgentId ?? parsed.body.offeredTo,
       vcsRepo: vcsRepo ?? parentTask?.vcsRepo,
     });
     if (profileError) {
