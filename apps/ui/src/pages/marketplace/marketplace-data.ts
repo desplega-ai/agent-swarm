@@ -431,10 +431,11 @@ const CATEGORY_HUES: Record<string, number> = {
   Reporting: 252,
   Notifications: 200,
   Governance: 340,
+  Growth: 265,
 };
 
 /** The color of an extension, as an oklch hue. One hue per category, moved a little by the name. */
-export function packageHue(pkg: MarketplacePackage): number {
+export function packageHue(pkg: Pick<MarketplacePackage, "name" | "category">): number {
   let hash = 0;
   for (const char of pkg.name) hash = (hash * 31 + char.charCodeAt(0)) % 997;
   return ((CATEGORY_HUES[pkg.category] ?? 70) + (hash % 25) - 12 + 360) % 360;
