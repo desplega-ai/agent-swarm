@@ -403,7 +403,7 @@ estimate.
 
 Set `HARNESS_PROVIDER=dsh` and `OPENROUTER_API_KEY` in the worker environment or
 agent-scoped config. This runs DeepSeek's own harness with the same defaults as
-pi: smol/regular `openrouter/deepseek/deepseek-v4.1-flash-1017`, smart
+pi: smol/regular `openrouter/deepseek/deepseek-v4.1-flash-1214`, smart
 `openrouter/moonshotai/kimi-k3.1-pro`, ultra `openrouter/anthropic/claude-opus-5.5`.
 
 Routing follows the model prefix, even when both keys are available:
