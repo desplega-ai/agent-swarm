@@ -101,6 +101,7 @@ seeded skills are named by the prompt, five of them with a MUST pointer:
 | `code-quality` | MUST, before push/PR/review (repository block) | gh/glab, PR checks, CI loop, merge policy, review rules, review-reply provenance |
 | `heartbeat-runbook` | MUST, lead heartbeat checklist | cap policy, lift triggers, checklist and boot-triage steps |
 | `swarm-docs` | lead, on demand: a request nothing the lead already has covers, or a where-is-it-documented question (`system.agent.lead.docs`, rendered only when the lead has the skill) | offer rules, page fetch and offline fallback, generated docs index |
+| `extension-discovery` | lead, on demand: a request the swarm cannot serve yet, an integration question, or before a new script, workflow or schedule for a recurring need (`system.agent.lead.extensions`, rendered only when the server has the `scripts` capability and the lead has the skill). `getAgentSkills` hides the skill while `AS_FF_MARKETPLACE` is off | when to search, one offer at most and before a playbook, how to answer a person, never promise an install |
 | `scheduling` | plain pointer | `create-schedule` target types, timing, verify and repair |
 | `pages`, `apps`, `agent-fs` | plain pointers (outputs block) | publishing, apps, the shared drive |
 | `workflow-iterate` | plain pointer (lead) | building workflows |

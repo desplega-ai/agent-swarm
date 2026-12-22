@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InfoTip } from "@/components/ui/info-tip";
+import { useCurrentUser } from "@/contexts/current-user-context";
 import {
   describeRuntimeOperation,
   draftChange,
@@ -380,14 +381,21 @@ export function RuntimeAccessCard({
         {!canGrant && (activeApplies || (staged !== null && stagedApplies)) && (
           <p className="text-xs text-muted-foreground">Only an admin can change grants.</p>
         )}
-        {canGrant && operatorTab && (
-          <p className="text-xs text-muted-foreground">
-            Each grant names the person who set it. With RBAC on, the operator key cannot change
-            grants: sign in as an admin.
-          </p>
-        )}
+        {canGrant && operatorTab && <OperatorKeyNote action="change grants" />}
       </CardContent>
     </Card>
+  );
+}
+
+/** The API records an operator-key tab as the user picked in it, who must be an admin with RBAC on. */
+export function OperatorKeyNote({ action }: { action: string }) {
+  const { user } = useCurrentUser();
+  return (
+    <p className="text-xs leading-5 text-muted-foreground" data-testid="operator-key-note">
+      {user
+        ? `You use the operator key as ${user.name}. With RBAC on, only an admin can ${action}, and the change is recorded under that name.`
+        : `You use the operator key. With RBAC on, only an admin can ${action}: pick who you are in the user menu first.`}
+    </p>
   );
 }
 

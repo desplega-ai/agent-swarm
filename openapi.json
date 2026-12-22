@@ -3033,6 +3033,10 @@
               "enabled"
             ]
           },
+          "updateAvailable": {
+            "type": "boolean",
+            "description": "The extension is installed from the catalog with an older version."
+          },
           "listing": {
             "$ref": "#/components/schemas/ResolvedExtensionListing"
           }
@@ -3045,6 +3049,7 @@
           "assets",
           "readme",
           "installed",
+          "updateAvailable",
           "listing"
         ]
       },
@@ -24604,380 +24609,6 @@
         }
       }
     },
-    "/api/comb/review-batches": {
-      "post": {
-        "summary": "Send agent-fs comments to the swarm as one task",
-        "description": "Comb's 'Send to swarm'. The server reads each comment again from agent-fs with its bootstrap key, skips replies, resolved comments, and comments already sent, and creates one task. An optional parentTaskId attaches it as a follow-up for the parent’s agent. Without a parent assignee it routes to the lead. Each sent comment gets a `[comb:sent task=<id>]` reply from the swarm service account. A comment is sent at most once. An optional `note` from the sender goes into the task text. When an earlier send lost its reply, the batch posts that reply again (`repaired`). Answers 404 while COMB_ENABLED is off.",
-        "tags": [
-          "Comb"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-rbac": {
-          "permission": "task.create.own"
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "parentTaskId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "orgId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "driveId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "commentIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "minItems": 1,
-                    "maxItems": 50
-                  },
-                  "scopePath": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 1024
-                  },
-                  "note": {
-                    "type": "string",
-                    "maxLength": 4000
-                  }
-                },
-                "required": [
-                  "orgId",
-                  "driveId",
-                  "commentIds",
-                  "scopePath"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "No new task: the batch only posted missing 'sent' replies again",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "taskId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "sent": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "skipped": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "reason": {
-                            "type": "string",
-                            "enum": [
-                              "not-found",
-                              "reply",
-                              "resolved",
-                              "already-sent"
-                            ]
-                          },
-                          "taskId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "reason"
-                        ]
-                      }
-                    },
-                    "repaired": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "taskId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "taskId"
-                        ]
-                      }
-                    },
-                    "lead": {
-                      "type": "string",
-                      "enum": [
-                        "online",
-                        "offline",
-                        "none"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "taskId",
-                    "sent",
-                    "skipped",
-                    "repaired"
-                  ]
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "Task created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "taskId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "sent": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "skipped": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "reason": {
-                            "type": "string",
-                            "enum": [
-                              "not-found",
-                              "reply",
-                              "resolved",
-                              "already-sent"
-                            ]
-                          },
-                          "taskId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "reason"
-                        ]
-                      }
-                    },
-                    "repaired": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "taskId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "taskId"
-                        ]
-                      }
-                    },
-                    "lead": {
-                      "type": "string",
-                      "enum": [
-                        "online",
-                        "offline",
-                        "none"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "taskId",
-                    "sent",
-                    "skipped",
-                    "repaired"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid body, or not the swarm drive",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Caller cannot create tasks",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Comb is not enabled",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Nothing to send (every comment was skipped)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "skipped": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "reason": {
-                            "type": "string",
-                            "enum": [
-                              "not-found",
-                              "reply",
-                              "resolved",
-                              "already-sent"
-                            ]
-                          },
-                          "taskId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "reason"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "error",
-                    "skipped"
-                  ]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Task creation blocked by an extension",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "agent-fs could not read a comment",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "agent-fs or the swarm drive is not set up, or an operator disabled a Comb review template",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "skipped": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "reason": {
-                            "type": "string",
-                            "enum": [
-                              "not-found",
-                              "reply",
-                              "resolved",
-                              "already-sent"
-                            ]
-                          },
-                          "taskId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "reason"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "error",
-                    "skipped"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/keys/report-usage": {
       "post": {
         "summary": "Record which API key was used for a task",
@@ -26159,6 +25790,12 @@
                         "type": "integer"
                       }
                     },
+                    "expiredIndices": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
                     "totalKeys": {
                       "type": "integer"
                     },
@@ -26228,6 +25865,7 @@
                   "required": [
                     "success",
                     "availableIndices",
+                    "expiredIndices",
                     "totalKeys",
                     "spendCappedIndices",
                     "authFailureFence",
@@ -26758,6 +26396,12 @@
                               "null"
                             ]
                           },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "modelLimits": {
                             "type": "array",
                             "items": {
@@ -26822,6 +26466,7 @@
                           "lastAuthFailureAt",
                           "lastValidationError",
                           "lastValidationFailedAt",
+                          "expiresAt",
                           "modelLimits",
                           "createdAt",
                           "updatedAt"
@@ -27887,6 +27532,12 @@
                               "spendUsd",
                               "resetsAt"
                             ]
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -27896,7 +27547,8 @@
                           "error",
                           "checkedAt",
                           "rateLimitedUntil",
-                          "spendCap"
+                          "spendCap",
+                          "expiresAt"
                         ]
                       }
                     }
@@ -28067,6 +27719,12 @@
                               "spendUsd",
                               "resetsAt"
                             ]
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -28076,7 +27734,8 @@
                           "error",
                           "checkedAt",
                           "rateLimitedUntil",
-                          "spendCap"
+                          "spendCap",
+                          "expiresAt"
                         ]
                       }
                     },
@@ -28355,6 +28014,12 @@
                               "spendUsd",
                               "resetsAt"
                             ]
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -28364,7 +28029,8 @@
                           "error",
                           "checkedAt",
                           "rateLimitedUntil",
-                          "spendCap"
+                          "spendCap",
+                          "expiresAt"
                         ]
                       }
                     }
@@ -28405,6 +28071,614 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/grok-build/auth": {
+      "post": {
+        "summary": "Start a Grok Build browser sign-in",
+        "tags": [
+          "Grok Build"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sign-in started. Open the URL in a browser and approve it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "flowId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "authorizationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "flowId",
+                    "authorizationUrl",
+                    "expiresAt"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The pool comes from the deployment env",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ins are pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Grok Build did not start the sign-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/grok-build/auth/{flowId}": {
+      "get": {
+        "summary": "Read the status of a Grok Build browser sign-in",
+        "tags": [
+          "Grok Build"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "flowId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sign-in status. An unknown sign-in reads as expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "complete",
+                        "failed",
+                        "expired",
+                        "cancelled"
+                      ]
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "keyExpiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "email",
+                    "keyExpiresAt",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Cancel a pending Grok Build browser sign-in",
+        "tags": [
+          "Grok Build"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "flowId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "False when the sign-in had already ended or was being saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "cancelled"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/comb/review-batches": {
+      "post": {
+        "summary": "Send agent-fs comments to the swarm as one task",
+        "description": "Comb's 'Send to swarm'. The server reads each comment again from agent-fs with its bootstrap key, skips replies, resolved comments, and comments already sent, and creates one task. An optional parentTaskId attaches it as a follow-up for the parent’s agent. Without a parent assignee it routes to the lead. Each sent comment gets a `[comb:sent task=<id>]` reply from the swarm service account. A comment is sent at most once. An optional `note` from the sender goes into the task text. When an earlier send lost its reply, the batch posts that reply again (`repaired`). Answers 404 while COMB_ENABLED is off.",
+        "tags": [
+          "Comb"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "task.create.own"
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "parentTaskId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "orgId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "driveId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "scopePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 4000
+                  }
+                },
+                "required": [
+                  "orgId",
+                  "driveId",
+                  "commentIds",
+                  "scopePath"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "No new task: the batch only posted missing 'sent' replies again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "sent": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "not-found",
+                              "reply",
+                              "resolved",
+                              "already-sent"
+                            ]
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "reason"
+                        ]
+                      }
+                    },
+                    "repaired": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "taskId"
+                        ]
+                      }
+                    },
+                    "lead": {
+                      "type": "string",
+                      "enum": [
+                        "online",
+                        "offline",
+                        "none"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "sent",
+                    "skipped",
+                    "repaired"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Task created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "sent": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "not-found",
+                              "reply",
+                              "resolved",
+                              "already-sent"
+                            ]
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "reason"
+                        ]
+                      }
+                    },
+                    "repaired": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "taskId"
+                        ]
+                      }
+                    },
+                    "lead": {
+                      "type": "string",
+                      "enum": [
+                        "online",
+                        "offline",
+                        "none"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "sent",
+                    "skipped",
+                    "repaired"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or not the swarm drive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot create tasks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Comb is not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing to send (every comment was skipped)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "not-found",
+                              "reply",
+                              "resolved",
+                              "already-sent"
+                            ]
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "reason"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "skipped"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Task creation blocked by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "agent-fs could not read a comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "agent-fs or the swarm drive is not set up, or an operator disabled a Comb review template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "not-found",
+                              "reply",
+                              "resolved",
+                              "already-sent"
+                            ]
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "reason"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "skipped"
+                  ]
                 }
               }
             }
@@ -31108,7 +31382,7 @@
       "put": {
         "operationId": "extensions_runtime_grants_replace",
         "summary": "Replace the runtime grants of an extension",
-        "description": "Replaces the grants of one stored version with `operations` (at most 64). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, `PATCH` or `DELETE` removed. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.",
+        "description": "Replaces the grants of one stored version with `operations` (at most 64). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, `PATCH` or `DELETE` removed. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.",
         "tags": [
           "Extensions"
         ],
@@ -31222,7 +31496,7 @@
       "patch": {
         "operationId": "extensions_runtime_grants_change",
         "summary": "Add or remove runtime grants of an extension version",
-        "description": "Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.",
+        "description": "Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.",
         "tags": [
           "Extensions"
         ],
@@ -31343,7 +31617,7 @@
       "delete": {
         "operationId": "extensions_runtime_grants_revoke",
         "summary": "Revoke the runtime grants of an extension",
-        "description": "Deletes every grant of the installation, for all versions. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.",
+        "description": "Deletes every grant of the installation, for all versions. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.",
         "tags": [
           "Extensions"
         ],

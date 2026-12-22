@@ -7447,175 +7447,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/comb/review-batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Send agent-fs comments to the swarm as one task
-         * @description Comb's 'Send to swarm'. The server reads each comment again from agent-fs with its bootstrap key, skips replies, resolved comments, and comments already sent, and creates one task. An optional parentTaskId attaches it as a follow-up for the parent’s agent. Without a parent assignee it routes to the lead. Each sent comment gets a `[comb:sent task=<id>]` reply from the swarm service account. A comment is sent at most once. An optional `note` from the sender goes into the task text. When an earlier send lost its reply, the batch posts that reply again (`repaired`). Answers 404 while COMB_ENABLED is off.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        /** Format: uuid */
-                        parentTaskId?: string;
-                        orgId: string;
-                        driveId: string;
-                        commentIds: string[];
-                        scopePath: string;
-                        note?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description No new task: the batch only posted missing 'sent' replies again */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            taskId: string | null;
-                            sent: string[];
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                            repaired: {
-                                id: string;
-                                taskId: string;
-                            }[];
-                            /** @enum {string} */
-                            lead?: "online" | "offline" | "none";
-                        };
-                    };
-                };
-                /** @description Task created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            taskId: string | null;
-                            sent: string[];
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                            repaired: {
-                                id: string;
-                                taskId: string;
-                            }[];
-                            /** @enum {string} */
-                            lead?: "online" | "offline" | "none";
-                        };
-                    };
-                };
-                /** @description Invalid body, or not the swarm drive */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Caller cannot create tasks */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Comb is not enabled */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Nothing to send (every comment was skipped) */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                        };
-                    };
-                };
-                /** @description Task creation blocked by an extension */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description agent-fs could not read a comment */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description agent-fs or the swarm drive is not set up, or an operator disabled a Comb review template */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/keys/report-usage": {
         parameters: {
             query?: never;
@@ -8243,6 +8074,7 @@ export interface paths {
                             success: true;
                             availableIndices: number[];
                             rejectedIndices?: number[];
+                            expiredIndices: number[];
                             totalKeys: number;
                             modelBlockedIndices?: number[];
                             earliestModelResetAt?: string | null;
@@ -8435,6 +8267,7 @@ export interface paths {
                                 lastAuthFailureAt: string | null;
                                 lastValidationError: string | null;
                                 lastValidationFailedAt: string | null;
+                                expiresAt: string | null;
                                 modelLimits: {
                                     model: string;
                                     window: string;
@@ -8995,6 +8828,7 @@ export interface paths {
                                     /** Format: date-time */
                                     resetsAt: string | null;
                                 } | null;
+                                expiresAt: string | null;
                             }[];
                         };
                     };
@@ -9064,6 +8898,7 @@ export interface paths {
                                     /** Format: date-time */
                                     resetsAt: string | null;
                                 } | null;
+                                expiresAt: string | null;
                             }[];
                             checks: {
                                 suffix: string;
@@ -9161,6 +8996,7 @@ export interface paths {
                                     /** Format: date-time */
                                     resetsAt: string | null;
                                 } | null;
+                                expiresAt: string | null;
                             }[];
                         };
                     };
@@ -9194,6 +9030,344 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/grok-build/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a Grok Build browser sign-in */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description Sign-in started. Open the URL in a browser and approve it. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            flowId: string;
+                            /** Format: uri */
+                            authorizationUrl: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The pool comes from the deployment env */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Too many sign-ins are pending */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Grok Build did not start the sign-in */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/grok-build/auth/{flowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the status of a Grok Build browser sign-in */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    flowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sign-in status. An unknown sign-in reads as expired. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "pending" | "complete" | "failed" | "expired" | "cancelled";
+                            email: string | null;
+                            keyExpiresAt: string | null;
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Cancel a pending Grok Build browser sign-in */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    flowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description False when the sign-in had already ended or was being saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cancelled: boolean;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/comb/review-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send agent-fs comments to the swarm as one task
+         * @description Comb's 'Send to swarm'. The server reads each comment again from agent-fs with its bootstrap key, skips replies, resolved comments, and comments already sent, and creates one task. An optional parentTaskId attaches it as a follow-up for the parent’s agent. Without a parent assignee it routes to the lead. Each sent comment gets a `[comb:sent task=<id>]` reply from the swarm service account. A comment is sent at most once. An optional `note` from the sender goes into the task text. When an earlier send lost its reply, the batch posts that reply again (`repaired`). Answers 404 while COMB_ENABLED is off.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        parentTaskId?: string;
+                        orgId: string;
+                        driveId: string;
+                        commentIds: string[];
+                        scopePath: string;
+                        note?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description No new task: the batch only posted missing 'sent' replies again */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            taskId: string | null;
+                            sent: string[];
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                            repaired: {
+                                id: string;
+                                taskId: string;
+                            }[];
+                            /** @enum {string} */
+                            lead?: "online" | "offline" | "none";
+                        };
+                    };
+                };
+                /** @description Task created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            taskId: string | null;
+                            sent: string[];
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                            repaired: {
+                                id: string;
+                                taskId: string;
+                            }[];
+                            /** @enum {string} */
+                            lead?: "online" | "offline" | "none";
+                        };
+                    };
+                };
+                /** @description Invalid body, or not the swarm drive */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller cannot create tasks */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Comb is not enabled */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Nothing to send (every comment was skipped) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Task creation blocked by an extension */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description agent-fs could not read a comment */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description agent-fs or the swarm drive is not set up, or an operator disabled a Comb review template */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10013,20 +10187,20 @@ export interface paths {
         get: operations["extensions_runtime_grants_get"];
         /**
          * Replace the runtime grants of an extension
-         * @description Replaces the grants of one stored version with `operations` (at most 64). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, `PATCH` or `DELETE` removed. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Replaces the grants of one stored version with `operations` (at most 64). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, `PATCH` or `DELETE` removed. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         put: operations["extensions_runtime_grants_replace"];
         post?: never;
         /**
          * Revoke the runtime grants of an extension
-         * @description Deletes every grant of the installation, for all versions. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.
+         * @description Deletes every grant of the installation, for all versions. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.
          */
         delete: operations["extensions_runtime_grants_revoke"];
         options?: never;
         head?: never;
         /**
          * Add or remove runtime grants of an extension version
-         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
          */
         patch: operations["extensions_runtime_grants_change"];
         trace?: never;
@@ -36003,6 +36177,8 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+            /** @description The extension is installed from the catalog with an older version. */
+            updateAvailable: boolean;
             listing: components["schemas"]["ResolvedExtensionListing"];
         };
         ResolvedExtensionListing: {

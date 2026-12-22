@@ -56,6 +56,20 @@ export function formatAuthoredMessage(label: string, text: string): string {
   return `${label}: ${text.split(/\r\n|[\n\r\u2028\u2029]/).join("\n  ")}`;
 }
 
+/** Author label for a message a person typed in the dashboard and `session-mirror.ts` posted. */
+export const DASHBOARD_PERSON_LABEL = "[Person via dashboard]";
+
+/** The footer block `buildSessionPromptMessage` puts last. Only trust it on this swarm's own posts. */
+function hasSessionFooter(m: SlackMessageLike): boolean {
+  const footer = m.blocks?.at(-1) as
+    | { type?: string; elements?: Array<{ text?: string }> }
+    | undefined;
+  return (
+    footer?.type === "context" &&
+    /^Sent from <[^|>]+\/sessions\/[^|>]+\|Sessions>$/.test(footer.elements?.[0]?.text ?? "")
+  );
+}
+
 export function isUntrusted(trust: SlackParticipantTrust | undefined): boolean {
   return trust === "external" || trust === "unknown";
 }
@@ -204,6 +218,10 @@ async function renderThreadContext(
   const lines: string[] = [];
   for (const m of window) {
     const text = extractSlackMessageText(m);
+    if (isOwnBot(m) && hasSessionFooter(m)) {
+      lines.push(formatAuthoredMessage(DASHBOARD_PERSON_LABEL, text));
+      continue;
+    }
     if (isBot(m)) {
       const short = text.length > 500 ? `${text.slice(0, 500)}...` : text;
       if (isOwnBot(m)) {

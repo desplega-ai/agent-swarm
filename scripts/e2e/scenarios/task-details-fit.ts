@@ -186,7 +186,7 @@ export const taskDetailsFit: Scenario = {
       expectFitted(logsFit, ["logs"]);
       const keptLogs = logsOf(logsFit.data);
       expect(
-        keptLogs.every((log) => log.taskId === undefined && log.agentId === undefined),
+        keptLogs.every((log) => log.taskId === undefined && log.agentId !== worker),
         "fitted log rows still repeat taskId or the task's agentId",
       );
       expect(

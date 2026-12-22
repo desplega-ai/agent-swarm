@@ -599,10 +599,14 @@ export async function startMockLlm() {
           const question = asRecord(body)?.questions;
           const first = Array.isArray(question) ? asRecord(question[0]) : undefined;
           const name = first?.name;
-          const choice = name === "team" ? "technical" : "reaction_only";
           if (first?.type !== "choice" || !Array.isArray(first.choices)) {
             return json(400, { error: "Expected a choice question" });
           }
+          // A scenario picks the answer by writing `answer:<choice>` into the decision input.
+          const input = JSON.stringify(body);
+          const choice =
+            first.choices.find(({ value }) => input.includes(`answer:${value}`))?.value ??
+            (name === "team" ? "technical" : "reaction_only");
           return json(200, {
             model: "gpt-6-luna",
             answers: [

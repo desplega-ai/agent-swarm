@@ -38,7 +38,13 @@ export type ExtensionPrincipal = {
 /** The principals a legacy rule evaluates. `can()` denies a guest before any rule runs. */
 export type RbacRulePrincipal =
   | { kind: "agent"; agentId: string; isLead: boolean }
-  | { kind: "user"; userId: string; grant?: AdmissionGrant }
+  | {
+      kind: "user";
+      userId: string;
+      grant?: AdmissionGrant;
+      /** The dashboard sent the operator key and named this user. For the audit log only. */
+      viaOperatorKey?: true;
+    }
   /** Shared swarm key (operator bearer). */
   | { kind: "operator" };
 

@@ -240,6 +240,20 @@ export const slackSessionAutoShare: Scenario = {
         `A buffered steer should share the teammate and never the partner, rows ${JSON.stringify(rows)}`,
       );
       await finish(ctx, leadId, liveId, { status: "completed", output: "Done: long job" });
+      // The steers nobody delivered are now tasks in the lead's queue. Cancel them: a later
+      // scenario that reuses this lead would be served these first.
+      const promoted = ctx.db.query<{ id: string }>(
+        sql`SELECT promoted_task_id AS id FROM task_steering_messages
+             WHERE task_id = ${liveId} AND promoted_task_id IS NOT NULL`,
+      );
+      expect(promoted.length === 3, `Expected 3 promoted steers, got ${promoted.length}`);
+      for (const { id } of promoted) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: { reason: "e2e cleanup" } }),
+          [200],
+          `cancel promoted steer ${id}`,
+        );
+      }
     } finally {
       await ctx.restartSut();
     }

@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import { expectToolError, expectToolOk, withMcp } from "./core-helpers";
 import { Cleanup, retireAgent } from "./platformb-helpers";
@@ -334,6 +334,14 @@ export const modelGroupResolution: Scenario = {
           `move the claude worker to ${harness}`,
         );
       await setHarness("pi");
+      // Earlier scenarios leave live claude workers, and any of them can claim the resume.
+      const others = await ctx.api("GET", "/api/agents");
+      expectStatus(others, [200], "list agents");
+      for (const agent of asRecords(others.json, "agents")) {
+        if (agent.harnessProvider === "claude" && !agent.isLead && agent.status !== "offline") {
+          await retireAgent(ctx, String(agent.id));
+        }
+      }
       response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
       expectStatus(response, [200], "supersede with only a lead on the member's harness");
       const leadOnly = asRecord(response.json);

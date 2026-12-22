@@ -33,11 +33,15 @@ export function checkVibeCredentials(env: Record<string, string | undefined>): C
 
 /**
  * `$VIBE_HOME/config.toml` for one swarm session: no update check, no Mistral
- * connectors (the swarm's MCP servers are the session's tools), and the
- * worker's Claude skills.
+ * connectors (the swarm's MCP servers are the session's tools), no telemetry
+ * or Sentry crash reports, and the worker's Claude skills.
  */
 export function buildVibeConfigToml(home: string | undefined): string {
-  const lines = ["enable_update_checks = false", "enable_connectors = false"];
+  const lines = [
+    "enable_update_checks = false",
+    "enable_connectors = false",
+    "enable_telemetry = false",
+  ];
   if (home) lines.push(`skill_paths = [${JSON.stringify(join(home, ".claude", "skills"))}]`);
   return `${lines.join("\n")}\n`;
 }

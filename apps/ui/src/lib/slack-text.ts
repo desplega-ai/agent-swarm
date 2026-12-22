@@ -66,11 +66,11 @@ const THREAD_CONTEXT = /<thread_context>([\s\S]*?)<\/thread_context>/g;
 const ASK_SPEAKER = /^(<@[A-Z0-9]+(?:\|[^>]*)?>(?:\s*\(unknown user\))?):\s?/;
 /**
  * A thread line that starts a message, as `src/slack/handlers.ts` writes it:
- * a mention token (with the swarm's annotation, if any), `[Agent]` or
- * `Unknown`, then `: `.
+ * a mention token (with the swarm's annotation, if any), `[Agent]`,
+ * `[Person via dashboard]` or `Unknown`, then `: `.
  */
 const THREAD_SPEAKER =
-  /^(<@[A-Z0-9]+(?:\|[^>]*)?>(?:\s*\((?:unknown user|that['’]s you)\))?|\[Agent\]|Unknown):\s?/;
+  /^(<@[A-Z0-9]+(?:\|[^>]*)?>(?:\s*\((?:unknown user|that['’]s you)\))?|\[Agent\]|\[Person via dashboard\]|Unknown):\s?/;
 /** A hand-written thread line: `- Name: text`. */
 const BULLET_SPEAKER = /^-\s+([^:\n<>]{1,60}):\s?/;
 /** A header line such as "Thread in #swarm-dev (3 earlier messages)". */
@@ -79,7 +79,7 @@ const THREAD_HEADER = /\(\d+ earlier messages?\)$/i;
 /** Display name for a speaker token. `undefined` when the author is not resolved. */
 function speakerName(token: string): string | undefined {
   if (token === "[Agent]" || /\(that['’]s you\)/.test(token)) return "Agent";
-  if (token === "Unknown") return undefined;
+  if (token === "Unknown" || token === "[Person via dashboard]") return undefined;
   if (token.startsWith("<@")) return /^<@[A-Z0-9]+\|([^>]+)>/.exec(token)?.[1]?.trim();
   // A plain name from a `- Name: ` bullet.
   return token.trim();

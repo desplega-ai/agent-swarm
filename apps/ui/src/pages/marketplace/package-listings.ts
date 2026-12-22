@@ -224,7 +224,7 @@ export const PACKAGE_LISTINGS: Record<string, PackageListing> = {
     ],
   },
   "slack-reply-gate": {
-    version: "1.3.0",
+    version: "1.4.0",
     title: "Slack reply gate",
     category: "Slack",
     icon: MessageCircle,

@@ -16,7 +16,7 @@ Operational rules for editing or adding harness providers (claude, codex, openco
 | DeepSeek Harness | `dsh` | `DshAdapter` | Spawns `dsh --profile headless --json` per task; OpenRouter or direct DeepSeek API. See [DeepSeek Harness](#deepseek-harness-dsh) below |
 | Amp | `amp` | `AmpAdapter` | Spawns `amp -x --stream-json --stream-json-input` per task; `AMP_API_KEY`; every thread is stored on ampcode.com. See [Amp](#amp-amp) below |
 | Cursor | `cursor` | `CursorAdapter` | In-process `@cursor/sdk` local runtime; inference on Cursor's hosted models with `CURSOR_API_KEY`. See [Cursor](#cursor-cursor) below |
-| Grok | `grok` | `GrokAdapter` | xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`) on the shared ACP client; `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models. See [Grok](#grok-grok) below |
+| Grok | `grok` | `GrokAdapter` | Grok Build plan (`GROK_BUILD_API_KEY`): in-process `@cursor/sdk`, shared with `CursorAdapter`. API keys: xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`) on the shared ACP client; `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models. See [Grok](#grok-grok) below |
 | fx | `fx` | `FxAdapter` | Vercel Labs' fx as an ACP server (`fx acp`) on the shared ACP client; `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `AI_GATEWAY_API_KEY` by model route. See [fx](#fx-fx) below |
 
 ## Subscription-first credentials
@@ -181,8 +181,51 @@ on `pi`, `opencode` and the ACP `opencode` target only; `claude` and `codex` rej
 
 ## Grok (`grok`)
 
-Set `HARNESS_PROVIDER=grok` and `XAI_API_KEY` (or `OPENROUTER_API_KEY` for `openrouter/<id>` models). `grok agent stdio` is a spec ACP
-server, so `GrokAdapter` is a thin wrapper over `ACPAdapter` with a fixed `grok`
+`grokRoute(model, env)` in `src/utils/credentials.ts` picks the key and the
+model of a session. Pool selection, the runner, the dependency preflight and
+`GrokAdapter` all call it, so change the routing only there.
+
+### Grok Build plan (`GROK_BUILD_API_KEY`)
+
+- **Session.** `new CursorAdapter({ name: "grok", keyVar: "GROK_BUILD_API_KEY" })`:
+  Grok Build is Cursor renamed, on the same `@cursor/sdk`. A change to
+  `cursor-adapter.ts` changes both harnesses. No Grok CLI is needed.
+- **Traits.** `GrokAdapter.traits` is a getter. The runner sets the non-secret
+  `GROK_PLAN_CONNECTED` flag when the env holds a plan key, because the prompt
+  is built before a session has its env. Steering support follows the task's
+  `credentialKeyType` (`supportedModesForTask` in `src/be/steering.ts`).
+- **Models.** An account lists `grok-4.7`, `grok-4.6`, `grok-4.5` and
+  `composer-2.5`, not `grok-4.3` or `grok-4.20-*` (checked 2026-12-22 with
+  `Cursor.models.list()`). `GROK_PLAN_MODEL` maps the tier defaults;
+  API-only ids stay on `XAI_API_KEY`. `withGrokPlanParams` sends Fast off and
+  256k context, because the account defaults use up the plan faster.
+- **Sign-in.** `src/http/grok-build-auth.ts` runs `Cursor.auth.login()` on the
+  API server with `openBrowser: false` and `store: null`. It polls the
+  provider, so there is no callback URL. The minted key goes through
+  `checkPoolKey` and `appendPoolKeys` and never into a response. Flows live in
+  memory: an API restart ends them as `expired`. A cancelled or refused
+  sign-in can leave an unused key at the provider until its 90 days end.
+- **Expiry.** `api_key_status.expiresAt` holds the minted key's end.
+  `getAvailableKeyIndices` reports expired keys in `expiredIndices`, and
+  `resolveCredentialPools` never draws one. With only expired keys, the session
+  uses `XAI_API_KEY` when it is set, unless a profile pins the plan or the model
+  is a Composer one; then the task fails with `KeysExpiredError`. A pasted key
+  has no known expiry.
+- **MCP.** A plan session gets the agent's installed MCP servers next to the
+  swarm's own, as on the CLI route. The `cursor` harness gets the swarm's only.
+- **Cooldown.** A `RateLimitError` becomes a `[rate-limit]` failure, and a
+  refused `Agent.create` settles as a failed session, so the runner benches the
+  key and asks for the profile fallback. Two "Invalid User API Key" failures
+  bench it as an auth failure. The text of a real plan-limit error is not
+  recorded yet: check the bench when you first see one.
+- **Test.** `bun run e2e --only grok-build-auth` drives the real SDK against a
+  loopback mock (`CURSOR_BACKEND_URL`, `CURSOR_WEBSITE_URL`). Both, and
+  `CURSOR_API_BASE_URL`, are deployment env only: `swarm_config` refuses them.
+
+### API keys (`XAI_API_KEY`, `OPENROUTER_API_KEY`)
+
+`grok agent stdio` is a spec ACP
+server, so this route is a thin wrapper over `ACPAdapter` with a fixed `grok`
 target profile (`grokTargetProfile` in `src/providers/acp-targets.ts`) and
 `provider: "grok"` on `session_init` and `CostData`. `grok` is not an operator
 `ACP_TARGET`.
@@ -228,15 +271,15 @@ is absent. `GROK_BINARY` selects a trusted preinstalled executable.
   an `xai` id (bare, or `xai/` which the adapter drops), `openrouter/<id>` or
   `latest:openrouter/...` passes; another vendor's id, namespace or alias is
   refused, so an Anthropic or OpenAI task never reaches the xAI endpoint.
-- **Credentials.** Readiness is `XAI_API_KEY` or `OPENROUTER_API_KEY`; Test
+- **Credentials.** Readiness is any of the three keys; Test
   connection is `GET https://api.x.ai/v1/models` (OpenRouter's `/models` when
   only that key is set). `session/new` without a valid key answers
   `-32000 Authentication required` (verified), which the adapter reports as
   "Grok rejected the credentials (XAI_API_KEY invalid or missing)".
 - **Steering and resume.** None: `steerModes: []`, `canResume` false.
 
-Not covered: the SuperGrok OAuth pool (`grok login --device-auth`), which needs
-the CLI's `auth.json` refresh behaviour measured first. The adapter tests replay
+Not covered: a SuperGrok login (`grok login --device-auth`), which needs the
+CLI's `auth.json` refresh behaviour measured first. The adapter tests replay
 a recorded live session (`src/tests/fixtures/grok/`).
 
 ## fx (`fx`)
@@ -404,7 +447,7 @@ estimate.
 Set `HARNESS_PROVIDER=dsh` and `OPENROUTER_API_KEY` in the worker environment or
 agent-scoped config. This runs DeepSeek's own harness with the same defaults as
 pi: smol/regular `openrouter/deepseek/deepseek-v4.1-flash-1214`, smart
-`openrouter/moonshotai/kimi-k3.1-pro`, ultra `openrouter/anthropic/claude-opus-5.5`.
+`openrouter/moonshotai/kimi-k3.1-pro`, ultra `openrouter/anthropic/claude-opus-5.6`.
 
 Routing follows the model prefix, even when both keys are available:
 `MODEL_OVERRIDE=openrouter/<model-id>` uses the bundled `llm-pi-ai` adapter with
@@ -488,8 +531,8 @@ hosted models and bills the key's Cursor plan.
 
 - **Models.** `model` is a bare Cursor model id from `Cursor.models.list()`
   (account-specific, so the swarm does not validate it against the catalog).
-  Tiers: smol `gpt-5.6-luna`, regular `claude-sonnet-5-5`, smart
-  `claude-opus-5-5`, ultra `claude-fable-5-1`. Aliases (`sonnet-4.6`) resolve
+  Tiers: smol `gpt-5.6-luna`, regular `claude-sonnet-5-6`, smart
+  `claude-opus-5-6`, ultra `claude-fable-5-2`. Aliases (`sonnet-4.6`) resolve
   through the live model list.
 - **Reasoning effort.** Each Cursor model names its own effort parameter
   (`reasoning`, `reasoning_effort` or `effort`) and values. The adapter writes
@@ -661,16 +704,18 @@ After a successful closing call (`store-progress` with status `completed` or `fa
 | `codex` | `item.completed` in `src/providers/codex-adapter.ts` sends `turn/interrupt` | `success: true` in the MCP result | sent, then cancelled |
 | `pi` | `tool_execution_end` in `src/providers/pi-mono-adapter.ts` calls `stopSession()` | the tool result is not an error | not sent |
 | `opencode` | `session.tool.success` in `src/providers/opencode-adapter.ts`, then `interrupt` after the step reports its usage | `metadata.toolCalls[].status === "completed"` | sent, then cancelled |
+| `cursor`, `grok` on a Grok Build plan | `onDelta` in `src/providers/cursor-adapter.ts` calls `run.cancel()` at the `model-call-completed` that follows the closing call | `isError: false` in the MCP result (the SDK drops `structuredContent`) | not sent |
 
 Facts that the live tests found (2026-12-11), keep them in mind for a new harness:
 
 - Codex 0.177.1 ignores `continue: false` from a `PostToolUse` hook for an MCP tool. Its hook names the tool `mcp__agent_swarm__store_progress` (underscores).
 - OpenCode reaches swarm tools through its `execute` tool, and a refused swarm call arrives as `session.tool.success` with an error text. Only `metadata.toolCalls[].status` tells the two apart.
 - OpenCode reports token usage when a step ends. A stop before that loses the tokens of the step and gives a cost row with zero turns.
+- `@cursor/sdk` 1.6.1 keeps the usage of a cancelled run, but only for model calls that completed. A cancel at the tool result loses the closing call (9,722 of 19,605 tokens reported, 2026-12-22). It also acks a steer as `complete_delivered` after the cancel, so the adapter reports that message undelivered.
 - pi emits `session_shutdown` only from its own runtime, not from `AgentSession.dispose()`. The adapter emits it at session end (`runSessionEnd`), so the handler in `src/providers/pi-mono-extension.ts` runs: final context usage, profile sync, session summary, close. A runner abort (`abort()`) skips that work, because the runner reports an error when a session does not settle soon after its abort. The adapter's own stop uses `stopSession()`, which is not a runner abort.
 - A stop on a refused close ends the session with the task still open. Test a new harness with a task that has an `outputSchema` and a first close that does not match it.
 
-The other providers (`amp`, `cursor`, `antigravity`, `dsh`, `acp`, `claude-managed`, `grok`, `fx`, `devin`) keep the runner backstop: `reconcileActiveTasks` aborts a session whose task is terminal, at most `RUNNER_TASK_RECONCILE_INTERVAL_MS` (30 s) later. pi with `PI_CODEMODE` on and OpenCode with direct tool calls are not covered either.
+The other providers (`amp`, `antigravity`, `dsh`, `acp`, `claude-managed`, `grok` on an API key, `fx`, `devin`) keep the runner backstop: `reconcileActiveTasks` aborts a session whose task is terminal, at most `RUNNER_TASK_RECONCILE_INTERVAL_MS` (30 s) later. pi with `PI_CODEMODE` on and OpenCode with direct tool calls are not covered either.
 
 ## Native tool interception
 

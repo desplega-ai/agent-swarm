@@ -152,27 +152,27 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   opencode: {
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   dsh: {
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   // Bare Cursor model ids (`Cursor.models.list()`); reasoning effort rides in
   // the model's own params (see src/providers/cursor-adapter.ts).
   cursor: {
     smol: "gpt-5.6-luna",
-    regular: "claude-sonnet-5-5",
-    smart: "claude-opus-5-5",
-    ultra: "claude-fable-5-1",
+    regular: "claude-sonnet-5-6",
+    smart: "claude-opus-5-6",
+    ultra: "claude-fable-5-2",
   },
   devin: {
     smol: "devin",
@@ -188,11 +188,12 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smart: "high",
     ultra: "ultra",
   },
-  // xAI's text models as `grok models` lists them for an API key, cheapest
-  // first: grok-build-0.1 ($1/$2 per 1M), grok-4.3 ($1.25/$2.50), then the
-  // grok-4.6/4.7 frontier pair ($2/$6).
+  // xAI's text models as `grok models` lists them for an API key: grok-4.3
+  // ($1.25/$2.50 per 1M) is the cheapest since grok-build-0.1 went away on
+  // 2026-11-19, then the grok-4.6/4.7 frontier pair ($2/$6). A Grok Build plan
+  // has no grok-4.3; `grokRoute` runs grok-4.5 there.
   grok: {
-    smol: "grok-build-0.1",
+    smol: "grok-4.3",
     regular: "grok-4.3",
     smart: "grok-4.6",
     ultra: "grok-4.7",
@@ -204,7 +205,7 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   // Google Antigravity CLI (`agy models`). Effort rides on `--effort`.
   antigravity: {
@@ -894,8 +895,9 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // `run.steer()` reaches the in-flight run; a message the SDK reverts to a
   // follow-up, and every queued one, starts the next run on the same agent.
   cursor: ["steer", "queue"],
-  // Grok runs on the ACP client: one `session/prompt` turn, interrupted only
-  // by `session/cancel`. No Grok surface (ACP or headless) exposes a steer.
+  // With an API key, Grok runs on the ACP client: one `session/prompt` turn,
+  // interrupted only by `session/cancel`. No Grok CLI surface exposes a steer.
+  // A Grok Build plan session steers like cursor (`supportedModesForTask`).
   grok: [],
   // `fx acp` steers natively: a `session/prompt` with `_meta.fx.steer` during a
   // running turn lands at the next tool boundary without cancelling it (fx

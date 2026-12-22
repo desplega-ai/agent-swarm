@@ -19,6 +19,7 @@ const SUBSCRIPTION_KEY_TYPES = new Set([
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CODEX_OAUTH",
   "ANTIGRAVITY_OAUTH",
+  "GROK_BUILD_API_KEY",
 ]);
 
 export function isSubscriptionKeyType(keyType: string | null): boolean {

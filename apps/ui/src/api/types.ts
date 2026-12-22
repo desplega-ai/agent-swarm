@@ -5028,6 +5028,8 @@ export interface PoolKey {
   rateLimitedUntil: string | null;
   /** Set with `spend_capped`. Absent on an older API. */
   spendCap?: SpendCap | null;
+  /** When the provider stops accepting the key. Absent on an older API. */
+  expiresAt?: string | null;
 }
 
 export interface PoolKeysResponse {
@@ -5090,6 +5092,21 @@ export interface AntigravityAuthCompleteResponse {
   slot?: number;
   email?: string | null;
   error?: string;
+}
+
+// ─── Grok Build browser sign-in (`/api/grok-build/auth`) ────────────────────
+
+export interface GrokBuildAuthStartResponse {
+  flowId: string;
+  authorizationUrl: string;
+  expiresAt: string;
+}
+
+export interface GrokBuildAuthStatusResponse {
+  status: "pending" | "complete" | "failed" | "expired" | "cancelled";
+  email: string | null;
+  keyExpiresAt: string | null;
+  error: string | null;
 }
 
 export type AntigravityAccountStatus = "ok" | "needs_login" | "unchecked";

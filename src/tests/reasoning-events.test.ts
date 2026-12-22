@@ -73,6 +73,12 @@ const FIXTURES: Record<string, { cli: string; line: string; chars: number | null
     line: JSON.stringify({ type: "thinking", text: "Look at tests.", thinking_duration_ms: 5 }),
     chars: 14,
   },
+  // A Grok Build plan run logs Cursor SDK messages.
+  grok: {
+    cli: "grok",
+    line: JSON.stringify({ type: "thinking", run_id: "run_1", text: "Look at tests." }),
+    chars: 14,
+  },
   dsh: { cli: "dsh", line: JSON.stringify({ type: "thinking", text: "hmm" }), chars: 3 },
   claudeText: { cli: "claude", line: claudeLine([{ type: "text", text: "Done." }]), chars: null },
 };

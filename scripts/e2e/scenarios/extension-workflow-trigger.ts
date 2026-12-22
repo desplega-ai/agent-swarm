@@ -213,6 +213,7 @@ export const extensionWorkflowTrigger: Scenario = {
       api: sut.api,
       db: sut.db,
       connectMcp: sut.connectMcp,
+      baseUrl: sut.baseUrl,
     };
     try {
       const admin = await adminToken(ctx.api, `e2e-trg-admin-${mark}`);

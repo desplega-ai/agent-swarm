@@ -82,6 +82,12 @@ export const mcpUserCodeMode: Scenario = {
     });
 
     const userId = await createUser(ctx, "code-mode-admin");
+    // Granted explicitly: only the first user of a DB is an admin by default.
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "make the code-mode user an admin",
+    );
     const admin = await connectUser(ctx, userId);
     try {
       const search = await call(admin, "script-search", { query: scriptName });

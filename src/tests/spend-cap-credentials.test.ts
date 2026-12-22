@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { KeySpendCapError, resolveCredentialPools } from "../utils/credentials";
+import { KeySpendCapError, KeysExpiredError, resolveCredentialPools } from "../utils/credentials";
 
 const POOL = "sk-or-v1-aaaaa11111,sk-or-v1-bbbbb22222";
 
@@ -30,6 +30,57 @@ describe("resolveCredentialPools with spend-capped keys", () => {
     const [selection] = await pick([0], [1]);
     expect(selection?.index).toBe(1);
     expect(selection?.isRateLimitFallback).toBe(false);
+  });
+});
+
+describe("resolveCredentialPools with expired Grok Build keys", () => {
+  type Options = NonNullable<Parameters<typeof resolveCredentialPools>[1]>;
+  const draw = async (expiredIndices: number[], xai?: string, options: Options = {}) => {
+    const env: Record<string, string | undefined> = {
+      GROK_BUILD_API_KEY: "plan-aaaaa,plan-bbbbb",
+      XAI_API_KEY: xai,
+    };
+    const selections = await resolveCredentialPools(env, {
+      provider: "grok",
+      model: "grok-4.6",
+      enforceModelCapacity: true,
+      availableIndicesMap: {
+        GROK_BUILD_API_KEY: {
+          availableIndices: [],
+          rejectedIndices: [0, 1],
+          expiredIndices,
+        },
+      },
+      ...options,
+    });
+    return { env, keyType: selections[0]?.keyType, index: selections[0]?.index };
+  };
+
+  test("the best-effort pick skips an expired key", async () => {
+    for (let i = 0; i < 20; i++) {
+      expect(await draw([0], "xai-key")).toMatchObject({ keyType: "GROK_BUILD_API_KEY", index: 1 });
+    }
+  });
+
+  test("only expired keys: the session uses the xAI key and loses the plan key", async () => {
+    const { env, keyType } = await draw([0, 1], "xai-key");
+    expect(keyType).toBe("XAI_API_KEY");
+    expect(env.GROK_BUILD_API_KEY).toBe("");
+  });
+
+  test("only expired keys and no other route: the task fails with the reason", async () => {
+    await expect(draw([0, 1])).rejects.toBeInstanceOf(KeysExpiredError);
+    // No API key serves Composer, and a profile that pins the plan never bills the xAI key.
+    await expect(draw([0, 1], "xai-key", { model: "composer-2.5" })).rejects.toThrow("has expired");
+    await expect(
+      draw([0, 1], "xai-key", { allowedKeySuffixes: { GROK_BUILD_API_KEY: ["aaaaa"] } }),
+    ).rejects.toBeInstanceOf(KeysExpiredError);
+  });
+
+  test("a config load without a task never throws", async () => {
+    expect(await draw([0, 1], undefined, { enforceModelCapacity: false })).toMatchObject({
+      keyType: "GROK_BUILD_API_KEY",
+    });
   });
 });
 

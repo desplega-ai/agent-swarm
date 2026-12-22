@@ -1,0 +1,14 @@
+{
+  "kind": "skill",
+  "name": "extension-discovery",
+  "displayName": "Extension Discovery",
+  "slug": "extension-discovery",
+  "title": "Extension Discovery",
+  "description": "Find an extension that adds what the swarm lacks, and give an admin its install link. Use when a person asks for something the swarm cannot do yet or about an integration, and before you build a new script, workflow or schedule for a recurring need.",
+  "version": "1.0.0",
+  "category": "skills",
+  "placeholders": [],
+  "runAllSeedersCandidate": true,
+  "systemDefault": true,
+  "tags": ["extensions", "marketplace", "integrations"]
+}

@@ -889,13 +889,6 @@ export interface TasksRepository {
   findActiveTaskByVcs(scope: TaskVcsScope): Promise<TaskRow | null>;
   /** Every non-terminal task of a VCS entity, newest first (ties: engine order, as today). */
   listActiveTasksByVcs(scope: TaskVcsScope): Promise<TaskRow[]>;
-  /**
-   * Newest non-terminal task of the scope's repo and provider whose description
-   * starts with `prefix` (literal, no LIKE wildcards). Unlike `findActiveTaskByVcs`
-   * it also matches tasks with no `vcsNumber`, such as workflow review tasks; a
-   * task bound to another number never matches.
-   */
-  findActiveRepoTaskStartingWith(scope: TaskVcsScope, prefix: string): Promise<TaskRow | null>;
   /** Counts of all tasks and of the main statuses. */
   taskStats(): Promise<TaskStatsRow | null>;
   /** Up to 200 completed/failed Slack tasks, last updated first (ties: engine order, as today). */
@@ -1984,14 +1977,11 @@ export abstract class BaseTasksRepository implements TasksRepository {
     );
   }
 
-  protected vcsProviderScope(v: TaskVcsScope): SqlQuery {
-    return v.includeNullProvider
+  protected vcsScope(v: TaskVcsScope): SqlQuery {
+    const provider = v.includeNullProvider
       ? sql`("vcsProvider" = ${v.provider} OR "vcsProvider" IS NULL)`
       : sql`"vcsProvider" = ${v.provider}`;
-  }
-
-  protected vcsScope(v: TaskVcsScope): SqlQuery {
-    return sql`"vcsRepo" = ${v.repo} AND "vcsNumber" = ${v.number} AND ${this.vcsProviderScope(v)}
+    return sql`"vcsRepo" = ${v.repo} AND "vcsNumber" = ${v.number} AND ${provider}
        AND status NOT IN ${TERMINAL}`;
   }
 
@@ -2005,17 +1995,6 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.query<TaskRow>(sql`
       SELECT * FROM agent_tasks WHERE ${this.vcsScope(scope)}
       ORDER BY "createdAt" DESC`);
-  }
-
-  findActiveRepoTaskStartingWith(scope: TaskVcsScope, prefix: string): Promise<TaskRow | null> {
-    if (!prefix) return Promise.resolve(null);
-    const pattern = `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    return this.db.get<TaskRow>(sql`
-      SELECT * FROM agent_tasks
-      WHERE "vcsRepo" = ${scope.repo} AND ${this.vcsProviderScope(scope)}
-        AND ("vcsNumber" IS NULL OR "vcsNumber" = ${scope.number})
-        AND status NOT IN ${TERMINAL} AND ${likeAsciiCi(sql`task`, sql`${pattern}`, "\\")}
-      ORDER BY "createdAt" DESC LIMIT 1`);
   }
 
   async taskStats(): Promise<TaskStatsRow | null> {

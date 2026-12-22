@@ -60,6 +60,7 @@ import {
   checkAnthropicApiKey,
   checkDeepSeekApiKey,
   checkGeminiApiKey,
+  checkGrokBuildKey,
   checkMistralApiKey,
   checkOpenAICompatibleProvider,
   checkOpenAiApiKey,
@@ -170,7 +171,7 @@ export const REQUIRED_CRED_VARS_BY_PROVIDER: Record<SupportedProvider, readonly 
   dsh: ["DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"],
   amp: ["AMP_API_KEY"],
   cursor: ["CURSOR_API_KEY"],
-  grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
+  grok: ["GROK_BUILD_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
   antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
   vibe: ["MISTRAL_API_KEY"],
@@ -647,6 +648,9 @@ export async function validateProviderCredentials(
         });
       }
       case "grok": {
+        // The same order as `grokRoute`: a Grok Build plan runs before the API keys.
+        const planKey = env.GROK_BUILD_API_KEY?.trim();
+        if (planKey) return checkEachKey("GROK_BUILD_API_KEY", planKey, checkGrokBuildKey);
         const apiKey = env.XAI_API_KEY?.trim();
         if (apiKey) return checkEachKey("XAI_API_KEY", apiKey, checkXaiApiKey);
         const openRouterKey = env.OPENROUTER_API_KEY?.trim();
@@ -655,7 +659,7 @@ export async function validateProviderCredentials(
         }
         return {
           ok: false,
-          error: "Set XAI_API_KEY or OPENROUTER_API_KEY for grok.",
+          error: "Set GROK_BUILD_API_KEY, XAI_API_KEY or OPENROUTER_API_KEY for grok.",
           latency_ms: Date.now() - startedAt,
         };
       }

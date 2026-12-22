@@ -63,6 +63,7 @@ import { registerExtensionDisableTool } from "./tools/extension-disable";
 import { registerExtensionEnableTool } from "./tools/extension-enable";
 import { registerExtensionInstallTool } from "./tools/extension-install";
 import { registerExtensionListTool } from "./tools/extension-list";
+import { registerExtensionSearchTool } from "./tools/extension-search";
 import { registerGetMetricsTool } from "./tools/get-metrics";
 import { registerGetSwarmTool } from "./tools/get-swarm";
 import { registerGetTaskDetailsTool } from "./tools/get-task-details";
@@ -524,6 +525,7 @@ export async function createServer(
     registerExtensionCatalogTool(server);
     registerExtensionInstallTool(server);
     registerExtensionListTool(server);
+    registerExtensionSearchTool(server);
     registerScriptDeleteTool(server);
     registerScriptQueryTypesTool(server);
     registerScriptRunsTools(server);
@@ -608,6 +610,7 @@ export async function createServer(
     registerExtensionCatalogTool(server);
     registerExtensionInstallTool(server);
     registerExtensionListTool(server);
+    registerExtensionSearchTool(server);
     registerRuntimePoolListTool(server);
     registerRuntimePoolUpsertTool(server);
     registerRuntimePoolDeleteTool(server);

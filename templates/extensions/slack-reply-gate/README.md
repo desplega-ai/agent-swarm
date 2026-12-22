@@ -28,8 +28,11 @@ The header counts only at the start of the description or right after the closin
 
 1. A follow-up with downloaded files (status `draft`) passes without a decision call.
 2. **@mention pass-through.** A new message that @mentions Lead passes without a decision call. A mention is the bot mention the engine rewrites to `<@U…> (that's you)`, a resolved `<@U…|lead>`, or a literal `@lead` (any name in `leadAliases`). Only the new messages are scanned, never the thread context, so an old mention earlier in the thread does not pass later banter.
-3. Otherwise one decision call (one `choice` question, see [Provider](#provider)) with the new message(s), the sender kind, and the last `contextMessages` thread messages. Labels: `direct_ask`, `followup_to_lead`, `instruction_to_lead`, `reaction_only`, `banter_between_others`, `not_addressed_to_lead`, `other`.
+3. Otherwise one decision call (one `choice` question, see [Provider](#provider)) with the new message(s), the sender kind, the conversation kind (1:1 DM, or channel or group DM), and the last `contextMessages` thread messages. Labels: `direct_ask`, `followup_to_lead`, `instruction_to_lead`, `reaction_only`, `banter_between_others`, `not_addressed_to_lead`, `other`.
 4. The answer is no only when the top label is `reaction_only`, `banter_between_others`, or `not_addressed_to_lead`, and the summed probability of those three labels is at least `minConfidence`. A split between two skip labels is still a skip. A skip label below the threshold replies. With no probabilities, the top label's confidence stands in for the sum. With neither probabilities nor a confidence, the threshold is not applied and a skip label skips (in `enforce`, the message is dropped).
+5. **1:1 DMs.** In a direct message with the bot (channel id starts with `D`), nobody else can be the addressee. Only `reaction_only` can skip there, and only its own probability counts toward `minConfidence`. `banter_between_others` and `not_addressed_to_lead` always pass. Group DMs and channels use all three labels.
+
+In the thread messages, `[Agent]` is a swarm bot and `[Person via dashboard]` is a person who wrote from the dashboard's Sessions page, which the bot mirrors into the thread.
 
 Several buffered messages are judged together. One mention in any of them passes the batch.
 
@@ -70,7 +73,7 @@ The block returns first and the Slack calls run after it. A slow or failing Slac
 | `model` | `jev-latest` | Jev model on TypeSafe |
 | `openrouterModel` | `typesafe/jev-1.13` | Jev model on OpenRouter |
 | `cloudflareModel` | `clef` | Clef model on Cloudflare Workers AI |
-| `minConfidence` | `0.55` | Minimum summed skip probability to skip |
+| `minConfidence` | `0.8` | Minimum summed skip probability to skip |
 | `contextMessages` | `6` | Thread messages sent to the model, 0 to 20 |
 | `leadAliases` | `["lead"]` | A literal `@alias` in a new message counts as a mention |
 | `botSlackUserIds` | `[]` | Slack user ids labelled `bot` as the sender for the model |
