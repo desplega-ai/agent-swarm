@@ -100,7 +100,7 @@ export const telegramUiSpecButtons: Scenario = {
       const created = await ctx.api("POST", "/api/users", {
         body: {
           name: `Telegram Requester ${ctx.nonce}`,
-          email: `tg-requester-${ctx.nonce}@example.com`,
+          email: `tg-ui-spec-requester-${ctx.nonce}@example.com`,
           identities: [{ kind: "telegram", externalId: requesterTelegramId }],
         },
       });

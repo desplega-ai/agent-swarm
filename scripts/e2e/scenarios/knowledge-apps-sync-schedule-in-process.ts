@@ -205,12 +205,20 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
         "an edited app-sync-run must run in the sandbox and call the bridge",
       );
     } finally {
-      for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);
-      if (original !== undefined) {
-        await upsertScript(ctx, lead, { name: "app-sync-run", scope: "global", source: original });
+      try {
+        for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);
+        if (original !== undefined) {
+          await upsertScript(ctx, lead, {
+            name: "app-sync-run",
+            scope: "global",
+            source: original,
+          });
+        }
+      } finally {
+        // Always: an API left on the stub fails every later scenario that runs a script.
+        if (restarted) await ctx.restartSut();
+        bridge.stop();
       }
-      if (restarted) await ctx.restartSut();
-      bridge.stop();
     }
   },
 };

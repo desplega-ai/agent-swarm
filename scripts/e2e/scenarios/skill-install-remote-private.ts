@@ -30,6 +30,8 @@ export const skillInstallRemotePrivate: Scenario = {
       hostname: "127.0.0.1",
       fetch(req) {
         const url = new URL(req.url);
+        // Not a skill read: each boot re-reads the PR waits that earlier scenarios left pending.
+        if (url.pathname.includes("/pulls/")) return new Response("Not Found", { status: 404 });
         const auth = req.headers.get("authorization") ?? "";
         auths.push(auth);
         const file = `/api/v3/repos/${REPO}/contents/skills/private/SKILL.md`;

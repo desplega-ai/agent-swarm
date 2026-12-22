@@ -6,7 +6,9 @@ import {
   claimTask,
   createAssignedTask,
   readTask,
+  registerLead,
   registerWorker,
+  retireAgent,
   UUID,
 } from "./core-helpers";
 
@@ -636,6 +638,8 @@ async function drafts(ctx: ScenarioContext, agentId: string) {
  * `failed` to /finish. The offer goes back to the pool instead of holding the worker's capacity.
  */
 async function offerStartFailure(ctx: ScenarioContext) {
+  // With a lead online: a task without an agentId defaults to the lead, an offer must not.
+  const leadId = await registerLead(ctx, "offer-start");
   const workerId = await registerWorker(ctx, "offer-start");
   const offered = await ctx.api("POST", "/api/tasks", {
     body: {
@@ -660,6 +664,7 @@ async function offerStartFailure(ctx: ScenarioContext) {
     agentId: workerId,
     body: { status: "failed", failureReason: "Prep failed: boom" },
   });
+  await retireAgent(ctx, leadId);
   expectStatus(finished, [200], "fail the offer the runner could not start");
   const task = await readTask(ctx, taskId);
   expect(
