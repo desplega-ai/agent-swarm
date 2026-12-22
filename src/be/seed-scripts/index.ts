@@ -25,7 +25,7 @@ import { typecheckScript } from "../scripts/typecheck";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
-// @ts-expect-error Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import catalogReportSrc from "./catalog/catalog-report.inline.ts" with { type: "text" };
 import completeTaskSrc from "./catalog/complete-task.ts" with { type: "text" };
 import compoundInsightsSrc from "./catalog/compound-insights.inline.ts" with { type: "text" };
@@ -67,7 +67,7 @@ import slackThreadFlattenSrc from "./catalog/slack-thread-flatten.ts" with { typ
 import smartRecallSrc from "./catalog/smart-recall.ts" with { type: "text" };
 import stalledApprovalsScanSrc from "./catalog/stalled-approvals-scan.ts" with { type: "text" };
 import starHistoryRefreshSrc from "./catalog/star-history-refresh.ts" with { type: "text" };
-// @ts-expect-error Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import starHistoryRendererSrc from "./catalog/star-history-renderer.ts" with { type: "text" };
 import swarmOverviewSrc from "./catalog/swarm-overview.ts" with { type: "text" };
 import swarmUpdateCheckSrc from "./catalog/swarm-update-check.ts" with { type: "text" };
