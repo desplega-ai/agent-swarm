@@ -21,7 +21,7 @@ import { registerWorker } from "./workflow-helpers";
  * skills and run the seeded automations with the same identity. Then:
  * - a second boot of the installer writes nothing, and the agents see and run the same;
  * - the switch turned off again leaves every asset as it is, and they still run the same;
- * - the switch turned on for a swarm that the seeders set up is refused, and the seeders run.
+ * - the switch turned on for the seeded swarm adopts every asset with no change to it.
  */
 
 const SWITCH = "BUILTIN_EXTENSIONS_INSTALL";
@@ -81,7 +81,11 @@ function comparable(value: unknown): string {
 }
 
 /** Every difference between the assets of two databases, one line for each. */
-function differences(left: Record<string, Row[]>, right: Record<string, Row[]>): string[] {
+function differences(
+  left: Record<string, Row[]>,
+  right: Record<string, Row[]>,
+  writer = "Installed by extension",
+): string[] {
   const found: string[] = [];
   for (const table of Object.keys(ASSETS)) {
     const index = (rows: Row[]) =>
@@ -97,7 +101,7 @@ function differences(left: Record<string, Row[]>, right: Record<string, Row[]>):
         if (PER_DATABASE.test(column)) continue;
         // The one intended difference: who wrote the first version of a script.
         if (table === "script_versions" && column === "changeReason") {
-          if (y[column] !== "Installed by extension") found.push(`${key}: ${y[column]}`);
+          if (!String(y[column]).startsWith(writer)) found.push(`${key}: ${y[column]}`);
           continue;
         }
         const [p, q] = [comparable(x[column]), comparable(y[column])];
@@ -113,11 +117,6 @@ function differences(left: Record<string, Row[]>, right: Record<string, Row[]>):
 
 /** One API of this scenario: seeded or installed. */
 type Swarm = { sut: Sut; ctx: ScenarioContext; db: ReadOnlyDb };
-
-async function bootLog({ sut }: Swarm): Promise<string> {
-  sut.flushLog();
-  return Bun.file(sut.logPath).text();
-}
 
 /** The next run of each schedule, unless it passed between the boots of the two databases. */
 function expectSameNextRuns(left: Row[], right: Row[]) {
@@ -238,6 +237,10 @@ export const builtinExtensionsFresh: Scenario = {
 
       // ---------------------------------------------------------------- a second boot
       await timed("seeders, second boot", () => restartSut(seeded.sut));
+      const again = differences(reference, read(seeded.db, ASSETS), "Seeded from");
+      expect(again.length === 0, `the second boot of the seeders changed: ${again.join("\n")}`);
+      const rows = seeded.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM extensions`);
+      expect(Number(rows?.n) === 0, `the seeded swarm has ${rows?.n} extensions`);
       await timed("installer, second boot", () => restartSut(installed.sut));
       // A schedule that came due in the meantime fired, so its row moved.
       const settled = (rows: Record<string, Row[]>): Record<string, Row[]> => ({
@@ -265,9 +268,9 @@ export const builtinExtensionsFresh: Scenario = {
         worker: await visibleSkills(swarm, agents.worker),
         runs: await runIdentities(swarm, agents.lead),
       });
-      const members = await join(installed);
+      const [seededMembers, members] = await Promise.all([join(seeded), join(installed)]);
       const [expected, on] = await Promise.all([
-        join(seeded).then((agents) => observe(seeded, agents)),
+        observe(seeded, seededMembers),
         observe(installed, members),
       ]);
       expect(
@@ -289,25 +292,34 @@ export const builtinExtensionsFresh: Scenario = {
       same("the boot with the switch off", inUse);
       expect(seeds(installed) === "schedule,script,skill,workflow", "the seeders must run again");
       // `dreaming` runs once in 20 hours. The cooldown is an operator setting, not an edit.
-      const dreaming = installed.db.get<{ id: string }>(
-        sql`SELECT id FROM workflows WHERE name = 'dreaming'`,
-      );
-      const shorter = { cooldown: { seconds: 1 } };
-      expectStatus(
-        await installed.ctx.api("PUT", `/api/workflows/${dreaming?.id}`, { body: shorter }),
-        [200],
-        "shorten the cooldown",
-      );
+      const shortenCooldown = async ({ ctx, db }: Swarm) => {
+        const id = db.get<{ id: string }>(sql`SELECT id FROM workflows WHERE name = 'dreaming'`);
+        const body = { cooldown: { seconds: 1 } };
+        const saved = await ctx.api("PUT", `/api/workflows/${id?.id}`, { body });
+        expectStatus(saved, [200], "shorten the cooldown");
+      };
+      await shortenCooldown(installed);
       sameForAgents("after the switch went off", await observe(installed, members));
 
       // ---------------------------------------------------------------- a swarm in use
-      await restartSut(seeded.sut, { [SWITCH]: "true" });
-      expect(
-        (await bootLog(seeded)).includes("already holds swarm content"),
-        "the installer must refuse a swarm that the seeders set up",
+      await shortenCooldown(seeded);
+      const used = settled(read(seeded.db, ASSETS));
+      await timed("adoption of the seeded swarm", () =>
+        restartSut(seeded.sut, { [SWITCH]: "true" }),
       );
-      const rows = seeded.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM extensions`);
-      expect(Number(rows?.n) === 0, `the refused install left ${rows?.n} extensions`);
+      const adopted = settled(read(seeded.db, INSTALLED));
+      for (const table of Object.keys(ASSETS))
+        expect(
+          JSON.stringify(used[table]) === JSON.stringify(adopted[table]),
+          `the adoption changed ${table}`,
+        );
+      expect(adopted.extensions!.length === 6, "the seeded swarm must get six extensions");
+      expect(
+        adopted.extension_assets!.length === count &&
+          adopted.extension_assets!.every((row) => row.state === "managed"),
+        "each unedited asset must be managed",
+      );
+      sameForAgents("after the adoption", await observe(seeded, seededMembers));
     } finally {
       for (const { sut, db } of swarms) {
         db.close();

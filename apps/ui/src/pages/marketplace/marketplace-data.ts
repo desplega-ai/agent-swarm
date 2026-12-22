@@ -279,12 +279,6 @@ export function customPackage(row: Extension): MarketplacePackage {
   };
 }
 
-export interface MarketplaceGroups {
-  installed: MarketplacePackage[];
-  /** Not on this swarm yet. */
-  available: MarketplacePackage[];
-}
-
 export function useMarketplace() {
   const catalog = useExtensionCatalog();
   const extensions = useExtensions();
@@ -309,20 +303,12 @@ export function useMarketplace() {
       rows.delete(item.name);
       remote.push(registryPackage(item, row));
     }
-    return [...builtIn, ...remote, ...[...rows.values()].map(customPackage)];
+    return [...remote, ...builtIn, ...[...rows.values()].map(customPackage)];
   }, [catalog.data, extensions.data, registry.data]);
 
-  const groups = useMemo<MarketplaceGroups>(
-    () => ({
-      installed: packages.filter((pkg) => pkg.installed),
-      available: packages.filter((pkg) => !pkg.installed),
-    }),
-    [packages],
-  );
-
   return {
+    /** The registry extensions first, then the built-in ones, then what is on this swarm only. */
     packages,
-    groups,
     isLoading: catalog.isLoading || extensions.isLoading,
     /**
      * Both lists are here. Until then the pages offer no action: an install over an

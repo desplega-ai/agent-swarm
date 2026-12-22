@@ -7,17 +7,17 @@ import { forwardRef, useCallback, useImperativeHandle, useRef } from "react";
 
 import { cn } from "@/lib/utils";
 
-export interface StoreIconHandle {
+export interface GiftIconHandle {
   startAnimation: () => void;
   stopAnimation: () => void;
 }
 
-interface StoreIconProps extends HTMLAttributes<HTMLDivElement> {
+interface GiftIconProps extends HTMLAttributes<HTMLDivElement> {
   size?: number;
 }
 
-// The awning lifts and comes back. One 300ms ease-out pass, like the other nav icons.
-const AWNING_VARIANTS: Variants = {
+// The lid and the bow lift and come back. One 300ms ease-out pass, like the other nav icons.
+const LID_VARIANTS: Variants = {
   normal: { translateY: 0, transition: { duration: 0.25, ease: "easeOut" } },
   animate: {
     translateY: [0, -1.5, 0],
@@ -25,7 +25,7 @@ const AWNING_VARIANTS: Variants = {
   },
 };
 
-const StoreIcon = forwardRef<StoreIconHandle, StoreIconProps>(
+const GiftIcon = forwardRef<GiftIconHandle, GiftIconProps>(
   ({ onMouseEnter, onMouseLeave, className, size = 28, ...props }, ref) => {
     const controls = useAnimation();
     const isControlledRef = useRef(false);
@@ -79,20 +79,18 @@ const StoreIcon = forwardRef<StoreIconHandle, StoreIconProps>(
           width={size}
           xmlns="http://www.w3.org/2000/svg"
         >
-          <path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5" />
-          <motion.path
-            animate={controls}
-            d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"
-            initial="normal"
-            variants={AWNING_VARIANTS}
-          />
-          <path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05" />
+          <motion.g animate={controls} initial="normal" variants={LID_VARIANTS}>
+            <rect height="4" rx="1" width="18" x="3" y="8" />
+            <path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+          </motion.g>
+          <path d="M12 12v9" />
+          <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
         </svg>
       </div>
     );
   },
 );
 
-StoreIcon.displayName = "StoreIcon";
+GiftIcon.displayName = "GiftIcon";
 
-export { StoreIcon };
+export { GiftIcon };
