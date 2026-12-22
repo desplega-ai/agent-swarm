@@ -49,6 +49,7 @@ import type {
   ProviderName,
   ReasoningEffort,
 } from "../types";
+import { resolveClaudeTransportWithoutRow } from "../utils/claude-transport";
 import {
   CLAUDE_CREDENTIALS_HINT,
   CREDENTIAL_POOL_VARS,
@@ -810,6 +811,7 @@ export async function buildCredStatusReport(
     opencodeGo,
     piModelIds,
     acp: null,
+    claudeTransport: resolveClaudeTransportWithoutRow(env, opts.claudeArgs),
   };
 }
 

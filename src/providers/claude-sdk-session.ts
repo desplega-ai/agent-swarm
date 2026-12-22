@@ -11,6 +11,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { recordContextState } from "../hooks/context-bound-note";
 import type { RunStopHookSessionSummaryOpts } from "../hooks/hook";
+import { findClaudeSdkProtocolFlag } from "../utils/claude-transport";
 import { getContextWindowSize } from "../utils/context-window";
 import {
   parseStderrForErrors,
@@ -46,37 +47,15 @@ import type {
   SteerDeliveryResult,
 } from "./types";
 
-const PROTOCOL_FLAGS = new Set([
-  "-p",
-  "--print",
-  "--input-format",
-  "--output-format",
-  "--resume",
-  "--continue",
-  "-r",
-  "-c",
-  "--fork-session",
-  "--resume-session-at",
-  "--resume-drops-turn",
-  "--session-id",
-  "--mcp-config",
-  "--strict-mcp-config",
-  "--append-system-prompt",
-  "--append-system-prompt-file",
-]);
-
 const SDK_GRACEFUL_SHUTDOWN_MS = 2_250;
 const SDK_INTERRUPT_TIMEOUT_MS = 1_000;
 
 export function validateClaudeSdkAdditionalArgs(args: readonly string[]): void {
-  for (const arg of args) {
-    const flag = arg.startsWith("--") ? arg.split("=", 1)[0] : arg;
-    if (flag && PROTOCOL_FLAGS.has(flag)) {
-      throw new Error(
-        `Claude SDK transport does not accept '${flag}' in additional arguments because it controls the SDK protocol or native continuation.`,
-      );
-    }
-  }
+  const flag = findClaudeSdkProtocolFlag(args);
+  if (!flag) return;
+  throw new Error(
+    `Claude SDK transport does not accept '${flag}' in additional arguments because it controls the SDK protocol or native continuation.`,
+  );
 }
 
 export function resolveClaudeSdkExecutable(binary: string, path?: string): string {
@@ -393,6 +372,12 @@ class ClaudeSdkSession implements ProviderSession {
         { durationMs: Date.now() - this.startedAt, isError },
       )
     );
+  }
+
+  /** End input so Claude exits after its current turn and still emits its `result`. */
+  finishInput(): void {
+    this.backgroundKeepalive.stop();
+    this.closeInput();
   }
 
   async abort(reason?: string): Promise<void> {

@@ -220,6 +220,14 @@ export const slackSessionAutoShare: Scenario = {
         20_000,
       );
       expect(bufferSteered, `The buffered replies did not steer the running task ${liveId}`);
+      // SLACK_THREAD_STEERING_MODE is unset here: mention and buffered replies both interrupt.
+      const modes = ctx.db.query<{ mode: string }>(
+        sql`SELECT mode FROM task_steering_messages WHERE task_id = ${liveId}`,
+      );
+      expect(
+        modes.every((row) => row.mode === "steer"),
+        `Slack replies should ask to interrupt by default, rows ${JSON.stringify(modes)}`,
+      );
       const bufferShared = await pollUntil(
         () => shareRows(ctx, liveRoot).some((row) => row.userId === buffered.userId),
         15_000,

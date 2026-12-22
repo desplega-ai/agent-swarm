@@ -4,9 +4,14 @@
  * context, repo refresh, skills, prompt.
  */
 
-/** How many claimed tasks the runner prepares at once. 1, the default, keeps prep sequential. */
+/**
+ * How many claimed tasks the runner prepares at once: 4 when unset or blank. 1
+ * keeps prep sequential, and so does a value that is not a positive integer.
+ */
 export function resolvePrepConcurrency(env: Record<string, string | undefined>): number {
-  const value = Number(env.RUNNER_PREP_CONCURRENCY?.trim());
+  const raw = env.RUNNER_PREP_CONCURRENCY?.trim();
+  if (!raw) return 4;
+  const value = Number(raw);
   return Number.isSafeInteger(value) && value > 1 ? value : 1;
 }
 
