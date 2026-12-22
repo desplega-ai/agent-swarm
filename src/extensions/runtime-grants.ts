@@ -36,9 +36,9 @@ import {
  * the version's code uses (`scanRuntimeOperations`), in the same transaction, when someone
  * consents (`grantConsent`): the caller may grant (`extension.grant`), or the version has
  * exactly the content of the catalog entry of its name in this image. Other callers, for
- * example a Lead or a worker with other content, still leave the version without grants: an
- * upgrade then stays staged until an admin grants or activates it. An operation that no grant
- * allows (`unsupported`) is never granted.
+ * example a Lead with other content, add nothing new: an upgrade keeps what the extension
+ * already has (`keptRuntimeGrants`), and a version that needs more stays staged until an admin
+ * grants or activates it. An operation that no grant allows (`unsupported`) is never granted.
  *
  * A principal-mode installation (src/extensions/principal.ts) gets exactly these operations,
  * plus its own KV state. A legacy installation still acts through its `ext:` agent and does
@@ -881,64 +881,179 @@ export async function grantedRuntimeOperations(
   return (await versionGrants(extensionId, version, contentHash)).operations;
 }
 
-/**
- * Returns `{ actor }` when `extension`'s active version currently holds `task-content-read`,
- * or `null` otherwise. Used to carry the grant across upgrades without restoring a grant that
- * an admin removed.
- */
-export async function activeTaskContentGrant(
-  extension: Pick<Extension, "id" | "activeVersion"> | null | undefined,
-): Promise<{ actor: string | null } | null> {
-  if (!extension) return null;
-  const snapshot = await getExtensionVersion(extension.id, extension.activeVersion);
-  if (!snapshot) return null;
-  const rows = await getStorage().repos.extensions.listPermissions(
-    extension.id,
-    extension.activeVersion,
-    snapshot.contentHash,
-  );
-  const row = rows.find((item) => item.operation === TASK_CONTENT_READ_OPERATION);
-  return row ? { actor: row.created_by } : null;
+/** `created_by` of a grant kept from the code of a legacy version, which had no grant row. */
+const LEGACY_UPGRADE_ACTOR = "system:extension-legacy-upgrade";
+
+/** `seed_state` key of an admin's removal of `operation` from the installation. */
+function removedGrantKey(extensionId: string, operation: string): string {
+  return `extension-grant-removed:${extensionId}:${operation}`;
+}
+
+/** Remember the operations that an admin removed, so that no upgrade keeps them. */
+async function markGrantsRemoved(extensionId: string, operations: Iterable<string>): Promise<void> {
+  const { maintenance } = getStorage().repos;
+  for (const operation of new Set(operations)) {
+    await maintenance.setState(removedGrantKey(extensionId, operation), "removed");
+  }
+}
+
+/** An admin granted `operations` again: an upgrade may keep them from now on. */
+async function clearRemovedGrants(
+  extensionId: string,
+  operations: readonly string[],
+): Promise<void> {
+  const { maintenance } = getStorage().repos;
+  for (const operation of operations) {
+    const key = removedGrantKey(extensionId, operation);
+    if ((await maintenance.getState(key)) === "removed") await maintenance.setState(key, "granted");
+  }
+}
+
+/** Drop the removal records of an uninstalled extension. */
+export async function forgetRemovedGrants(extensionId: string): Promise<void> {
+  await getStorage().repos.maintenance.deleteStatesLike(removedGrantKey(extensionId, "%"));
 }
 
 /**
- * Carry `task-content-read` from the previously active version onto an upgraded version,
- * inside the caller's transaction. No-op if the target version already holds the grant or
- * would exceed MAX_RUNTIME_GRANTS.
+ * Lock the extension row in the caller's transaction, as every grant write does: a grant change
+ * by an admin then runs before or after the rest of the transaction.
  */
-export async function carryTaskContentGrant(input: {
+export async function lockRuntimeGrants(extensionId: string): Promise<void> {
+  await getStorage().repos.extensions.addPermissions({
+    extensionId,
+    version: 0,
+    contentHash: "",
+    operations: [],
+    actor: null,
+    now: "",
+  });
+}
+
+/** What the code of a legacy installation's active version uses. Empty when it cannot be read. */
+function legacyUsedOperations(
+  extension: Pick<Extension, "identityMode">,
+  filesJson: string,
+): string[] {
+  if (extension.identityMode !== "legacy") return [];
+  try {
+    return scanRuntimeOperations(JSON.parse(filesJson) as Record<string, string>).used;
+  } catch {
+    return [];
+  }
+}
+
+/** A grant that an upgrade keeps: `actor` becomes its `created_by`, `reason` goes to the run log. */
+export type KeptGrant = { operation: string; actor: string | null; reason: string };
+
+/**
+ * The grants that an upgrade of `extension` keeps without new consent, out of `operations` (what
+ * the new version uses, is not granted, and nobody consents to). The extension already has an
+ * operation when its active version holds the grant now, or, for a legacy installation (it has
+ * no grants and acts through its `ext:` agent), when the code of its active version uses it.
+ *
+ * An operation that an admin removed is never kept, also when the removal named another stored
+ * version (`markGrantsRemoved`), until an admin grants it again. `task-content-read` is the
+ * exception in both directions: a grant of the active version is always kept, also when
+ * `operations` does not name it, because its removal clears it from every stored version.
+ * Call it for an upgrade only: a rollback keeps nothing.
+ */
+export async function keptRuntimeGrants(
+  extension: Pick<Extension, "id" | "activeVersion" | "identityMode">,
+  operations: readonly string[],
+): Promise<KeptGrant[]> {
+  const snapshot = await getExtensionVersion(extension.id, extension.activeVersion);
+  if (!snapshot) return [];
+  const from = `version ${extension.activeVersion}`;
+  const { rows } = await versionGrants(extension.id, extension.activeVersion, snapshot.contentHash);
+  const legacyUsed =
+    operations.length > 0 ? legacyUsedOperations(extension, snapshot.filesJson) : [];
+  const kept: KeptGrant[] = [];
+  for (const operation of [...new Set([...operations, TASK_CONTENT_READ_OPERATION])].sort()) {
+    const row = rows.find((item) => item.operation === operation);
+    if (!row && !legacyUsed.includes(operation)) continue;
+    if (!(row && operation === TASK_CONTENT_READ_OPERATION)) {
+      const state = await getStorage().repos.maintenance.getState(
+        removedGrantKey(extension.id, operation),
+      );
+      if (state === "removed") continue;
+    }
+    kept.push(
+      row
+        ? {
+            operation,
+            actor: row.created_by,
+            reason: `granted to ${from} by ${row.created_by ?? "the operator key or catalog content"}`,
+          }
+        : {
+            operation,
+            actor: LEGACY_UPGRADE_ACTOR,
+            reason: `used by ${from}, which ran as a legacy agent without grants`,
+          },
+    );
+  }
+  return kept;
+}
+
+/**
+ * Write the grants that an upgrade keeps, in the caller's transaction, under the row lock of
+ * `lockRuntimeGrants`. `required` are the operations that the caller relied on to activate the
+ * version: when one is no longer kept (an admin removed it meanwhile), or would pass the limit,
+ * it throws a 409 that rolls back the upgrade. Any other grant that would pass the limit is
+ * left out. Returns the operations it added, sorted.
+ */
+export async function carryRuntimeGrants(input: {
   extension: Pick<Extension, "id" | "name">;
   version: number;
   contentHash: string;
-  actor: string | null;
+  grants: readonly KeptGrant[];
+  required: readonly string[];
   agentId?: string;
-}): Promise<boolean> {
-  const snapshot = await getExtensionVersion(input.extension.id, input.version);
-  if (snapshot?.contentHash !== input.contentHash) return false;
-  const existing = (await versionGrants(input.extension.id, input.version, input.contentHash))
-    .operations;
-  if (existing.includes(TASK_CONTENT_READ_OPERATION) || existing.length >= MAX_RUNTIME_GRANTS) {
-    return false;
+}): Promise<string[]> {
+  const { extension, version, contentHash } = input;
+  await assertMemoryWriteGrantsAllowed(input.grants.map((grant) => grant.operation));
+  const snapshot = await getExtensionVersion(extension.id, version);
+  const held =
+    snapshot?.contentHash === contentHash
+      ? (await versionGrants(extension.id, version, contentHash)).operations
+      : null;
+  const added: KeptGrant[] = [];
+  // The required ones first, so that the limit leaves out another one.
+  const isRequired = (grant: KeptGrant) => input.required.includes(grant.operation);
+  for (const grant of [
+    ...input.grants.filter(isRequired),
+    ...input.grants.filter((item) => !isRequired(item)),
+  ]) {
+    if (!held || held.includes(grant.operation)) continue;
+    if (held.length + added.length >= MAX_RUNTIME_GRANTS) break;
+    await getStorage().repos.extensions.addPermissions({
+      extensionId: extension.id,
+      version,
+      contentHash,
+      operations: [grant.operation],
+      actor: grant.actor,
+      now: new Date().toISOString(),
+    });
+    added.push(grant);
   }
-  const added = await getStorage().repos.extensions.addPermissions({
-    extensionId: input.extension.id,
-    version: input.version,
-    contentHash: input.contentHash,
-    operations: [TASK_CONTENT_READ_OPERATION],
-    actor: input.actor,
-    now: new Date().toISOString(),
-  });
-  if (!added || added.length === 0) return false;
+  const now = [...(held ?? []), ...added.map((grant) => grant.operation)];
+  const lost = input.required.filter((operation) => !now.includes(operation));
+  if (lost.length > 0) {
+    throw new RuntimeGrantError(
+      `The grants of this extension changed during this request: version ${version} can no longer keep ${lost.join(", ")}. Nothing changed. Send the request again.`,
+      409,
+    );
+  }
+  if (added.length === 0) return [];
   await insertExtensionRun({
-    extensionId: input.extension.id,
-    version: input.version,
+    extensionId: extension.id,
+    version,
     event: "lifecycle.runtime-grants.carried",
     action: "continue",
-    message: `Runtime grant carried over on upgrade: ${TASK_CONTENT_READ_OPERATION}.`,
+    message: `Runtime grants kept on upgrade, without new consent: ${added.map((grant) => `${grant.operation} (${grant.reason})`).join(", ")}.`,
     agentId: input.agentId,
-    subject: input.extension.name,
+    subject: extension.name,
   });
-  return true;
+  return added.map((grant) => grant.operation).sort();
 }
 
 /**
@@ -975,6 +1090,9 @@ export async function addRuntimeGrants(input: {
     now: new Date().toISOString(),
   });
   if (added === null) throw new RuntimeGrantError("Extension not found", 404);
+  if (input.grant.consent === "admin") {
+    await clearRemovedGrants(input.extension.id, input.operations);
+  }
   if (added.length === 0) return [];
   // The plan checked the limit before the row lock. `addPermissions` took that lock, and the
   // caller's transaction holds it, so check again here: an admin PUT between the plan and this
@@ -1029,9 +1147,8 @@ export async function replaceRuntimeGrants(input: {
       );
     if (snapshot?.contentHash !== input.contentHash) throw stale();
     await assertMemoryWriteGrantsAllowed(operations);
-    const hadTaskContent = (
-      await versionGrants(extension.id, input.version, input.contentHash)
-    ).operations.includes(TASK_CONTENT_READ_OPERATION);
+    await lockRuntimeGrants(extension.id);
+    const had = (await versionGrants(extension.id, input.version, input.contentHash)).operations;
     // The repository locks the extension row, so an activation runs before or after this write.
     const written = await storage.repos.extensions.replacePermissions({
       extensionId: extension.id,
@@ -1042,12 +1159,26 @@ export async function replaceRuntimeGrants(input: {
       now: new Date().toISOString(),
     });
     if (!written) throw stale();
-    if (hadTaskContent && !operations.includes(TASK_CONTENT_READ_OPERATION)) {
+    if (
+      had.includes(TASK_CONTENT_READ_OPERATION) &&
+      !operations.includes(TASK_CONTENT_READ_OPERATION)
+    ) {
       await storage.repos.extensions.deletePermissionOperation(
         extension.id,
         TASK_CONTENT_READ_OPERATION,
       );
     }
+    // The new list is complete: what a legacy active version uses and the list leaves out is
+    // removed too, although it had no grant row.
+    const hadInCode =
+      input.version === extension.activeVersion
+        ? legacyUsedOperations(extension, snapshot.filesJson)
+        : [];
+    await markGrantsRemoved(
+      extension.id,
+      [...had, ...hadInCode].filter((operation) => !operations.includes(operation)),
+    );
+    await clearRemovedGrants(extension.id, operations);
     await recordGrantChange(extension, input.version, "replaced", operations);
     return await activeRuntimeGrants(extension);
   });
@@ -1121,6 +1252,8 @@ export async function changeRuntimeGrants(input: {
       removedTaskContentElsewhere && !removed.includes(TASK_CONTENT_READ_OPERATION)
         ? [...removed, TASK_CONTENT_READ_OPERATION].sort()
         : removed;
+    await markGrantsRemoved(extension.id, remove);
+    await clearRemovedGrants(extension.id, add);
     // The log names only the rows that changed. A change that changed nothing (a retry) logs nothing.
     if (added.length > 0 || loggedRemoved.length > 0) {
       await insertExtensionRun({
@@ -1141,6 +1274,18 @@ export async function revokeRuntimeGrants(extensionId: string): Promise<RuntimeG
   return await getStorage().transaction(async () => {
     const extension = await getExtensionById(extensionId);
     if (!extension) throw new RuntimeGrantError("Extension not found", 404);
+    await lockRuntimeGrants(extension.id);
+    for (const version of await listExtensionVersions(extension.id)) {
+      const { operations } = await versionGrants(
+        extension.id,
+        version.version,
+        version.contentHash,
+      );
+      await markGrantsRemoved(extension.id, operations);
+      if (version.version === extension.activeVersion) {
+        await markGrantsRemoved(extension.id, legacyUsedOperations(extension, version.filesJson));
+      }
+    }
     await getStorage().repos.extensions.deletePermissions(extension.id);
     await recordGrantChange(extension, extension.activeVersion, "revoked", []);
     return await activeRuntimeGrants(extension);

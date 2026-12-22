@@ -40,10 +40,16 @@ export const extensionToolOutputSchema = swarmToolOutputSchema({
     .array(z.string())
     .optional()
     .describe("Runtime operations that this call granted to the installed or activated version."),
+  carriedGrants: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Runtime operations that this upgrade kept without new consent, because the extension already had them.",
+    ),
   autoGrantSkipped: z
     .string()
     .optional()
-    .describe("Why this call granted nothing although someone consents."),
+    .describe("Why this call did not add or keep grants that it could otherwise."),
   staged: z
     .boolean()
     .optional()
@@ -51,7 +57,9 @@ export const extensionToolOutputSchema = swarmToolOutputSchema({
   ungranted: z
     .array(z.string())
     .optional()
-    .describe("Operations that the installed version uses without a grant."),
+    .describe(
+      "Operations that wait for an admin: the staged version uses them and the extension does not have them yet.",
+    ),
   unsupported: z
     .array(z.string())
     .optional()
@@ -77,6 +85,7 @@ export function grantSummary(body: unknown, install: boolean) {
   const extension = isRecord(record.extension) ? record.extension : {};
   const operations = isRecord(record.runtimeOperations) ? record.runtimeOperations : {};
   const autoGranted = stringList(record.autoGranted);
+  const carriedGrants = stringList(record.carriedGrants);
   const autoGrantSkipped =
     typeof record.autoGrantSkipped === "string" ? record.autoGrantSkipped : undefined;
   // An install names the version that holds its content (`runtimeOperations.version`). After a
@@ -93,10 +102,15 @@ export function grantSummary(body: unknown, install: boolean) {
     install && version !== undefined && activeVersion !== undefined
       ? activeVersion < version
       : undefined;
-  const ungranted = stringList(operations.ungranted);
+  // Only what waits for an admin: not the grants that the upgrade would keep.
+  const waiting = stringList(record.waitingOperations);
   const unsupported = stringList(operations.unsupported);
+  const ungranted = waiting.filter((operation) => !unsupported.includes(operation));
   const sentences: string[] = [];
   if (autoGranted.length > 0) sentences.push(`Granted: ${autoGranted.join(", ")}.`);
+  if (carriedGrants.length > 0) {
+    sentences.push(`Kept from the previous version: ${carriedGrants.join(", ")}.`);
+  }
   if (autoGrantSkipped) sentences.push(autoGrantSkipped);
   if (staged) {
     const reasons = [
@@ -104,12 +118,13 @@ export function grantSummary(body: unknown, install: boolean) {
       ...(unsupported.length > 0 ? [`unsupported: ${unsupported.join(", ")}`] : []),
     ];
     sentences.push(
-      `Version ${version} is staged and version ${activeVersion} stays active${reasons.length > 0 ? `: ${reasons.join("; ")}` : ""}. An admin activates it with extension-activate-version.`,
+      `Version ${version} is staged and version ${activeVersion} stays active${reasons.length > 0 ? `: ${reasons.join("; ")}` : ""}. ${waiting.length > 0 ? "An admin" : "A lead, operator, or dashboard user"} activates it with extension-activate-version.`,
     );
   }
   return {
     data: {
       autoGranted,
+      carriedGrants,
       ...(install && version !== undefined ? { installedVersion: version } : {}),
       ...(autoGrantSkipped ? { autoGrantSkipped } : {}),
       ...(staged === undefined ? {} : { staged }),
