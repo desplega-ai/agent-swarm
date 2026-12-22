@@ -534,6 +534,15 @@ export function extensionsContract(engine: ContractEngine): void {
       ).rejects.toThrow("rollback grants");
       expect(await operations("e1", 1)).toEqual(["get-config"]);
 
+      // deletePermissionOperation clears one operation across all versions of one extension only.
+      expect(await grant("e1", 1, ["db-query", "task-content-read"])).toBe(true);
+      expect(await grant("e1", 2, ["get-config", "task-content-read"])).toBe(true);
+      expect(await grant("e2", 1, ["task-content-read"])).toBe(true);
+      expect(await repo.deletePermissionOperation("e1", "task-content-read")).toBe(2);
+      expect(await operations("e1", 1)).toEqual(["db-query"]);
+      expect(await operations("e1", 2)).toEqual(["get-config"]);
+      expect(await operations("e2", 1)).toEqual(["task-content-read"]);
+
       // Revoke leaves other installations alone.
       expect(await grant("e2", 1, ["db-query"])).toBe(true);
       await repo.deletePermissions("e1");

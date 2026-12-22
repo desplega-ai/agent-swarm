@@ -5,6 +5,7 @@ import {
   EXTENSION_CREATE_CALLS_PER_MINUTE,
   EXTENSION_DENIED_OPERATIONS,
   EXTENSION_MEMORY_WRITE_OPERATIONS,
+  EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS,
   EXTENSION_RUNTIME_OPERATIONS,
   EXTENSION_SCOPE_OPERATIONS,
   EXTENSION_SCRIPT_RUN_WAIT_MS,
@@ -15,6 +16,7 @@ import {
   isDeniedRuntimeOperation,
   isGrantableRuntimeOperation,
   scriptTimeLeftMs,
+  TASK_CONTENT_READ_OPERATION,
   TooManyScriptRunsError,
 } from "./runtime-operations";
 
@@ -67,6 +69,10 @@ describe("extension state", () => {
       expect((EXTENSION_RUNTIME_OPERATIONS as readonly string[]).includes(op)).toBe(true);
       expect(isGrantableRuntimeOperation(op)).toBe(true);
     }
+    expect(EXTENSION_SCOPE_OPERATIONS).toContain(TASK_CONTENT_READ_OPERATION);
+    expect(EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS[TASK_CONTENT_READ_OPERATION]).toBe(
+      "Read the full text, output, and metadata of every task in task hooks (does not cover pre.task.create or tool-call hooks)",
+    );
     for (const op of EXTENSION_MEMORY_WRITE_OPERATIONS) {
       expect((EXTENSION_RUNTIME_OPERATIONS as readonly string[]).includes(op)).toBe(true);
     }

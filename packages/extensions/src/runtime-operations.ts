@@ -61,6 +61,7 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "memory-store", // ctx.swarm.memory_store (own memories)
   "memory-edit", // ctx.swarm.memory_edit (own memories)
   "memory-delete", // ctx.swarm.memory_delete (own memories)
+  "task-content-read", // full task text, output, metadata and requester in task hooks
   "slack-start-thread", // ctx.swarm.slack_startThread (channels only, no DMs)
   "slack-update", // ctx.swarm.slack_update (own posted messages only)
   "chat-post", // ctx.swarm.chat_post (channels/threads only, no DMs or attachments)
@@ -68,11 +69,17 @@ export const EXTENSION_RUNTIME_OPERATIONS = [
   "cancel-approval-request", // ctx.swarm.approval_cancel (own pending requests only)
 ] as const;
 
+/** Runtime grant that allows hooks to read full task content instead of the reduced task shape. */
+export const TASK_CONTENT_READ_OPERATION = "task-content-read" as const;
+
 /**
- * Grantable operations in EXTENSION_RUNTIME_OPERATIONS that widen the scope of existing tools
+ * Grantable operations in EXTENSION_RUNTIME_OPERATIONS that control scope or hook visibility
  * rather than naming a standalone MCP tool.
  */
-export const EXTENSION_SCOPE_OPERATIONS = ["memory-read-swarm"] as const;
+export const EXTENSION_SCOPE_OPERATIONS = [
+  "memory-read-swarm",
+  TASK_CONTENT_READ_OPERATION,
+] as const;
 
 /** What each grant lets the extension do, in plain words: its reach, not only the call it names. */
 export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
@@ -115,6 +122,8 @@ export const EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS: Readonly<
   "memory-store": "Store private memories owned by this extension",
   "memory-edit": "Edit or move memories that this extension created",
   "memory-delete": "Delete memories that this extension created",
+  "task-content-read":
+    "Read the full text, output, and metadata of every task in task hooks (does not cover pre.task.create or tool-call hooks)",
   "slack-start-thread":
     "Start a new thread in a Slack channel as this extension (channels only, no direct messages or group DMs)",
   "slack-update": "Edit a Slack message that this extension posted",

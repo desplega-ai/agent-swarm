@@ -19,7 +19,7 @@ function senderHooks(mark: string, workerId: string): string {
 
 const extension: SwarmExtension = (api) => {
   api.on("post.task.created", async (event, ctx) => {
-    if (!event.task.task.includes("${mark} please send")) return;
+    if (!event.task.task?.includes("${mark} please send")) return;
     await ctx.swarm.task_send({
       task: "e2e reboot retry ${mark} work",
       agentId: "${workerId}",
@@ -84,7 +84,7 @@ export const extensionRebootRetryCreator: Scenario = {
         [200],
         "enable the sender",
       );
-      await grantActiveVersion(ctx.api, admin, extensionId, ["send-task"]);
+      await grantActiveVersion(ctx.api, admin, extensionId, ["send-task", "task-content-read"]);
       const actor = `extension:${extensionId}@1`;
 
       // The trigger goes to an agent that never polls, so the worker gets only the extension's task.

@@ -146,11 +146,11 @@ export const PACKAGE_LISTINGS: Record<string, PackageListing> = {
       "With empty lists it blocks every GitHub sender, in every repository. Add the senders in Manage first, then turn it on.",
   },
   "notify-on-complete": {
-    version: "1.0.0",
+    version: "1.0.1",
     title: "Notify on complete",
     category: "Slack",
     icon: Bell,
-    operations: ["slack-post"],
+    operations: ["slack-post", "task-content-read"],
     needs: [
       { kind: "integration", label: "Slack", note: "A connected Slack app", integration: "slack" },
     ],

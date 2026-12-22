@@ -4,6 +4,7 @@ import {
   isGrantableRuntimeOperation,
   MAX_RUNTIME_GRANTS,
   SHARED_STATE_GRANT_PREFIX,
+  TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
 import ts from "typescript";
 import {
@@ -17,6 +18,11 @@ import { getStorage } from "../be/storage";
 import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
 import type { Extension } from "../types";
 import { isCatalogContent } from "./catalog";
+import {
+  isTaskContentEvent,
+  REDUCED_TASK_KEY_SET,
+  type TaskContentEventName,
+} from "./task-content";
 
 /**
  * Administrator runtime grants (extensions stack, PR 5 and step 6a).
@@ -204,6 +210,291 @@ function boundNames(name: ts.BindingName): string[] {
   );
 }
 
+const SAFE_EVENT_FIELDS: Readonly<Record<TaskContentEventName, ReadonlySet<string>>> = {
+  "post.task.created": new Set(),
+  "post.task.blocked": new Set(["extension", "origin", "source"]),
+  "post.task.completed": new Set(),
+  "post.task.failed": new Set(),
+  "post.task.cancelled": new Set(),
+  "post.task.superseded": new Set(["supersededBy"]),
+  "post.task.progress": new Set(),
+  "post.task.skipped": new Set(),
+  "post.task.reopened": new Set(["previousStatus", "previousAgentId"]),
+  "post.task.unassigned": new Set(),
+  "post.task.budgetRefused": new Set([
+    "agentId",
+    "cause",
+    "agentSpendUsd",
+    "agentBudgetUsd",
+    "globalSpendUsd",
+    "globalBudgetUsd",
+    "userSpendUsd",
+    "userBudgetUsd",
+    "resetAt",
+  ]),
+  "pre.task.followUp": new Set(["status", "workerAgentId", "leadAgentId"]),
+  "pre.task.steer": new Set(["mode", "source"]),
+  "pre.heartbeat.remediate": new Set([
+    "classification",
+    "proposedAction",
+    "reason",
+    "taskAgeMs",
+    "sessionHeartbeatAgeMs",
+  ]),
+};
+
+const SAFE_NESTED_FIELDS: Readonly<
+  Partial<Record<TaskContentEventName, Readonly<Record<string, ReadonlySet<string>>>>>
+> = {
+  "post.task.blocked": {
+    requester: new Set(["agentId"]),
+    context: new Set(["scheduleId", "workflowRunId", "workflowRunStepId", "parentTaskId"]),
+  },
+  "pre.task.steer": { sender: new Set(["kind", "agentId"]) },
+  "pre.heartbeat.remediate": {
+    session: new Set([
+      "id",
+      "agentId",
+      "taskId",
+      "triggerType",
+      "inboxMessageId",
+      "runnerSessionId",
+      "providerSessionId",
+      "runtimeInstanceId",
+      "startedAt",
+      "lastHeartbeatAt",
+    ]),
+  },
+};
+
+function allowedNestedFields(
+  event: TaskContentEventName,
+  prop: string,
+): ReadonlySet<string> | null {
+  const taskProp =
+    event === "pre.task.followUp" ? "completedTask" : event === "post.task.blocked" ? null : "task";
+  if (prop === taskProp) return REDUCED_TASK_KEY_SET;
+  return SAFE_NESTED_FIELDS[event]?.[prop] ?? null;
+}
+
+function unwrapUp(node: ts.Node): ts.Node {
+  let current = node;
+  while (
+    current.parent &&
+    (ts.isParenthesizedExpression(current.parent) ||
+      ts.isNonNullExpression(current.parent) ||
+      ts.isAsExpression(current.parent) ||
+      ts.isSatisfiesExpression(current.parent) ||
+      ts.isTypeAssertionExpression(current.parent))
+  ) {
+    current = current.parent;
+  }
+  return current;
+}
+
+function propertyAccessOf(
+  expr: ts.Node,
+): { access: ts.PropertyAccessExpression; name: string } | null {
+  const outer = unwrapUp(expr);
+  const parent = outer.parent;
+  if (parent && ts.isPropertyAccessExpression(parent) && parent.expression === outer) {
+    return { access: parent, name: parent.name.text };
+  }
+  return null;
+}
+
+function propertyNameText(name: ts.PropertyName | ts.BindingName): string | null {
+  if (
+    ts.isIdentifier(name) ||
+    ts.isStringLiteral(name) ||
+    ts.isNoSubstitutionTemplateLiteral(name)
+  ) {
+    return name.text;
+  }
+  return null;
+}
+
+function isValueReference(id: ts.Identifier): boolean {
+  const parent = id.parent;
+  if (!parent) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === id) return false;
+  if (ts.isPropertyAssignment(parent) && parent.name === id) return false;
+  if (
+    (ts.isVariableDeclaration(parent) ||
+      ts.isParameter(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isFunctionExpression(parent) ||
+      ts.isClassDeclaration(parent) ||
+      ts.isClassExpression(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isTypeAliasDeclaration(parent) ||
+      ts.isInterfaceDeclaration(parent)) &&
+    parent.name === id
+  ) {
+    return false;
+  }
+  if (ts.isBindingElement(parent) && (parent.name === id || parent.propertyName === id)) {
+    return false;
+  }
+  if (
+    (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) &&
+    parent.label === id
+  ) {
+    return false;
+  }
+  for (let cur: ts.Node = parent; cur; cur = cur.parent) {
+    if (ts.isTypeNode(cur)) return false;
+    if (ts.isExpression(cur) || ts.isStatement(cur)) break;
+  }
+  return true;
+}
+
+function declaresInScope(node: ts.Node, target: string): boolean {
+  if (ts.isFunctionLike(node)) {
+    return node.parameters.some((p) => boundNames(p.name).includes(target));
+  }
+  if (ts.isCatchClause(node) && node.variableDeclaration) {
+    return boundNames(node.variableDeclaration.name).includes(target);
+  }
+  if (ts.isBlock(node)) {
+    return node.statements.some(
+      (stmt) =>
+        (ts.isVariableStatement(stmt) &&
+          stmt.declarationList.declarations.some((d) => boundNames(d.name).includes(target))) ||
+        ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
+          stmt.name?.text === target),
+    );
+  }
+  return false;
+}
+
+function anyFreeRefMatches(
+  root: ts.Node,
+  target: string,
+  predicate: (id: ts.Identifier) => boolean,
+): boolean {
+  let matched = false;
+  const walk = (node: ts.Node): void => {
+    if (matched) return;
+    if (node !== root && declaresInScope(node, target)) return;
+    if (ts.isIdentifier(node) && node.text === target && isValueReference(node)) {
+      if (predicate(node)) {
+        matched = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(root);
+  return matched;
+}
+
+function refNeedsGrant(id: ts.Identifier, allowed: ReadonlySet<string>): boolean {
+  const access = propertyAccessOf(id);
+  return !access || !allowed.has(access.name);
+}
+
+function bindingNeedsGrant(
+  pattern: ts.ObjectBindingPattern,
+  allowed: ReadonlySet<string>,
+): boolean {
+  for (const element of pattern.elements) {
+    if (element.dotDotDotToken) return true;
+    const prop = propertyNameText(element.propertyName ?? element.name);
+    if (!prop || !allowed.has(prop)) return true;
+  }
+  return false;
+}
+
+function isInsideTypeNode(node: ts.Node): boolean {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (ts.isTypeNode(cur)) return true;
+    if (ts.isExpression(cur) || ts.isStatement(cur)) break;
+  }
+  return false;
+}
+
+/** True when `fn` references `arguments` outside nested non-arrow functions. */
+function referencesArguments(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
+  let found = false;
+  const walk = (node: ts.Node): void => {
+    if (found) return;
+    if (
+      node !== fn &&
+      (ts.isFunctionExpression(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node))
+    ) {
+      return;
+    }
+    if (ts.isIdentifier(node) && node.text === "arguments" && isValueReference(node)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(fn.body);
+  return found;
+}
+
+/**
+ * True when `handlerArg` registered on `event` reads a task-content field or cannot be proven
+ * to read only reduced fields (conservative: admin install grants it so nothing breaks silently).
+ */
+function hookHandlerNeedsTaskContent(
+  event: TaskContentEventName,
+  handlerArg: ts.Expression,
+): boolean {
+  const fn = unwrap(handlerArg);
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return true;
+  if (referencesArguments(fn)) return true;
+  const param = fn.parameters[0];
+  if (!param) return false;
+  if (param.dotDotDotToken) return true;
+  const safeTop = SAFE_EVENT_FIELDS[event];
+
+  if (ts.isIdentifier(param.name)) {
+    return anyFreeRefMatches(fn.body, param.name.text, (id) => {
+      const top = propertyAccessOf(id);
+      if (!top) return true;
+      if (safeTop.has(top.name)) return false;
+      const nested = allowedNestedFields(event, top.name);
+      if (!nested) return true;
+      const sub = propertyAccessOf(top.access);
+      return !sub || !nested.has(sub.name);
+    });
+  }
+
+  if (ts.isObjectBindingPattern(param.name)) {
+    for (const element of param.name.elements) {
+      if (element.dotDotDotToken) return true;
+      const prop = propertyNameText(element.propertyName ?? element.name);
+      if (!prop) return true;
+      if (safeTop.has(prop)) continue;
+      const nested = allowedNestedFields(event, prop);
+      if (!nested) return true;
+      if (ts.isObjectBindingPattern(element.name)) {
+        if (bindingNeedsGrant(element.name, nested)) return true;
+      } else if (ts.isIdentifier(element.name)) {
+        if (anyFreeRefMatches(fn.body, element.name.text, (id) => refNeedsGrant(id, nested))) {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return true;
+}
+
 /**
  * The runtime operations that a bundle's hook and script code calls: each `ctx.swarm.<method>(`
  * or `swarm.<method>(` call, and for each KV call (`ctx.swarm.kv_*`) the `ext:` namespace of
@@ -249,6 +540,8 @@ export function scanRuntimeOperations(files: Record<string, string>): {
     };
     const kvArguments: ts.Expression[] = [];
     const memorySearchArguments: Array<ts.Expression | undefined> = [];
+    const hookRegistrations: Array<{ eventArg: ts.Expression; handlerArg: ts.Expression }> = [];
+    const taskEventLiterals: ts.Expression[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node)) {
         const list = ts.isVariableDeclarationList(node.parent) ? node.parent : undefined;
@@ -269,6 +562,13 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         bind(scopeOf(node), node.name.text, null);
       }
       if (
+        (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+        isTaskContentEvent(node.text as never) &&
+        !isInsideTypeNode(node)
+      ) {
+        taskEventLiterals.push(node);
+      }
+      if (
         ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
         isSwarmReceiver(node.expression.expression)
@@ -280,6 +580,18 @@ export function scanRuntimeOperations(files: Record<string, string>): {
           memorySearchArguments.push(node.arguments[0]);
         } else if (tool && grantable.includes(tool)) used.add(tool);
         else if (tool) unsupported.add(tool);
+      }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "on" &&
+        node.arguments[0] &&
+        node.arguments[1]
+      ) {
+        hookRegistrations.push({
+          eventArg: node.arguments[0],
+          handlerArg: node.arguments[1],
+        });
       }
       ts.forEachChild(node, visit);
     };
@@ -328,6 +640,34 @@ export function scanRuntimeOperations(files: Record<string, string>): {
         used.add("memory-read-swarm");
       } else {
         used.add("memory-search");
+      }
+    }
+    const analyzedEventArgs = new Set<ts.Node>();
+    for (const reg of hookRegistrations) {
+      const arg = unwrap(reg.eventArg);
+      const directLiteral = literalText(arg);
+      if (directLiteral !== null) {
+        analyzedEventArgs.add(arg);
+        if (
+          isTaskContentEvent(directLiteral as never) &&
+          hookHandlerNeedsTaskContent(directLiteral as TaskContentEventName, reg.handlerArg)
+        ) {
+          used.add(TASK_CONTENT_READ_OPERATION);
+        }
+      } else {
+        const fn = unwrap(reg.handlerArg);
+        const zeroArg =
+          (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) &&
+          fn.parameters.length === 0 &&
+          !referencesArguments(fn);
+        if (!zeroArg) used.add(TASK_CONTENT_READ_OPERATION);
+      }
+    }
+    // Any gated event literal outside an analyzed `.on(literal, fn)` call requests the grant.
+    for (const literal of taskEventLiterals) {
+      if (!analyzedEventArgs.has(literal)) {
+        used.add(TASK_CONTENT_READ_OPERATION);
+        break;
       }
     }
   }
@@ -542,6 +882,66 @@ export async function grantedRuntimeOperations(
 }
 
 /**
+ * Returns `{ actor }` when `extension`'s active version currently holds `task-content-read`,
+ * or `null` otherwise. Used to carry the grant across upgrades without restoring a grant that
+ * an admin removed.
+ */
+export async function activeTaskContentGrant(
+  extension: Pick<Extension, "id" | "activeVersion"> | null | undefined,
+): Promise<{ actor: string | null } | null> {
+  if (!extension) return null;
+  const snapshot = await getExtensionVersion(extension.id, extension.activeVersion);
+  if (!snapshot) return null;
+  const rows = await getStorage().repos.extensions.listPermissions(
+    extension.id,
+    extension.activeVersion,
+    snapshot.contentHash,
+  );
+  const row = rows.find((item) => item.operation === TASK_CONTENT_READ_OPERATION);
+  return row ? { actor: row.created_by } : null;
+}
+
+/**
+ * Carry `task-content-read` from the previously active version onto an upgraded version,
+ * inside the caller's transaction. No-op if the target version already holds the grant or
+ * would exceed MAX_RUNTIME_GRANTS.
+ */
+export async function carryTaskContentGrant(input: {
+  extension: Pick<Extension, "id" | "name">;
+  version: number;
+  contentHash: string;
+  actor: string | null;
+  agentId?: string;
+}): Promise<boolean> {
+  const snapshot = await getExtensionVersion(input.extension.id, input.version);
+  if (snapshot?.contentHash !== input.contentHash) return false;
+  const existing = (await versionGrants(input.extension.id, input.version, input.contentHash))
+    .operations;
+  if (existing.includes(TASK_CONTENT_READ_OPERATION) || existing.length >= MAX_RUNTIME_GRANTS) {
+    return false;
+  }
+  const added = await getStorage().repos.extensions.addPermissions({
+    extensionId: input.extension.id,
+    version: input.version,
+    contentHash: input.contentHash,
+    operations: [TASK_CONTENT_READ_OPERATION],
+    actor: input.actor,
+    now: new Date().toISOString(),
+  });
+  if (!added || added.length === 0) return false;
+  await insertExtensionRun({
+    extensionId: input.extension.id,
+    version: input.version,
+    event: "lifecycle.runtime-grants.carried",
+    action: "continue",
+    message: `Runtime grant carried over on upgrade: ${TASK_CONTENT_READ_OPERATION}.`,
+    agentId: input.agentId,
+    subject: input.extension.name,
+  });
+  return true;
+}
+
+/**
  * Add `operations` to the grants of one stored version, in the caller's transaction, so that a
  * failed write rolls back the install or the activation too. Only the operations that the
  * version is not granted yet get a row: an existing grant keeps its row (who set it, and when).
@@ -629,6 +1029,9 @@ export async function replaceRuntimeGrants(input: {
       );
     if (snapshot?.contentHash !== input.contentHash) throw stale();
     await assertMemoryWriteGrantsAllowed(operations);
+    const hadTaskContent = (
+      await versionGrants(extension.id, input.version, input.contentHash)
+    ).operations.includes(TASK_CONTENT_READ_OPERATION);
     // The repository locks the extension row, so an activation runs before or after this write.
     const written = await storage.repos.extensions.replacePermissions({
       extensionId: extension.id,
@@ -639,6 +1042,12 @@ export async function replaceRuntimeGrants(input: {
       now: new Date().toISOString(),
     });
     if (!written) throw stale();
+    if (hadTaskContent && !operations.includes(TASK_CONTENT_READ_OPERATION)) {
+      await storage.repos.extensions.deletePermissionOperation(
+        extension.id,
+        TASK_CONTENT_READ_OPERATION,
+      );
+    }
     await recordGrantChange(extension, input.version, "replaced", operations);
     return await activeRuntimeGrants(extension);
   });
@@ -701,14 +1110,25 @@ export async function changeRuntimeGrants(input: {
         400,
       );
     }
+    // Removing task-content-read clears it across every stored version in the same transaction.
+    const removedTaskContentElsewhere =
+      remove.includes(TASK_CONTENT_READ_OPERATION) &&
+      (await storage.repos.extensions.deletePermissionOperation(
+        extension.id,
+        TASK_CONTENT_READ_OPERATION,
+      )) > 0;
+    const loggedRemoved =
+      removedTaskContentElsewhere && !removed.includes(TASK_CONTENT_READ_OPERATION)
+        ? [...removed, TASK_CONTENT_READ_OPERATION].sort()
+        : removed;
     // The log names only the rows that changed. A change that changed nothing (a retry) logs nothing.
-    if (added.length > 0 || removed.length > 0) {
+    if (added.length > 0 || loggedRemoved.length > 0) {
       await insertExtensionRun({
         extensionId: extension.id,
         version: input.version,
         event: "lifecycle.runtime-grants.changed",
         action: "continue",
-        message: `Runtime grants added: ${added.length > 0 ? added.join(", ") : "none"}. Removed: ${removed.length > 0 ? removed.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
+        message: `Runtime grants added: ${added.length > 0 ? added.join(", ") : "none"}. Removed: ${loggedRemoved.length > 0 ? loggedRemoved.join(", ") : "none"}. Now: ${granted.length > 0 ? granted.join(", ") : "none"}.`,
         subject: extension.name,
       });
     }

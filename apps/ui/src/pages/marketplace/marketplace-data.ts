@@ -254,6 +254,7 @@ const OPERATION_LABELS: Record<string, string> = {
   "get-config": "Read configuration, secrets masked",
   "get-tasks": "Read every task",
   "slack-post": "Post to Slack",
+  "task-content-read": "Read the full content of every task",
   "system-one-decide": "Ask System One for a decision",
   "send-task": "Send tasks to any agent, Lead included",
   "get-task-details": "Read the tasks it sent",
