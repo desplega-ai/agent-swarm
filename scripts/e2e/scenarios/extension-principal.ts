@@ -559,7 +559,7 @@ async function sdkPaths(
       again.success === false && again.status === 404,
       `kv_delete of a missing key: ${JSON.stringify(again)}`,
     );
-    // db_query answers the REST body, without the tool envelope.
+    // db_query answers the REST body, without the tool envelope, with the REST row limit (1000).
     const queried = asRecord(report.queried);
     const queriedData = asRecord(queried.data);
     expect(
@@ -573,6 +573,7 @@ async function sdkPaths(
           "rowLimit",
           "dialect",
         ]) &&
+        queriedData.rowLimit === 1000 &&
         JSON.stringify(queriedData.columns) === JSON.stringify(["one"]) &&
         JSON.stringify(queriedData.rows) === JSON.stringify([[1]]),
       `db_query: ${JSON.stringify(queried)}`,
