@@ -201,16 +201,17 @@ export async function waitForReaction(
   ts: string,
   name: string,
   timeoutMs = 30_000,
+  channel = "general",
 ): Promise<void> {
   const found = await pollUntil(
     () =>
       ctx.slack
-        .messages("general")
+        .messages(channel)
         .find((message) => message.ts === ts)
         ?.reactions?.some((reaction) => reaction.name === name) === true,
     timeoutMs,
   );
-  expect(found, `Message ${ts} in general never got a ${name} reaction within ${timeoutMs}ms`);
+  expect(found, `Message ${ts} in ${channel} never got a ${name} reaction within ${timeoutMs}ms`);
 }
 
 export async function waitForReactionAbsence(
