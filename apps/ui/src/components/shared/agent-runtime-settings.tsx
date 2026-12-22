@@ -124,6 +124,7 @@ const CREDENTIAL_KEYS = [
   "GEMINI_API_KEY",
   "AGY_ADC_AUTH",
   "OPENCODE_API_KEY",
+  "MISTRAL_API_KEY",
   // OpenAI-compatible registry provider keys, canonical and alias.
   ...openAICompatibleKeyVars(),
   ...DEVIN_CREDENTIAL_KEYS,

@@ -222,6 +222,14 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smart: "",
     ultra: "",
   },
+  // Vibe picks its default model (Mistral Large 4 on 3.2.7); MODEL_OVERRIDE
+  // goes through its `model` config option, like an ACP target's.
+  vibe: {
+    smol: "",
+    regular: "",
+    smart: "",
+    ultra: "",
+  },
 };
 
 export function parseModelTier(value: string | null | undefined): ModelTier | undefined {
@@ -548,6 +556,7 @@ export const ProviderNameSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ]);
 export type ProviderName = z.infer<typeof ProviderNameSchema>;
 
@@ -895,6 +904,8 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // `agy --input-format stream-json --output-format stream-json` queues a
   // follow-up user turn on stdin after the running turn emits `result`.
   antigravity: ["queue"],
+  // vibe-acp runs one `session/prompt` turn; no steer surface is measured.
+  vibe: [],
 };
 
 export type DevinProviderMeta = {
@@ -920,6 +931,7 @@ export type ProviderMetaMap = {
   grok: NoProviderMeta;
   fx: NoProviderMeta;
   antigravity: NoProviderMeta;
+  vibe: NoProviderMeta;
 };
 
 export const TASK_METADATA_MAX_BYTES = 16_384;
@@ -5061,6 +5073,8 @@ export const PricingProviderSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
+  // No seeded rate rows yet: Vibe reports no USD cost, so rows stay unpriced.
+  "vibe",
   // SystemOne decisions recorded on a task; model keys are `<host>/<model>`
   // (e.g. `cloudflare/clef`). No seeded rows: unpriced until an operator adds one.
   "system-one",

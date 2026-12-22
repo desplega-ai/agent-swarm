@@ -129,6 +129,7 @@ const TOUCH_POINTS: TouchPoint[] = [
     ],
     exempt: {
       acp: "A generic ACP target owns its own billing and the adapter reports totalCostUsd: 0.",
+      vibe: "Vibe bills the Mistral plan's Vibe allowance and reports no USD cost; token rates are not measured yet.",
     },
   },
   {

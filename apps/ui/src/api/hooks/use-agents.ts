@@ -171,7 +171,8 @@ export function useUpdateAgentRuntime() {
         | "amp"
         | "grok"
         | "fx"
-        | "antigravity";
+        | "antigravity"
+        | "vibe";
       model?: string | null;
       allowCustomModel?: boolean;
       reasoningEffort?: ReasoningEffortLevel | null;
