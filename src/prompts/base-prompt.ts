@@ -604,7 +604,8 @@ function renderInstalledExtensions(extensions: { name: string; description: stri
     .map(({ name, description }) => {
       const text = description.replace(/\s+/g, " ").trim();
       const cut = text.slice(0, MAX_EXTENSION_TEXT).replace(/ \S*$/, "");
-      return `- \`${name}\`: ${text.length > MAX_EXTENSION_TEXT ? `${cut}...` : text}`;
+      const short = text.length > MAX_EXTENSION_TEXT ? `${cut}...` : text;
+      return `- \`${name}\`${short && `: ${short}`}`;
     });
   const hidden = extensions.length - lines.length;
   return [...lines, ...(hidden > 0 ? [`- ${hidden} more: call \`extension-list\``] : [])].join(
