@@ -553,9 +553,10 @@ const RETIRED_SEED_SKILLS: readonly string[] = [
  * column (description, model, allowedTools, source fields, ...) is invisible
  * to it. The seeder writes the description from the same config as the
  * content's frontmatter, so a pristine row's description equals the
- * frontmatter one; every other column keeps its insert default.
+ * frontmatter one; every other column keeps its insert default. `isEnabled` is
+ * the operator's choice: the caller checks it when it matters.
  */
-function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
+export function skillMetadataAsSeeded(skill: Skill, fileCount: number): boolean {
   let seededDescription: string;
   try {
     seededDescription = parseSkillContent(skill.content).description;
@@ -567,7 +568,6 @@ function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
     skill.description === seededDescription &&
     skill.type === "personal" &&
     skill.isComplex === fileCount > 0 &&
-    skill.isEnabled &&
     !skill.disableModelInvocation &&
     skill.allowedTools === null &&
     skill.model === null &&
@@ -611,7 +611,11 @@ export async function retireSeedSkills(
       liveFiles,
       existing.userInvocable,
     );
-    if (liveHash !== state.seededHash || !metadataAsSeeded(existing, liveFiles.length)) {
+    if (
+      liveHash !== state.seededHash ||
+      !existing.isEnabled ||
+      !skillMetadataAsSeeded(existing, liveFiles.length)
+    ) {
       console.warn(`[seed:skill] kept retired skill "${name}": edited since it was seeded`);
       continue;
     }

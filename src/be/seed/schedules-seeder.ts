@@ -426,10 +426,11 @@ export function createSchedulesSeeder(
       return items;
     },
 
-    async upstreamHash(item): Promise<string | null> {
+    async upstreamHash(item, opts): Promise<string | null> {
       const existing = await getScheduledTaskByName(item.key);
       if (!existing) return null;
       const live = await scheduleFromRow(existing);
+      if (opts?.seededParams) live.params = item.schedule.params;
       const liveHash = scheduleSeedHash(live);
       if (liveHash === item.contentHash) return liveHash;
       // The runner calls a row pristine when this equals the recorded hash. A row

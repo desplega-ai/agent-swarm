@@ -5,7 +5,19 @@
  */
 
 import { getSeedState, recordSeedState } from "./state-db";
-import type { Seeder, SeederResult, SeederRunOptions } from "./types";
+import type { Seeder, SeederResult, SeederRunOptions, SeedItem } from "./types";
+
+/**
+ * Whether the live copy, which hashes to `upstream`, is one the framework wrote: it still matches
+ * the last recorded seed, or it is a known earlier copy listed in `adoptHashes`.
+ */
+export function isPristineSeed(
+  item: SeedItem,
+  upstream: string,
+  state: { seededHash: string } | null,
+): boolean {
+  return upstream === state?.seededHash || (item.adoptHashes?.includes(upstream) ?? false);
+}
 
 /**
  * Apply one seeder. Idempotent and version-aware:
@@ -59,12 +71,7 @@ export async function runSeeder(seeder: Seeder, opts?: SeederRunOptions): Promis
       // With no recorded state (first run after this framework landed, or a
       // pre-existing entity) the live copy already differs from source here, so
       // we conservatively assume a user authored it and must not clobber it.
-      // A known earlier copy listed in `adoptHashes` counts as pristine too.
-      const pristine =
-        (state ? upstream === state.seededHash : false) ||
-        (item.adoptHashes?.includes(upstream) ?? false);
-
-      if (!pristine && !seeder.overwriteUserModified) {
+      if (!isPristineSeed(item, upstream, state) && !seeder.overwriteUserModified) {
         // A user changed the upstream copy since our last seed — preserve it.
         result.skippedUserModified += 1;
         continue;

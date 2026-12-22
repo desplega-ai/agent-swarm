@@ -219,16 +219,16 @@ for (const engine of [sqlite(), postgres()])
         expect((await beDb.listWorkflows()).length).toBeGreaterThan(0);
       }, 60_000);
 
-      test("a swarm that already started is refused with one line, and the seeders run", async () => {
+      test("a swarm that already started is refused with a report, and the seeders run", async () => {
         const scripts = spyOn(scriptsSeeder, "items").mockReturnValue([]);
         await beDb.createAgent({ name: "worker", isLead: false, status: "idle" });
         await seedBuiltInContent();
         scripts.mockRestore();
         expect(await names()).toEqual([]);
         expect((await beDb.listWorkflows()).length).toBeGreaterThan(0);
-        const lines = logged().filter((line) => line.includes("[builtin-extensions]"));
-        expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain("already holds swarm content");
+        const output = logged().join("\n");
+        expect(output).toContain("already holds swarm content");
+        expect(output).toContain("adoption report, nothing was changed: manage=0 ");
       }, 60_000);
 
       for (const off of OFF)

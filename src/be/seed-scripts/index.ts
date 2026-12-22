@@ -17,14 +17,15 @@
 
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
+import type { ScriptRecord } from "../../types";
 import { computeContentHash } from "../db";
-import { getScript, upsertScriptByName } from "../scripts/db";
+import { getScript, getScriptVersion, upsertScriptByName } from "../scripts/db";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
-// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+// @ts-expect-error Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import catalogReportSrc from "./catalog/catalog-report.inline.ts" with { type: "text" };
 import completeTaskSrc from "./catalog/complete-task.ts" with { type: "text" };
 import compoundInsightsSrc from "./catalog/compound-insights.inline.ts" with { type: "text" };
@@ -66,7 +67,7 @@ import slackThreadFlattenSrc from "./catalog/slack-thread-flatten.ts" with { typ
 import smartRecallSrc from "./catalog/smart-recall.ts" with { type: "text" };
 import stalledApprovalsScanSrc from "./catalog/stalled-approvals-scan.ts" with { type: "text" };
 import starHistoryRefreshSrc from "./catalog/star-history-refresh.ts" with { type: "text" };
-// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+// @ts-expect-error Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import starHistoryRendererSrc from "./catalog/star-history-renderer.ts" with { type: "text" };
 import swarmOverviewSrc from "./catalog/swarm-overview.ts" with { type: "text" };
 import swarmUpdateCheckSrc from "./catalog/swarm-update-check.ts" with { type: "text" };
@@ -561,6 +562,28 @@ export async function modifiedSeededMemoryReaderScripts(): Promise<string[]> {
   return modified.sort();
 }
 
+/** Marks each `script_versions` row that the seeder wrote. */
+const SEED_CHANGE_REASON = "Seeded from the built-in scripts catalog (src/be/seed-scripts)";
+
+/**
+ * The seed hash of a script covers its source only. This checks the rest of what
+ * `scriptsSeeder.apply` writes. The description and intent may be those of `seed`, or those of
+ * the version the seeder wrote with the live source: an edit of only these two adds no version,
+ * and the seeder keeps the old ones when only they change in the catalog.
+ */
+export async function scriptMetadataAsSeeded(
+  script: ScriptRecord,
+  seed: SeedScript,
+): Promise<boolean> {
+  if (script.fsMode !== "none" || script.isScratch || script.executor !== null) return false;
+  if (computeContentHash(script.source) !== script.contentHash) return false;
+  const written = await getScriptVersion({ scriptId: script.id, contentHash: script.contentHash });
+  const known = written?.changeReason === SEED_CHANGE_REASON ? [seed, written] : [seed];
+  return known.some(
+    ({ description, intent }) => script.description === description && script.intent === intent,
+  );
+}
+
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };
 
@@ -617,7 +640,7 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
       agentId: null,
       isScratch: false,
       typeChecked: true,
-      changeReason: "Seeded from the built-in scripts catalog (src/be/seed-scripts)",
+      changeReason: SEED_CHANGE_REASON,
       embeddingMode: opts?.scriptEmbeddingMode ?? "sync",
     });
   },
