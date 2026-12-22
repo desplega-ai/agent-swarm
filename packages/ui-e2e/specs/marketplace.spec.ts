@@ -877,7 +877,8 @@ test("only a verified Desplega Labs extension shows the Desplega Labs logo", asy
     await removeIfInstalled(api, PROBE);
     const page = await admin.open();
     let listing = {};
-    await page.route(/\/api\/extensions\/registry(\/|$)/, async (route) => {
+    // The list and the detail. The files of a version have no listing.
+    await page.route(/\/api\/extensions\/registry(\/[^/?]+)?(\?|$)/, async (route) => {
       const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       for (const item of body.extensions ?? [body]) Object.assign(item.listing, listing);
