@@ -493,6 +493,10 @@
       "description": "An unedited asset of a built-in extension runs with the rules of a seeded asset: its creator-less schedule runs its workflow, inline script node included, as the Lead, and a worker's workflow runs its script as the worker; workflow params stop the Lead run until they are cleared; an edited built-in workflow or script is refused; a catalog extension with the same assets still runs as the extension; a disabled built-in extension refuses its script; no ext: agent is created",
       "scenarios": ["extension-builtin-execution"]
     },
+    "builtin-extensions-fresh": {
+      "description": "BUILTIN_EXTENSIONS_INSTALL on a fresh database: the six built-in extensions hold the same scripts, skills, workflows and schedules as the seeders write (content, enabled state, cron, time zone, next run, creator); a second boot writes nothing; the Lead and a worker see the same skills, a creator-less schedule starts the dreaming workflow as the Lead and a script schedule runs as schedule; the same holds after the switch goes off again; a swarm that the seeders set up is refused and keeps its seeders",
+      "scenarios": ["builtin-extensions-fresh"]
+    },
     "extension-reboot-retry-creator": {
       "description": "The reboot retry of a task that a granted principal-mode extension sent keeps the extension's actor ID as creator: the worker claims the task, the API restarts, and the boot sweep fails it and creates the retry",
       "scenarios": ["extension-reboot-retry-creator"]

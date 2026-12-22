@@ -4,13 +4,13 @@
  * SDK_TOOL_NAME_MAP (exposed to swarm-scripts) or explicitly excluded below.
  *
  * When you add a new MCP tool, this script forces you to decide:
- *   1. Add it to SDK_TOOL_NAME_MAP in src/scripts-runtime/sdk-allowlist.ts, OR
+ *   1. Add it to SDK_TOOL_NAME_MAP in packages/extensions/src/script-sdk.ts, OR
  *   2. Add it to EXCLUDED_TOOLS below with a reason.
  *
  * Modelled on scripts/check-db-boundary.sh.
  */
 
-import { SDK_TOOL_NAME_MAP } from "../src/scripts-runtime/sdk-allowlist";
+import { SDK_TOOL_NAME_MAP } from "@desplega/extensions/script-sdk";
 import { ALL_TOOLS } from "../src/tools/tool-config";
 
 // Tools intentionally NOT exposed to the scripts SDK.
@@ -67,7 +67,7 @@ if (unregistered.length > 0) {
   failed = true;
   console.error("ERROR: MCP tools not registered in the scripts SDK!\n");
   console.error("The following tools are in ALL_TOOLS (src/tools/tool-config.ts) but are");
-  console.error("neither in SDK_TOOL_NAME_MAP (src/scripts-runtime/sdk-allowlist.ts)");
+  console.error("neither in SDK_TOOL_NAME_MAP (packages/extensions/src/script-sdk.ts)");
   console.error("nor in EXCLUDED_TOOLS (scripts/check-sdk-tool-registration.ts):\n");
   for (const t of unregistered.sort()) {
     console.error(`  - ${t}`);

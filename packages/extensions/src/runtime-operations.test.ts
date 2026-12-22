@@ -15,10 +15,26 @@ import {
   extensionStateNamespace,
   isDeniedRuntimeOperation,
   isGrantableRuntimeOperation,
+  reachesLessThanLegacy,
   scriptTimeLeftMs,
   TASK_CONTENT_READ_OPERATION,
   TooManyScriptRunsError,
+  withReachReason,
 } from "./runtime-operations";
+
+test("only a listed operation or an exact ext: namespace has equal reach", () => {
+  const less = EXTENSION_RUNTIME_OPERATIONS.filter((op) => withReachReason(op) !== op);
+  expect(EXTENSION_RUNTIME_OPERATIONS.filter((op) => !less.includes(op))).toEqual([
+    "db-query",
+    "get-config",
+    "slack-post",
+    "system-one-decide",
+    "task-content-read",
+  ]);
+  expect(reachesLessThanLegacy("kv-namespace:ext:gate")).toBe(false);
+  // No grant allows it, so it has no reach to compare.
+  expect(withReachReason("cancel-task")).toBe("cancel-task");
+});
 
 describe("isGrantableRuntimeOperation", () => {
   test("accepts every named operation", () => {

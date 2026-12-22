@@ -1,3 +1,4 @@
+import { SDK_NAMESPACES, type SdkNamespaceRegistry } from "@desplega/extensions/script-sdk";
 import { scrubObject } from "../utils/secret-scrubber";
 import { DURABLE_OBJECT_BASE_JS } from "./durable-object-base";
 import { Redacted } from "./redacted";
@@ -7,8 +8,6 @@ import {
   isRestRoutedSdkMethod,
   isSdkToolAllowed,
   mcpToolNameForSdkMethod,
-  SDK_NAMESPACES,
-  type SdkNamespaceRegistry,
   sdkMethodForNamespace,
   unavailableSdkToolError,
   unwrapToolPayload,

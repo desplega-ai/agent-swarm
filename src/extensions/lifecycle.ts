@@ -2,7 +2,8 @@ import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import {
   extensionMemoryOwner,
   extensionStateNamespace,
-  TASK_CONTENT_READ_OPERATION,
+  reachesLessThanLegacy,
+  withReachReason,
 } from "@desplega/extensions/runtime-operations";
 import { invalidateMemorySearchHealth } from "@/be/memory";
 import { modifiedSeededMemoryReaderScripts } from "@/be/seed-scripts";
@@ -54,14 +55,16 @@ import {
 import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bridge";
 import { revokeExtensionCredentials } from "./principal";
 import {
-  activeTaskContentGrant,
   addRuntimeGrants,
   assertMemoryWriteGrantsAllowed,
   type ConsentedGrant,
-  carryTaskContentGrant,
+  carryRuntimeGrants,
+  forgetRemovedGrants,
   gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
+  keptRuntimeGrants,
+  lockRuntimeGrants,
   missingRuntimeGrants,
   plannedRuntimeGrants,
   seededMemoryScriptGateMessage,
@@ -265,8 +268,10 @@ async function stopEnabledExtension(
 /**
  * An activation refused because the version would run as the extension without a grant for
  * runtime operations its code uses, and nobody consented to grant them: the code names an
- * operation that no grant allows (`unsupported`), or the caller may not grant and the version
- * is not catalog content. Nothing changed. An admin grants them, or activate with `force`.
+ * operation that no grant allows (`unsupported`), or one that the extension does not have yet,
+ * while the caller may not grant and the version is not catalog content. Nothing changed. An
+ * admin grants them, or activate with `force`.
+ * Without consent, a call that the scan cannot match to a grant (`unmapped`) refuses it too.
  * `granted` is the current grant list of the version, to show: a client adds grants with a
  * change (PATCH), never with a replace built from it.
  * `ungranted` is what its code uses without a grant now: `force` grants none of it.
@@ -305,6 +310,15 @@ export async function activateVersion(
   return (await activateVersionWithGrants(id, version, opts)).extension;
 }
 
+export type ActivationResult = {
+  extension: Extension;
+  /** The operations that consent granted, sorted. */
+  autoGranted: string[];
+  /** The operations that the upgrade kept without new consent, sorted. */
+  carriedGrants: string[];
+  autoGrantSkipped: string | null;
+};
+
 /** The content hash of a stored snapshot, computed from its manifest and files. Null when it does not match the stored hash. */
 function snapshotContentHash(
   source: ExtensionSource,
@@ -340,7 +354,11 @@ function refuseManualBuiltinActivation(
  * grantable operations its code uses and is not granted yet, when someone consents
  * (`grantConsent`: catalog content, or a caller who may grant), in the activation transaction.
  * `autoGranted` lists the operations it added, sorted. `autoGrantSkipped` says why it granted
- * nothing although someone consents (the grant limit), or is null.
+ * nothing (the grant limit, the seeded memory script gate), or is null.
+ *
+ * Without consent, an upgrade (a version above the active one) keeps the grants that the
+ * extension already has for the operations its code uses (`keptRuntimeGrants`). `carriedGrants`
+ * lists them, sorted. Only an operation that the extension does not have refuses the activation.
  */
 export async function activateVersionWithGrants(
   id: string,
@@ -352,7 +370,7 @@ export async function activateVersionWithGrants(
     grant?: ActivationGrant;
     builtinMeta?: BuiltinAssetMetadata;
   } = {},
-): Promise<{ extension: Extension; autoGranted: string[]; autoGrantSkipped: string | null }> {
+): Promise<ActivationResult> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
   refuseManualBuiltinActivation(current, opts.builtinMeta);
@@ -380,76 +398,80 @@ export async function activateVersionWithGrants(
   }
   const missing = opts.force ? [] : ((await missingRuntimeGrants(current, version)) ?? []);
   // The operations to grant: the ungranted ones, never an unsupported one.
-  const ungranted = missing.length
-    ? ((await versionRuntimeOperations(id, version))?.ungranted ?? [])
-    : [];
+  const code = missing.length > 0 ? await versionRuntimeOperations(id, version) : null;
+  const ungranted = code?.ungranted ?? [];
+  const unmapped = code?.unmapped ?? [];
   const neededGated = gatedMemoryWriteOperations(ungranted);
   const modifiedMemoryScripts =
     runsAsExtension && neededGated.length > 0 ? await modifiedSeededMemoryReaderScripts() : [];
   // The catalog check reads the content itself, not only the hash stored next to it.
   const consent =
-    opts.grant && ungranted.length > 0
+    opts.grant && ungranted.length + unmapped.length > 0
       ? grantConsent(
           current.name,
           snapshotContentHash(current.source, snapshot),
           opts.grant.callerMayGrant,
         )
       : null;
-  const grantPlan = consent
-    ? plannedRuntimeGrants(version, existingGranted, ungranted, modifiedMemoryScripts)
-    : { operations: [], skipped: null };
-  const toGrant = grantPlan.operations;
-  // An upgrade keeps an existing `task-content-read` grant, including under `force: true`.
-  const carriedTaskContent =
-    runsAsExtension && version > current.activeVersion
-      ? await activeTaskContentGrant(current)
-      : null;
+  // Without consent, an upgrade keeps the grants that the extension already has. A gated memory
+  // write waits while an edited copy of a seeded memory script exists.
+  const keepable =
+    consent || version <= current.activeVersion
+      ? []
+      : (await keptRuntimeGrants(current, ungranted))
+          .map((grant) => grant.operation)
+          .filter((name) => ungranted.includes(name))
+          .filter((name) => !modifiedMemoryScripts.length || !neededGated.includes(name));
+  const grantPlan = plannedRuntimeGrants(
+    version,
+    existingGranted,
+    consent ? ungranted : keepable,
+    modifiedMemoryScripts,
+  );
+  const toGrant = consent ? grantPlan.operations : [];
+  const toKeep = consent ? [] : grantPlan.operations;
   // Another version would run as the extension: refuse while its code uses operations that it
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
-    const left = missing.filter(
-      (operation) =>
-        !toGrant.includes(operation) &&
-        !(carriedTaskContent !== null && operation === TASK_CONTENT_READ_OPERATION),
-    );
+    // The legacy agent may make a call that the scan cannot match, and the extension may not: a
+    // `pre` hook would then stop to block. Only consent activates such a version.
+    const settled = consent ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
+    const left = missing.filter((operation) => !settled.includes(operation));
     if (left.length > 0) {
-      const now = await versionRuntimeOperations(id, version);
-      const detail =
+      const less = current.identityMode === "legacy" ? left.filter(reachesLessThanLegacy) : [];
+      const detail = [
+        ...(less.length > 0 ? [`${less.map(withReachReason).join("; ")}.`] : []),
         grantPlan.skipped ??
-        (modifiedMemoryScripts.length > 0
-          ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
-          : null);
-      throw new ExtensionGrantsMissingError(
-        version,
-        left,
-        now?.granted ?? [],
-        now?.ungranted ?? [],
-        detail,
-      );
+          (modifiedMemoryScripts.length > 0
+            ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
+            : ""),
+      ]
+        .join(" ")
+        .trim();
+      throw new ExtensionGrantsMissingError(version, left, code?.granted ?? [], ungranted, detail);
     }
   }
 
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
   const wasEnabled = current.enabled;
   if (wasEnabled) await stopEnabledExtension(current, opts);
-  let activated: {
-    extension: Extension;
-    autoGranted: string[];
-    autoGrantSkipped: string | null;
-  } | null;
+  let activated: ActivationResult | null;
   try {
     // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
     activated = await withTrackedAppLocks(id, plan, (assertLocked) =>
       getStorage().transaction(async () => {
         await assertLocked(id);
+        // A grant that an admin removes meanwhile is gone before the read below, or waits.
+        await lockRuntimeGrants(id);
         const before = await getExtensionById(id);
         if (before) refuseManualBuiltinActivation(before, opts.builtinMeta);
-        const carriedInTx =
+        // Read again under the lock. `task-content-read` stays also under `force: true`.
+        const kept =
           before &&
           version > before.activeVersion &&
           (before.identityMode === "principal" || snapshot.identityMode === "principal")
-            ? await activeTaskContentGrant(before)
-            : null;
+            ? await keptRuntimeGrants(before, toKeep)
+            : [];
         // Re-check carried grants inside the transaction in case a seeded script was edited
         // between pre-check and commit.
         if (
@@ -472,15 +494,14 @@ export async function activateVersionWithGrants(
                 grant: { consent, actor: opts.grant.actor, agentId: opts.grant.agentId },
               })
             : [];
-        if (carriedInTx) {
-          await carryTaskContentGrant({
-            extension: current,
-            version,
-            contentHash: snapshot.contentHash,
-            actor: carriedInTx.actor,
-            agentId: opts.agentId,
-          });
-        }
+        const carriedGrants = await carryRuntimeGrants({
+          extension: current,
+          version,
+          contentHash: snapshot.contentHash,
+          grants: kept,
+          required: toKeep,
+          agentId: opts.agentId,
+        });
         const row = await activateExtensionVersionSnapshot(id, version, opts.by);
         if (!row) return null;
         const txPolicy = policyForSource(row.source);
@@ -501,7 +522,8 @@ export async function activateVersionWithGrants(
           policy: txPolicy,
           builtinMeta: txBuiltinMeta,
         });
-        return { extension: row, autoGranted, autoGrantSkipped: grantPlan.skipped };
+        const autoGrantSkipped = grantPlan.skipped;
+        return { extension: row, autoGranted, carriedGrants, autoGrantSkipped };
       }),
     );
     if (!activated)
@@ -555,6 +577,8 @@ export type InstallWithAssetsResult = InstallExtensionResult & {
   assets: ReconcileResult | null;
   /** The operations that `grant` added to the installed version, sorted. */
   autoGranted: string[];
+  /** The operations that the upgrade kept without new consent, sorted. */
+  carriedGrants: string[];
 };
 
 /** Operations to grant to the installed version, with the consent for them. */
@@ -568,9 +592,21 @@ export type InstallGrant = ConsentedGrant & { operations: readonly string[] };
  * Asset checks run first, outside the transaction. Assets are written only when the installed
  * version is the active one; a staged version gets them on activation. A failed grant write
  * rolls back the install.
+ * `enableNew` also turns on what this install adds, in that transaction: a new installation, and
+ * the assets that an update adds to an enabled one. An asset that the operator turned off stays
+ * off. Only for an extension without hooks: nothing is loaded here.
+ *
+ * `keep` names the operations that the caller expects the upgrade to keep without new consent
+ * (`keptRuntimeGrants`). They are written only when this install activates the version: a staged
+ * version holds no kept grant, so a removal on the active version still counts.
  */
 export async function installExtensionWithAssets(
-  input: InstallExtensionArgs & { grant?: InstallGrant; builtinMeta?: BuiltinAssetMetadata },
+  input: InstallExtensionArgs & {
+    grant?: InstallGrant;
+    keep?: readonly string[];
+    builtinMeta?: BuiltinAssetMetadata;
+    enableNew?: boolean;
+  },
 ): Promise<InstallWithAssetsResult> {
   const existing = await getExtensionByName(input.manifest.name);
   const args = { ...input, manifest: withoutNewReleaseLabel(input, existing) };
@@ -591,7 +627,10 @@ export async function installExtensionWithAssets(
     getStorage().transaction(async () => {
       const before = await getExtensionByName(args.manifest.name);
       await assertLocked(before?.id);
-      const carriedTaskContent = await activeTaskContentGrant(before);
+      // Before `installExtension`: an activation drops the grants of the old version.
+      const keep = args.keep ?? [];
+      if (before && args.activate) await lockRuntimeGrants(before.id);
+      const kept = before && args.activate ? await keptRuntimeGrants(before, keep) : [];
       // A new install is in principal mode. An existing legacy installation moves to it only when
       // this install activates a version stored from migration 463 on.
       const installed = await installExtension(args);
@@ -616,7 +655,7 @@ export async function installExtensionWithAssets(
         );
       }
       const target =
-        args.grant || carriedTaskContent
+        args.grant || kept.length > 0 || keep.length > 0
           ? await storedVersionWithContent(extension, contentHash)
           : null;
       const autoGranted =
@@ -629,22 +668,24 @@ export async function installExtensionWithAssets(
               grant: args.grant,
             })
           : [];
-      if (
-        carriedTaskContent &&
-        !installed.contentDeduped &&
+      const upgraded =
+        before !== null &&
         target !== null &&
-        before &&
         target !== before.activeVersion &&
-        extension.activeVersion === target
-      ) {
-        await carryTaskContentGrant({
-          extension,
-          version: target,
-          contentHash,
-          actor: carriedTaskContent.actor,
-          agentId: args.agentId ?? undefined,
-        });
-      }
+        extension.activeVersion === target;
+      const carriedGrants = upgraded
+        ? await carryRuntimeGrants({
+            extension,
+            version: target,
+            contentHash,
+            // A repeated install of a staged version keeps only what its code uses.
+            grants: installed.contentDeduped
+              ? kept.filter((grant) => keep.includes(grant.operation))
+              : kept,
+            required: keep,
+            agentId: args.agentId ?? undefined,
+          })
+        : [];
       await carryLegacyState(before, extension);
       const previousVersion = before?.activeVersion ?? null;
       const agentId = await legacyAgentId(extension);
@@ -661,7 +702,19 @@ export async function installExtensionWithAssets(
               builtinMeta: txBuiltinMeta,
             })
           : null;
-      return { ...installed, assets, autoGranted };
+      if (args.enableNew && (installed.isNew || (extension.enabled && assets?.created.length)))
+        await setAssetsEnabled(extension.id, true, args.createdBy);
+      if (args.enableNew && installed.isNew) {
+        const enabled = await recordEnabled(extension.id, undefined, args.createdBy);
+        return {
+          ...installed,
+          extension: enabled ?? extension,
+          assets,
+          autoGranted,
+          carriedGrants,
+        };
+      }
+      return { ...installed, assets, autoGranted, carriedGrants };
     }),
   );
 }
@@ -757,6 +810,7 @@ export async function uninstallExtension(
       const assets = await removeAssets(id, opts.agentId);
       const deleted = await deleteExtension(id, opts.ownerOnly);
       if (deleted) {
+        await forgetRemovedGrants(id);
         const removedMemories = await getStorage().repos.memory.deleteByOwner(
           extensionMemoryOwner(id),
         );

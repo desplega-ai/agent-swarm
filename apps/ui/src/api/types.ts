@@ -2515,6 +2515,8 @@ export interface ExtensionVersionRuntimeOperations {
   ungranted: string[];
   /** Operations the code names that no grant allows. */
   unsupported: string[];
+  /** Calls that the scan cannot match to a grant, in words. Absent on an older API. */
+  unmapped?: string[];
 }
 
 /** `GET`/`PUT /api/extensions/{id}/runtime-grants`. */
@@ -2607,7 +2609,11 @@ export interface ExtensionInstallResult {
    * grant, or catalog content of this image, grants what the code uses. Absent on an older API.
    */
   autoGranted?: string[];
-  /** Why the install granted nothing although someone consents (the grant limit), or null. */
+  /** The operations that the upgrade kept without new consent, sorted. Absent on an older API. */
+  carriedGrants?: string[];
+  /** The operations that keep the installed version staged. Absent on an older API. */
+  waitingOperations?: string[];
+  /** Why the install did not add or keep grants that it could otherwise, or null. */
   autoGrantSkipped?: string | null;
 }
 
@@ -2618,7 +2624,9 @@ export interface ExtensionActivateResult {
   runtimeOperations?: ExtensionVersionRuntimeOperations | null;
   /** The operations that this activation granted, sorted. Absent on an older API. */
   autoGranted?: string[];
-  /** Why the activation granted nothing although someone consents, or null. */
+  /** The operations that the upgrade kept without new consent, sorted. Absent on an older API. */
+  carriedGrants?: string[];
+  /** Why the activation did not add or keep grants that it could otherwise, or null. */
   autoGrantSkipped?: string | null;
 }
 

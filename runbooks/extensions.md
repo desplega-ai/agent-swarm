@@ -58,8 +58,8 @@ name owned by another agent (or by an operator) does not transfer ownership.
 A new install has `enabled=false` and `status=disabled`. It has no runtime agent:
 it runs as the extension itself. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.
-Extension scripts are live from install. Extension schedules, workflows, and skills stay off until enable; see [Assets](#assets). An agent's subsequent version stays
-inactive until explicitly activated. For enabled extensions, workers cannot PATCH
+Extension scripts are live from install. Extension schedules, workflows, and skills stay off until enable; see [Assets](#assets). A worker's subsequent version stays
+inactive until someone activates it. A lead's version follows [An upgrade keeps its grants](#an-upgrade-keeps-its-grants). For enabled extensions, workers cannot PATCH
 or change config/priority through reinstall: those changes reload live code.
 They can stage code-only versions without replacing the active snapshot.
 
@@ -187,13 +187,55 @@ Never hand-edit either file.
 
 ### Built-in extension groups
 
-Every seeded script, skill, workflow, and schedule belongs to one built-in package in
+Every seeded script, skill, workflow, and schedule belongs to one built-in extension in
 `src/be/extensions/builtin-groups.ts`. `src/be/extensions/builtin-catalog.ts` composes their
 in-memory catalog entries (`manifest`, `files`, and `BuiltinAssetMetadata`) from the embedded
 seed sources. Whenever you add, rename, or retire a seeded asset, update
 `src/be/extensions/builtin-groups.ts` and run `bun run check:builtin-extension-groups`
-(`--print` prints the full grouping table). The existing seeders remain the active boot path
-until the built-in boot installer lands in a later PR.
+(`--print` prints the full grouping table). The seeders are the default boot path. The boot
+installer below replaces them behind a switch.
+
+### Boot installer of the built-in extensions
+
+Experimental, off by default. `BUILTIN_EXTENSIONS_INSTALL=true` makes the API install the six built-in extensions at boot (`src/be/extensions/builtin-install.ts`) in place of the script, skill, workflow and schedule seeders. The agent-fs seeder still runs. Set the switch in the environment before the first boot of a new swarm. With the switch off, the boot is as before and makes no extra query.
+
+The installer decides from stored state only (`mayInstall`):
+
+| Database | With the switch on |
+|---|---|
+| Fresh: no agent, task, script, skill, workflow, schedule or extension, and no `seed_state` row of a content seeder | Installs |
+| Has an extension with `source: "builtin"` (the installer set it up before) | Updates it to the content of the release. Unchanged content writes nothing |
+| Anything else (a swarm in use) | Refuses, logs one line, and the seeders run. The installer does not adopt an existing swarm |
+
+- Order: `swarm-core` first, then the optional extensions. Checks run before the transaction. Then one transaction for each extension writes its version and assets, and enables it.
+- Failure: that extension keeps its previous state, and the boot continues. If `swarm-core` fails, the others are deferred. The log names what is missing, with the prefix `[builtin-extensions]`. The run log has an entry `lifecycle.boot-install.failed` or `lifecycle.boot-install.deferred`, on the extension itself or on `swarm-core`. With neither installed, only the log has it. The next boot tries again. After a failed first boot with nothing installed, an agent that registers makes the database "in use", and the next boot runs the seeders.
+- Identity: assets have no creating agent and no creating user, as seeded assets do. See "Execution rules of built-in assets".
+- Seed switches: `SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED` and `SEED_SCHEDULES_ENABLED` leave out that kind and keep what is there. `SEED_AUTOMATIONS_ENABLED` decides whether a new workflow or schedule arrives on. A schedule is not created while the kind of its target is off and the target is missing.
+- Several API processes: on SQLite the write transactions are serial, so the second process finds the extension and writes nothing. On PostgreSQL only one API process can hold the database.
+- `bun run seed:scripts` runs the seeders whatever the switch says. Do not run it on a swarm that the installer set up.
+
+Differences from a seeded swarm:
+
+- `GET /api/extensions` lists the six extensions, and their assets are locked. An edit needs a detach, and a built-in asset refuses a detach.
+- One bad script fails its whole extension. The seeder skips only that script.
+- An update moves the cron of a schedule that the operator did not change. The seeder never does. If the schedule kind was off during the release that changed the cron, the schedule keeps its old cron.
+- An update that changes the timing of a schedule whose time zone is a parameter without a value turns the schedule off.
+
+#### Turn the switch off
+
+At the next boot the seeders run again. They find the same content and change nothing. The six extensions stay installed and enabled, and still lock their assets. This holds until a release changes the content of an asset:
+
+- The seeders update the script or workflow, so it no longer has the proof of a built-in asset. A run of that script, and a schedule that needs it, is then refused.
+- With the switch on again in that same release, the installer takes the update over, and the asset runs again. An asset that the seeders added in the meantime stays outside the extension. After one more release, the installer reads the seeder's update as an edit of the user and no longer updates that asset.
+
+So do not leave the switch off with the extensions installed. To go back to a seeded swarm, stop the API, back up the database, and delete the extension rows. The assets stay, with their settings and history:
+
+```sql
+PRAGMA foreign_keys = ON; -- SQLite only: the sqlite3 shell has it off, and the delete must cascade
+DELETE FROM extensions WHERE source = 'builtin';
+```
+
+Start the API with the switch off. The seeders record the assets as theirs. The installer refuses this database from then on.
 
 ### Built-in extensions and reserved names
 
@@ -417,7 +459,7 @@ The `extension-install` MCP tool exposes the same fields.
 
 - The flag is checked first, while the body is parsed, so a disabled install answers 400 `inline_install_disabled` before any manifest validation.
 - With the flag on, the `extension.install.inline` verb (legacy rule `lead-or-operator-or-user`) gates the call. A worker gets 403. `extension.write` still applies on top, with the same owner rules as a catalog install.
-- After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a lead reinstall never activates; an operator or dashboard-user reinstall of an enabled extension activates, as for a catalog install.
+- After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a reinstall of an enabled extension by a lead that may activate, an operator or a dashboard user activates, as for a catalog install, unless it waits for a grant.
 - The key is a normal `swarm_config` key, so a lead can set it. Setting `EXTENSION_ALLOW_LEAD_ACTIVATION=false` keeps enable operator-only.
 
 ### Install from the registry
@@ -633,7 +675,7 @@ An image from before migration 466 does not know the `app` asset kind. Its stric
 
 An image from before migration 465 does not know agent profiles. Its strict manifest schema refuses `assets.agentProfiles`, and it has no asset adapter for the `agent-profile` kind, so it cannot load, update or uninstall an installation that ships profiles. Its supervisor also gives a worker created from a profile the global `TEMPLATE_ID` again. Before you roll the image back past this release, uninstall every extension that ships agent profiles (an `agent-profile` row in its assets). Workers created from a profile keep their copy.
 
-An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. No built-in extensions are installed by boot yet, so rollback requires no extra step until the built-in boot installer is enabled.
+An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. It has no execution rules for built-in assets, so a swarm that the boot installer set up must first go back to a seeded swarm (see "Turn the switch off"). A swarm without the switch needs no extra step.
 
 ### Provenance (`extensions.source`)
 
@@ -805,14 +847,14 @@ curl -X DELETE "$API/api/extensions/<id>/runtime-grants" -H "Authorization: Bear
 ```
 
 - `GET` returns `activeVersion`, `activeContentHash`, the granted `operations`, `grantedBy` and `grantedAt`, and `staged`: the newest version above the active one, with the grants prepared for it (null without one).
-- `PUT` replaces the whole list of one version. Send `version` and `contentHash` of a stored version: the active one or `staged` from `GET`, or another one from `GET /api/extensions/{id}/versions` before a rollback. A version that is not stored, or another hash, returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes that version's grants.
+- `PUT` replaces the whole list of one version. Send `version` and `contentHash` of a stored version: the active one or `staged` from `GET`, or another one from `GET /api/extensions/{id}/versions` before a rollback. A version that is not stored, or another hash, returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes that version's grants. The list is complete: an operation that the version has, or that its code uses, and that the list leaves out counts as removed, as with `remove` of a `PATCH`.
 - `PATCH` adds `add` to and removes `remove` from the grants of one version, under the extension row lock (`changePermissions`). A grant that it does not name stays as it is. The version and hash rules are those of `PUT`. An operation in both lists, or no operation, returns 400. A result above 64 grants returns 400 and writes nothing. Its `changed` run names only the rows that it inserted or deleted, and a call that changed none (a retry) writes no run. The dashboard writes grants only with `PATCH`, so two admins never overwrite each other's grants.
 - `DELETE` revokes every grant of the installation, for all versions.
-- Each change writes a `lifecycle.runtime-grants.replaced`, `lifecycle.runtime-grants.changed` or `lifecycle.runtime-grants.revoked` run, with the version it changed. An automatic grant writes `lifecycle.runtime-grants.consented` (a caller who may grant) or `lifecycle.runtime-grants.catalog` (catalog content), with the calling agent.
+- Each change writes a `lifecycle.runtime-grants.replaced`, `lifecycle.runtime-grants.changed` or `lifecycle.runtime-grants.revoked` run, with the version it changed. An automatic grant writes `lifecycle.runtime-grants.consented` (a caller who may grant), `lifecycle.runtime-grants.catalog` (catalog content) or `lifecycle.runtime-grants.carried` (kept on an upgrade, with the reason of each grant), with the calling agent.
 
-`GET /api/extensions/{id}` returns `runtimeOperations` for the active and the staged version, and the install and `activate-version` responses return it for their version: `used` (grantable operations its hook and script code calls, from a scan of the source), `granted`, `ungranted` (used without a grant) and `unsupported` (called, and no grant allows them). An install or an activation with consent grants `used`, so the scan decides automatic grants. It reads the syntax tree (TypeScript's parser), not the text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing. It counts `ctx.swarm.<method>(` and `swarm.<method>(` calls, a `kv-namespace:ext:<namespace>` argument of such a KV call (literal or `const`), and `task-content-read` whenever a hook on a gated task event reads a content field or cannot be proven to read only reduced fields. The grants decide each call and hook payload at run time: a call that the scan misses (a computed method name, an aliased receiver, a namespace built at run time) is denied, and a hook without `task-content-read` receives the reduced task shape.
+`GET /api/extensions/{id}` returns `runtimeOperations` for the active and the staged version, and the install and `activate-version` responses return it for their version: `used` (grantable operations its hook and script code calls, from a scan of the source), `granted`, `ungranted` (used without a grant), `unsupported` (called, and no grant allows them) and `unmapped` (calls that the scan cannot match to a grant, see below). An install or an activation with consent grants `used`, so the scan decides automatic grants. It reads the syntax tree (TypeScript's parser), not the text: a comment, a string, or a method of another receiver (`foo.db_query(`) names nothing. It always reads the file that `manifest.assets.hooks` names (also `hooks.tsx`). It counts `ctx.swarm.<method>(` and `swarm.<method>(` calls, `ctx.db.query(` in a script as `db-query`, a `kv-namespace:ext:<namespace>` argument of such a KV call (literal or `const`), and `task-content-read` whenever a hook on a gated task event reads a content field or cannot be proven to read only reduced fields. The grants decide each call and hook payload at run time: a call that has no grant is denied, and a hook without `task-content-read` receives the reduced task shape.
 
-Backward compatibility for `task-content-read`: legacy-mode extensions ignore grants and always receive the full task. On first boot after deploy, `upgradeExtensionTaskContentGrants` (`src/be/extensions/task-content-grant-upgrade.ts`) grants `task-content-read` once to the active version and every stored version of each existing principal-mode extension (and any stored principal-mode version of a legacy extension), committing the rows and the `seed_state` marker `extension-task-content-grant-v1` in one transaction. Later boots see the marker and skip, so a grant removed by an admin is never restored. Removing `task-content-read` through `PATCH`, `PUT`, or `DELETE` deletes it from every stored version of that extension in the same transaction so activating a staged or older version cannot bring it back. Upgrading an extension whose active version holds `task-content-read` carries that grant onto the newly active version at activation time (`lifecycle.runtime-grants.carried`), including when activated with `force: true`; rolling back to an older version does not.
+Backward compatibility for `task-content-read`: legacy-mode extensions ignore grants and always receive the full task. On first boot after deploy, `upgradeExtensionTaskContentGrants` (`src/be/extensions/task-content-grant-upgrade.ts`) grants `task-content-read` once to the active version and every stored version of each existing principal-mode extension (and any stored principal-mode version of a legacy extension), committing the rows and the `seed_state` marker `extension-task-content-grant-v1` in one transaction. Later boots see the marker and skip, so a grant removed by an admin is never restored. Removing `task-content-read` through `PATCH`, `PUT`, or `DELETE` deletes it from every stored version of that extension in the same transaction so activating a staged or older version cannot bring it back. The exception is a `PUT` on a staged version: a list without `task-content-read` records the removal, so the upgrade does not keep it, and the active version keeps its own grant. Upgrading an extension whose active version holds `task-content-read` carries that grant onto the newly active version at activation time (`lifecycle.runtime-grants.carried`), including when activated with `force: true`, and also when the new code does not use it; rolling back to an older version does not.
 
 A grant never outlives its version.
 Each repository write that changes `activeVersion` deletes the grants of every other version in the same transaction: an upgrade, a rollback with `activate-version`, and a reinstall that activates. The grants prepared for the newly active version stay and apply.
@@ -829,7 +871,7 @@ An install, an upgrade, or an `activate-version` call (without `force`) grants t
 - `catalog`: the version has exactly the content hash of the catalog entry with its name in this image (`isCatalogContent` in `src/extensions/catalog.ts`). That code ships in the image and is reviewed in this repository, so any caller who passed `extension.write` (install) or `extension.activate` (activation) gets the grants, a lead or a worker too.
 
 The task requester is never consent: a lead can name any requester on a task that it creates (`task.requester.assign`), so the server cannot prove that an admin asked.
-The `extension-install` and `extension-activate-version` MCP tools return `autoGranted` in their data and text. For an install that stays staged, `extension-install` also returns `staged`, `ungranted` and `unsupported`, and says why in its text.
+The `extension-install` and `extension-activate-version` MCP tools return `autoGranted` in their data and text. They also return `carriedGrants` (see "An upgrade keeps its grants"). For an install that stays staged, `extension-install` also returns `staged`, `ungranted` (only the operations that wait for an admin) and `unsupported`, and says why in its text.
 The call inserts only the operations that the version is not granted yet (`addPermissions`, `ON CONFLICT DO NOTHING` under the extension row lock). A grant row that exists stays as it is, with its `created_by` and `createdAt`.
 `created_by` of a new row is the audit user of the call for `admin` consent, and null for `catalog` consent: the run log event names the consent, and the audit user of a lead (a task requester) never consents.
 The install and `activate-version` responses list the added operations in `autoGranted`.
@@ -840,12 +882,33 @@ The catalog check of an activation hashes the stored manifest and files again: t
 A reinstall of the content of the active version after a rollback keeps that version active, and grants it: the newest version, with other code, does not take its place.
 
 A version that would run as the extension (a principal installation, or a legacy one that activates a `principal` version) gets only its own grants.
-`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while operations are left without a grant after the grants of the call: an `unsupported` one, or `ungranted` ones when nobody consents (a lead or a non-admin user with content that is not catalog content). It lists those `operations`, the `granted` list of the version, and its `ungranted` list (the supported operations its code uses without a grant, also those that this call would have granted). A client grants the missing operations with `PATCH` (`add`), not with a `PUT` built from `granted`: another admin can change the grants meanwhile. `force` grants nothing: a client that forces an activation and keeps the supported calls working adds `ungranted` first. Nothing changes and nothing is granted: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants`).
+`POST /api/extensions/{id}/activate-version` refuses it with 409 `runtime_grants_missing` while operations are left without a grant after the grants of the call: an `unsupported` one, or `ungranted` ones that the extension does not have yet when nobody consents (a lead or a non-admin user with content that is not catalog content). It lists those `operations`, the `granted` list of the version, and its `ungranted` list (the supported operations its code uses without a grant, also those that this call would have granted). A client grants the missing operations with `PATCH` (`add`), not with a `PUT` built from `granted`: another admin can change the grants meanwhile. `force` grants nothing: a client that forces an activation and keeps the supported calls working adds `ungranted` first. Nothing changes and nothing is granted: the active version keeps running. The check runs before the activation disables anything (`missingRuntimeGrants`).
 An admin activates it, or grants the listed operations to that version first. Or send `force: true` to activate it without them: `force` grants nothing, and each call to an ungranted operation is then denied. The `extension-activate-version` MCP tool takes the same `force`.
 
-An install of new content over an enabled extension activates it at once when the operator key or a dashboard user installs it, or a lead that may activate (`EXTENSION_ALLOW_LEAD_ACTIVATION`) installs catalog content, and no operation is left without a grant after the grants of the install. Otherwise the new version stays staged, and the response shows `runtimeOperations.ungranted` or `.unsupported`.
+An install of new content over an enabled extension activates it at once when the operator key, a dashboard user or a lead that may activate (`EXTENSION_ALLOW_LEAD_ACTIVATION`) installs it, no operation is left without a grant after the grants of the install, and nobody has to review a call that the scan cannot match. Otherwise the new version stays staged, and the response names what it waits for in `waitingOperations`.
 
-To upgrade a legacy installation: install the new version as an admin, or install catalog content. It activates with its grants. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. A lead that installs other content leaves it staged: an admin then activates it.
+To upgrade a legacy installation, install the new version. It activates with its grants. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. When a lead installs content that uses an operation the old version did not use, or one that reaches less as an extension, it stays staged: an admin then activates it.
+
+### An upgrade keeps its grants
+
+Taras approved this rule on 2026-12-22. When nobody consents, an upgrade keeps the grants that the extension already has, for the operations its code uses (`keptRuntimeGrants` in `src/extensions/runtime-grants.ts`). An upgrade is an install that activates, or an `activate-version` call for a version above the active one. Only an operation that the extension does not have waits for an admin.
+Two holds protect existing gates, because a `pre` hook fails open: calls that the scan cannot match, and legacy operations that reach less (both below).
+
+- A principal installation has the grants of its active version. The new row keeps their `created_by`.
+- A legacy installation has no grants. It has the operations that the code of its active version uses, from the same scan. The new row has `created_by` `system:extension-legacy-upgrade`, because no person granted it.
+- The first upgrade of a legacy installation keeps only operations that reach as much for an extension as for the legacy agent: `EXTENSION_EQUAL_REACH_OPERATIONS` in `packages/extensions/src/runtime-operations.ts` (`db-query`, `get-config`, `slack-post`, `system-one-decide`, `task-content-read`), and an exact `kv-namespace:ext:<namespace>`. Any other operation, a new one included, keeps the version staged until an admin acts. `waitingOperations` then holds `name (reason)`, and the 409 message gives the reason. Later upgrades keep every grant. `get-tasks` is not on the list, because it ignores filters of `GET /api/tasks` such as `agentId`. One known difference stays: `get-config` never returns a secret unmasked, so a call with `includeSecrets` is `unmapped`. `db-query` gives an extension the same row and time limits as the legacy agent had (`DB_QUERY_HTTP_MAX_ROWS`, `DB_QUERY_HTTP_BUDGET_MS`).
+- `carriedGrants` in the response lists what was kept, and `waitingOperations` (install) or `operations` (409) lists only what waits for an admin. `runtimeOperations.ungranted` of a staged version still lists every used operation without a grant row.
+- One `lifecycle.runtime-grants.carried` run names each kept grant with its reason and the calling agent.
+- A staged version gets no kept grant. The activation reads the active version again under the extension row lock (`lockRuntimeGrants`). When an operation it relied on is gone, it answers 409 and rolls back.
+- A rollback keeps nothing. `force: true` keeps only `task-content-read`, as before. An unsupported operation stays refused.
+- `memory-store` and `memory-edit` are not kept while the seeded memory-reader gate is closed. The 64 grant limit applies.
+- When the code of a legacy active version cannot be read, nothing is kept from it.
+- A version with `unmapped` calls stays staged without consent, also when it waits for no operation, and also for a rollback. `waitingOperations` or `operations` names each call with its code, file and line.
+
+`unmapped` holds each use of `swarm` that is not a direct call of a known method (`const s = ctx.swarm`, `ctx.swarm[method](...)`, `ctx.swarm` passed to unknown code), a KV call whose namespace no grant covers (not `ext:`) or the code does not show, and a `memory_search` call whose scope the code does not show. It also holds any other use of `ctx.db`, any use of `ctx.objects`, `ctx.sheets`, `ctx.boards` or `ctx.data`, a `kv_get` or `kv_getOrNull` call with `path`, `offset` or `limit`, and a `config_get` call with `repoId` or `includeSecrets`, or whose argument is not a plain object literal. The legacy agent may make such a call, and the extension may not or gets another answer. A `pre` hook fails open, so a gate would silently stop to block. A KV call without a namespace uses the extension's own state, so it is not reported. Neither are these forms, because the scan finds the calls on them: `const swarm = ctx.swarm`, `const { swarm } = ctx`, `ctx` passed to a helper, and `ctx.swarm` passed to a function of the same file whose parameter is named `swarm`. The scan is not a sandbox: it does not follow `Object.values(ctx)`. An admin's install or activation is consent, and its response still lists the calls in `runtimeOperations.unmapped`.
+
+A grant that an admin removed stays removed. The row of the active version is gone, so there is nothing to keep. A `seed_state` row (kind `maintenance`, key `extension-grant-removed:<id>:<operation>`) also records the removal for the whole installation, because two removals leave no other trace: one on a staged version while the active version still has the grant, and one on a legacy installation. `PATCH` records each operation in `remove`. `PUT` records what the version had, or its code uses, and the new list leaves out. On a staged version it also records `task-content-read` whenever the list leaves it out. `DELETE` records everything that the installation had. An admin's grant of the operation clears the record (`PUT`, `PATCH`, or an install or activation with `admin` consent). Catalog consent does not clear it. Catalog consent can still grant the operation to a version, as before. Uninstall deletes the records.
+A removal from before this release has no record. It counts when the active version no longer holds the grant.
 
 ## Configuration and read safety
 
@@ -903,8 +966,8 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is optional, but an extension needs hooks or at least one asset.
-- No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
+- Asset kinds are scripts, schedules, workflows, skills, agent profiles, and apps. `hooks` is optional, but an extension needs hooks or at least one asset.
+- No connections, config defaults, KV seeds, pages, app rows, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - A registry install is manual and admin-only: no automatic update, token or signature.
 - A schedule cannot pick an agent or a model profile of the deployment. Those stay operator settings.

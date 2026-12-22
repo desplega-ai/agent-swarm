@@ -2,8 +2,19 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getStorage } from "@/be/storage";
 import { DbQueryInputShape, executeReadOnlyQueryGated, resolveDbQuerySql } from "@/http/db-query";
-import { getDbQueryMcpBudgetMs, getDbQueryMcpMaxRows } from "@/http/db-query-shared";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  getDbQueryHttpBudgetMs,
+  getDbQueryHttpMaxRows,
+  getDbQueryMcpBudgetMs,
+  getDbQueryMcpMaxRows,
+} from "@/http/db-query-shared";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 const DbQueryToolInputSchema = z
   .object({
@@ -60,16 +71,17 @@ export const registerDbQueryTool = (server: McpServer) => {
         dialect: z.string().optional(),
       }),
     },
-    async (input, _requestInfo, _meta) => {
+    async (input, requestInfo, _meta) => {
       try {
         const sql = resolveDbQuerySql(input);
         const params = input.params ?? [];
-        const maxRows = getDbQueryMcpMaxRows();
+        // An extension reads rows in code, as its legacy agent did through POST /api/db-query.
+        const isExtension = requestExtension(requestInfo) !== undefined;
         const result = await executeReadOnlyQueryGated(
           sql,
           params,
-          getDbQueryMcpBudgetMs(),
-          maxRows,
+          isExtension ? getDbQueryHttpBudgetMs() : getDbQueryMcpBudgetMs(),
+          isExtension ? getDbQueryHttpMaxRows() : getDbQueryMcpMaxRows(),
         );
         // Build a simple text table for Claude
         const header = result.columns.join(" | ");

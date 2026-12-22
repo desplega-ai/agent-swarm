@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import {
   type ExtensionRunBinding,
   extensionRunCredential,
   type MintedExtensionCredential,
 } from "../extensions/principal";
-import { scanRuntimeOperations } from "../extensions/runtime-grants";
 import {
   getCurrentRunProvenance,
   runWithExtensionRunProvenance,
@@ -188,6 +188,7 @@ describe("scanRuntimeOperations", () => {
     expect(scanned).toEqual({
       used: ["db-query", "kv-namespace:ext:foo"],
       unsupported: ["cancel-task"],
+      unmapped: [],
     });
   });
 
@@ -197,6 +198,6 @@ describe("scanRuntimeOperations", () => {
         "scripts/collect.ts":
           'const label = "ext:foo";\nawait ctx.swarm.config_get({ key: label });',
       }),
-    ).toEqual({ used: ["get-config"], unsupported: [] });
+    ).toEqual({ used: ["get-config"], unsupported: [], unmapped: [] });
   });
 });

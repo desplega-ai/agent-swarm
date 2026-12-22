@@ -1,6 +1,6 @@
 ---
 title: Harness Configuration
-description: Configure the harness (Claude Code, Codex, opencode, pi-mono, Devin, Claude Managed Agents, dsh, Amp, Cursor, Grok, or fx) that powers your agents
+description: Configure the harness (Claude Code, Codex, opencode, pi-mono, Devin, Claude Managed Agents, dsh, Amp, Cursor, Grok, Mistral Vibe, Antigravity, or fx) that powers your agents
 agent:
   offer: true
   when: "Someone wants agents to run on a different harness or coding CLI"
@@ -29,6 +29,8 @@ A **harness** is the runtime that drives the model: Claude Code, Codex, opencode
 | **Amp** | `amp` | Sourcegraph's Amp CLI in execute mode. Amp selects the model for each mode on its service |
 | **Cursor** | `cursor` | Cursor's local Agent SDK runtime with Cursor-hosted models |
 | **Grok** | `grok` | A Grok Build plan through the Grok Build SDK, or xAI's Grok CLI with an API key |
+| **Mistral Vibe** | `vibe` | Mistral's `vibe-acp`, run as an ACP server on a pooled `MISTRAL_API_KEY`. See [Mistral Vibe](/docs/guides/provider-auth/vibe) |
+| **Antigravity** | `antigravity` | Google's `agy` CLI. See [Harness Providers](/docs/guides/harness-providers) |
 | **fx** | `fx` | Vercel Labs' fx agent, run as an ACP server on OpenRouter, OpenAI or Vercel AI Gateway keys |
 
 ## How It Works
@@ -53,6 +55,8 @@ HARNESS_PROVIDER=cursor          →  CursorAdapter         →  creates a local
 HARNESS_PROVIDER=grok            →  GrokAdapter           →  creates a local Grok Build SDK agent
                                                             (plan), or starts `grok agent`
                                                             through ACP (API key)
+HARNESS_PROVIDER=vibe            →  VibeAdapter           →  starts `vibe-acp` through ACP
+HARNESS_PROVIDER=antigravity     →  AntigravityAdapter    →  spawns `agy` CLI process
 HARNESS_PROVIDER=fx              →  FxAdapter             →  starts `fx acp` through ACP
 ```
 

@@ -7,7 +7,7 @@ Extensions let operators change swarm behavior without changing the API server s
 Each extension has a YAML or JSON manifest and the files it references.
 For a new or custom extension, build an [inline extension](#inline-install), install it on your swarm, enable it, and use it. No pull request or deploy is needed. The catalog provides existing extensions by name; adding a catalog template promotes a proven extension to every deployment and should happen only when a human asks.
 
-An extension can have one `hooks` file and can ship scripts, schedules, workflows, skills, and agent profiles. It needs a `hooks` file, at least one asset, or both. An extension without hooks has no handlers: enabling it turns on its assets only.
+An extension can have one `hooks` file and can ship scripts, schedules, workflows, skills, agent profiles, and Swarm Apps. It needs a `hooks` file, at least one asset, or both. An extension without hooks has no handlers: enabling it turns on its assets only.
 
 Extension identities are internal execution principals. They do not appear in normal agent listings, status counts, or Slack rosters, and cannot receive task or schedule assignments.
 
@@ -356,7 +356,7 @@ Grants that the version already has stay as they are.
 A grant from catalog content records no person: the run log names the catalog as the reason.
 When the version would hold more than 64 grants, the call grants nothing and says why in `autoGrantSkipped`.
 The configuration (`config`) is not part of the catalog content: whoever installs a template chooses it.
-Any other caller, for example a lead that installs an inline extension or a changed copy of a template, grants nothing: an admin grants what the hooks need, or their calls are denied.
+Any other caller, for example a lead that installs an inline extension or a changed copy of a template, grants nothing new: an admin grants what the hooks need, or their calls are denied.
 The task requester is never consent, because a lead can name any requester on a task that it creates.
 
 | Operation | What it allows |
@@ -377,7 +377,7 @@ The task requester is never consent, because a lead can name any requester on a 
 | `memory-store`, `memory-edit`, `memory-delete` | Store, edit, move, or delete private memories owned by this extension (`scope: "agent"`, `agentId: "extension:<id>"`), capped at 16 KB per memory. Refuses `scope: "swarm"`, `/longterm` and `/learnings` keys, and foreign `taskId` values. Up to 60 calls per minute per installation, per API process. Deleted on uninstall; kept across upgrades and rollbacks. |
 | `memory-search`, `memory-get` | Search and read only the private memories that this extension created. |
 | `memory-read-swarm` | Read shared `swarm` memories that agents and people wrote, through `ctx.swarm.memory_search` and `ctx.swarm.memory_get`. Private memories of agents and people stay unreadable. |
-| `task-content-read` | Read the full text, title, output, progress, failure reason, requester profile, metadata, attachments, steering message, and follow-up summary of every task in task hooks (`post.task.*`, `pre.task.followUp`, `pre.task.steer`, `pre.heartbeat.remediate`). Without this grant, those hooks still run and receive only the reduced task (`id`, `status`, timestamps, `agentId`, `parentTaskId`, `taskType`, `tags`, `source`, `creatorAgentId`). This grant covers task events only: it does not cover `pre.task.create` (creation gates need the proposed text) or tool-call hooks (`pre.tool.call` and `post.tool.call` still carry tool arguments and results such as `store-progress` and `get-task-details`). Legacy-mode extensions always receive the full task. Existing principal-mode extensions receive this grant once at deploy and carry it across upgrades (including with `force: true`) until an administrator removes it. Removing `task-content-read` deletes it from every stored version of that extension in the same transaction so activating another version cannot restore it. |
+| `task-content-read` | Read the full text, title, output, progress, failure reason, requester profile, metadata, attachments, steering message, and follow-up summary of every task in task hooks (`post.task.*`, `pre.task.followUp`, `pre.task.steer`, `pre.heartbeat.remediate`). Without this grant, those hooks still run and receive only the reduced task (`id`, `status`, timestamps, `agentId`, `parentTaskId`, `taskType`, `tags`, `source`, `creatorAgentId`). This grant covers task events only: it does not cover `pre.task.create` (creation gates need the proposed text) or tool-call hooks (`pre.tool.call` and `post.tool.call` still carry tool arguments and results such as `store-progress` and `get-task-details`). Legacy-mode extensions always receive the full task. Existing principal-mode extensions receive this grant once at deploy and carry it across upgrades (including with `force: true`) until an administrator removes it. Removing `task-content-read` deletes it from every stored version of that extension in the same transaction so activating another version cannot restore it. A `PUT` on a staged version leaves the grant of the active version in place. |
 | `slack-start-thread`, `slack-update` | Start a new Slack thread in a channel only (verified via `conversations.info`, no direct messages or group DMs) as this extension, or edit only a Slack message that this extension itself posted. |
 | `chat-post` | Post text or a card to a verified non-DM Chat SDK channel or thread with a `[Extension: <name>]` sender prefix. Refuses file attachments, direct messages, group DMs (verified with Slack, Discord, and Telegram APIs, or `@thread.tacv2` on Teams; Rocket.Chat is refused), and external Slack Connect channels when `SLACK_BLOCK_EXTERNAL_CHANNELS` is enabled. |
 | `request-human-input`, `cancel-approval-request` | Create a detached human approval request titled `[Extension: <name>] ...` (no `config` questions; answers arrive on `post.approval.resolved`), or cancel only a pending approval request that this extension created. An extension can never answer an approval request on behalf of a person. |
@@ -422,12 +422,12 @@ curl -X DELETE "$API/api/extensions/<id>/runtime-grants" \
 ```
 
 A version that is not stored, or another content hash, returns 409. An unknown operation returns 400.
-When another version becomes active, by an upgrade or a rollback, the extension loses the grants of every other version, and the grants prepared for the new version apply.
+When another version becomes active, by an upgrade or a rollback, the extension loses the grants of every other version, and the grants prepared for the new version apply, with those that an upgrade keeps (see below).
 An older version never gets its old grants back. Before a rollback, review that version (`GET /api/extensions/{id}/versions`) and prepare its grants.
 Uninstall deletes the grants.
 
 `GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
-`activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or a caller that may not grant with content that is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+`activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or one that the extension does not have yet, when the caller may not grant and the content is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
 An admin activates it or grants them to that version first, or send `"force": true` to activate it without them (`force` grants nothing):
 
 ```bash
@@ -440,9 +440,29 @@ curl -X POST "$API/api/extensions/<id>/activate-version" \
 The 409 answer also has `granted`, the grants of that version now, and `ungranted`, the supported operations that its code uses without a grant. Add the missing operations with `PATCH` and `add`, not with a `PUT` built from `granted`: another admin can change the grants meanwhile. To force an activation and keep the supported calls working, add `ungranted` first.
 
 A new version that the operator key or a dashboard user installs over an enabled extension becomes active at once, when its code uses no operation without a grant after the grants of the install.
-A lead that may activate does the same for catalog content.
+A lead that may activate does the same.
 Otherwise the new version stays staged and the current version keeps running: an admin activates it, or grants the staged version first.
+The install response names the operations that wait for an admin in `waitingOperations`.
 Code that uses an unsupported operation always stays staged.
+Without an admin or catalog content, so does code with a call that no grant can be matched to, for example `ctx.swarm.kv_incr` on a namespace that does not start with `ext:`, or `const s = ctx.swarm`.
+The response names each such call with its file and line. Write calls as `ctx.swarm.<method>(...)`, with a literal `ext:` namespace, to avoid the wait.
+The same holds for `ctx.db` other than `ctx.db.query(...)`, for `ctx.objects`, `ctx.sheets`, `ctx.boards` and `ctx.data`, for `kv_get` with `path`, `offset` or `limit`, and for `config_get` with `repoId` or `includeSecrets`.
+
+### An upgrade keeps its grants
+
+An upgrade without an admin keeps the grants that the extension already has, for the operations that the new code uses.
+Only an operation that the extension does not have yet waits for an admin.
+
+For example, version 12 uses `db-query` and `get-config`, and a lead installs version 13 with a wording fix.
+Version 13 becomes active at once with those two grants.
+If version 13 also calls `slack_post`, it stays staged, and the response names only `slack-post`.
+
+- An extension with `identityMode: legacy` has no grants yet. Its first upgrade keeps the operations that the code of its active version uses, when they reach as much for an extension: `db-query`, `get-config`, `slack-post`, `system-one-decide`, `task-content-read` and an exact `ext:` namespace. Any other operation, for example `get-task-details`, waits for an admin, and the response says why. A gate that reads less could stop to block. After that, each upgrade keeps every grant.
+- As an extension, `get-config` never returns a secret unmasked. `db-query` returns as many rows as before (1000 by default).
+- A grant that an admin removed stays removed, until an admin grants it again. This also holds for a removal on a staged version and on a legacy installation. A `PUT` list is complete: an operation that the version's code uses and the list leaves out counts as removed. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant.
+- A rollback to an older version keeps nothing. `force: true` keeps only `task-content-read`.
+- `memory-store` and `memory-edit` are not kept while an edited copy of a seeded memory script exists.
+- The response lists the kept grants in `carriedGrants`. The run log names each one with its reason in a `lifecycle.runtime-grants.carried` row.
 
 ## Install and operate
 
@@ -486,7 +506,7 @@ The Settings page provides install, edit, activation, version, and run-log contr
 Agents can use the `extension-catalog`, `extension-install`, `extension-list`, `extension-enable`, `extension-disable`, `extension-activate-version`, and `extension-delete` MCP tools.
 The script SDK exposes the same names with underscores, such as `ctx.swarm.extension_enable({ id })`.
 Enable, disable, and activate-version require a lead, operator, or dashboard user. Workers can create extensions and update or delete only their own disabled drafts. Delete refuses enabled extensions; an authorized caller must disable them first.
-The MCP install tool never activates a version.
+The MCP install tool activates a new version of an enabled extension only for a lead that may activate, and only when the version waits for no grant. It never enables an extension.
 Its input is `{ template, priority?, config? }`, or `{ manifest, files, priority?, config? }` for an inline install.
 
 Extensions installed inline before the catalog keep loading, enabling, disabling, and uninstalling.
@@ -632,7 +652,7 @@ An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. 
 - In the current (principal) install mode, a script action or a sync source of the extension's own app runs its extension script as the extension: with the extension's runtime grants only, and with no agent, secrets, connections or agent-fs. Anyone who may use the app can start it, so grant only what the extension needs. The extension must be enabled, and the script must be unchanged since install.
 - Your own app (for example an imported copy), or another extension's app, cannot run the extension script: the action and a sync of that source answer 400 `extension_script_not_runnable` (a sync of more sources runs the others).
 - A sync source of such an extension cannot use a `connection`: the extension holds none, so the install refuses it.
-- An action script that runs as the extension cannot write the app's rows: no app row operation can be granted. A sync pass writes the rows that its script returns.
+- An action script that runs as the extension reads or writes the app's rows only with the matching app data grants (see [Runtime grants](#runtime-grants)). Without them it returns its result to the caller. A sync pass writes the rows that its script returns.
 - App runs do not count toward the 60 `script-run` calls per minute of the extension.
 - If you detach the extension script, a managed app that names it runs it as before: a sync runs it as its owner, which is the Lead for a script with no creator. To avoid that, detach the app too and remove the sync source or name another script.
 - App actions and syncs use at most 4 of the extension's 8 run slots. When none is free, they never wait: an action answers 429 `too_many_runs`, and a sync pass fails with an error that starts with `too_many_runs`. A scheduled sync that only this refused skips the fire, with no count toward auto-disable.
@@ -757,8 +777,8 @@ Six extension names are reserved for built-in extensions: `swarm-core` (required
 
 - Only API runtime hooks can run.
 - Extensions install from the catalog, or from the [remote registry](#remote-registry) by an admin. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Assets are hooks, scripts, schedules, workflows, skills, and agent profiles. `hooks` is optional, but an extension needs hooks or at least one asset.
-- Extensions cannot ship connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
+- Assets are hooks, scripts, schedules, workflows, skills, agent profiles, and Swarm Apps. `hooks` is optional, but an extension needs hooks or at least one asset.
+- Extensions cannot ship connections, config defaults, KV seeds, pages, app rows, prompt templates, task templates, or `requires.repos`.
 - Manifests have no `lifecycle.setup`, `lifecycle.teardown`, or `permissions`.
 - Registry extensions do not update automatically.
 - A schedule cannot pick an agent or a model profile of the deployment. The operator sets those.
