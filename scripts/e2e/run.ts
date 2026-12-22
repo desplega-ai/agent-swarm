@@ -167,6 +167,8 @@ export type DataCopyPair = {
 export type SlackJournal = { file: string; path: string };
 export type FixtureSut = {
   api: ApiClient;
+  /** The operator key of this API (each one has its own). */
+  apiKey: string;
   connectMcp: ReturnType<typeof createMcpConnector>;
   baseUrl: string;
   db: ReadOnlyDb;
@@ -401,6 +403,7 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
         fixtureStack.db = fixtureDb;
         return {
           api: createApiClient(fixtureSut.baseUrl, fixtureSut.apiKey),
+          apiKey: fixtureSut.apiKey,
           connectMcp: createMcpConnector(fixtureSut.baseUrl, fixtureSut.apiKey),
           baseUrl: fixtureSut.baseUrl,
           db: fixtureDb,

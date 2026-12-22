@@ -350,7 +350,7 @@ async function pullAsExtension(
   input: Record<string, unknown>,
   appId: string,
 ): Promise<PullResult> {
-  // An extension holds no script connection: its runs get none (install refuses this source).
+  // The run has no agent to check the connection against (install refuses this source).
   if (source.connection !== undefined) {
     throw new SyncPassError(
       `connection "${source.connection}": a sync source that runs a package script as its extension cannot use a connection`,

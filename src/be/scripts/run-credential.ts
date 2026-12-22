@@ -3,8 +3,12 @@ import { type ExtensionRunBinding, mintExtensionCredential } from "../../extensi
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
 import { recordScriptRun, type ScriptRunTrigger } from "../../telemetry-activity";
+import { getApiKey } from "../../utils/api-key";
 import type { ScriptRunProvenance } from "../../utils/request-auth-context";
 import { getAgentById } from "../db";
+import { getExtensionById } from "../extensions/db";
+import { getScriptApiConnectionDescriptors } from "../script-connections";
+import { buildScriptCredentialBindingsWithFailures } from "../script-credential-broker";
 import { getStorage } from "../storage";
 import {
   mintScriptRunToken,
@@ -169,12 +173,60 @@ export async function runScriptAsUserWithRunCredential(
  */
 const extensionScriptRuns = createConcurrencyGate();
 
+/** The bearers of the swarm API other than its key: a user, an agent or an extension token. */
+const SWARM_TOKEN = /(?:aswt|aseph|aseext)_[A-Za-z0-9]{20,}/;
+
+/**
+ * True for a value that opens the swarm API as somebody else. The reserved names of the swarm API
+ * key never resolve for a script; this also refuses a copy that is stored under another name.
+ */
+function opensSwarmApi(value: string): boolean {
+  const apiKey = getApiKey();
+  return (apiKey !== "" && value.includes(apiKey)) || SWARM_TOKEN.test(value);
+}
+
+/**
+ * What the scripts of an extension may use besides `ctx.swarm`. An installation that moved from
+ * legacy to principal mode keeps what its scripts had as its `ext:` agent: the config, credential
+ * bindings and HTTP connections in the scope of that agent. `extensions.agentId` marks it: only
+ * the enable of a legacy installation writes it, and a new installation has none, so its scripts
+ * get nothing.
+ *
+ * MCP and SQL connections call back to the API with an agent identity, which the run does not
+ * have, so they are left out. So is agent-fs. An error here fails the run: it never starts
+ * without the credentials.
+ */
+async function extensionScriptCredentials(
+  extensionId: string,
+): Promise<
+  Required<
+    Pick<RunScriptInput, "egressSecrets" | "failedBindings" | "userConfig" | "apiConnections">
+  >
+> {
+  const extension = await getExtensionById(extensionId);
+  const agentId = extension?.identityMode === "principal" ? extension.agentId : null;
+  // Explicit empties: omitted, the loader falls back to deployment-wide bindings.
+  if (!agentId)
+    return { egressSecrets: [], failedBindings: [], userConfig: {}, apiConnections: [] };
+  const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
+  const connections = await getScriptApiConnectionDescriptors({ agentId });
+  return {
+    egressSecrets: credentials.egressSecrets.filter((entry) => !opensSwarmApi(entry.value)),
+    failedBindings: credentials.failedBindings,
+    userConfig: Object.fromEntries(
+      Object.entries(credentials.userConfig).filter(([, entry]) => !opensSwarmApi(entry.value)),
+    ),
+    apiConnections: connections.filter((connection) => connection.kind !== "sql"),
+  };
+}
+
 /**
  * Run a script as a principal-mode extension (src/extensions/principal.ts), for a schedule or a
  * workflow that the extension's package manages. Its `ctx.swarm` calls present a credential
  * bound to the installation and version, which the api accepts only on `/api/mcp-bridge`, where
- * the extension's runtime grants decide each call. The run gets no agent, no operator key, no
- * credentials, connections or deployment egress secrets. The credential carries `provenance`
+ * the extension's runtime grants decide each call. The run gets no agent and no operator key. It gets
+ * credentials and connections only when the installation moved from legacy mode
+ * (`extensionScriptCredentials`). The credential carries `provenance`
  * like an agent's run token, so the rows its calls create point back at the schedule's script
  * run or the workflow step. The credential is released when the run ends.
  *
@@ -206,6 +258,7 @@ export async function runScriptAsExtensionWithRunCredential(
     binding.extensionId,
     async (waitedMs) => {
       await slot.onSlot?.(waitedMs);
+      const credentials = await extensionScriptCredentials(binding.extensionId);
       const credential = await mintExtensionCredential(binding, provenance);
       try {
         return await countedRun(trigger, input.executor, () =>
@@ -219,11 +272,7 @@ export async function runScriptAsExtensionWithRunCredential(
             dbDialect: scriptDbDialect(),
             // Empty: the SDK then sends no X-Agent-ID.
             agentId: "",
-            // Explicit empties: omitted, the loader falls back to deployment-wide bindings.
-            egressSecrets: [],
-            failedBindings: [],
-            userConfig: {},
-            apiConnections: [],
+            ...credentials,
             mcpConnections: [],
           }),
         );
