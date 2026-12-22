@@ -260,6 +260,7 @@ describe("grok model namespace", () => {
   test("bare xAI ids and both OpenRouter spellings pass", async () => {
     for (const model of [
       "grok-4.6",
+      "composer-2.5",
       "openrouter/deepseek/deepseek-v4.1-flash",
       "latest:openrouter/deepseek/deepseek-v4.1-*",
     ]) {

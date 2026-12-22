@@ -8910,6 +8910,8 @@ export interface ApiKeyStatus {
   lastAuthFailureAt: string | null;
   lastValidationError: string | null;
   lastValidationFailedAt: string | null;
+  /** When the provider stops accepting the key; null when no expiry is known. */
+  expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -9027,7 +9029,14 @@ export async function getAvailableKeyIndices(
     ...new Set(rows.filter((r) => r.status === "rate_limited" && r.spendCap).flatMap(positionsOf)),
   ];
   const rejectedIndices = [
-    ...new Set(rows.filter((row) => row.lastValidationFailedAt !== null).flatMap(positionsOf)),
+    ...new Set(
+      rows
+        .filter(
+          (row) =>
+            row.lastValidationFailedAt !== null || (row.expiresAt !== null && row.expiresAt <= now),
+        )
+        .flatMap(positionsOf),
+    ),
   ];
   for (const index of rejectedIndices) blockedIndices.add(index);
 

@@ -60,6 +60,8 @@ export async function recordKeyValidation(
     ok: boolean;
     httpStatus?: number;
     error?: string;
+    /** Stored when the caller knows it: a key minted by a browser sign-in. */
+    expiresAt?: string;
   }>,
   scope = "global",
   scopeId: string | null = null,
@@ -75,19 +77,18 @@ export async function recordKeyValidation(
       // Only 401 means the key is bad. A 403 on a list endpoint can be a valid
       // key without that scope (an OpenAI restricted key, a gateway virtual key).
       if (!key.ok && key.httpStatus !== 401) continue;
-      await statuses.upsertValidation(
-        { keyType, keySuffix: key.keySuffix, scope, scopeId: effectiveScopeId },
-        {
-          keyIndex: key.keyIndex,
-          error: key.ok ? null : `HTTP ${key.httpStatus}`,
-          failedAt: key.ok ? null : now,
-          provider,
-          now,
-        },
-      );
+      const ref = { keyType, keySuffix: key.keySuffix, scope, scopeId: effectiveScopeId };
+      await statuses.upsertValidation(ref, {
+        keyIndex: key.keyIndex,
+        error: key.ok ? null : `HTTP ${key.httpStatus}`,
+        failedAt: key.ok ? null : now,
+        provider,
+        now,
+      });
       // A passing test clears the key's rejection in every scope, since the
       // suffix read in `getAvailableKeyIndices` matches them all.
       if (key.ok) await statuses.clearValidation(keyType, key.keySuffix, now);
+      if (key.expiresAt) await statuses.setKeyExpiry(ref, key.expiresAt, now);
     }
     if (options.retireAbsent === false) return;
     await statuses.clearValidationExcept(

@@ -127,6 +127,7 @@ const {
   liveTestCursorKey,
   translateCursorMessage,
 } = await import("../providers/cursor-adapter");
+const { GROK_PLAN_CONNECTED_ENV, GrokAdapter } = await import("../providers/grok-adapter");
 
 const NANO: ModelListItem = {
   id: "gpt-5.4-nano",
@@ -669,9 +670,17 @@ describe("CursorAdapter sessions", () => {
     await expect(
       new CursorAdapter().createSession(await sessionConfig({ env: {} })),
     ).rejects.toThrow("cursor requires CURSOR_API_KEY");
-    await expect(
-      new CursorAdapter().createSession(await sessionConfig({ env: { CURSOR_API_KEY: "bogus" } })),
-    ).rejects.toThrow("cursor agent create failed: Invalid User API Key");
+    // Cursor's refusal settles the session, so the runner's completion path benches the key.
+    const refused = await new CursorAdapter().createSession(
+      await sessionConfig({ env: { CURSOR_API_KEY: "bogus" } }),
+    );
+    const failureReason = "cursor agent create failed: Invalid User API Key";
+    expect(collect(refused)).toEqual([{ type: "error", message: failureReason }]);
+    expect(await refused.waitForCompletion()).toEqual({
+      exitCode: 1,
+      isError: true,
+      failureReason,
+    });
   });
 
   test("defaults to the regular tier model", async () => {
@@ -679,5 +688,84 @@ describe("CursorAdapter sessions", () => {
     const session = await new CursorAdapter().createSession(await sessionConfig({ model: "" }));
     await session.waitForCompletion();
     expect((sdk.created[0] as { model: { id: string } }).model.id).toBe("claude-sonnet-5-5");
+  });
+});
+
+describe("GrokAdapter on a Grok Build plan", () => {
+  const GROK47: ModelListItem = {
+    id: "grok-4.7",
+    displayName: "Grok 4.7",
+    parameters: [
+      { id: "context", values: [{ value: "256k" }, { value: "500k" }] },
+      {
+        id: "reasoning_effort",
+        values: ["low", "medium", "high", "xhigh"].map((value) => ({ value })),
+      },
+      { id: "fast", values: [{ value: "false" }, { value: "true" }] },
+    ],
+    variants: [
+      {
+        displayName: "Grok 4.7 High Fast",
+        isDefault: true,
+        params: [
+          { id: "context", value: "500k" },
+          { id: "reasoning_effort", value: "high" },
+          { id: "fast", value: "true" },
+        ],
+      },
+    ],
+  };
+  const planEnv = { GROK_BUILD_API_KEY: "grok-plan-key", XAI_API_KEY: "xai-unused" };
+
+  test("runs on the SDK as provider grok, with Fast off and the 256k context", async () => {
+    sdk.models = [GROK47];
+    sdk.script = [{ messages: [], result: "done", usage: usage(1000, 0, 10) }];
+    const session = await new GrokAdapter().createSession(
+      await sessionConfig({ model: "xai/grok-4.7", env: planEnv }),
+    );
+    const events = collect(session);
+    const result = await session.waitForCompletion();
+    expect(sdk.created[0]).toMatchObject({
+      apiKey: "grok-plan-key",
+      model: {
+        id: "grok-4.7",
+        params: [
+          { id: "context", value: "256k" },
+          { id: "reasoning_effort", value: "high" },
+          { id: "fast", value: "false" },
+        ],
+      },
+    });
+    expect(result).toMatchObject({
+      isError: false,
+      output: "done",
+      // No USD from the SDK: the API prices the tokens and marks them as subscription use.
+      cost: { provider: "grok", model: "grok-4.7", totalCostUsd: 0 },
+    });
+    expect(events.find((e) => e.type === "session_init")).toMatchObject({ provider: "grok" });
+    expect(events.find((e) => e.type === "context_usage")).toMatchObject({
+      contextTotalTokens: 256_000,
+    });
+  });
+
+  test("keeps a requested effort and steers only while a plan is connected", async () => {
+    sdk.models = [GROK47];
+    sdk.script = [{ messages: [] }];
+    const adapter = new GrokAdapter();
+    const session = await adapter.createSession(
+      await sessionConfig({ model: "grok-4.7", reasoningEffort: "low", env: planEnv }),
+    );
+    await session.waitForCompletion();
+    expect(sdk.created[0]).toMatchObject({
+      model: { params: expect.arrayContaining([{ id: "reasoning_effort", value: "low" }]) },
+    });
+    expect(session.deliverSteering).toBeDefined();
+    expect(adapter.traits.steerModes).toEqual([]);
+    process.env[GROK_PLAN_CONNECTED_ENV] = "1";
+    try {
+      expect(adapter.traits.steerModes).toEqual(["steer", "queue"]);
+    } finally {
+      delete process.env[GROK_PLAN_CONNECTED_ENV];
+    }
   });
 });

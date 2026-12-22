@@ -49,6 +49,15 @@ const NATIVE_SYSTEM_PROMPT_ENV = "CURSOR_NATIVE_SYSTEM_PROMPT";
 
 const FIRST_MESSAGE_TEMPLATE = "system.agent.cursor.first_message";
 
+/**
+ * The swarm harness a session runs for. Cursor is now Grok Build, so `grok`
+ * runs a Grok Build plan through the same SDK (`grok-adapter.ts`).
+ */
+export interface CursorSdkHarness {
+  name: "cursor" | "grok";
+  keyVar: "CURSOR_API_KEY" | "GROK_BUILD_API_KEY";
+}
+
 export function checkCursorCredentials(env: Record<string, string | undefined>): CredStatus {
   return env.CURSOR_API_KEY?.trim()
     ? { ready: true, missing: [], satisfiedBy: "env" }
@@ -136,8 +145,38 @@ export function cursorModelSelection(
   return { selection, appliedEffort: null };
 }
 
+/**
+ * Writes the parameters a Grok Build plan run would leave unset: Fast off, the
+ * shortest context, and the account default for the rest. Some plans reject a
+ * run with an unset parameter, and the account defaults (Fast, 500k context)
+ * cost up to three times as much of the plan's weekly pool.
+ */
+export function withGrokPlanParams(
+  selection: ModelSelection,
+  models: readonly ModelListItem[],
+): ModelSelection {
+  const item = models.find((m) => m.id === selection.id);
+  const defaults = item?.variants?.find((v) => v.isDefault)?.params ?? [];
+  const unset = (item?.parameters ?? []).flatMap(({ id, values }) => {
+    if (selection.params?.some((p) => p.id === id)) return [];
+    const value =
+      id === "fast"
+        ? "false"
+        : id === "context"
+          ? values[0]?.value
+          : defaults.find((p) => p.id === id)?.value;
+    return value ? [{ id, value }] : [];
+  });
+  const params = [...(selection.params ?? []), ...unset];
+  return params.length > 0 ? { ...selection, params } : selection;
+}
+
+/** Grok Build serves its Grok models with 256k, not the xAI API's 500k (docs, 2026-12-22). */
+const GROK_PLAN_CONTEXT_WINDOW = 256_000;
+
 /** Context window for a Cursor model id, from the vendor's catalog row. */
-function contextWindowFor(model: string): number | null {
+function contextWindowFor(model: string, harness: CursorSdkHarness["name"]): number | null {
+  if (harness === "grok" && model.startsWith("grok-")) return GROK_PLAN_CONTEXT_WINDOW;
   const { providerId, modelId } = cursorCatalogRef(model);
   return providerId === "cursor" ? null : getContextWindowSize(`${providerId}/${modelId}`);
 }
@@ -203,6 +242,7 @@ function cursorToolName(name: string, args: unknown): string {
 
 /** What the adapter resolved before the first send. */
 interface CursorRunInfo {
+  harness: CursorSdkHarness["name"];
   model: ModelSelection;
   appliedEffort: ReasoningEffort | null;
   taskId: string;
@@ -231,8 +271,6 @@ function isSystemPromptUnavailable(message: string | undefined): boolean {
   return Boolean(message?.includes("--system-prompt"));
 }
 
-const QUEUE_NOT_SENT = "cursor session ended before the queued message was sent";
-
 /**
  * A message waiting for the next run. `settle` resolves its
  * `deliverSteering()` call: delivered once Cursor accepts the run carrying
@@ -241,6 +279,26 @@ const QUEUE_NOT_SENT = "cursor session ended before the queued message was sent"
 interface QueuedDelivery {
   text: string;
   settle: (result: SteerDeliveryResult) => void;
+}
+
+/** A 429 always reads as a rate limit, whatever its text says, so the runner benches the key. */
+function failureText(error: unknown): string {
+  const text = scrubSecrets(errorMessage(error));
+  return (error as Error)?.name === "RateLimitError" ? `[rate-limit] ${text}` : text;
+}
+
+/**
+ * A session whose agent Cursor refused to create (bad key, no plan, rate
+ * limit). It settles like a failed run instead of throwing, so the runner's
+ * completion path benches the key and requests the profile fallback.
+ */
+function refusedSession(failureReason: string): ProviderSession {
+  return {
+    sessionId: undefined,
+    onEvent: (listener) => listener({ type: "error", message: failureReason }),
+    waitForCompletion: async () => ({ exitCode: 1, isError: true, failureReason }),
+    abort: async () => {},
+  };
 }
 
 class CursorSession implements ProviderSession {
@@ -259,6 +317,7 @@ class CursorSession implements ProviderSession {
   private failure: string | undefined;
   private assistantText = "";
   private completion: Promise<ProviderResult>;
+  private readonly queueNotSent: string;
 
   constructor(
     private agent: SDKAgent,
@@ -266,7 +325,8 @@ class CursorSession implements ProviderSession {
     private readonly info: CursorRunInfo,
     private readonly directory: string,
   ) {
-    this.contextWindow = contextWindowFor(info.model.id);
+    this.contextWindow = contextWindowFor(info.model.id, info.harness);
+    this.queueNotSent = `${info.harness} session ended before the queued message was sent`;
     this.announce(info.recreateWithoutSystemPrompt ? "native" : "first-message");
     this.completion = this.run(firstMessage);
   }
@@ -274,12 +334,12 @@ class CursorSession implements ProviderSession {
   /** Reports the agent in use: its session id and how the swarm prompt reaches it. */
   private announce(systemPrompt: "native" | "first-message"): void {
     this.sessionId = this.agent.agentId;
-    this.emit({ type: "session_init", sessionId: this.agent.agentId, provider: "cursor" });
+    this.emit({ type: "session_init", sessionId: this.agent.agentId, provider: this.info.harness });
     this.emit({
       type: "raw_log",
       content: JSON.stringify({
         type: "model",
-        provider: "cursor",
+        provider: this.info.harness,
         model: this.info.model,
         systemPrompt,
       }),
@@ -375,7 +435,7 @@ class CursorSession implements ProviderSession {
       numTurns: this.runs,
       model: this.info.model.id,
       isError,
-      provider: "cursor",
+      provider: this.info.harness,
     };
   }
 
@@ -413,7 +473,9 @@ class CursorSession implements ProviderSession {
     if (result.usage) this.recordRun(result.usage, toolRounds);
     if (result.result) this.output = result.result;
     if (result.status === "error") {
-      this.failure = scrubSecrets(result.error?.message ?? this.failure ?? "cursor run failed");
+      this.failure = scrubSecrets(
+        result.error?.message ?? this.failure ?? `${this.info.harness} run failed`,
+      );
     }
     return result.status;
   }
@@ -454,15 +516,15 @@ class CursorSession implements ProviderSession {
             next.settle({ delivered: true, mode: "queue" }),
           );
         } finally {
-          next.settle({ delivered: false, reason: QUEUE_NOT_SENT });
+          next.settle({ delivered: false, reason: this.queueNotSent });
         }
       }
       this.ended = true;
       const isError = this.aborted || status !== "finished";
       const failureReason = isError
         ? this.aborted || status === "cancelled"
-          ? "cursor session aborted"
-          : this.failure || `cursor run ended with status ${status}`
+          ? `${this.info.harness} session aborted`
+          : this.failure || `${this.info.harness} run ended with status ${status}`
         : undefined;
       if (failureReason) this.emit({ type: "error", message: failureReason });
       const cost = this.buildCost(isError);
@@ -478,7 +540,7 @@ class CursorSession implements ProviderSession {
       };
     } catch (error) {
       this.ended = true;
-      const failureReason = scrubSecrets(errorMessage(error));
+      const failureReason = failureText(error);
       this.emit({ type: "error", message: failureReason });
       return {
         exitCode: 1,
@@ -490,7 +552,7 @@ class CursorSession implements ProviderSession {
       };
     } finally {
       this.ended = true;
-      this.settleQueued(QUEUE_NOT_SENT);
+      this.settleQueued(this.queueNotSent);
       this.agent.close();
       await rm(this.directory, { recursive: true, force: true });
     }
@@ -507,14 +569,14 @@ class CursorSession implements ProviderSession {
 
   async abort(): Promise<void> {
     this.aborted = true;
-    this.settleQueued("cursor session aborted before the queued message was sent");
+    this.settleQueued(`${this.info.harness} session aborted before the queued message was sent`);
     const run = this.currentRun;
     if (run && run.status === "running") await run.cancel().catch(() => {});
   }
 
   async deliverSteering({ mode, text }: SteerDelivery): Promise<SteerDeliveryResult> {
     if (this.ended || this.aborted) {
-      return { delivered: false, reason: "cursor session already completed" };
+      return { delivered: false, reason: `${this.info.harness} session already completed` };
     }
     const run = this.currentRun;
     if (mode === "steer" && run?.steer && run.status === "running") {
@@ -527,7 +589,7 @@ class CursorSession implements ProviderSession {
       // `revert_to_followup`: the run could not take it mid-turn.
     }
     if (this.ended || this.aborted) {
-      return { delivered: false, reason: "cursor session already completed" };
+      return { delivered: false, reason: `${this.info.harness} session already completed` };
     }
     // Resolves when the next run carrying `text` is accepted, or as
     // undeliverable if the session ends first.
@@ -546,7 +608,7 @@ class CursorSession implements ProviderSession {
 }
 
 export class CursorAdapter implements ProviderAdapter {
-  readonly name = "cursor";
+  readonly name: string;
   readonly traits: ProviderTraits = {
     hasMcp: true,
     hasToolSearch: false,
@@ -557,26 +619,37 @@ export class CursorAdapter implements ProviderAdapter {
     steerModes: ["steer", "queue"],
   };
 
+  constructor(
+    private readonly harness: CursorSdkHarness = { name: "cursor", keyVar: "CURSOR_API_KEY" },
+  ) {
+    this.name = harness.name;
+  }
+
   async createSession(config: ProviderSessionConfig): Promise<ProviderSession> {
+    const { name, keyVar } = this.harness;
     const env = { ...process.env, ...config.env };
-    const apiKey = env.CURSOR_API_KEY?.trim();
-    if (!apiKey) throw new Error("cursor requires CURSOR_API_KEY");
-    registerVolatileSecret(apiKey, "CURSOR_API_KEY");
+    const apiKey = env[keyVar]?.trim();
+    if (!apiKey) throw new Error(`${name} requires ${keyVar}`);
+    registerVolatileSecret(apiKey, keyVar);
     const { Agent, JsonlLocalAgentStore } = await import("@cursor/sdk");
 
     const modelId = config.model || DEFAULT_MODEL_TIER_MAP.cursor.regular;
-    const effort = applyReasoningEffort("cursor", modelId, config.reasoningEffort);
-    const requested = effort.kind === "cursor-effort" ? effort.reasoningEffort : undefined;
+    const effort = applyReasoningEffort(name, modelId, config.reasoningEffort);
+    const requested =
+      effort.kind === "cursor-effort" || effort.kind === "grok-effort"
+        ? effort.reasoningEffort
+        : undefined;
     let models: ModelListItem[] = [];
     try {
       models = await listCursorModels(apiKey);
     } catch {
       // The model list only resolves aliases and effort; the run reports a bad key.
     }
-    const { selection, appliedEffort } = cursorModelSelection(modelId, requested, models);
+    const { selection: base, appliedEffort } = cursorModelSelection(modelId, requested, models);
+    const selection = name === "grok" ? withGrokPlanParams(base, models) : base;
 
     const prompt = await resolveSlashSkillPrompt(config.prompt, {
-      providerLabel: "cursor",
+      providerLabel: name,
       skillsDir: join(env.HOME ?? "/home/worker", ".agents", "skills"),
       onInline: config.onPromptSkill,
     });
@@ -597,7 +670,7 @@ export class CursorAdapter implements ProviderAdapter {
       },
     };
     // Per-session JSONL store: no conversation state outlives the task.
-    const directory = await mkdtemp(join(tmpdir(), "swarm-cursor-"));
+    const directory = await mkdtemp(join(tmpdir(), `swarm-${name}-`));
     const nativeSystemPrompt = parseEnvFlag(env[NATIVE_SYSTEM_PROMPT_ENV], false);
     const create = (withSystemPrompt: boolean) =>
       Agent.create({
@@ -619,6 +692,7 @@ export class CursorAdapter implements ProviderAdapter {
         agent,
         nativeSystemPrompt ? prompt : await composeFirstMessage(config.systemPrompt, prompt),
         {
+          harness: name,
           model: selection,
           appliedEffort,
           taskId: config.taskId,
@@ -630,7 +704,7 @@ export class CursorAdapter implements ProviderAdapter {
       );
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
-      throw new Error(scrubSecrets(`cursor agent create failed: ${errorMessage(error)}`));
+      return refusedSession(`${name} agent create failed: ${failureText(error)}`);
     }
   }
 

@@ -49,6 +49,8 @@ export interface LiveValidationResult {
   latency_ms: number;
   /** No free live check exists for this credential (cloud routes): report presence only. */
   skipped?: boolean;
+  /** The key can never run a task, whatever its HTTP status. */
+  rejected?: boolean;
 }
 
 export async function timedFetch(
@@ -157,6 +159,32 @@ export function checkMistralApiKey(
     { headers: { Authorization: `Bearer ${apiKey}` } },
     options,
   );
+}
+
+/**
+ * `Cursor.models.list()`: no REST endpoint is documented for a user key, and
+ * this call runs no inference. An account without a paid plan fails it with
+ * code `plan_required`.
+ */
+export async function checkGrokBuildKey(apiKey: string): Promise<LiveValidationResult> {
+  const startedAt = Date.now();
+  const { Cursor } = await import("@cursor/sdk");
+  try {
+    await Cursor.models.list({ apiKey });
+    return { ok: true, latency_ms: Date.now() - startedAt };
+  } catch (error) {
+    const { code, status, message } = error as Error & { code?: string; status?: number };
+    return {
+      ok: false,
+      error:
+        code === "plan_required"
+          ? "This Grok Build account has no paid plan."
+          : scrubSecrets(`Grok Build rejected the key: ${message}`),
+      httpStatus: status,
+      rejected: code === "plan_required",
+      latency_ms: Date.now() - startedAt,
+    };
+  }
 }
 
 /** Fetch a key-authenticated GET and normalize it into a `LiveValidationResult`. */
@@ -338,6 +366,8 @@ export async function checkProviderPoolKey(
         return await checkDeepSeekApiKey(apiKey, options);
       case "XAI_API_KEY":
         return await checkXaiApiKey(apiKey, options);
+      case "GROK_BUILD_API_KEY":
+        return await checkGrokBuildKey(apiKey);
       case "GEMINI_API_KEY":
         return await checkGeminiApiKey(apiKey, options);
       case "MISTRAL_API_KEY":

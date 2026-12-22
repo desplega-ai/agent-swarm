@@ -1339,7 +1339,7 @@ export function normalizeCursor(ordered: DecodedRecord[]): NormalizedItem[] {
               .map((p) => `${asString(p.id)}=${asString(p.value)}`)
               .join(", ")
           : "";
-        const subtype = `cursor · ${asString(model.id) ?? "?"}${params ? ` · ${params}` : ""}`;
+        const subtype = `${asString(ev.provider) ?? "cursor"} · ${asString(model.id) ?? "?"}${params ? ` · ${params}` : ""}`;
         items.push(
           makeItem(d, "lifecycle", {
             role: "system",

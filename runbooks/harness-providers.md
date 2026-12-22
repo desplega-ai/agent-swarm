@@ -16,7 +16,7 @@ Operational rules for editing or adding harness providers (claude, codex, openco
 | DeepSeek Harness | `dsh` | `DshAdapter` | Spawns `dsh --profile headless --json` per task; OpenRouter or direct DeepSeek API. See [DeepSeek Harness](#deepseek-harness-dsh) below |
 | Amp | `amp` | `AmpAdapter` | Spawns `amp -x --stream-json --stream-json-input` per task; `AMP_API_KEY`; every thread is stored on ampcode.com. See [Amp](#amp-amp) below |
 | Cursor | `cursor` | `CursorAdapter` | In-process `@cursor/sdk` local runtime; inference on Cursor's hosted models with `CURSOR_API_KEY`. See [Cursor](#cursor-cursor) below |
-| Grok | `grok` | `GrokAdapter` | xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`) on the shared ACP client; `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models. See [Grok](#grok-grok) below |
+| Grok | `grok` | `GrokAdapter` | Grok Build plan (`GROK_BUILD_API_KEY`): in-process `@cursor/sdk`, shared with `CursorAdapter`. API keys: xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`) on the shared ACP client; `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models. See [Grok](#grok-grok) below |
 | fx | `fx` | `FxAdapter` | Vercel Labs' fx as an ACP server (`fx acp`) on the shared ACP client; `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `AI_GATEWAY_API_KEY` by model route. See [fx](#fx-fx) below |
 
 ## Subscription-first credentials
@@ -181,8 +181,45 @@ on `pi`, `opencode` and the ACP `opencode` target only; `claude` and `codex` rej
 
 ## Grok (`grok`)
 
-Set `HARNESS_PROVIDER=grok` and `XAI_API_KEY` (or `OPENROUTER_API_KEY` for `openrouter/<id>` models). `grok agent stdio` is a spec ACP
-server, so `GrokAdapter` is a thin wrapper over `ACPAdapter` with a fixed `grok`
+`grokRoute(model, env)` in `src/utils/credentials.ts` picks the key and the
+model of a session. Pool selection, the runner, the dependency preflight and
+`GrokAdapter` all call it, so change the routing only there.
+
+### Grok Build plan (`GROK_BUILD_API_KEY`)
+
+- **Session.** `new CursorAdapter({ name: "grok", keyVar: "GROK_BUILD_API_KEY" })`:
+  Grok Build is Cursor renamed, on the same `@cursor/sdk`. A change to
+  `cursor-adapter.ts` changes both harnesses. No Grok CLI is needed.
+- **Traits.** `GrokAdapter.traits` is a getter. The runner sets the non-secret
+  `GROK_PLAN_CONNECTED` flag when the env holds a plan key, because the prompt
+  is built before a session has its env. Steering support follows the task's
+  `credentialKeyType` (`supportedModesForTask` in `src/be/steering.ts`).
+- **Models.** An account lists `grok-4.7`, `grok-4.6`, `grok-4.5` and
+  `composer-2.5`, not `grok-4.3` or `grok-4.20-*` (checked 2026-12-22 with
+  `Cursor.models.list()`). `GROK_PLAN_MODEL` maps the tier defaults;
+  API-only ids stay on `XAI_API_KEY`. `withGrokPlanParams` sends Fast off and
+  256k context, because the account defaults use up the plan faster.
+- **Sign-in.** `src/http/grok-build-auth.ts` runs `Cursor.auth.login()` on the
+  API server with `openBrowser: false` and `store: null`. It polls the
+  provider, so there is no callback URL. The minted key goes through
+  `checkPoolKey` and `appendPoolKeys` and never into a response. Flows live in
+  memory: an API restart ends them as `expired`. A cancelled or refused
+  sign-in can leave an unused key at the provider until its 90 days end.
+- **Expiry.** `api_key_status.expiresAt` holds the minted key's end.
+  `getAvailableKeyIndices` never hands out an expired key. A pasted key has no
+  known expiry.
+- **Cooldown.** A `RateLimitError` becomes a `[rate-limit]` failure, and a
+  refused `Agent.create` settles as a failed session, so the runner benches the
+  key and asks for the profile fallback. Two "Invalid User API Key" failures
+  bench it as an auth failure. The text of a real plan-limit error is not
+  recorded yet: check the bench when you first see one.
+- **Test.** `bun run e2e --only grok-build-auth` drives the real SDK against a
+  loopback mock (`CURSOR_BACKEND_URL`, `CURSOR_WEBSITE_URL`).
+
+### API keys (`XAI_API_KEY`, `OPENROUTER_API_KEY`)
+
+`grok agent stdio` is a spec ACP
+server, so this route is a thin wrapper over `ACPAdapter` with a fixed `grok`
 target profile (`grokTargetProfile` in `src/providers/acp-targets.ts`) and
 `provider: "grok"` on `session_init` and `CostData`. `grok` is not an operator
 `ACP_TARGET`.
@@ -228,15 +265,15 @@ is absent. `GROK_BINARY` selects a trusted preinstalled executable.
   an `xai` id (bare, or `xai/` which the adapter drops), `openrouter/<id>` or
   `latest:openrouter/...` passes; another vendor's id, namespace or alias is
   refused, so an Anthropic or OpenAI task never reaches the xAI endpoint.
-- **Credentials.** Readiness is `XAI_API_KEY` or `OPENROUTER_API_KEY`; Test
+- **Credentials.** Readiness is any of the three keys; Test
   connection is `GET https://api.x.ai/v1/models` (OpenRouter's `/models` when
   only that key is set). `session/new` without a valid key answers
   `-32000 Authentication required` (verified), which the adapter reports as
   "Grok rejected the credentials (XAI_API_KEY invalid or missing)".
 - **Steering and resume.** None: `steerModes: []`, `canResume` false.
 
-Not covered: the SuperGrok OAuth pool (`grok login --device-auth`), which needs
-the CLI's `auth.json` refresh behaviour measured first. The adapter tests replay
+Not covered: a SuperGrok login (`grok login --device-auth`), which needs the
+CLI's `auth.json` refresh behaviour measured first. The adapter tests replay
 a recorded live session (`src/tests/fixtures/grok/`).
 
 ## fx (`fx`)

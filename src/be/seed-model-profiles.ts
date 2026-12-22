@@ -70,6 +70,7 @@ export const RETIRED_TIER_SEEDS: Partial<
     ]),
   ),
   cursor: { smol: ["gpt-5.4-mini"] },
+  grok: { smol: ["grok-build-0.1"] },
 };
 
 function seedDescription(harness: ProviderName, tier: ModelTier): string {

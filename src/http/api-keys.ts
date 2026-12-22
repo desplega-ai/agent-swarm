@@ -513,6 +513,8 @@ const ApiKeyStatusSchema = z.object({
   lastAuthFailureAt: z.string().nullable(),
   lastValidationError: z.string().nullable(),
   lastValidationFailedAt: z.string().nullable(),
+  /** When the provider stops accepting the key; null when no expiry is known. */
+  expiresAt: z.string().nullable(),
   /** Derived, readable view of any rejected model-scoped window (Fable/Opus/Sonnet) on this key. */
   modelLimits: z.array(
     z.object({

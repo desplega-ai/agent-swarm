@@ -59,6 +59,7 @@ import {
   isCodexOAuthConfigKey,
 } from "../providers/codex-oauth/env-keys.js";
 import { loadAllCodexOAuthSlots } from "../providers/codex-oauth/storage.js";
+import { GROK_PLAN_CONNECTED_ENV } from "../providers/grok-adapter.ts";
 import {
   type CostData,
   createProviderAdapter,
@@ -108,6 +109,7 @@ import { getContextWindowSize } from "../utils/context-window.ts";
 import {
   CredentialAllowlistError,
   type CredentialSelection,
+  grokRoute,
   KeySpendCapError,
   ModelWindowExhaustedError,
   normalizeProviderKeyAliases,
@@ -1179,6 +1181,11 @@ export async function fetchResolvedEnv(
       console.warn(`[env-reload] Could not fetch config, using current env: ${error}`);
     }
   }
+  env[GROK_PLAN_CONNECTED_ENV] = env.GROK_BUILD_API_KEY?.trim() ? "1" : undefined;
+  // A profile pinned to xAI API keys keeps that route: the plan would win over it.
+  // Blank, not deleted: adapters merge this env over process.env.
+  const pinnedKeys = sessionContext?.credentialAllowlist;
+  if (pinnedKeys?.XAI_API_KEY && !pinnedKeys.GROK_BUILD_API_KEY) env.GROK_BUILD_API_KEY = "";
 
   // Registry key aliases (`HELMCODE_API_NAN` for `NAN_API_KEY`) are copied
   // into their canonical var once here, so pooling, credential checks, pi's
@@ -1475,6 +1482,8 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   // `checkAntigravityCredentials` read them from process.env at boot.
   CODEX_OAUTH_POOL_SLOTS_ENV,
   ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV,
+  // `GrokAdapter.traits` reads it before each task's prompt is built.
+  GROK_PLAN_CONNECTED_ENV,
   // The worktree reaper reads these on every call (resolveWorktreeReaperConfig).
   "WORKTREE_REAPER_MODE",
   "WORKTREE_TTL_HOURS",
@@ -2627,9 +2636,14 @@ export async function reportKeyCompletionOutcome(opts: {
           failureReason,
         ),
     );
+  // Cursor's 401 text for a revoked, expired or mistyped key.
+  const isGrokBuildAuthFailure =
+    credential.keyType === "GROK_BUILD_API_KEY" &&
+    /invalid user api key/i.test(failureReason ?? "");
   if (
     (credential.keyType === "CODEX_OAUTH" && isCodexAuthFailureReason(failureReason)) ||
-    isAntigravityAuthFailure
+    isAntigravityAuthFailure ||
+    isGrokBuildAuthFailure
   ) {
     await reportKeyAuthFailure(
       apiUrl,
@@ -5614,9 +5628,14 @@ export async function spawnProviderProcess(
     : await resolveSubscriptionFirst(adapter.name, spawnModel.model, (poolOnly) =>
         resolveCodexOAuthCredentialInfo(opts.apiUrl, opts.apiKey, { poolOnly }),
       );
-  const model = subscription.model;
+  // A Grok Build plan serves other models than the xAI API (`grokRoute`).
+  const grok = adapter.name === "grok" ? grokRoute(subscription.model, freshEnv) : undefined;
+  const model = grok?.keyVar === "GROK_BUILD_API_KEY" ? grok.model : subscription.model;
   if (model !== spawnModel.model) {
-    console.log(`[${opts.role}] ${spawnModel.model} runs on the ChatGPT subscription as ${model}`);
+    const plan = grok ? "Grok Build plan" : "ChatGPT subscription";
+    console.log(
+      `[${opts.role}] ${spawnModel.model || "the default model"} runs on the ${plan} as ${model}`,
+    );
   }
   const oauthSelection: CredentialSelection | undefined = subscription.oauthInfo?.selection;
   // True only when `oauthSelection` came from an actual `codex_oauth_<n>`

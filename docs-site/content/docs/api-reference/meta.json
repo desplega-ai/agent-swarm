@@ -26,6 +26,7 @@
     "fs",
     "favorites",
     "github",
+    "grok-build",
     "heartbeat",
     "improvements",
     "inbox-state",

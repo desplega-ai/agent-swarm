@@ -38,6 +38,8 @@ export const PoolKeySchema = z.object({
   rateLimitedUntil: z.string().nullable(),
   /** Set with `spend_capped`: the provider spend limit the key hit. */
   spendCap: SpendCapSchema.nullable(),
+  /** When the provider stops accepting the key; null when no expiry is known. */
+  expiresAt: z.string().nullable(),
 });
 export type PoolKey = z.infer<typeof PoolKeySchema>;
 export const PoolKeysResponseSchema = z.object({
@@ -130,9 +132,9 @@ const deletePoolKey = route({
   },
 });
 
-const ENV_POOL_ERROR = "These keys come from the deployment env. Change them there.";
+export const ENV_POOL_ERROR = "These keys come from the deployment env. Change them there.";
 
-async function readPool(key: string) {
+export async function readPool(key: string) {
   const [row] = await getSwarmConfigs({ scope: "global", key });
   const envValue = getDeploymentEnvValue(key);
   const source = row ? "stored" : envValue ? "env" : "none";
@@ -151,7 +153,9 @@ async function poolResponse(key: string): Promise<PoolKeysResponse> {
     keys: pool.members.map((member, index) => {
       const suffix = member.slice(-5);
       const row = statuses.find((status) => status.keySuffix === suffix);
-      const rejected = !!row?.lastValidationFailedAt;
+      const expiresAt = row?.expiresAt ?? null;
+      const expired = !!expiresAt && Date.parse(expiresAt) <= Date.now();
+      const rejected = expired || !!row?.lastValidationFailedAt;
       const limited =
         row?.status === "rate_limited" &&
         !!row.rateLimitedUntil &&
@@ -169,10 +173,15 @@ async function poolResponse(key: string): Promise<PoolKeysResponse> {
               : row
                 ? "ok"
                 : "unchecked",
-        error: rejected ? scrubSecrets(row?.lastValidationError) || null : null,
-        checkedAt: rejected ? row!.lastValidationFailedAt : (row?.updatedAt ?? null),
+        error: expired
+          ? "This key expired."
+          : rejected
+            ? scrubSecrets(row?.lastValidationError) || null
+            : null,
+        checkedAt: row?.lastValidationFailedAt ?? row?.updatedAt ?? null,
         rateLimitedUntil: row?.rateLimitedUntil ?? null,
         spendCap,
+        expiresAt,
       };
     }),
   };
@@ -205,6 +214,77 @@ async function savePool(key: string, members: string[], row: SwarmConfig | undef
     envPath: row?.envPath ?? null,
     exportToEnv: row?.exportToEnv,
   });
+  return null;
+}
+
+export async function checkPoolKey(
+  key: string,
+  member: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<PoolKeyCheck> {
+  try {
+    const probe = await checkProviderPoolKey(key, member, env);
+    return {
+      suffix: member.slice(-5),
+      result: probe.skipped
+        ? "not_tested"
+        : probe.ok
+          ? "verified"
+          : probe.httpStatus === 401 || probe.rejected
+            ? "rejected"
+            : "not_tested",
+      httpStatus: probe.httpStatus ?? null,
+      error: scrubSecrets(probe.error?.replaceAll(member, "[REDACTED]")) || null,
+    };
+  } catch {
+    return {
+      suffix: member.slice(-5),
+      result: "not_tested",
+      httpStatus: null,
+      error: "The provider check did not complete.",
+    };
+  }
+}
+
+/** Append checked keys to the stored pool. `checks` has one entry per addition, in order. */
+export async function appendPoolKeys(
+  key: string,
+  additions: string[],
+  checks: PoolKeyCheck[],
+  expiresAt?: string,
+): Promise<{ error: string; status: number } | null> {
+  const result = await getStorage().transaction(async () => {
+    const current = await readPool(key);
+    if (current.source === "env") return { error: ENV_POOL_ERROR, status: 409 };
+    const duplicate = duplicateError(current.members, additions);
+    if (duplicate) return { error: duplicate, status: 409 };
+    const members = [...current.members, ...additions];
+    const error = await savePool(key, members, current.row);
+    if (error) return { error, status: 400 };
+    await recordKeyValidation(
+      key,
+      checks.flatMap((check, index) =>
+        check.result === "verified"
+          ? [
+              {
+                keyIndex: current.members.length + index,
+                keySuffix: check.suffix,
+                ok: true,
+                expiresAt,
+              },
+            ]
+          : [],
+      ),
+      "global",
+      null,
+      { retireAbsent: false },
+    );
+    return { value: members.join(",") };
+  });
+  if (result.error !== undefined) {
+    return { error: scrubSecrets(result.error), status: result.status };
+  }
+  await runConfigWriteSideEffects("global", key, result.value);
   return null;
 }
 
@@ -271,68 +351,24 @@ export async function handlePoolKeys(
       const [row] = await getSwarmConfigs({ scope: "global", key: baseUrlKey });
       if (row) env[baseUrlKey] = row.value;
     }
-    const checks = await Promise.all(
-      additions.map(async (member): Promise<PoolKeyCheck> => {
-        try {
-          const probe = await checkProviderPoolKey(key, member, env);
-          return {
-            suffix: member.slice(-5),
-            result: probe.skipped
-              ? "not_tested"
-              : probe.ok
-                ? "verified"
-                : probe.httpStatus === 401
-                  ? "rejected"
-                  : "not_tested",
-            httpStatus: probe.httpStatus ?? null,
-            error: scrubSecrets(probe.error?.replaceAll(member, "[REDACTED]")) || null,
-          };
-        } catch {
-          return {
-            suffix: member.slice(-5),
-            result: "not_tested",
-            httpStatus: null,
-            error: "The provider check did not complete.",
-          };
-        }
-      }),
-    );
+    const checks = await Promise.all(additions.map((member) => checkPoolKey(key, member, env)));
     const rejected = checks.find((check) => check.result === "rejected");
     if (rejected) {
       addPoolKeys.respond(res, 422, {
         error: scrubSecrets(
-          `The key ending ${rejected.suffix} was rejected (HTTP 401). Nothing was saved.`,
+          rejected.httpStatus === 401
+            ? `The key ending ${rejected.suffix} was rejected (HTTP 401). Nothing was saved.`
+            : `${rejected.error} Nothing was saved.`,
         ),
         checks,
       });
       return true;
     }
-    const result = await getStorage().transaction(async () => {
-      const current = await readPool(key);
-      if (current.source === "env") return { error: ENV_POOL_ERROR, status: 409 };
-      const duplicate = duplicateError(current.members, additions);
-      if (duplicate) return { error: duplicate, status: 409 };
-      const members = [...current.members, ...additions];
-      const error = await savePool(key, members, current.row);
-      if (error) return { error, status: 400 };
-      await recordKeyValidation(
-        key,
-        checks.flatMap((check, index) =>
-          check.result === "verified"
-            ? [{ keyIndex: current.members.length + index, keySuffix: check.suffix, ok: true }]
-            : [],
-        ),
-        "global",
-        null,
-        { retireAbsent: false },
-      );
-      return { value: members.join(",") };
-    });
-    if ("error" in result) {
-      jsonError(res, scrubSecrets(result.error), result.status);
+    const failure = await appendPoolKeys(key, additions, checks);
+    if (failure) {
+      jsonError(res, failure.error, failure.status);
       return true;
     }
-    await runConfigWriteSideEffects("global", key, result.value);
     addPoolKeys.respond(res, 200, { ...(await poolResponse(key)), checks });
     return true;
   }

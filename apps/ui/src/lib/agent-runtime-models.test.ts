@@ -5,6 +5,7 @@ import {
   effortLevelsFor,
   type LiveModelsCatalog,
   modelGroupsForHarness,
+  pickDefaultModelForHarness,
 } from "./agent-runtime-models";
 import { loadModelsSnapshot } from "./models-snapshot";
 
@@ -33,6 +34,26 @@ describe("Pi worker model picker", () => {
       ["openrouter/acme/available"],
     ).find((group) => group.provider === "OpenRouter")?.models;
     expect(models?.map((model) => model.id)).toEqual(["openrouter/acme/available"]);
+  });
+});
+
+describe("Grok picker credentials", () => {
+  test.each([
+    [{ XAI_API_KEY: true }, "grok-4.3", ["Grok", "xAI API"]],
+    [{ GROK_BUILD_API_KEY: true }, "grok-4.5", ["Grok", "Grok subscription"]],
+    [
+      { GROK_BUILD_API_KEY: true, XAI_API_KEY: true },
+      "grok-4.3",
+      ["Grok", "Grok subscription", "xAI API"],
+    ],
+    [{}, "grok-4.3", []],
+  ] as const)("presence %j defaults to %s", (presence, model, enabled) => {
+    const groups = modelGroupsForHarness("grok", [], presence);
+    expect(pickDefaultModelForHarness("grok", groups)).toBe(model);
+    expect(groups.filter((g) => g.enabled).map((g) => g.provider)).toEqual([...enabled]);
+    // A plan serves no 4.3, so the picker names the model that runs instead.
+    const label = groups.flatMap((g) => g.models).find((m) => m.id === "grok-4.3")?.label;
+    expect(label?.includes("runs as Grok 4.5")).toBe("GROK_BUILD_API_KEY" in presence);
   });
 });
 

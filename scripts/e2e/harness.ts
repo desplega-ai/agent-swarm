@@ -24,8 +24,8 @@ const DEFAULT_MODELS: Record<string, string> = {
   amp: "low",
   // The cheapest model Cursor.models.list() offers our account.
   cursor: "gpt-5.4-nano",
-  // xAI's cheapest model (`grok models` with an API key).
-  grok: "grok-build-0.1",
+  // xAI's cheapest model since `grok-build-0.1` retired.
+  grok: "grok-4.3",
   // The cheapest OpenRouter model verified live under fx 0.0.15.
   fx: "openrouter/openai/gpt-5-mini",
   // The generic ACP provider on its opencode target (`opencode acp`).
@@ -64,7 +64,13 @@ const PROVIDER_CREDENTIAL_KEYS = {
   amp: { keys: ["AMP_API_KEY", "AMP_BINARY"], fallbackKeys: [] },
   cursor: { keys: ["CURSOR_API_KEY"], fallbackKeys: [] },
   grok: {
-    keys: ["XAI_API_KEY", "GROK_BINARY", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"],
+    keys: [
+      "GROK_BUILD_API_KEY",
+      "XAI_API_KEY",
+      "GROK_BINARY",
+      "OPENROUTER_API_KEY",
+      "OPENROUTER_BASE_URL",
+    ],
     fallbackKeys: [],
   },
   fx: { keys: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"], fallbackKeys: [] },
@@ -195,6 +201,8 @@ function requireCredential(provider: string): void {
     );
   } else if (provider === "cursor") {
     expect(process.env.CURSOR_API_KEY, "Cursor requires CURSOR_API_KEY");
+  } else if (provider === "grok" && process.env.GROK_BUILD_API_KEY) {
+    // A Grok Build plan runs on the SDK: no grok executable. Name a plan model in E2E_MODEL_GROK.
   } else if (provider === "grok") {
     const key = modelFor(provider).startsWith("openrouter/") ? "OPENROUTER_API_KEY" : "XAI_API_KEY";
     expect(process.env[key], `Grok requires ${key} for the selected model`);

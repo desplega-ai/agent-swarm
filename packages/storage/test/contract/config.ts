@@ -447,8 +447,9 @@ export function configContract(engine: ContractEngine): void {
       });
       expect(await repo.setKeyName(ref("k1"), "main", T1)).toBe(1);
       expect(await repo.setKeyName(ref("k1", "agent", "a"), "main", T1)).toBe(0);
+      expect(await repo.setKeyExpiry(ref("k1"), T1, T1)).toBe(1);
       const [row] = await repo.listKeyStatuses({ keyType: "CT_TYPE" });
-      expect(row).toMatchObject({ name: "main", keyIndex: 2, updatedAt: T1 });
+      expect(row).toMatchObject({ name: "main", keyIndex: 2, updatedAt: T1, expiresAt: T1 });
     });
 
     test("validation results: store, clear in every scope, retire absent", async () => {
@@ -513,6 +514,7 @@ export function configContract(engine: ContractEngine): void {
         authFailureSeq: 0,
         lastValidationFailedAt: null,
         spendCap: null,
+        expiresAt: null,
       });
     });
 

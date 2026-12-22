@@ -317,23 +317,23 @@ export const CURSOR_MODELS = [
   "gpt-5.4-nano",
   "gemini-3.5-flash",
   "gemini-3.8-flash",
-  "grok-4.6",
-] as const;
-
-/**
- * The xAI text models the Grok CLI lists for an API key (`grok models`),
- * minus `grok-4.20-multi-agent-0309`, which takes no client tools. The
- * account's own list can hold more, so a custom id still goes through.
- */
-export const GROK_MODELS = [
   "grok-4.7",
   "grok-4.6",
   "grok-4.5",
-  "grok-4.3",
-  "grok-4.20-0309-reasoning",
-  "grok-4.20-0309-non-reasoning",
-  "grok-build-0.1",
 ] as const;
+
+/** The Grok models both a Grok Build plan and an xAI API key serve. */
+const GROK_SHARED_MODELS = ["grok-4.7", "grok-4.6", "grok-4.5"];
+
+/** Grok Build's own model, on a plan only. */
+const GROK_PLAN_MODELS = ["composer-2.5"];
+
+/**
+ * The other xAI text models the Grok CLI lists for an API key (`grok models`),
+ * minus `grok-4.20-multi-agent-0309`, which takes no client tools. The
+ * account's own list can hold more, so a custom id still goes through.
+ */
+const GROK_API_MODELS = ["grok-4.3", "grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning"];
 
 /**
  * The models dsh's DeepSeek-direct route serves out of the box (its bundled
@@ -884,9 +884,10 @@ function dshModelGroups(
 }
 
 /**
- * xAI models bill to XAI_API_KEY; `openrouter/<id>` models run through the
- * Grok CLI as OpenAI-compatible models on OPENROUTER_API_KEY. See
- * `src/providers/grok-adapter.ts`.
+ * A Grok Build plan (GROK_BUILD_API_KEY) wins over XAI_API_KEY for the models
+ * both serve; `openrouter/<id>` models run through the Grok CLI as
+ * OpenAI-compatible models on OPENROUTER_API_KEY. See `grokRoute` in
+ * `src/utils/credentials.ts`.
  */
 function grokModelGroups(
   configs: SwarmConfig[] | undefined,
@@ -908,25 +909,44 @@ function grokModelGroups(
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const xai = runtimeSectionModels("xai", liveCatalog);
-  const models: ModelOption[] = GROK_MODELS.map((id) => {
-    const m = xai[id];
-    return {
-      id,
-      label: m ? (modelDisplayName(m.name) ?? id) : id,
-      provider: "xAI",
-      providerId: null,
-      requiredKey: "XAI_API_KEY",
-      ...(m ? catalogFacts(m) : {}),
-      reasoningLevels: m ? reasoningLevelsFor("grok", id, m) : [],
-    };
+  const hasPlan = hasRuntimeCredential("GROK_BUILD_API_KEY", configs, envPresence);
+  const hasApiKey = hasRuntimeCredential("XAI_API_KEY", configs, envPresence);
+  const group = (
+    provider: string,
+    ids: string[],
+    requiredKey: string,
+    enabled: boolean,
+  ): ModelGroup => ({
+    provider,
+    requiredKey,
+    enabled,
+    models: ids.map((id) => {
+      const m = xai[id];
+      // The xAI catalog has no Composer row.
+      const label =
+        (m && modelDisplayName(m.name)) ?? (id === "composer-2.5" ? "Composer 2.5" : id);
+      return {
+        id,
+        // A plan does not serve 4.3, the tier default (`GROK_PLAN_MODEL` in src/utils/credentials.ts).
+        label:
+          hasPlan && id === FALLBACK_MODEL.grok ? `${label} (runs as Grok 4.5 on the plan)` : label,
+        provider,
+        providerId: null,
+        requiredKey,
+        ...(m ? catalogFacts(m) : {}),
+        reasoningLevels: m ? reasoningLevelsFor("grok", id, m) : [],
+      };
+    }),
   });
   return [
-    {
-      provider: "xAI",
-      models,
-      requiredKey: "XAI_API_KEY",
-      enabled: hasRuntimeCredential("XAI_API_KEY", configs, envPresence),
-    },
+    group(
+      "Grok",
+      GROK_SHARED_MODELS,
+      hasPlan ? "GROK_BUILD_API_KEY" : "XAI_API_KEY",
+      hasPlan || hasApiKey,
+    ),
+    group("Grok subscription", GROK_PLAN_MODELS, "GROK_BUILD_API_KEY", hasPlan),
+    group("xAI API", GROK_API_MODELS, "XAI_API_KEY", hasApiKey),
     {
       provider: openrouterMeta.label,
       models: openrouter,
@@ -1407,7 +1427,10 @@ export function pickDefaultModelForHarness(
     FALLBACK_MODEL[harness] ||
     (harness === "claude" ? (anthropicShortnameToId(liveCatalog).opus ?? "") : "");
   const enabled = groups.filter((g) => g.enabled);
-  if (enabled.some((g) => g.models.some((m) => m.id === preferred))) return preferred;
+  // On a Grok Build plan alone, the worker's own default is 4.5.
+  const defaults = harness === "grok" ? [preferred, "grok-4.5"] : [preferred];
+  const listed = defaults.find((id) => enabled.some((g) => g.models.some((m) => m.id === id)));
+  if (listed) return listed;
   const first = enabled.find((group) => group.models.length > 0)?.models;
   return (first?.find((m) => !m.status) ?? first?.[0])?.id ?? (harness === "pi" ? "" : preferred);
 }

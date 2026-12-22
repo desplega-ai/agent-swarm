@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   fxModelRoute,
+  normalizeGrokModel,
   openAICompatibleProviders,
   providerForKeyVar,
   providerForModel,
@@ -21,6 +22,7 @@ export const CREDENTIAL_POOL_VARS = [
   "DEEPSEEK_API_KEY",
   "AMP_API_KEY",
   "CURSOR_API_KEY",
+  "GROK_BUILD_API_KEY",
   "XAI_API_KEY",
   "ANTIGRAVITY_OAUTH",
   "GEMINI_API_KEY",
@@ -65,7 +67,7 @@ export const PROVIDER_CREDENTIAL_VARS: Record<string, readonly string[]> = {
   dsh: ["OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"],
   amp: ["AMP_API_KEY"],
   cursor: ["CURSOR_API_KEY"],
-  grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
+  grok: ["GROK_BUILD_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
   antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
   opencode: ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
@@ -85,6 +87,38 @@ export const PROVIDER_CREDENTIAL_VARS: Record<string, readonly string[]> = {
  */
 const SLASH_MODEL_PROVIDERS = new Set(["opencode", "pi"]);
 
+/** xAI ids served on the API only: a Grok Build account does not list them (checked 2026-12-22). */
+const GROK_API_ONLY_MODEL = /^grok-(4\.3|4\.20|build)(-|$)/;
+
+/** The grok tier defaults a Grok Build plan does not serve, and the plan model that runs instead. */
+const GROK_PLAN_MODEL: Record<string, string> = {
+  // No model set: the regular tier.
+  "": "grok-4.5",
+  "grok-build-0.1": "composer-2.5",
+  "grok-4.3": "grok-4.5",
+};
+
+/**
+ * The key and model one grok session uses. Pool selection, the runner and
+ * `GrokAdapter` all read this, so the picked key and the session never
+ * disagree. A Grok Build plan wins over the xAI API key, as a ChatGPT
+ * subscription does over `OPENAI_API_KEY`; an API-only id keeps the xAI key.
+ */
+export function grokRoute(
+  model: string,
+  env: Record<string, string | undefined>,
+): {
+  keyVar: "GROK_BUILD_API_KEY" | "XAI_API_KEY" | "OPENROUTER_API_KEY";
+  model: string;
+} {
+  const id = normalizeGrokModel(model);
+  if (id.startsWith("openrouter/")) return { keyVar: "OPENROUTER_API_KEY", model: id };
+  if (!env.GROK_BUILD_API_KEY?.trim()) return { keyVar: "XAI_API_KEY", model: id };
+  const planModel = GROK_PLAN_MODEL[id];
+  if (planModel) return { keyVar: "GROK_BUILD_API_KEY", model: planModel };
+  return { keyVar: GROK_API_ONLY_MODEL.test(id) ? "XAI_API_KEY" : "GROK_BUILD_API_KEY", model: id };
+}
+
 /**
  * Given a provider and model string, return the credential vars that are
  * actually relevant. This implements the harness × model matrix constraint:
@@ -96,17 +130,24 @@ const SLASH_MODEL_PROVIDERS = new Set(["opencode", "pi"]);
  *   the model targets a direct API → keep all creds including OPENAI_API_KEY.
  *
  * All other providers return their static list unchanged.
+ *
+ * `env` narrows grok to the one key its route uses ({@link grokRoute}).
+ * Without it, grok returns every key that can serve the model.
  */
-export function getModelAwareCredentialVars(provider: string, model?: string): readonly string[] {
+export function getModelAwareCredentialVars(
+  provider: string,
+  model?: string,
+  env?: Record<string, string | undefined>,
+): readonly string[] {
   const base = PROVIDER_CREDENTIAL_VARS[provider];
   if (!base) return CREDENTIAL_POOL_VARS;
   // dsh has exact prefix routing; the generic slash rule only filters OpenAI keys.
   if (provider === "dsh" && model) {
     return model.startsWith("openrouter/") ? ["OPENROUTER_API_KEY"] : ["DEEPSEEK_API_KEY"];
   }
-  // grok routes `openrouter/<id>` to OpenRouter and every other model to xAI.
-  if (provider === "grok" && model) {
-    return model.startsWith("openrouter/") ? ["OPENROUTER_API_KEY"] : ["XAI_API_KEY"];
+  if (provider === "grok" && (model || env?.GROK_BUILD_API_KEY?.trim())) {
+    const withPlan = grokRoute(model ?? "", env ?? { GROK_BUILD_API_KEY: "any" }).keyVar;
+    return env || withPlan !== "GROK_BUILD_API_KEY" ? [withPlan] : [withPlan, "XAI_API_KEY"];
   }
   // fx routes by namespace (`src/utils/fx-models.ts`); each route reads one key.
   if (provider === "fx" && model) {
@@ -155,6 +196,7 @@ export function deriveProviderFromKeyType(keyType: string): string {
       return "amp";
     case "CURSOR_API_KEY":
       return "cursor";
+    case "GROK_BUILD_API_KEY":
     case "XAI_API_KEY":
       return "grok";
     case "ANTIGRAVITY_OAUTH":
@@ -639,7 +681,7 @@ export async function resolveCredentialPools(
   },
 ): Promise<CredentialSelection[]> {
   const providerVars = opts?.provider
-    ? getModelAwareCredentialVars(opts.provider, opts.model)
+    ? getModelAwareCredentialVars(opts.provider, opts.model, env)
     : CREDENTIAL_POOL_VARS;
 
   const modelFamily = modelFamilyOf(opts?.model);

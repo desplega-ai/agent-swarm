@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalizeGrokModel } from "@desplega/model-catalog";
+import { grokRoute, PROVIDER_CREDENTIAL_VARS } from "../utils/credentials";
 import {
   getOpenRouterAttributionHeaders,
   getOpenRouterBaseUrl,
@@ -10,6 +10,7 @@ import {
 import { registerVolatileSecret } from "../utils/secret-scrubber";
 import { ACPAdapter } from "./acp-adapter";
 import { grokTargetProfile, isGrokOpenRouterModel } from "./acp-targets";
+import { CursorAdapter } from "./cursor-adapter";
 import type {
   CredStatus,
   ProviderAdapter,
@@ -18,26 +19,35 @@ import type {
   ProviderTraits,
 } from "./types";
 
+const GROK_KEY_VARS = PROVIDER_CREDENTIAL_VARS.grok ?? [];
+
 /**
- * The xAI Grok CLI (`@xai-official/grok`) on the swarm's ACP client:
- * `grok agent --no-leader stdio` is an ACP server, so spawn, swarm MCP
- * injection, permissions, event translation and cost all come from
- * {@link ACPAdapter}. This adapter adds the per-session `GROK_HOME`.
+ * Grok on two routes, picked per session by `grokRoute`:
  *
- * Auth is `XAI_API_KEY` for xAI models, or `OPENROUTER_API_KEY` for an
- * `openrouter/<id>` model, which runs as an OpenAI-compatible BYOK model. A
- * SuperGrok OAuth pool needs the CLI's `auth.json` refresh behaviour measured
- * first (issue #1952 follow-up).
+ * - A Grok Build plan (`GROK_BUILD_API_KEY`) runs on `@cursor/sdk`, through
+ *   {@link CursorAdapter}: Grok Build is the new name of Cursor.
+ * - `XAI_API_KEY`, or `OPENROUTER_API_KEY` for an `openrouter/<id>` model
+ *   (OpenAI-compatible BYOK), runs the xAI Grok CLI (`@xai-official/grok`) on
+ *   the swarm's ACP client: `grok agent --no-leader stdio` is an ACP server,
+ *   so spawn, swarm MCP injection, permissions, event translation and cost all
+ *   come from {@link ACPAdapter}. This adapter adds the per-session `GROK_HOME`.
  */
 export function checkGrokCredentials(env: Record<string, string | undefined>): CredStatus {
-  return env.XAI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim()
+  return GROK_KEY_VARS.some((key) => env[key]?.trim())
     ? { ready: true, missing: [], satisfiedBy: "env" }
     : {
         ready: false,
-        missing: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
-        hint: "Set XAI_API_KEY (console.x.ai) or OPENROUTER_API_KEY (openrouter/<id> models) for grok.",
+        missing: [...GROK_KEY_VARS],
+        hint: "Sign in with Grok Build under AI providers (GROK_BUILD_API_KEY), or set XAI_API_KEY (console.x.ai) or OPENROUTER_API_KEY (openrouter/<id> models) for grok.",
       };
 }
+
+/**
+ * Non-secret flag: this worker's env holds a Grok Build key. The runner sets it
+ * in process.env, because the prompt is built from the adapter traits before a
+ * session has its env.
+ */
+export const GROK_PLAN_CONNECTED_ENV = "GROK_PLAN_CONNECTED";
 
 /**
  * Claude Code plugins installed for the worker's own harness. Grok discovers
@@ -139,29 +149,37 @@ export const GROK_REQUIREMENTS_TOML = "allow_managed_hooks_only = true\n";
 export class GrokAdapter implements ProviderAdapter {
   readonly name = "grok";
 
-  readonly traits: ProviderTraits = {
-    hasMcp: true,
-    hasToolSearch: false,
-    // Claude skills compat stays on, so Grok lists ~/.claude/skills itself.
-    nativeSkillDiscovery: true,
-    hasLocalEnvironment: true,
-    steerModes: [],
-  };
-
+  private readonly plan = new CursorAdapter({ name: "grok", keyVar: "GROK_BUILD_API_KEY" });
   private readonly acp = new ACPAdapter({ providerName: "grok", target: grokTargetProfile });
 
+  // A getter, like pi's: the runner reads the traits again for every task.
+  get traits(): ProviderTraits {
+    if (process.env[GROK_PLAN_CONNECTED_ENV]) return this.plan.traits;
+    return {
+      hasMcp: true,
+      hasToolSearch: false,
+      // Claude skills compat stays on, so Grok lists ~/.claude/skills itself.
+      nativeSkillDiscovery: true,
+      hasLocalEnvironment: true,
+      steerModes: [],
+    };
+  }
+
   async createSession(sessionConfig: ProviderSessionConfig): Promise<ProviderSession> {
-    // `xai/<id>` is the catalog's spelling of a bare xAI id; the CLI takes the bare one.
-    const config = { ...sessionConfig, model: normalizeGrokModel(sessionConfig.model) };
-    const env = { ...process.env, ...config.env };
-    const customModel = grokOpenRouterModel(config.model, env);
-    const keyName = customModel ? "OPENROUTER_API_KEY" : "XAI_API_KEY";
+    const env = { ...process.env, ...sessionConfig.env };
+    // `route.model` is a bare id: `xai/<id>` is only the catalog's spelling.
+    const { keyVar: keyName, model } = grokRoute(sessionConfig.model, env);
+    const config = { ...sessionConfig, model };
+    if (keyName === "GROK_BUILD_API_KEY") return this.plan.createSession(config);
+    const customModel = grokOpenRouterModel(model, env);
     const apiKey = env[keyName]?.trim();
     if (!apiKey) {
       throw new Error(
         customModel
           ? `grok requires OPENROUTER_API_KEY for ${customModel.id}`
-          : "grok requires XAI_API_KEY",
+          : env.GROK_BUILD_API_KEY?.trim()
+            ? `grok requires XAI_API_KEY for ${model}: a Grok Build plan does not include it`
+            : "grok requires XAI_API_KEY",
       );
     }
     registerVolatileSecret(apiKey, keyName);

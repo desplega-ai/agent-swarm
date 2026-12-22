@@ -145,11 +145,14 @@ describe("credential pool reads", () => {
   test("lists suffixes with all four statuses and rejection precedence", async () => {
     const limited = "example-provider-key-limit";
     const unchecked = "example-provider-key-newww";
-    await store([first, second, limited, unchecked].join(","));
+    const expired = "example-provider-key-oldee";
+    await store([first, second, limited, unchecked, expired].join(","));
+    const past = new Date(Date.now() - 60_000).toISOString();
     await recordKeyValidation(KEY, [
       { keyIndex: 0, keySuffix: first.slice(-5), ok: true },
       { keyIndex: 1, keySuffix: second.slice(-5), ok: false, httpStatus: 401 },
       { keyIndex: 2, keySuffix: limited.slice(-5), ok: true },
+      { keyIndex: 4, keySuffix: expired.slice(-5), ok: true, expiresAt: past },
     ]);
     const until = new Date(Date.now() + 60_000).toISOString();
     await getDbClient().run(
@@ -163,7 +166,11 @@ describe("credential pool reads", () => {
       "rejected",
       "rate_limited",
       "unchecked",
+      "rejected",
     ]);
+    expect(result.keys[4]).toMatchObject({ error: "This key expired.", expiresAt: past });
+    // Workers are not handed an expired key.
+    expect((await getAvailableKeyIndices(KEY, 5)).rejectedIndices.sort()).toEqual([1, 4]);
     expect(result.keys[1]).toMatchObject({ error: "HTTP 401", rateLimitedUntil: until });
     expect(result.keys[1]!.checkedAt).not.toBeNull();
     expect(result.keys[3]).toMatchObject({ error: null, checkedAt: null, rateLimitedUntil: null });
