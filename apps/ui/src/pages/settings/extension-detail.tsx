@@ -759,7 +759,9 @@ export function ExtensionDetail({
         </Alert>
       )}
 
-      {bundle.setup && <ExtensionSetupCard extensionId={extension.id} setup={bundle.setup} />}
+      {bundle.setupState && (
+        <ExtensionSetupCard extension={extension} setupState={bundle.setupState} />
+      )}
 
       {bundle.runtimeOperations && (
         <RuntimeAccessCard

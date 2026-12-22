@@ -1,6 +1,6 @@
 /**
  * The one-time setup task of an extension that declares `setup.task`
- * (runbooks/extensions.md, "Setup task"). The Lead gets it, created as the extension with the
+ * (runbooks/extensions.md, "Setup"). The Lead gets it, created as the extension with the
  * rules of an agent-task schedule: sender line first, no requester, never memory.
  */
 import { extensionActorId } from "@desplega/extensions/runtime-operations";
@@ -13,7 +13,7 @@ import { isActiveUser } from "@/http/auth";
 import type { ExtensionPrincipal } from "@/rbac/types";
 import { prepareTaskWithSiblingAwareness } from "@/tasks/sibling-awareness";
 import { extensionRequestInfo } from "@/tools/utils";
-import { type Extension, TERMINAL_TASK_STATUSES } from "@/types";
+import type { Extension } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import type { ApprovalNotificationChannel } from "@/workflows/approval-notifications";
 import { extensionCreatorOf } from "./dispatcher";
@@ -22,9 +22,10 @@ import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
 const SETUP_TAG = "extension-setup";
 
 /**
+/**
  * Create the setup task when the enabled extension declares one and has none yet, and return
  * its ID. Never throws: a failure goes to the run log, and the next enable or API start tries
- * again.
+ * again. `startExtensionSetup` calls it once the setup script (if any) has completed.
  *
  * `replaces` is the earlier setup task of a run that a person asked for again
  * ({@link rerunExtensionSetup}). Only one caller can replace it.
@@ -40,7 +41,7 @@ export async function createExtensionSetupTask(
     const version = await getExtensionVersion(record.id, record.activeVersion);
     if (!version) return;
     const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson));
-    if (setup === undefined) return;
+    if (setup?.task === undefined) return;
     const prompt = (JSON.parse(version.filesJson) as Record<string, string>)[setup.task] ?? "";
 
     const lead = await getLeadAgent();
@@ -79,7 +80,7 @@ export async function createExtensionSetupTask(
       return task.id;
     });
     if (!taskId) return;
-    await recordSetupRun(record, "continue", taskId);
+    await recordSetupRun(record, "setup-task", "continue", taskId);
     return taskId;
   } catch (error) {
     const message = scrubSecrets(error instanceof Error ? error.message : String(error));
@@ -87,6 +88,7 @@ export async function createExtensionSetupTask(
     if (!record) return;
     await recordSetupRun(
       record,
+      "setup-task",
       "error",
       record.name,
       `Setup task not created: ${message}. ${
@@ -96,63 +98,6 @@ export async function createExtensionSetupTask(
       }`,
     ).catch(() => {});
   }
-}
-
-export interface ExtensionSetupState {
-  /** The task of the setup that still runs, else the one that finished last. */
-  task: { id: string; status: string } | null;
-  /** The approval request that waits, else the newest one. */
-  approval: { id: string; title: string; status: string } | null;
-  canRunAgain: boolean;
-}
-
-/**
- * Where the setup of an installation stands, from the setup task and every task below it (the
- * approval follow-ups). Null when the active version declares no setup.
- */
-export async function extensionSetupState(record: Extension): Promise<ExtensionSetupState | null> {
-  const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(record.manifestJson));
-  if (setup === undefined) return null;
-  const notStarted = { task: null, approval: null, canRunAgain: record.enabled };
-  if (record.setupTaskId == null) return notStarted;
-
-  const { tasks, workflows } = getStorage().repos;
-  const root = await tasks.findTaskById(record.setupTaskId);
-  // A purged task: nothing says how it ended, so never start another one.
-  if (!root) return { ...notStarted, canRunAgain: false };
-  const tree = [root];
-  // The loop also visits the children it appends.
-  for (const task of tree) tree.push(...(await tasks.listChildTasks(task.id)));
-  const approvals = await workflows.listApprovalsForTasks(tree.map((task) => task.id));
-
-  const live = tree.find(
-    (task) => !(TERMINAL_TASK_STATUSES as readonly string[]).includes(task.status),
-  );
-  const last = tree
-    .filter((task) => task.finishedAt)
-    .sort((a, b) => a.finishedAt!.localeCompare(b.finishedAt!))
-    .at(-1);
-  const pending = approvals.find((approval) => approval.status === "pending");
-  const approval = pending ?? approvals.at(-1) ?? null;
-  const task = live ?? last ?? root;
-  // Nobody answered, or the work broke. A rejection is an answer: the Lead got it.
-  const unanswered = ["cancelled", "timeout"].includes(approval?.status ?? "");
-  const broken = ["failed", "cancelled"].includes(last?.status ?? "");
-  return {
-    task: { id: task.id, status: task.status },
-    approval,
-    canRunAgain: record.enabled && !live && !pending && (unanswered || broken),
-  };
-}
-
-/**
- * Run the setup again, on the same path as the first run. Undefined when the state does not
- * allow it, when a concurrent call took it, or when the create failed (see the run log).
- */
-export async function rerunExtensionSetup(extensionId: string): Promise<string | undefined> {
-  const record = await getExtensionById(extensionId);
-  if (!record || !(await extensionSetupState(record))?.canRunAgain) return;
-  return createExtensionSetupTask(extensionId, record.setupTaskId ?? null);
 }
 
 /**
@@ -200,8 +145,10 @@ export async function setupApprovalNotifications(
   return [];
 }
 
-async function recordSetupRun(
+/** The run log entry of one setup step. */
+export async function recordSetupRun(
   record: Extension,
+  step: "setup-script" | "setup-task",
   action: "continue" | "error",
   subject: string,
   message?: string,
@@ -209,7 +156,7 @@ async function recordSetupRun(
   await insertExtensionRun({
     extensionId: record.id,
     version: record.activeVersion,
-    event: "lifecycle.setup-task",
+    event: `lifecycle.${step}`,
     action,
     subject,
     message,

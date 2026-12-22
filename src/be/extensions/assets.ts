@@ -610,7 +610,11 @@ export async function preflightAssets(
     workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
   }
 
-  if (manifest.setup !== undefined) {
+  const setupArgs = JSON.stringify(manifest.setup?.script?.args ?? {});
+  if (scrubSecrets(setupArgs) !== setupArgs) {
+    diagnostics.push("setup.script: args hold text that looks like a secret. Remove it.");
+  }
+  if (manifest.setup?.task !== undefined) {
     const { task } = manifest.setup;
     const prompt = files[task];
     if (!prompt?.trim()) {

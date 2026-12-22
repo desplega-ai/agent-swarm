@@ -37,7 +37,7 @@ export function useExtension(
     queryFn: () => api.fetchExtension(id as string),
     enabled: enabled && !!id,
     // A setup moves on its own: the Lead asks, a person answers, a sweep cancels.
-    refetchInterval: (query) => (query.state.data?.setup ? RUNS_REFETCH_MS : false),
+    refetchInterval: (query) => (query.state.data?.setupState ? RUNS_REFETCH_MS : false),
   });
 }
 

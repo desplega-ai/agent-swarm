@@ -341,6 +341,7 @@ test("the browse page searches, filters, resets and keeps its state on return", 
     await removeIfInstalled(api, "task-digest");
     await page.goto("/marketplace");
     const banner = page.getByRole("region", { name: "Featured extensions" });
+    await banner.getByRole("button", { name: "Show Task digest" }).click();
     await expect(banner.getByRole("heading", { name: "Task digest" })).toBeVisible();
 
     // The banner changes its extension each seven seconds. With the keyboard focus in it, it
@@ -412,6 +413,42 @@ test("the browse page searches, filters, resets and keeps its state on return", 
       "grid",
     ]);
     await expect(page.getByLabel("Search extensions")).toHaveValue("digest");
+  } finally {
+    await removeIfInstalled(api, "task-digest");
+    await setFlag(api, "false");
+  }
+});
+
+test("the browse page shows the Giveaway until January 7, and examples on hover", async ({
+  page,
+  api,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  try {
+    await api.post("/api/extensions/install", { template: "task-digest" });
+    await page.clock.setFixedTime(new Date(2027, 0, 7, 12));
+    await page.goto("/marketplace");
+    const banner = page.getByRole("region", { name: "Featured extensions" });
+    await expect(banner.getByRole("heading", { name: "The Agent Swarm Giveaway" })).toBeVisible();
+    await expect(banner.getByRole("button", { name: "Show Slack reply gate" })).toBeVisible();
+    await expect(banner.getByRole("button", { name: "Show Task digest" })).toHaveCount(0);
+
+    // Both views show the extension at work on hover.
+    const flow = page.getByRole("figure", { name: "Example flow for Deploy awareness" });
+    for (const view of ["List", "Grid"]) {
+      await page.getByRole("radio", { name: view }).click();
+      await page.getByRole("link", { name: "Deploy awareness" }).hover();
+      await expect(flow.locator(".react-flow__node").first()).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(flow).toBeHidden();
+    }
+
+    await page.clock.setFixedTime(new Date(2027, 0, 8, 12));
+    await page.reload();
+    await expect(banner.getByRole("heading", { name: "Slack reply gate" })).toBeVisible();
+    await expect(banner.getByRole("button", { name: "Show the Giveaway" })).toHaveCount(0);
   } finally {
     await removeIfInstalled(api, "task-digest");
     await setFlag(api, "false");

@@ -52,6 +52,8 @@ export type ExtensionRow = {
   source: ExtensionSource;
   /** The one-time setup task of this installation. Null until the server creates it. */
   setupTaskId: string | null;
+  /** The state of the one-time setup script (JSON). Null until a run starts. */
+  setupScript: string | null;
   created_by: string | null;
   updated_by: string | null;
   createdAt: string;
@@ -267,6 +269,8 @@ export interface ExtensionsRepository {
    */
   claimSetupTask(id: string, replaces: string | null): Promise<boolean>;
   setSetupTaskId(id: string, taskId: string): Promise<void>;
+  /** Compare-and-set of the setup script state. True for one caller only. */
+  swapSetupScript(id: string, from: string | null, to: string | null): Promise<boolean>;
   /** Ordered by priority, then name. */
   list(): Promise<ExtensionRow[]>;
   insert(extension: NewExtension): Promise<ExtensionRow | null>;
@@ -443,6 +447,14 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   async setSetupTaskId(id: string, taskId: string): Promise<void> {
     await this.db.run(sql`UPDATE extensions SET "setupTaskId" = ${taskId} WHERE id = ${id}`);
+  }
+
+  async swapSetupScript(id: string, from: string | null, to: string | null): Promise<boolean> {
+    const row = await this.db.get<{ id: string }>(sql`
+      UPDATE extensions SET "setupScript" = ${to}
+      WHERE id = ${id} AND "setupScript" IS NOT DISTINCT FROM ${from}
+      RETURNING id`);
+    return row !== null;
   }
 
   list(): Promise<ExtensionRow[]> {

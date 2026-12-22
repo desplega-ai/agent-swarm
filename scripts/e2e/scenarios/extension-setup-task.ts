@@ -1,7 +1,16 @@
-import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
+import { openReadOnlyDb, seedOfflineDb, sql } from "../db";
+import {
+  type ApiClient,
+  asRecord,
+  asString,
+  createApiClient,
+  expect,
+  expectStatus,
+  pollUntil,
+} from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { adminToken, installInline } from "./extension-helpers";
+import { restartSut, startSut, stopSut, sutDbTarget } from "../sut";
+import { adminToken, grantActiveVersion, installInline } from "./extension-helpers";
 import {
   Cleanup,
   callTool,
@@ -22,6 +31,8 @@ import {
  *
  * A request from the setup sends the person who enabled a chat card, never to the task. An
  * unfinished setup (cancelled, timed out, stopped) runs again once, on request.
+ *
+ * `setup.script` runs first, once, as the extension (`setupScript` below).
  */
 
 const PROMPT = "Draft the competitor list, ask a person, then turn on the weekly update.\n";
@@ -341,7 +352,7 @@ export const extensionSetupTask: Scenario = {
 
       // Run the setup again: the page reads the state, then asks for one new task.
       const setup = async () =>
-        asRecord(asRecord((await ctx.api("GET", `/api/extensions/${radarId}`)).json).setup);
+        asRecord(asRecord((await ctx.api("GET", `/api/extensions/${radarId}`)).json).setupState);
       const runAgain = (who: { apiKey?: string; agentId?: string }) =>
         ctx.api("POST", `/api/extensions/${radarId}/setup/run`, who);
       expect((await setup()).canRunAgain === false, "a live setup may run again");
@@ -460,5 +471,277 @@ export const extensionSetupTask: Scenario = {
       expectStatus(await runAgain({}), [409], "run after a finished setup");
       expect(cards().length === before, `a message without a person: ${JSON.stringify(cards())}`);
     });
+    await setupScript(ctx);
   },
 };
+
+const SECRET = "E2E_SETUP_SCRIPT_SECRET";
+
+// Counts its runs in its own state. Needs a db-query grant. `hold`: the first run hangs.
+const PREPARE = `import type { ScriptContext } from "swarm-sdk";
+
+export default async function prepare(args: { hold?: boolean }, ctx: ScriptContext) {
+  const secret = ctx.swarm.config.get("${SECRET}") !== undefined;
+  await ctx.swarm.kv_incr({ key: "runs" });
+  const read = (await ctx.swarm.db_query({ sql: "SELECT 1 AS one" })) as { success?: boolean };
+  if (read.success !== true) throw new Error("the prepare script may not read");
+  const seen = await ctx.swarm.kv_getOrNull({ key: "held" });
+  if (args.hold && seen === null) {
+    await ctx.swarm.kv_set({ key: "held", value: true });
+    await new Promise((resolve) => setTimeout(resolve, 45_000));
+  }
+  return { secret };
+}
+`;
+
+function prepared(name: string, args?: Record<string, unknown>) {
+  return {
+    manifest: {
+      name,
+      description: "Setup script probe",
+      version: "1.0.0",
+      runtime: "api",
+      setup: { script: { name: `${name}-prepare`, args }, task: "prompts/setup.md" },
+      assets: {
+        scripts: [{ name: `${name}-prepare`, file: "scripts/prepare.ts", description: "Prepare" }],
+      },
+    },
+    files: { "prompts/setup.md": PROMPT, "scripts/prepare.ts": PREPARE },
+  };
+}
+
+/**
+ * A script that is refused a call (no grant, though an admin enables) fails: the enable succeeds,
+ * no task, the error is on the extension and in its run log. After the grant, enables that race
+ * run it once, then create the task. It sees no swarm secret. A run that a disable, an API
+ * restart or a crash ends starts again. A later enable runs nothing.
+ *
+ * On SQLite, two API processes share the database. Postgres lets only one start (its session
+ * advisory lock), so there one process takes both roles.
+ */
+async function setupScript(ctx: ScenarioContext) {
+  const mark = `e2e-prepare-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const env = { EXTENSION_ALLOW_INLINE_INSTALL: "true" };
+  const off = { SLACK_DISABLE: "true" };
+  const a = await startSut(false, off, env, undefined, ctx.db.engine);
+  let b = a;
+  const db = openReadOnlyDb(sutDbTarget(a));
+  try {
+    if (ctx.db.engine === "sqlite") {
+      b = await startSut(false, off, {
+        ...env,
+        API_KEY: a.apiKey,
+        AGENT_SWARM_API_KEY: a.apiKey,
+        DATABASE_PATH: a.dbPath,
+        SECRETS_ENCRYPTION_KEY_FILE: asString(a.env.SECRETS_ENCRYPTION_KEY_FILE, "key file"),
+      });
+    }
+    const onA = createApiClient(a.baseUrl, a.apiKey);
+    const onB = createApiClient(b.baseUrl, a.apiKey);
+    const leadResponse = await onA("POST", "/api/agents", {
+      body: { name: `${mark}-lead`, isLead: true },
+    });
+    expectStatus(leadResponse, [201], "register a lead");
+    const leadId = asString(asRecord(leadResponse.json).id, "lead id");
+    expectStatus(
+      await onA("PUT", "/api/config", {
+        body: { scope: "global", key: SECRET, value: `value-${ctx.nonce}`, isSecret: true },
+      }),
+      [200, 201],
+      "store a secret",
+    );
+    const admin = await adminToken(onA, `${mark}-admin`);
+
+    const unknown = prepared(`${mark}-unknown`);
+    unknown.manifest.setup.script.name = `${mark}-unknown-other`;
+    const refused = await onA("POST", "/api/extensions/install", { body: unknown });
+    expect(
+      refused.status === 400 && JSON.stringify(refused.json).includes("is not declared"),
+      `install with an unknown setup script: ${refused.status} ${JSON.stringify(refused.json)}`,
+    );
+
+    const install = async (name: string, args?: Record<string, unknown>) =>
+      asString(
+        asRecord((await installInline(onA, prepared(name, args))).extension).id,
+        "extension id",
+      );
+    const post = async (api: ApiClient, id: string, action: "enable" | "disable") => {
+      const response = await api("POST", `/api/extensions/${id}/${action}`, {
+        apiKey: admin.token,
+      });
+      expectStatus(response, [200], action);
+      return asRecord(asRecord(response.json).extension);
+    };
+    const state = (id: string) => {
+      const row = db.get<{ setupScript: string | null }>(
+        sql`SELECT "setupScript" FROM extensions WHERE id = ${id}`,
+      );
+      return JSON.parse(row?.setupScript ?? "{}") as {
+        status?: string;
+        runId?: string;
+        leaseUntil?: string;
+        error?: string;
+      };
+    };
+    const reaches = async (id: string, status: string, timeoutMs = 30_000) =>
+      expect(
+        await pollUntil(() => state(id).status === status, timeoutMs, 100),
+        `setup script is not ${status}: ${JSON.stringify(state(id))}`,
+      );
+    const counted = (id: string, key = "runs") =>
+      Number(
+        db.get<{ value: string }>(
+          sql`SELECT value FROM kv_entries WHERE namespace = ${`extension:${id}`} AND key = ${key}`,
+        )?.value ?? 0,
+      );
+    const held = (id: string) =>
+      db.get(
+        sql`SELECT key FROM kv_entries WHERE namespace = ${`extension:${id}`} AND key = 'held'`,
+      ) !== null;
+    const tasks = (id: string) =>
+      db.query<{ requestedByUserId: string | null; createdAt: string }>(
+        sql`SELECT "requestedByUserId", "createdAt" FROM agent_tasks
+            WHERE "creatorAgentId" = ${`extension:${id}@1`}`,
+      );
+    const log = (id: string) =>
+      db
+        .query<{ event: string; action: string; message: string | null }>(
+          sql`SELECT event, action, message FROM extension_runs
+              WHERE "extensionId" = ${id} AND event LIKE 'lifecycle.setup-%' ORDER BY "createdAt"`,
+        )
+        .map((row) => `${row.event} ${row.action} ${row.message ?? ""}`.trim());
+    const finished = async (id: string, runs: number, label: string) => {
+      const ok = await pollUntil(
+        () => state(id).status === "completed" && tasks(id).length === 1,
+        45_000,
+        100,
+      );
+      expect(
+        ok && counted(id) === runs,
+        `${label}: ${JSON.stringify([state(id), counted(id), tasks(id), log(id)])}`,
+      );
+    };
+
+    // No grant: the rights of the admin who enables it do not count.
+    const id = await install(mark);
+    const started = await post(onA, id, "enable");
+    expect(
+      started.enabled === true && asRecord(started.setupScript).status === "running",
+      `enable does not wait for the script: ${JSON.stringify(started.setupScript)}`,
+    );
+    await reaches(id, "failed");
+    const failed = asRecord(
+      asRecord((await onA("GET", `/api/extensions/${id}`)).json).extension ?? {},
+    );
+    expect(
+      failed.enabled === true &&
+        String(asRecord(failed.setupScript).error).includes("may not read") &&
+        tasks(id).length === 0 &&
+        log(id).length === 1 &&
+        log(id)[0]!.startsWith("lifecycle.setup-script error") &&
+        log(id)[0]!.includes("may not read"),
+      `after a failed script: ${JSON.stringify([failed, tasks(id), log(id)])}`,
+    );
+
+    // The retry, raced.
+    await grantActiveVersion(onA, admin, id, ["db-query"]);
+    await Promise.all([post(onA, id, "enable"), post(onB, id, "enable"), post(onA, id, "enable")]);
+    await finished(id, 2, "one run after three enables");
+    const scriptRuns = db.query<{ id: string; agentId: string; status: string; output: string }>(
+      sql`SELECT id, "agentId", status, output FROM script_runs WHERE "scriptName" = ${`${mark}-prepare`}
+          ORDER BY "finishedAt"`,
+    );
+    expect(
+      scriptRuns.map((run) => run.status).join() === "failed,completed" &&
+        scriptRuns.every((run) => run.agentId === `extension:${id}@1`) &&
+        scriptRuns[1]!.id === state(id).runId &&
+        JSON.parse(scriptRuns[1]!.output).secret === false &&
+        tasks(id)[0]!.requestedByUserId === null,
+      `script runs ${JSON.stringify(scriptRuns)}, tasks ${JSON.stringify(tasks(id))}`,
+    );
+    // The same source sees the secret when an agent runs it.
+    const asLead = await onA("POST", "/api/scripts/run", {
+      agentId: leadId,
+      body: { source: PREPARE, args: {} },
+    });
+    expect(
+      asRecord(asRecord(asLead.json).result ?? {}).secret === true,
+      `control run ${JSON.stringify(asLead.json)}`,
+    );
+    await post(onB, id, "disable");
+    await post(onB, id, "enable");
+
+    // Run again from the extension page: a failed script runs again, a running one never twice.
+    const again = await install(`${mark}-again`, { hold: true });
+    const setupState = async () =>
+      asRecord(asRecord((await onA("GET", `/api/extensions/${again}`)).json).setupState);
+    const runAgain = (api: ApiClient) =>
+      api("POST", `/api/extensions/${again}/setup/run`, { apiKey: admin.token });
+    // No grant yet: the run fails before it can hang.
+    await post(onA, again, "enable");
+    await reaches(again, "failed");
+    expect((await setupState()).canRunAgain === true, "a failed script may not run again");
+    await grantActiveVersion(onA, admin, again, ["db-query"]);
+    const both = await Promise.all([runAgain(onA), runAgain(onB)]);
+    expect(
+      both
+        .map((response) => response.status)
+        .sort()
+        .join() === "200,409",
+      `two runs at once: ${both.map((response) => response.status)}`,
+    );
+    expect(await pollUntil(() => held(again), 30_000, 100), "the script did not run again");
+    const won = asRecord(both.find((response) => response.status === 200)!.json);
+    expect(won.scriptRunId === state(again).runId, `run ID ${JSON.stringify(won)}`);
+    expect((await setupState()).canRunAgain === false, "a running script may run again");
+    expectStatus(await runAgain(onB), [409], "run while the script runs");
+    expect(counted(again) === 2 && tasks(again).length === 0, "the running script started twice");
+    // A disable and an enable end the hanging run.
+    await post(onA, again, "disable");
+    await post(onA, again, "enable");
+    await finished(again, 3, "after the run again");
+    expect((await setupState()).canRunAgain === false, "a live setup task may run again");
+
+    const startHeld = async (api: ApiClient, name: string) => {
+      const heldId = await install(name, { hold: true });
+      await grantActiveVersion(onA, admin, heldId, ["db-query"]);
+      await post(api, heldId, "enable");
+      expect(await pollUntil(() => held(heldId), 30_000, 100), `${name} did not start`);
+      return heldId;
+    };
+    // A disable forgets the run in progress, so the next enable starts one.
+    const paused = await startHeld(onA, `${mark}-paused`);
+    await post(onA, paused, "disable");
+    expect(state(paused).status === undefined, "a disable keeps the claim");
+    await post(onA, paused, "enable");
+    await finished(paused, 2, "disable and enable during the run");
+
+    // A stopped API ends its lease: the next start runs the script again.
+    const restarted = await startHeld(onB, `${mark}-restarted`);
+    await restartSut(b);
+    await finished(restarted, 2, "restart during the run");
+
+    // A killed API keeps its lease: no second run until it ends, then a reload poll takes over.
+    const crashed = await startHeld(onA, `${mark}-crashed`);
+    a.process.kill("SIGKILL");
+    await a.process.exited;
+    if (b === a) await restartSut(a);
+    await post(onB, crashed, "enable");
+    const claim = state(crashed);
+    expect(claim.status === "running" && counted(crashed) === 1, "a live lease was taken over");
+    const expired = JSON.stringify({ ...claim, leaseUntil: new Date(0).toISOString() });
+    await seedOfflineDb(sutDbTarget(a), [
+      sql`UPDATE extensions SET "setupScript" = ${expired} WHERE id = ${crashed}`,
+    ]);
+    await finished(crashed, 2, "the reload poll after a crash");
+
+    expect(
+      counted(id) === 2 && tasks(id).length === 1,
+      `a later enable or start ran the setup again: ${counted(id)} runs`,
+    );
+  } finally {
+    db.close();
+    if (b !== a) await stopSut(b, false);
+    await stopSut(a, false);
+  }
+}

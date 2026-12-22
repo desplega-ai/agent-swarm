@@ -2537,6 +2537,8 @@ export interface Extension {
    * Absent on an older API.
    */
   identityMode?: ExtensionIdentityMode;
+  /** The state of `setup.script`. Null before its first run, absent on an older API. */
+  setupScript?: { status: "running" | "completed" | "failed"; error?: string } | null;
   /**
    * Where the installation came from: `catalog`, `inline`, `builtin`, `registry`
    * (the remote extension registry), or `legacy` (installed before migration 467).
@@ -2636,7 +2638,7 @@ export interface ExtensionBundle {
     staged: ExtensionVersionRuntimeOperations | null;
   };
   /** Where the setup stands. Null without one, absent on an older API. */
-  setup?: ExtensionSetupState | null;
+  setupState?: ExtensionSetupState | null;
 }
 
 export interface ExtensionSetupState {
@@ -3661,7 +3663,7 @@ export interface RateLimitWindow {
     Record<"durationMins" | "resetsAt" | "label" | "normalModelSlug", string>
   >;
   durationMins?: number;
-  source?: "claude" | "codex" | "antigravity";
+  source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
   limitId?: string;
   label?: string;
   /** Display metadata only: it does not prove which models the quota charges. */

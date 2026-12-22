@@ -35,12 +35,13 @@ import { formatCount, formatDay, formatUsd } from "./usage-format";
 /** Subscription providers, in display order: label and mark. */
 const SUBSCRIPTION_PROVIDERS: Record<
   string,
-  { label: string; icon: "anthropic" | "openai" | "google" | "grok" }
+  { label: string; icon: "anthropic" | "openai" | "google" | "grok" | "vibe" }
 > = {
   CLAUDE_CODE_OAUTH_TOKEN: { label: "Claude", icon: "anthropic" },
   CODEX_OAUTH: { label: "ChatGPT", icon: "openai" },
   ANTIGRAVITY_OAUTH: { label: "Google Antigravity", icon: "google" },
   GROK_BUILD_API_KEY: { label: "Grok", icon: "grok" },
+  MISTRAL_API_KEY: { label: "Mistral Vibe", icon: "vibe" },
 };
 
 const PAY_AS_YOU_GO_LABELS: Record<string, string> = {
@@ -350,8 +351,8 @@ function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
       {groups.map((group) => (
         <section key={group.keyType} aria-label={group.provider.label} className="space-y-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">
-            {group.provider.icon === "grok" ? (
-              <HarnessIcon harness="grok" className="size-4 opacity-100" />
+            {group.provider.icon === "grok" || group.provider.icon === "vibe" ? (
+              <HarnessIcon harness={group.provider.icon} className="size-4 opacity-100" />
             ) : (
               <ProviderIcon provider={group.provider.icon} className="size-4 opacity-100" />
             )}

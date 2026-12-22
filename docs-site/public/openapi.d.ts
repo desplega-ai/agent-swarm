@@ -7818,7 +7818,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex" | "antigravity";
+                                source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8187,7 +8187,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex" | "antigravity";
+                                        source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;
@@ -9937,7 +9937,7 @@ export interface paths {
         put?: never;
         /**
          * Install an extension from the catalog, the registry or inline
-         * @description Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to, or when nobody consented and its code makes a call that the scan cannot match to a grant, or, on the first upgrade of a legacy installation, uses an operation that reaches less as an extension (`waitingOperations` names them all). An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.
+         * @description Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to, or when nobody consented and its code makes a call that the scan cannot match to a grant, or, on the first upgrade of a legacy installation, uses an operation that reaches less as an extension (`waitingOperations` names them all). On that first upgrade, a call that the scan cannot match keeps the version staged for an admin too, because no rollback undoes the move to `principal`. When someone other than a Lead installed it, the Lead gets one task to repair such calls and the unsupported ones. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.
          */
         post: operations["extensions_install"];
         delete?: never;
@@ -10090,7 +10090,7 @@ export interface paths {
         put?: never;
         /**
          * Run the setup of an extension again
-         * @description Creates a new setup task after a setup that nobody finished: a cancelled or timed-out approval, a failed or cancelled task, or no task yet. Concurrent calls create one task. Available to everyone who may enable extensions.
+         * @description Runs what is left of a setup that nobody finished. A `setup.script` that has not completed runs again, unless it is running, and the Lead gets the setup task after it succeeds. Else a new setup task is created after a cancelled or timed-out approval, a failed or cancelled task, or when there is no task yet. Concurrent calls start one run. Available to everyone who may enable extensions.
          */
         post: operations["extensions_setup_run"];
         delete?: never;
@@ -10184,7 +10184,7 @@ export interface paths {
         put?: never;
         /**
          * Activate an extension version
-         * @description Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet), or without consent with a call that the scan cannot match to a grant, is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.
+         * @description Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet), or with a call that the scan cannot match to a grant (without consent, or when the activation moves a legacy installation to principal mode), is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.
          */
         post: operations["extensions_activate_version"];
         delete?: never;
@@ -36187,6 +36187,17 @@ export interface components {
             source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
             /** @description The one-time setup task that the Lead got for this installation, if any. */
             setupTaskId?: string | null;
+            /** @description The one-time setup script of this installation. Null until its first run starts. */
+            setupScript?: {
+                /** @enum {string} */
+                status: "running" | "completed" | "failed";
+                /** @description The script run (`GET /api/script-runs/{id}`) once it ends. */
+                runId: string;
+                /** @description While `running`: after this time the API that runs it is gone, and it runs again. */
+                leaseUntil?: string;
+                /** @description While `failed`: why. The next enable runs it again. */
+                error?: string;
+            } | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -36261,10 +36272,19 @@ export interface components {
                     file: string;
                 }[];
             };
-            /** @description One-time setup of an installation, run at its first enable. */
+            /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
             setup?: {
+                /** @description A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat. */
+                script?: {
+                    /** @description The name of a script in `assets.scripts`. */
+                    name: string;
+                    /** @description Fixed arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                };
                 /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
-                task: string;
+                task?: string;
             };
             /** Format: uri */
             homepage?: string;
@@ -36284,7 +36304,7 @@ export interface components {
             ungranted: string[];
             /** @description Operations that the code names and no grant allows. They are always denied in principal mode. */
             unsupported: string[];
-            /** @description Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. Without consent, a version with one stays staged. */
+            /** @description Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. A version with one stays staged without consent, and also with consent on the first upgrade of a legacy installation. */
             unmapped: string[];
         } | null;
         ExtensionInstallBody: {
@@ -36617,10 +36637,19 @@ export interface components {
                     file: string;
                 }[];
             };
-            /** @description One-time setup of an installation, run at its first enable. */
+            /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
             setup?: {
+                /** @description A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat. */
+                script?: {
+                    /** @description The name of a script in `assets.scripts`. */
+                    name: string;
+                    /** @description Fixed arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                };
                 /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
-                task: string;
+                task?: string;
             };
             /** Format: uri */
             homepage?: string;
@@ -38340,7 +38369,7 @@ export interface operations {
                         autoGranted: string[];
                         /** @description Runtime operations that this upgrade kept without new consent, sorted: the version uses them, and the extension already had them. That means the active version held the grant, or its code used the operation while it ran as a legacy agent. A grant that an admin removed is never kept. Each one is in a `lifecycle.runtime-grants.carried` run with its reason. Empty when nothing was kept, for a rollback, and for a version that stays staged. */
                         carriedGrants: string[];
-                        /** @description Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, the unsupported ones, and without consent the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`). For a legacy installation, an operation that reaches less as an extension waits too, also when the active version uses it, and its entry is `name (reason)`. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant. */
+                        /** @description Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, the unsupported ones, and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) without consent, or on the first upgrade of a legacy installation. For a legacy installation, an operation that reaches less as an extension waits too, also when the active version uses it, and its entry is `name (reason)`. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant. */
                         waitingOperations: string[];
                         /** @description Why this call did not add or keep grants that it could otherwise: the version would hold more runtime grants than the limit, or an edited copy of a seeded memory script blocks a memory write grant. The install or activation then goes on without them. Null otherwise. */
                         autoGrantSkipped: string | null;
@@ -38590,8 +38619,8 @@ export interface operations {
                             active: components["schemas"]["ExtensionVersionRuntimeOperations"];
                             staged: components["schemas"]["ExtensionVersionRuntimeOperations"] & unknown;
                         };
-                        /** @description Where the setup stands: its running or last task and its pending or newest approval request. Null when the extension declares no setup. */
-                        setup: {
+                        /** @description Where the setup stands: its running or last task, its pending or newest approval request, and whether it can run again. The state of `setup.script` is `extension.setupScript`. Null when the extension declares no setup. */
+                        setupState: {
                             task: {
                                 id: string;
                                 status: string;
@@ -38762,14 +38791,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The new setup task */
+            /** @description What started: a run of the setup script, or a new setup task */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        taskId: string;
+                        taskId?: string;
+                        scriptRunId?: string;
                     };
                 };
             };
@@ -38791,7 +38821,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The setup is still running or finished, the extension is off or declares none, or the task was not created (see the run log) */
+            /** @description The setup is still running or finished, the extension is off or declares none, or nothing started (see the run log) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -39055,7 +39085,7 @@ export interface operations {
                         error: string;
                         message?: string;
                         version?: number;
-                        /** @description The operations that the version's code uses and that it would not be granted: the unsupported ones, and when nobody consents the ungranted ones and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) */
+                        /** @description The operations that the version's code uses and that it would not be granted: the unsupported ones, the ungranted ones when nobody consents, and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) when nobody consents or the activation moves a legacy installation to principal mode */
                         operations?: string[];
                         /** @description The operations granted to the version now, to show them and to check the grant limit. Do not build a `PUT` list from them: another admin can change the grants meanwhile. Send the missing ones as `add` to `PATCH /api/extensions/{id}/runtime-grants` */
                         granted?: string[];

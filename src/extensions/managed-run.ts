@@ -1,6 +1,7 @@
 import { workflowHash } from "@desplega/extensions/hashes";
 import { EXTENSION_TASK_TYPES } from "@desplega/extensions/schemas";
 import type { ExtensionAssetRow } from "@desplega/storage";
+import { recordInlineScriptRun } from "../be/db";
 import {
   isPristine,
   liveWorkflowSpec,
@@ -9,13 +10,16 @@ import {
 } from "../be/extensions/assets";
 import { getExtensionVersion } from "../be/extensions/db";
 import { getScript } from "../be/scripts/db";
+import { runScriptAsExtensionWithRunCredential } from "../be/scripts/run-credential";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
-import type { Workflow } from "../types";
+import type { ScriptRecord, Workflow } from "../types";
+import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import {
   activeRunBinding,
   appPackageScriptRefusalText,
   type ExtensionRunBinding,
+  extensionActorId,
   type PrincipalAssetOwner,
   principalAssetOwner,
   type RunnableAsset,
@@ -320,6 +324,43 @@ export async function ownScriptBinding(
     throw refuse("it is not a script that this extension manages");
   }
   return await verifiedScriptBinding(owner, { kind: "script", id: script.id }, script.name, refuse);
+}
+
+/**
+ * Run a script that `ownScriptBinding` verified, as its extension, and record the run. The caller
+ * checks first that `script` holds the verified content. Throws only when the run cannot start.
+ */
+export async function runOwnVerifiedScript(
+  script: ScriptRecord,
+  binding: ExtensionRunBinding,
+  args: unknown,
+  trigger: "inline" | "other",
+  opts: { runId?: string; timeoutMs?: number; waitMs?: number; signal?: AbortSignal } = {},
+) {
+  const { runId = crypto.randomUUID(), timeoutMs, waitMs, signal } = opts;
+  const startedAt = new Date().toISOString();
+  const output = await runScriptAsExtensionWithRunCredential(
+    { source: script.source, args, fsMode: "none", executor: script.executor, timeoutMs, signal },
+    binding,
+    { sourceScriptRunId: runId },
+    trigger,
+    { waitMs },
+  );
+  const ok = output.exitCode === 0 && !output.error && !output.runtimeError;
+  // Observability only: a failed write never changes the answer.
+  await recordInlineScriptRun({
+    id: runId,
+    agentId: extensionActorId(binding),
+    scriptName: script.name,
+    source: `// Run of '${script.name}' v${script.version} (global, contentHash ${script.contentHash}) by its extension.\n`,
+    args: scrubObjectWithSweep(args ?? null),
+    status: ok ? "completed" : "failed",
+    output: scrubObjectWithSweep(output.result),
+    error: ok ? undefined : scrubSecrets(output.error || output.stderr || "script failed"),
+    startedAt,
+    finishedAt: new Date().toISOString(),
+  }).catch(() => {});
+  return { runId, output, ok };
 }
 
 /**

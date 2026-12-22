@@ -21,6 +21,8 @@ MISTRAL_API_KEY=...
 
 `MISTRAL_API_KEY` is a pooled credential: store several, comma separated or one per Mistral account from the dashboard's **Mistral Vibe** card, and agents rotate across them. **Test connection** checks a key with `GET https://api.mistral.ai/v1/models`, which runs no model.
 
+The key's row on **AI providers** and its card on **Usage** show how much of the monthly Vibe allowance is left and when it resets. The swarm reads both from Mistral with the key, at most every 5 minutes while a dashboard is open. A key that bills per token shows no allowance and counts as pay-as-you-go.
+
 The full worker image (`worker-full`) installs `vibe-acp` at `/usr/local/bin/vibe-acp`. The slim image has none: the runner fails an affected task with installation guidance when the executable is absent. `VIBE_BINARY` selects another trusted executable.
 
 ## Sessions
