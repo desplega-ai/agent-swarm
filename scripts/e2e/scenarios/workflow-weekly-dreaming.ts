@@ -144,11 +144,14 @@ export const workflowWeeklyDreaming: Scenario = {
 
       // ── what the lanes read ──────────────────────────────────────────────────────
       const person = await createUser(ctx, "weekly-tracked");
+      const askIds: string[] = [];
       for (const text of [
         `did you even check it is deployed ${ctx.nonce}`,
         `please draft the launch post ${ctx.nonce}`,
       ]) {
-        await createAssignedTask(ctx, leadId, text, { source: "ui", requestedByUserId: person });
+        askIds.push(
+          await createAssignedTask(ctx, leadId, text, { source: "ui", requestedByUserId: person }),
+        );
       }
       const stale = `Deploys go through zz-old-deploy-check ${ctx.nonce}, then through staging.`;
       const guess = `The launch post is due on a Friday ${ctx.nonce}.`;
@@ -236,8 +239,9 @@ export const workflowWeeklyDreaming: Scenario = {
             });
           }
           if (lane === "ASKS") {
+            // The nonce is shared by every scenario of the run, so match this scenario's own asks.
             const asks = asRecords(read("asks-candidates.json"), "asks").filter((a) =>
-              String(a.text).includes(ctx.nonce),
+              askIds.includes(String(a.id)),
             );
             expect(asks.length === 2, `the asks gather finds both asks, got ${asks.length}`);
             const evidence = ["", "-other"].map((suffix) => {
