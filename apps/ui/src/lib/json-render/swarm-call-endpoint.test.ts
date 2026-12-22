@@ -1,21 +1,12 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { join } from "node:path";
-
-// Every `@/` specifier maps to its real file (bun does not resolve vite's alias).
-const SRC = join(import.meta.dir, "../..");
-for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(SRC)) {
-  if (/\.test\.tsx?$/.test(file)) continue;
-  const specifier = `@/${file.replace(/\.tsx?$/, "").replace(/\/index$/, "")}`;
-  if (specifier === "@/lib/config") continue;
-  mock.module(specifier, async () => await import(join(SRC, file)));
-}
 
 // Dummy connection: an API URL with no explicit port or path.
 let apiUrl = "https://api.example.test";
 const API_KEY = "dummy-bearer";
 // Keep every export: the API client imports more than `getConfig`.
+const realConfig = { ...require("../config") };
 mock.module("@/lib/config", () => ({
-  ...require("../config"),
+  ...realConfig,
   getConfig: () => ({ apiUrl, apiKey: API_KEY }),
 }));
 
