@@ -111,6 +111,7 @@ import {
   type CredentialSelection,
   grokRoute,
   KeySpendCapError,
+  KeysExpiredError,
   ModelWindowExhaustedError,
   normalizeProviderKeyAliases,
   resolveCredentialPools,
@@ -1181,7 +1182,6 @@ export async function fetchResolvedEnv(
       console.warn(`[env-reload] Could not fetch config, using current env: ${error}`);
     }
   }
-  env[GROK_PLAN_CONNECTED_ENV] = env.GROK_BUILD_API_KEY?.trim() ? "1" : undefined;
   // A profile pinned to xAI API keys keeps that route: the plan would win over it.
   // Blank, not deleted: adapters merge this env over process.env.
   const pinnedKeys = sessionContext?.credentialAllowlist;
@@ -1241,6 +1241,8 @@ export async function fetchResolvedEnv(
     agentId,
     taskId: sessionContext?.taskId,
   });
+  // After the pin and the pool: both can move a grok worker off its plan.
+  env[GROK_PLAN_CONNECTED_ENV] = env.GROK_BUILD_API_KEY?.trim() ? "1" : undefined;
 
   return { env, credentialEnv, credentialSelections, resolvedProvider, scriptsOnlyConfigValue };
 }
@@ -5507,7 +5509,8 @@ export async function spawnProviderProcess(
     if (
       (err instanceof ModelWindowExhaustedError ||
         err instanceof CredentialAllowlistError ||
-        err instanceof KeySpendCapError) &&
+        err instanceof KeySpendCapError ||
+        err instanceof KeysExpiredError) &&
       realTaskId
     ) {
       const reason = err.message;

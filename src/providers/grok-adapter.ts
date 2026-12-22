@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { grokRoute, PROVIDER_CREDENTIAL_VARS } from "../utils/credentials";
+import { grokModelNeedsPlan, grokRoute, PROVIDER_CREDENTIAL_VARS } from "../utils/credentials";
 import {
   getOpenRouterAttributionHeaders,
   getOpenRouterBaseUrl,
@@ -171,6 +171,9 @@ export class GrokAdapter implements ProviderAdapter {
     const { keyVar: keyName, model } = grokRoute(sessionConfig.model, env);
     const config = { ...sessionConfig, model };
     if (keyName === "GROK_BUILD_API_KEY") return this.plan.createSession(config);
+    if (grokModelNeedsPlan(model)) {
+      throw new Error(`${model} needs a Grok Build plan: sign in under AI providers`);
+    }
     const customModel = grokOpenRouterModel(model, env);
     const apiKey = env[keyName]?.trim();
     if (!apiKey) {

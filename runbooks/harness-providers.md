@@ -206,8 +206,13 @@ model of a session. Pool selection, the runner, the dependency preflight and
   memory: an API restart ends them as `expired`. A cancelled or refused
   sign-in can leave an unused key at the provider until its 90 days end.
 - **Expiry.** `api_key_status.expiresAt` holds the minted key's end.
-  `getAvailableKeyIndices` never hands out an expired key. A pasted key has no
-  known expiry.
+  `getAvailableKeyIndices` reports expired keys in `expiredIndices`, and
+  `resolveCredentialPools` never draws one. With only expired keys, the session
+  uses `XAI_API_KEY` when it is set, unless a profile pins the plan or the model
+  is a Composer one; then the task fails with `KeysExpiredError`. A pasted key
+  has no known expiry.
+- **MCP.** A plan session gets the agent's installed MCP servers next to the
+  swarm's own, as on the CLI route. The `cursor` harness gets the swarm's only.
 - **Cooldown.** A `RateLimitError` becomes a `[rate-limit]` failure, and a
   refused `Agent.create` settles as a failed session, so the runner benches the
   key and asks for the profile fallback. Two "Invalid User API Key" failures

@@ -25770,6 +25770,12 @@
                         "type": "integer"
                       }
                     },
+                    "expiredIndices": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
                     "totalKeys": {
                       "type": "integer"
                     },
@@ -25839,6 +25845,7 @@
                   "required": [
                     "success",
                     "availableIndices",
+                    "expiredIndices",
                     "totalKeys",
                     "spendCappedIndices",
                     "authFailureFence",

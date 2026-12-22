@@ -138,6 +138,16 @@ export const grokBuildAuth: Scenario = {
           stored.expiresAt === done.keyExpiresAt,
         `the pool must hold the minted key: ${JSON.stringify(stored)}`,
       );
+      const admission = await ctx.api(
+        "GET",
+        `/api/keys/available?keyType=GROK_BUILD_API_KEY&totalKeys=1&keySuffixes=${mintedKey.slice(-5)}`,
+      );
+      expectStatus(admission, [200], "read the minted key's admission");
+      const { availableIndices, expiredIndices } = asRecord(admission.json);
+      expect(
+        JSON.stringify([availableIndices, expiredIndices]) === "[[0],[]]",
+        `a fresh minted key must be available and not expired: ${admission.text}`,
+      );
     } finally {
       await ctx
         .api("DELETE", `${POOL}&index=0&suffix=${mintedKey.slice(-5)}`)

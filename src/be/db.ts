@@ -8942,6 +8942,8 @@ function rowToApiKeyStatus(row: ApiKeyStatusRow): ApiKeyStatus {
 export interface AvailableKeyIndicesResult {
   availableIndices: number[];
   rejectedIndices: number[];
+  /** Rejected indices whose key is past its expiry: no draw may take one. */
+  expiredIndices: number[];
   /** Indices excluded only by an active model-scoped window block (not key-wide). */
   modelBlockedIndices: number[];
   /** ISO of the earliest resetsAt among modelBlockedIndices, or null when none. */
@@ -9028,15 +9030,16 @@ export async function getAvailableKeyIndices(
   const spendCappedIndices = [
     ...new Set(rows.filter((r) => r.status === "rate_limited" && r.spendCap).flatMap(positionsOf)),
   ];
-  const rejectedIndices = [
+  const expiredIndices = [
     ...new Set(
-      rows
-        .filter(
-          (row) =>
-            row.lastValidationFailedAt !== null || (row.expiresAt !== null && row.expiresAt <= now),
-        )
-        .flatMap(positionsOf),
+      rows.filter((row) => row.expiresAt !== null && row.expiresAt <= now).flatMap(positionsOf),
     ),
+  ];
+  const rejectedIndices = [
+    ...new Set([
+      ...rows.filter((row) => row.lastValidationFailedAt !== null).flatMap(positionsOf),
+      ...expiredIndices,
+    ]),
   ];
   for (const index of rejectedIndices) blockedIndices.add(index);
 
@@ -9123,6 +9126,7 @@ export async function getAvailableKeyIndices(
   return {
     availableIndices,
     rejectedIndices,
+    expiredIndices,
     modelBlockedIndices,
     seatBlockedIndices,
     spendCappedIndices,

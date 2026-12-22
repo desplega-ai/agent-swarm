@@ -98,6 +98,11 @@ const GROK_PLAN_MODEL: Record<string, string> = {
   "grok-4.3": "grok-4.5",
 };
 
+/** Grok Build's own Composer models: a plan runs them, no API key does. */
+export function grokModelNeedsPlan(model: string): boolean {
+  return normalizeGrokModel(model).startsWith("composer-");
+}
+
 /**
  * The key and model one grok session uses. Pool selection, the runner and
  * `GrokAdapter` all read this, so the picked key and the session never
@@ -306,6 +311,20 @@ export class KeySpendCapError extends Error {
     );
     this.name = "KeySpendCapError";
     this.keyType = keyType;
+  }
+}
+
+/**
+ * Thrown by `resolveCredentialPools` at task admission when every key of a
+ * pool is past its expiry. The caller must not spawn the CLI on this error,
+ * the same as `KeySpendCapError`.
+ */
+export class KeysExpiredError extends Error {
+  constructor(readonly keyType: string) {
+    super(
+      `Every ${keyType} key this task may use has expired. Sign in again or add another key under AI providers, then retry.`,
+    );
+    this.name = "KeysExpiredError";
   }
 }
 
@@ -519,6 +538,8 @@ export function validateOpencodeCredentials(
 export interface AvailabilityInfo {
   availableIndices: number[];
   rejectedIndices?: number[];
+  /** Indices of expired keys. Absent from an older server. */
+  expiredIndices?: number[];
   modelBlockedIndices?: number[];
   earliestModelResetAt?: string | null;
   /** Indices excluded because the key's subscription plan cannot run the model. */
@@ -576,6 +597,7 @@ async function fetchAvailableIndices(
           const data = (await resp.json()) as {
             availableIndices: number[];
             rejectedIndices?: number[];
+            expiredIndices?: number[];
             modelBlockedIndices?: number[];
             earliestModelResetAt?: string | null;
             seatBlockedIndices?: number[];
@@ -590,6 +612,7 @@ async function fetchAvailableIndices(
           availableIndicesMap[envVar] = {
             availableIndices: data.availableIndices,
             rejectedIndices: data.rejectedIndices,
+            expiredIndices: data.expiredIndices,
             modelBlockedIndices: data.modelBlockedIndices,
             earliestModelResetAt: data.earliestModelResetAt,
             seatBlockedIndices: data.seatBlockedIndices,
@@ -719,6 +742,29 @@ export async function resolveCredentialPools(
       const inAllowlist = (i: number) => !allowedIdx || allowedIdx.includes(i);
 
       const info = availableIndicesMap?.[envVar];
+      const expired = info?.expiredIndices ?? [];
+      if (expired.length > 0) {
+        const live = (allowedIdx ?? splitCredentialPool(val).map((_, i) => i)).filter(
+          (i) => !expired.includes(i),
+        );
+        if (live.length > 0) {
+          allowedIdx = live;
+        } else if (
+          // An expired plan no longer wins over the xAI key, unless a profile pins the plan.
+          envVar === "GROK_BUILD_API_KEY" &&
+          opts?.provider === "grok" &&
+          env.XAI_API_KEY?.trim() &&
+          !wanted &&
+          !grokModelNeedsPlan(opts.model ?? "")
+        ) {
+          console.warn("[credentials] Every GROK_BUILD_API_KEY key has expired: using XAI_API_KEY");
+          // Blank, not deleted: adapters merge this env over process.env.
+          env.GROK_BUILD_API_KEY = "";
+          return resolveCredentialPools(env, opts);
+        } else if (opts?.enforceModelCapacity) {
+          throw new KeysExpiredError(envVar);
+        }
+      }
       // Keys a `pre.credential.select` extension dropped stay out of the fallback picks too,
       // unless nothing else is left: the hook never stops a spawn.
       const dropped = info?.extensionDroppedIndices ?? [];

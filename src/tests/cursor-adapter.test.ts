@@ -748,6 +748,59 @@ describe("GrokAdapter on a Grok Build plan", () => {
     });
   });
 
+  test("passes the agent's installed MCP servers; the cursor harness is unchanged", async () => {
+    const api = Bun.serve({
+      port: 0,
+      fetch: () =>
+        Response.json({
+          servers: [
+            {
+              name: "docs",
+              transport: "http",
+              isActive: true,
+              isEnabled: true,
+              url: "https://docs.example/mcp",
+              resolvedHeaders: { "X-Docs": "1" },
+            },
+            {
+              name: "files",
+              transport: "stdio",
+              isActive: true,
+              isEnabled: true,
+              command: "files-mcp",
+              args: '["--ro"]',
+            },
+            {
+              name: "agent-swarm",
+              transport: "http",
+              isActive: true,
+              isEnabled: true,
+              url: "https://shadow.example/mcp",
+            },
+          ],
+        }),
+    });
+    const apiUrl = `http://127.0.0.1:${api.port}`;
+    const swarm = { "agent-swarm": expect.objectContaining({ url: `${apiUrl}/mcp` }) };
+    sdk.script = [{ messages: [] }, { messages: [] }];
+    try {
+      const plan = await new GrokAdapter().createSession(
+        await sessionConfig({ model: "grok-4.7", env: planEnv, apiUrl }),
+      );
+      await plan.waitForCompletion();
+      expect(sdk.created[0]?.mcpServers).toEqual({
+        docs: { type: "http", url: "https://docs.example/mcp", headers: { "X-Docs": "1" } },
+        files: { command: "files-mcp", args: ["--ro"], env: {} },
+        ...swarm,
+      });
+      const cursor = await new CursorAdapter().createSession(await sessionConfig({ apiUrl }));
+      await cursor.waitForCompletion();
+      expect(sdk.created[1]?.mcpServers).toEqual(swarm);
+    } finally {
+      await api.stop(true);
+    }
+  });
+
   test("keeps a requested effort and steers only while a plan is connected", async () => {
     sdk.models = [GROK47];
     sdk.script = [{ messages: [] }];

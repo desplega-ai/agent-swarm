@@ -298,6 +298,11 @@ describe("GrokAdapter", () => {
           }),
         ),
       ).rejects.toThrow("a Grok Build plan does not include it");
+      await expect(
+        new GrokAdapter().createSession(
+          baseConfig({ model: "composer-2.5", env: { XAI_API_KEY: "xai-k" } }),
+        ),
+      ).rejects.toThrow("composer-2.5 needs a Grok Build plan");
     } finally {
       if (saved !== undefined) process.env.XAI_API_KEY = saved;
     }

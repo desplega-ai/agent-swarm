@@ -17,6 +17,7 @@ import { resolveTemplateAsync, resolveTemplateFromCode } from "../prompts/resolv
 import { DEFAULT_MODEL_TIER_MAP } from "../types";
 import { clampContextPercent, getContextWindowSize } from "../utils/context-window";
 import { parseEnvFlag } from "../utils/env-flag";
+import { fetchInstalledMcpServers } from "../utils/mcp-server-fetcher";
 import { swarmRuntimeInstanceId } from "../utils/multi-runtime";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
@@ -669,6 +670,15 @@ export class CursorAdapter implements ProviderAdapter {
         ...config.traceHeaders,
       },
     };
+    // The grok CLI route passes the agent's installed servers too. The "claude"
+    // format is the SDK's own shape. `cursor` never passed them and is unchanged.
+    const installed =
+      name === "grok"
+        ? ((await fetchInstalledMcpServers(config.apiUrl, config.apiKey, config.agentId)) as Record<
+            string,
+            McpServerConfig
+          > | null)
+        : null;
     // Per-session JSONL store: no conversation state outlives the task.
     const directory = await mkdtemp(join(tmpdir(), `swarm-${name}-`));
     const nativeSystemPrompt = parseEnvFlag(env[NATIVE_SYSTEM_PROMPT_ENV], false);
@@ -677,7 +687,7 @@ export class CursorAdapter implements ProviderAdapter {
         apiKey,
         model: selection,
         name: `swarm-${config.taskId}`,
-        mcpServers: { [CURSOR_MCP_SERVER_NAME]: swarmMcp },
+        mcpServers: { ...installed, [CURSOR_MCP_SERVER_NAME]: swarmMcp },
         ...(withSystemPrompt && config.systemPrompt ? { systemPrompt: config.systemPrompt } : {}),
         local: {
           cwd: config.cwd,

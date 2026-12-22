@@ -22,7 +22,7 @@ For the adapter internals, see [Harness Providers](/docs/guides/harness-provider
 
 The API server waits for the approval, checks the new key and adds it to the `GROK_BUILD_API_KEY` pool. The browser never receives the key. Sign in again with another account to add a second key: agents rotate across the pool.
 
-A key from a sign-in lasts 90 days. The key list shows the date and warns two weeks before it. Sign in again before then, and remove the old key. Workers never get an expired key. Removing a key here does not revoke it: revoke it in the Grok dashboard under **API Keys**.
+A key from a sign-in lasts 90 days. The key list shows the date and warns two weeks before it. Sign in again before then, and remove the old key. Workers never use an expired key. When every plan key has expired, agents go back to `XAI_API_KEY` if it is set, which bills per token. Otherwise the task fails and says that the key expired. Removing a key here does not revoke it: revoke it in the Grok dashboard under **API Keys**.
 
 Without a browser sign-in, create a key in the [Grok dashboard under API Keys](https://grok.com/dashboard/api-keys) and paste it into the same panel, or set it on the worker:
 

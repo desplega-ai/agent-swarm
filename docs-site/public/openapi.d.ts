@@ -8074,6 +8074,7 @@ export interface paths {
                             success: true;
                             availableIndices: number[];
                             rejectedIndices?: number[];
+                            expiredIndices: number[];
                             totalKeys: number;
                             modelBlockedIndices?: number[];
                             earliestModelResetAt?: string | null;

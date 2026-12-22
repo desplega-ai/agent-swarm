@@ -170,7 +170,9 @@ describe("credential pool reads", () => {
     ]);
     expect(result.keys[4]).toMatchObject({ error: "This key expired.", expiresAt: past });
     // Workers are not handed an expired key.
-    expect((await getAvailableKeyIndices(KEY, 5)).rejectedIndices.sort()).toEqual([1, 4]);
+    const admission = await getAvailableKeyIndices(KEY, 5);
+    expect(admission.rejectedIndices.sort()).toEqual([1, 4]);
+    expect(admission.expiredIndices).toEqual([4]);
     expect(result.keys[1]).toMatchObject({ error: "HTTP 401", rateLimitedUntil: until });
     expect(result.keys[1]!.checkedAt).not.toBeNull();
     expect(result.keys[3]).toMatchObject({ error: null, checkedAt: null, rateLimitedUntil: null });
