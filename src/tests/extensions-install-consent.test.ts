@@ -1583,6 +1583,34 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     });
   });
 
+  test("a legacy extension keeps task content only when the new code reads it", async () => {
+    const reader = async (name: string, version: string) => {
+      const base = await bundle(name, [], version);
+      const hooks = `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    if (event.task.task?.includes("x")) await ctx.state.incr("hit");
+  });
+};
+export default extension;
+`;
+      return { ...base, files: { "hooks.ts": hooks } };
+    };
+    for (const reads of [true, false]) {
+      const name = `keep-content-${reads}`;
+      const v1 = await reader(name, "1.0.0");
+      expect(scanRuntimeOperations(v1.files).used).toEqual([TASK_CONTENT_READ_OPERATION]);
+      const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+      const v2 = reads ? await reader(name, "1.1.0") : await bundle(name, [], "1.1.0");
+      const kept = reads ? [TASK_CONTENT_READ_OPERATION] : [];
+      expect((await installInline(lead(), v2)).body).toMatchObject({
+        extension: { activeVersion: 2 },
+        carriedGrants: kept,
+      });
+      expect(await operations(id, 2)).toEqual(kept);
+    }
+  });
+
   test("the scan reports each use of swarm that it cannot map, and no harmless one", () => {
     const unmapped = (source: string) => scanRuntimeOperations({ "hooks.ts": source }).unmapped;
     for (const source of [

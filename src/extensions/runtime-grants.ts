@@ -1026,7 +1026,9 @@ export async function keptRuntimeGrants(
   const from = `version ${extension.activeVersion}`;
   const { rows } = await versionGrants(extension.id, extension.activeVersion, snapshot.contentHash);
   const isLegacy = extension.identityMode === "legacy";
-  const legacyUsed = isLegacy ? usedOperations(snapshot.filesJson) : [];
+  const legacyUsed = isLegacy
+    ? usedOperations(snapshot.filesJson).filter((operation) => operations.includes(operation))
+    : [];
   const kept: KeptGrant[] = [];
   for (const operation of [...new Set([...operations, TASK_CONTENT_READ_OPERATION])].sort()) {
     if (isLegacy && reachesLessThanLegacy(operation)) continue;
