@@ -31,7 +31,7 @@ Workers may install subsequent versions only for their own extensions, and PATCH
 
 A new install is disabled and inert. A lead, operator, or dashboard user must enable it with `extension-enable` or `POST /api/extensions/{id}/enable`. Enabling turns its schedules, workflows, and skills on; disabling turns them off and remembers which ones you had turned off. Workers cannot enable, disable, or activate versions. Report the extension name and the required activation step.
 
-Installing a template or inline extension whose content changed stores a new version. When an operator, a dashboard user or a lead that may activate installs it over an enabled extension, it becomes active at once and keeps the grants that the extension already has (`carriedGrants`). It stays staged only when its code needs an operation that the extension does not have yet, an unsupported one, or a call that no grant can be matched to (an aliased `ctx.swarm`, a computed method, a KV namespace that is not a literal `ext:` one), or, for a `legacy` extension, an operation that reaches less as an extension (for example `get-task-details` and `get-tasks`): an admin then activates it, and the response names those operations (`waitingOperations`). Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
+Installing a template or inline extension whose content changed stores a new version. When an operator, a dashboard user or a lead that may activate installs it over an enabled extension, it becomes active at once and keeps the grants that the extension already has (`carriedGrants`). It stays staged only when its code needs an operation that the extension does not have yet, an unsupported one, or a call that no grant can be matched to (an aliased `ctx.swarm`, a computed method, a KV namespace that is not a literal `ext:` one), or, for a `legacy` extension, an operation that reaches less as an extension (for example `get-task-details` and `get-tasks`): an admin then activates it, and the response names those operations (`waitingOperations`). On the first upgrade of a `legacy` extension, a call that no grant can be matched to keeps the version staged for an admin too. Repair the code and install a new version: use a literal `ext:<name>` KV namespace, copy the existing rows to it, and change every other reader and writer. Do not use `force: true` to skip that. Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
 
 Uninstall (`extension-delete`, disabled extensions only) deletes the assets you never edited and detaches the ones you did, so your edits survive.
 
@@ -108,6 +108,8 @@ An inline install sends the same manifest as a JSON object, plus every file it r
 A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.md" }` (top level, beside `assets`; include the file in `files`). The first enable of the installation sends the Lead one task with that prompt. No hooks and no grant. It never fires twice. If it fails (no Lead, a blocking hook), enable still succeeds, the run log shows a `lifecycle.setup-task` error, and enabling again retries.
 
 Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (share the returned URL: no message is sent), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
+
+To prepare something in code first, add `"setup": { "script": { "name": "<name>-prepare", "args": {} } }`, alone or beside `task`. It names a script of `assets.scripts`. It runs once, in the background, before the task, as the extension: only its runtime grants (grant them before the enable), no secrets, at most 60 seconds. If it fails, there is no task, and `setupScript.error` and a `lifecycle.setup-script` run log entry say why. Enabling again retries. A crash can run it twice, so make it safe to repeat.
 
 ### Catalog template reference (promotion only)
 
@@ -207,6 +209,31 @@ export default extension;
 1. Call `extension-list` and confirm the name, version, and `enabled: false`. The install response lists the assets it created.
 2. Enable it as a lead or operator, or hand off the enable step to one. After it is enabled, the dashboard run log shows every dispatch with its result (`continue`, `modify`, `block`, or `error`).
 3. Trigger the event once and confirm the effect (for example, a blocked REST task returns HTTP 422 with your reason).
+
+## Repair an extension after an upgrade
+
+An extension with `identityMode: legacy` acts with wide rights. Its first upgrade gives it only its own runtime grants. No rollback undoes that. Self-made extensions from before v2.22.0 can break there.
+
+Find the cause:
+
+- `GET /api/extensions/{id}`: `identityMode`, and in `runtimeOperations` of each version `ungranted`, `unsupported` and `unmapped` (code, file, line).
+- The run log (`GET /api/extensions/{id}/runs`): an `error` row names each denied operation.
+
+| Symptom | Cause | Repair |
+|---|---|---|
+| The new version stays staged | `waitingOperations` names the calls | `ungranted`: an admin activates it. `unmapped` or `unsupported`: change the code |
+| A denied `kv-*` operation | the KV namespace is not a literal `ext:<name>` | Write `ext:<name>` in the call, copy the rows, change every other reader and writer |
+| A script gets no token, or a masked value | an extension never gets a secret | Move that work to a script and a workflow outside the extension |
+| A schedule or workflow is refused: "differs from the installed package" | someone edited its script, workflow or schedule on the swarm | Put the edit in the extension files and install a new version |
+| A gate lets everything pass | its handler was denied, and a `pre` hook fails open | Install a repaired version now, and ask an admin to activate it |
+
+Rules:
+
+1. Copy KV rows, do not move them. The old version reads the old rows until the switch. Delete them some days later.
+2. Raise the version in the manifest, and in `hooks.ts` when it has one.
+3. Do not roll back a broken gate, and do not disable it: both let everything pass. Go forward to a repaired version.
+4. Do not use `force: true`, and do not edit grants yourself. Tell an admin what waits and why.
+5. After the switch, trigger the event once with input that the gate must block. "No error" is not a proof.
 
 ## Common mistakes
 

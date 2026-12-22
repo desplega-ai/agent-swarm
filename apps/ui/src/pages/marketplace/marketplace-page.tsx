@@ -24,7 +24,10 @@ const FILTERS: readonly Filter[] = ["all", "installed"];
 
 const VIEW_KEY = "marketplace-view";
 
-/** The extensions of the banner, by name. */
+/** The banner shows the Giveaway up to and including January 7, 2027, in the time of the browser. */
+const GIVEAWAY_END = new Date(2027, 0, 8).getTime();
+
+/** The extensions of the banner, by name. It leaves out the installed ones. */
 const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-admin-only"];
 
 function matches(pkg: MarketplacePackage, query: string): boolean {
@@ -75,13 +78,12 @@ function MarketplaceBrowse() {
     [packages, installed, filter, query],
   );
   // The banner shows on the plain page only: a search or a filter hides it.
+  const plain = filter === "all" && !query.trim();
   const featured = useMemo(
-    () =>
-      filter === "all" && !query.trim()
-        ? FEATURED.flatMap((name) => packages.filter((pkg) => pkg.name === name))
-        : [],
-    [packages, filter, query],
+    () => FEATURED.flatMap((name) => packages.filter((pkg) => pkg.name === name && !pkg.installed)),
+    [packages],
   );
+  const giveaway = Date.now() < GIVEAWAY_END;
 
   useScrollMemory(pageRef, !isLoading);
 
@@ -143,8 +145,8 @@ function MarketplaceBrowse() {
       </div>
 
       <div className="flex flex-col gap-8 pt-3 pb-6">
-        {featured.length > 0 ? (
-          <FeaturedBanner packages={featured} onInstall={setInstalling} />
+        {plain && (giveaway || featured.length > 0) ? (
+          <FeaturedBanner packages={featured} giveaway={giveaway} onInstall={setInstalling} />
         ) : null}
 
         {registry !== "ok" && filter !== "installed" ? (

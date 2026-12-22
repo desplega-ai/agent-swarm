@@ -273,6 +273,8 @@ interface ExampleGraphCanvasProps {
   direction: LayoutDirection;
   expanded: boolean;
   interactive: boolean;
+  /** Even space on each side, with no room for the Enlarge button. */
+  centered?: boolean;
   onBoundsChange?: (bounds: GraphBounds) => void;
 }
 
@@ -282,6 +284,7 @@ function ExampleGraphInner({
   direction,
   expanded,
   interactive,
+  centered = false,
   onBoundsChange,
 }: ExampleGraphCanvasProps) {
   const { theme } = useTheme();
@@ -342,6 +345,7 @@ function ExampleGraphInner({
 
   const fitViewPadding = useMemo(() => {
     if (interactive) return 0.16;
+    if (centered) return "20px" as const;
     // Reserve space for the corner Enlarge button without shrinking the dot background.
     return direction === "LR"
       ? {
@@ -356,7 +360,7 @@ function ExampleGraphInner({
           bottom: "18px" as const,
           left: "16px" as const,
         };
-  }, [interactive, direction]);
+  }, [interactive, centered, direction]);
 
   useEffect(() => {
     if (rfWidth <= 0 || rfHeight <= 0) return;
@@ -497,6 +501,49 @@ function EnlargedDialogBody({
   );
 }
 
+function useGraphBounds(direction: LayoutDirection) {
+  const [bounds, setBounds] = useState<GraphBounds>(() =>
+    direction === "LR" ? { width: 520, height: 100 } : { width: 220, height: 300 },
+  );
+  const onBoundsChange = useCallback((next: GraphBounds) => {
+    setBounds((prev) =>
+      Math.abs(prev.width - next.width) < 2 && Math.abs(prev.height - next.height) < 2
+        ? prev
+        : next,
+    );
+  }, []);
+  return { bounds, onBoundsChange };
+}
+
+/** The same scene in a card of `width` pixels, to look at only. */
+export function ExamplePreview({
+  pkg,
+  graph,
+  width,
+}: {
+  pkg: MarketplacePackage;
+  graph: ExampleGraphData;
+  width: number;
+}) {
+  const { bounds, onBoundsChange } = useGraphBounds("LR");
+  return (
+    <figure
+      aria-label={`Example flow for ${pkg.title}`}
+      style={{ height: computeInlineHeight(bounds, width, "LR") }}
+    >
+      <ExampleGraphCanvas
+        graph={graph}
+        pkg={pkg}
+        direction="LR"
+        expanded={false}
+        interactive={false}
+        centered
+        onBoundsChange={onBoundsChange}
+      />
+    </figure>
+  );
+}
+
 /** One visual scene of the extension at work: the incoming event, the extension, and its effects. */
 export function ExampleFlow({ pkg, graph }: { pkg: MarketplacePackage; graph: ExampleGraphData }) {
   const isPhone = useIsPhone();
@@ -505,9 +552,7 @@ export function ExampleFlow({ pkg, graph }: { pkg: MarketplacePackage; graph: Ex
 
   const stageRef = useRef<HTMLElement>(null);
   const [containerWidth, setContainerWidth] = useState(isPhone ? 350 : 720);
-  const [bounds, setBounds] = useState<GraphBounds>(() =>
-    direction === "LR" ? { width: 520, height: 100 } : { width: 220, height: 300 },
-  );
+  const { bounds, onBoundsChange } = useGraphBounds(direction);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -520,14 +565,6 @@ export function ExampleFlow({ pkg, graph }: { pkg: MarketplacePackage; graph: Ex
     observer.observe(el);
     return () => observer.disconnect();
   }, [isPhone]);
-
-  const handleBoundsChange = useCallback((next: GraphBounds) => {
-    setBounds((prev) =>
-      Math.abs(prev.width - next.width) < 2 && Math.abs(prev.height - next.height) < 2
-        ? prev
-        : next,
-    );
-  }, []);
 
   const height = computeInlineHeight(bounds, containerWidth, direction);
 
@@ -563,7 +600,7 @@ export function ExampleFlow({ pkg, graph }: { pkg: MarketplacePackage; graph: Ex
           direction={direction}
           expanded={false}
           interactive={false}
-          onBoundsChange={handleBoundsChange}
+          onBoundsChange={onBoundsChange}
         />
       </figure>
 

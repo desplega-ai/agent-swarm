@@ -162,15 +162,33 @@ The catalog generator (`src/extensions/catalog-build.ts`) and install preflight 
 The JSON Schema does not contain any of these rules.
 The catalog generator and install enforce them.
 
-### Setup task
+### Setup
 
-`setup.task` names a Markdown (`.md`) prompt file of the extension. `setup` is optional and not an asset. A manifest without it keeps its content hash. `setup` is a strict object with fixed keys, not a list of steps: `task` is the only key today, and an empty `setup` or an unknown key is refused.
+`setup` is optional and not an asset. A manifest without it keeps its content hash. It is a strict object with fixed keys, not a list of steps: `script` and `task`. An empty `setup` or an unknown key is refused. The script runs first, then the Lead gets the task.
 
 ```yaml
 name: competitor-radar
 setup:
+  script:
+    name: competitor-radar-prepare
+    args: { days: 7 }
   task: prompts/setup.md
 ```
+
+#### Setup script
+
+`setup.script` names a script of `assets.scripts`, with optional fixed `args`. The first enable runs it once (`src/extensions/setup-script.ts`).
+
+- **Identity.** It runs like the other scripts of the extension (`ownScriptBinding`): as the extension, with only its runtime grants, no secrets, only while its content is unchanged since install, for at most 60 seconds. The person who enables lends it no rights. So grant the operations it needs before the enable.
+- **In the background.** The enable answers at once, with `setupScript.status: running`. `extensions.setupScript` (migration 471) holds the state: status, script run ID, lease and error.
+- **Success.** The server creates the setup task, if there is one. The script never runs again for this installation, also not after an upgrade that changes it. An upgrade that adds `setup.script` runs it when that version loads.
+- **Failure.** No setup task. The extension stays enabled. `setupScript.error` and a `lifecycle.setup-script` entry with `action: "error"` in the run log say why. Retry: enable the extension again (also when it is already enabled), or restart the API.
+- **Once.** A run claims the state with a compare-and-set and a 90 second lease, so concurrent enables and API processes start one run. A disable forgets the run in progress. A clean API stop ends the lease, and the next start runs the script again. After a crash, a start or a reload poll runs it again once the lease is over.
+- **Safe to repeat.** A crash can come after the script did its work and before the server stored the result. Then it runs twice, so write it so that a second run does no harm.
+
+#### Setup task
+
+`setup.task` names a Markdown (`.md`) prompt file of the extension.
 
 The first time the extension is enabled, the Lead gets one task with that prompt (`src/extensions/setup-task.ts`). No hook and no runtime grant are needed. Install and activation refuse an empty prompt and one that holds text that looks like a secret.
 
@@ -745,6 +763,8 @@ Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 
 #### Image rollback
 
+An image from before migration 471 does not know `setup.script`. Its strict manifest schema refuses the key (`Unrecognized key: "script"`): an install fails with that error, and it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup.script`.
+
 An image from before migration 470 does not know `setup`. Its strict manifest schema refuses the field, so it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup`.
 
 An image from before migration 463 (main before step 6a) has no identity mode. Its enable, `activate-version` and install call `ensureExtensionAgent` for every installation. So one enable, activation or reinstall on that image gives a principal-mode installation an `ext:<name>` agent, with Lead equivalence. Before you roll the image back past this release, disable or uninstall every principal-mode installation (`identityMode: principal` in `GET /api/extensions`). Or accept the trust model of that image for them.
@@ -967,7 +987,7 @@ An admin activates it, or grants the listed operations to that version first. Or
 
 An install of new content over an enabled extension activates it at once when the operator key, a dashboard user or a lead that may activate (`EXTENSION_ALLOW_LEAD_ACTIVATION`) installs it, no operation is left without a grant after the grants of the install, and nobody has to review a call that the scan cannot match. Otherwise the new version stays staged, and the response names what it waits for in `waitingOperations`.
 
-To upgrade a legacy installation, install the new version. It activates with its grants. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. When a lead installs content that uses an operation the old version did not use, or one that reaches less as an extension, it stays staged: an admin then activates it.
+To upgrade a legacy installation, install the new version. It activates with its grants, unless its code makes a call that no grant allows or can be matched to (see "The first upgrade of a legacy installation"). Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. When a lead installs content that uses an operation the old version did not use, or one that reaches less as an extension, it stays staged: an admin then activates it.
 
 ### An upgrade keeps its grants
 
@@ -983,9 +1003,19 @@ Two holds protect existing gates, because a `pre` hook fails open: calls that th
 - A rollback keeps nothing. `force: true` keeps only `task-content-read`, as before. An unsupported operation stays refused.
 - `memory-store` and `memory-edit` are not kept while the seeded memory-reader gate is closed. The 64 grant limit applies.
 - When the code of a legacy active version cannot be read, nothing is kept from it.
-- A version with `unmapped` calls stays staged without consent, also when it waits for no operation, and also for a rollback. `waitingOperations` or `operations` names each call with its code, file and line.
+- A version with `unmapped` calls stays staged without consent, also when it waits for no operation, and also for a rollback. With consent it activates, except on the first upgrade of a legacy installation. `waitingOperations` or `operations` names each call with its code, file and line.
 
-`unmapped` holds each use of `swarm` that is not a direct call of a known method (`const s = ctx.swarm`, `ctx.swarm[method](...)`, `ctx.swarm` passed to unknown code), a KV call whose namespace no grant covers (not `ext:`) or the code does not show, and a `memory_search` call whose scope the code does not show. It also holds any other use of `ctx.db`, any use of `ctx.objects`, `ctx.sheets`, `ctx.boards` or `ctx.data`, a `kv_get` or `kv_getOrNull` call with `path`, `offset` or `limit`, and a `config_get` call with `repoId` or `includeSecrets`, or whose argument is not a plain object literal. The legacy agent may make such a call, and the extension may not or gets another answer. A `pre` hook fails open, so a gate would silently stop to block. A KV call without a namespace uses the extension's own state, so it is not reported. Neither are these forms, because the scan finds the calls on them: `const swarm = ctx.swarm`, `const { swarm } = ctx`, `ctx` passed to a helper, and `ctx.swarm` passed to a function of the same file whose parameter is named `swarm`. The scan is not a sandbox: it does not follow `Object.values(ctx)`. An admin's install or activation is consent, and its response still lists the calls in `runtimeOperations.unmapped`.
+`unmapped` holds each use of `swarm` that is not a direct call of a known method (`const s = ctx.swarm`, `ctx.swarm[method](...)`, `ctx.swarm` passed to unknown code), a KV call whose namespace no grant covers (not `ext:`) or the code does not show, and a `memory_search` call whose scope the code does not show. It also holds any other use of `ctx.db`, any use of `ctx.objects`, `ctx.sheets`, `ctx.boards` or `ctx.data`, a `kv_get` or `kv_getOrNull` call with `path`, `offset` or `limit`, and a `config_get` call with `repoId` or `includeSecrets`, or whose argument is not a plain object literal. The legacy agent may make such a call, and the extension may not or gets another answer. A `pre` hook fails open, so a gate would silently stop to block. A KV call without a namespace uses the extension's own state, so it is not reported. Neither are these forms, because the scan finds the calls on them: `const swarm = ctx.swarm`, `const { swarm } = ctx`, `ctx` passed to a helper, and `ctx.swarm` passed to a function of the same file whose parameter is named `swarm`. The scan is not a sandbox: it does not follow `Object.values(ctx)`. An admin's install or activation of a principal installation is consent, and its response still lists the calls in `runtimeOperations.unmapped`.
+
+#### The first upgrade of a legacy installation
+
+The first activation of a `principal` version moves a legacy installation to principal mode for good. A rollback to the old version does not bring its old access back. So consent does not settle `unmapped` calls there:
+
+- An install by an admin (or of catalog content) stays staged. The legacy version keeps running. `waitingOperations` lists the calls, and the version still gets the grants that the scan can map.
+- `activate-version` answers 409 `runtime_grants_missing`. `force: true` is how an admin confirms the move.
+- Enable needs no check: it runs the active version and never activates a staged one.
+
+When someone other than a Lead agent installs such a version over an enabled extension, or one with `unsupported` calls, `createHeldUpgradeTask` (`src/extensions/held-upgrade-task.ts`) creates one task for the Lead from the `extension.upgrade.held` template, after the install commits. The task never holds the calls, because they are code of the package author: it says where to read them. The requester is the user who installed it, when known. The row `<extension id>@<version>` in the reserved KV namespace `extension-upgrade-task` keeps it at one task per version. A failure is logged and never fails the install. A repeated install then tries again. Without a Lead there is no task.
 
 A grant that an admin removed stays removed. The row of the active version is gone, so there is nothing to keep. A `seed_state` row (kind `maintenance`, key `extension-grant-removed:<id>:<operation>`) also records the removal for the whole installation, because two removals leave no other trace: one on a staged version while the active version still has the grant, and one on a legacy installation. `PATCH` records each operation in `remove`. `PUT` records what the version had, or its code uses, and the new list leaves out. On a staged version it also records `task-content-read` whenever the list leaves it out. `DELETE` records everything that the installation had. An admin's grant of the operation clears the record (`PUT`, `PATCH`, or an install or activation with `admin` consent). Catalog consent does not clear it. Catalog consent can still grant the operation to a version, as before. Uninstall deletes the records.
 A removal from before this release has no record. It counts when the active version no longer holds the grant.

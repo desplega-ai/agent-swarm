@@ -44,7 +44,8 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * acts through its `ext:` agent with Lead equivalence and only records denials, also after a
  * rollback to an older legacy version. A new version that uses the same operations activates at
  * once and keeps them as grants, without an admin. A gate whose KV call no grant covers stays
- * staged instead, and the legacy version keeps blocking. After an admin removed one, the new version
+ * staged instead, for an admin too, and the legacy version keeps blocking. The Lead gets one task
+ * to repair the code, and only `force` activates it. After an admin removed one, the new version
  * stays staged, and activating it is refused with 409 until an admin grants that version. Then
  * it runs as the extension, with the state of its legacy agent copied into its own namespace,
  * and no new agent. A rollback to a legacy version keeps it a principal: that version needs its
@@ -1824,6 +1825,7 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
   const unmappedName = `e2e-legacy-unmapped-${mark}`;
   const tokensName = `e2e-legacy-tokens-${mark}`;
   const tokensId = `legacy-tokens-${mark}`;
+  const unmappedId = `legacy-unmapped-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
     const legacyFixture = await legacyExtensionsFixture(`extension-principal-${mark}`, [
@@ -1853,7 +1855,7 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
         enabled: true,
       },
       {
-        id: `legacy-unmapped-${mark}`,
+        id: unmappedId,
         name: unmappedName,
         manifest: manifest(unmappedName, "1.0.0"),
         files: { "hooks.ts": unmappedGateHooks(mark, "first") },
@@ -1984,13 +1986,34 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     // ---------------------------------------------------------------- a call that no grant covers holds the upgrade
     const badTask = () => api("POST", "/api/tasks", { body: { task: `${mark}-bad task` } });
     expectStatus(await badTask(), [422], "the legacy gate blocks a bad task");
-    const heldUpgrade = await api("POST", "/api/extensions/install", {
-      body: {
-        manifest: manifest(unmappedName, "1.1.0"),
-        files: { "hooks.ts": unmappedGateHooks(mark, "only this comment changed") },
-      },
+    const lead = await api("POST", "/api/agents", {
+      body: { name: `e2e-legacy-lead-${mark}`, isLead: true },
     });
-    expectStatus(heldUpgrade, [200], "install the same gate with another comment");
+    expectStatus(lead, [201], "register a Lead");
+    const leadId = asString(asRecord(lead.json).id, "Lead id");
+    const admin = await adminToken(api, `Legacy admin ${mark}`);
+    const heldBody = {
+      manifest: manifest(unmappedName, "1.1.0"),
+      files: { "hooks.ts": unmappedGateHooks(mark, "only this comment changed") },
+    };
+    const heldTasks = () =>
+      db.query<{ task: string; agentId: string; requestedByUserId: string | null }>(
+        sql`SELECT task, "agentId", "requestedByUserId" FROM agent_tasks WHERE "taskType" = 'extension-upgrade'`,
+      );
+    // The Lead reads the answer itself: its install creates no task.
+    const byLead = await api("POST", "/api/extensions/install", {
+      agentId: leadId,
+      body: { ...heldBody, manifest: manifest(unmappedName, "1.0.1") },
+    });
+    expectStatus(byLead, [200], "a Lead installs the gate");
+    expect(
+      asRecord(asRecord(byLead.json).extension).activeVersion === 1 && heldTasks().length === 0,
+      `a Lead install: ${JSON.stringify(byLead.json)}, tasks ${JSON.stringify(heldTasks())}`,
+    );
+    const installHeld = () =>
+      api("POST", "/api/extensions/install", { apiKey: admin.token, body: heldBody });
+    const heldUpgrade = await installHeld();
+    expectStatus(heldUpgrade, [200], "an admin installs the same gate with another comment");
     const held = asRecord(heldUpgrade.json);
     const waitingCalls = held.waitingOperations as string[];
     expect(
@@ -2000,10 +2023,42 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
       `the upgrade did not wait for its KV call: ${JSON.stringify(held)}`,
     );
     expectStatus(await badTask(), [422], "the gate still blocks a bad task");
+    // The same install again creates no second task.
+    expectStatus(await installHeld(), [200], "an admin repeats the install");
+    const tasks = heldTasks();
+    expect(
+      tasks.length === 1 &&
+        tasks[0]?.agentId === leadId &&
+        tasks[0].requestedByUserId === admin.userId &&
+        tasks[0].task.includes(`${unmappedName} version 3`) &&
+        tasks[0].task.includes(`/api/extensions/${unmappedId}`) &&
+        !tasks[0].task.includes("kv_incr"),
+      `the Lead task of the held upgrade: ${JSON.stringify(tasks)}`,
+    );
+    const activateHeld = (force?: true) =>
+      api("POST", `/api/extensions/${unmappedId}/activate-version`, {
+        apiKey: admin.token,
+        body: force ? { version: 3, force } : { version: 3 },
+      });
+    const refusedHeld = await activateHeld();
+    expectStatus(refusedHeld, [409], "an admin activates the held version without force");
+    expect(
+      asRecord(refusedHeld.json).error === "runtime_grants_missing" &&
+        JSON.stringify(asRecord(refusedHeld.json).operations) === JSON.stringify(waitingCalls) &&
+        (await extensionRecord(api, unmappedId)).identityMode === "legacy",
+      `the refused activation: ${JSON.stringify(refusedHeld.json)}`,
+    );
+    expectStatus(await badTask(), [422], "the gate blocks after the refused activation");
+    const forcedHeld = await activateHeld(true);
+    expectStatus(forcedHeld, [200], "an admin forces the held version");
+    expect(
+      asRecord(asRecord(forcedHeld.json).extension).activeVersion === 3 &&
+        asRecord(asRecord(forcedHeld.json).extension).identityMode === "principal",
+      `the forced activation: ${JSON.stringify(forcedHeld.json)}`,
+    );
 
     // ---------------------------------------------------------------- an upgrade waits for a removed grant
     // An admin takes db-query away from the legacy install: no upgrade brings it back.
-    const admin = await adminToken(api, `Legacy admin ${mark}`);
     const legacyGrants = asRecord((await api("GET", `/api/extensions/${id}/runtime-grants`)).json);
     expectStatus(
       await api("PATCH", `/api/extensions/${id}/runtime-grants`, {

@@ -5,7 +5,6 @@ import {
   isGrantableRuntimeOperation,
   TooManyScriptRunsError,
 } from "@desplega/extensions/runtime-operations";
-import { recordInlineScriptRun } from "@/be/db";
 import {
   countActiveExtensionStartedRuns,
   getWorkflowRunPrincipalRow,
@@ -13,9 +12,8 @@ import {
 } from "@/be/db/workflow-runs";
 import { isKeyUnderRoot, LEARNINGS_ROOT, LONGTERM_ROOT } from "@/be/memory/key-paths";
 import { getScript } from "@/be/scripts/db";
-import { runScriptAsExtensionWithRunCredential } from "@/be/scripts/run-credential";
 import { getStorage } from "@/be/storage";
-import { ownScriptBinding } from "@/extensions/managed-run";
+import { ownScriptBinding, runOwnVerifiedScript } from "@/extensions/managed-run";
 import { extensionActorId, principalAssetOwner } from "@/extensions/principal";
 import { getChatInstance } from "@/integrations/chat-sdk/runtime";
 import { can } from "@/rbac";
@@ -27,7 +25,7 @@ import {
 } from "@/slack/external-channel";
 import type { AgentMemory } from "@/types";
 import { getCurrentRunProvenance } from "@/utils/request-auth-context";
-import { scrubObjectWithSweep, scrubSecrets } from "@/utils/secret-scrubber";
+import { scrubObjectWithSweep } from "@/utils/secret-scrubber";
 import { resolveWorkflowRunPrincipal } from "@/workflows/run-principal";
 import { scriptsApiToolResult } from "./script-common";
 import { type SwarmToolResult, toolErr } from "./utils";
@@ -211,36 +209,16 @@ export async function runOwnScript(
     return toolErr(`script "${script.name}" changed while the run started. Run it again.`);
   }
 
-  const runId = crypto.randomUUID();
-  const startedAt = new Date().toISOString();
-  let output: Awaited<ReturnType<typeof runScriptAsExtensionWithRunCredential>>;
+  let run: Awaited<ReturnType<typeof runOwnVerifiedScript>>;
   try {
     // Each run is a process: a hook that does not wait for its runs cannot pile them up. A hook
     // never waits for a run slot: the call is refused while the extension has none free.
-    output = await runScriptAsExtensionWithRunCredential(
-      { source: script.source, args: input.args, fsMode: "none", executor: script.executor },
-      verified.binding,
-      { sourceScriptRunId: runId },
-      "inline",
-    );
+    run = await runOwnVerifiedScript(script, verified.binding, input.args, "inline");
   } catch (error) {
     if (!(error instanceof TooManyScriptRunsError)) throw error;
     return toolErr(error.message, { data: { code: error.code } });
   }
-  const ok = output.exitCode === 0 && !output.error && !output.runtimeError;
-  // Observability only: a failed write never changes the answer.
-  await recordInlineScriptRun({
-    id: runId,
-    agentId: extensionActorId(verified.binding),
-    scriptName: script.name,
-    source: `// Run of '${script.name}' v${script.version} (global, contentHash ${script.contentHash}) by its extension.\n`,
-    args: scrubObjectWithSweep(input.args ?? null),
-    status: ok ? "completed" : "failed",
-    output: scrubObjectWithSweep(output.result),
-    error: ok ? undefined : scrubSecrets(output.error || output.stderr || "script failed"),
-    startedAt,
-    finishedAt: new Date().toISOString(),
-  }).catch(() => {});
+  const { runId, output } = run;
   const body = scrubObjectWithSweep({
     runId,
     result: output.result,
