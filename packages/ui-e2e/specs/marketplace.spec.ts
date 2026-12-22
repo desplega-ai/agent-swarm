@@ -942,9 +942,34 @@ test("an installed extension opens its app from its page", async ({
     appId = assets.find((asset) => asset.kind === "app")?.id;
     expect(appId).toBeTruthy();
 
+    // The test API has telemetry off. The page thinks that it is on, and each event stops here.
+    const sent: { event: string; properties: Record<string, unknown> }[] = [];
+    await page.route(/\/status$/, async (route) => {
+      const response = await route.fetch({ maxRetries: 2 });
+      const body = (await response.json()) as { telemetry?: object };
+      await route.fulfill({
+        response,
+        json: { ...body, telemetry: { ...body.telemetry, enabled: true } },
+      });
+    });
+    await page.route(/\/api\/telemetry\/ui-event$/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ status: 204 });
+    });
     await page.goto(`/marketplace/${name}`);
     await page.getByRole("link", { name: "Open app" }).click();
     await expect(page).toHaveURL(new RegExp(`/apps/${appId}`));
+    // One event for the page of the extension and one for its app, however often they render.
+    await expect
+      .poll(() => sent.filter(({ event }) => event.startsWith("extension.")))
+      .toEqual([
+        {
+          event: "extension.viewed",
+          properties: { extension_name: name, extension_source: "inline" },
+        },
+        { event: "extension.app_opened", properties: { extension_name: name } },
+      ]);
     await clean.assertClean();
   } finally {
     await removeIfInstalled(api, name);

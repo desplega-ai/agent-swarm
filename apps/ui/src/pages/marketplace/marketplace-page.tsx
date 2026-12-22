@@ -1,5 +1,6 @@
 import { LayoutGrid, List, PackageSearch } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
@@ -84,6 +85,11 @@ function MarketplaceBrowse() {
   );
 
   useScrollMemory(pageRef, !isLoading);
+  const track = useUiTelemetry();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one event per visit
+  useEffect(() => {
+    if (ready) track({ event: "feature.used", properties: { feature: "marketplace" } });
+  }, [ready]);
 
   if (isLoading) return <PageSkeleton />;
   if (!ready) return <LoadFailed error={error} onRetry={retry} />;

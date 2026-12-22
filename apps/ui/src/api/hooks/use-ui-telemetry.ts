@@ -1,6 +1,6 @@
 /**
  * Dashboard telemetry events (`popup.*`, `notification.*`, `org.*`, `identity.*`,
- * `fleet_benchmark.*`, `setup.*`).
+ * `fleet_benchmark.*`, `setup.*`, `extension.*`).
  *
  * The browser never talks to the telemetry proxy. It posts each event to
  * `POST /api/telemetry/ui-event`, and the API sends it with the normal v2
@@ -91,6 +91,15 @@ export type UiTelemetryEvent =
       event: "setup.worker_command_copied";
       properties: { target: "compose" | "docker" | "kubernetes"; harness: ProviderName };
     }
+  | {
+      event: "extension.viewed";
+      /** The API drops the name of an extension that Agent Swarm does not publish. */
+      properties: {
+        extension_name: string;
+        extension_source: "catalog" | "registry" | "inline";
+      };
+    }
+  | { event: "extension.app_opened"; properties: { extension_name: string } }
   | { event: "feature.used"; properties: { feature: string } };
 
 /**

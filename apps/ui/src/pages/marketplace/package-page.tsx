@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MarkdownView } from "@/components/shared/markdown-view";
@@ -263,6 +264,18 @@ function PackageDetail() {
     document.getElementById("main-content")?.scrollTo(0, 0);
     document.getElementById("marketplace-package")?.scrollTo(0, 0);
   }, [name]);
+
+  const track = useUiTelemetry();
+  const viewed = ready ? pkg?.name : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one event per opened extension
+  useEffect(() => {
+    if (!viewed || !pkg) return;
+    const source = { "built-in": "catalog", registry: "registry", custom: "inline" } as const;
+    track({
+      event: "extension.viewed",
+      properties: { extension_name: viewed, extension_source: source[pkg.origin] },
+    });
+  }, [viewed]);
 
   if (isLoading) return <PageSkeleton />;
   // Without both lists the page knows neither the extension nor its state: no action, no
