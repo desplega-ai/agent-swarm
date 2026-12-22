@@ -240,6 +240,15 @@ See [Provider Auth: Amp](/docs/guides/provider-auth/amp) for the token, modes an
 
 See [Provider Auth: Grok](/docs/guides/provider-auth/grok) for models, isolation and cost tracking.
 
+**Mistral Vibe** (`HARNESS_PROVIDER=vibe`):
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `MISTRAL_API_KEY` | Yes | — | Vibe CLI key from chat.mistral.ai/code/extensions, or a Mistral Studio API key. Pooled: agents rotate across several keys |
+| `VIBE_BINARY` | No | `vibe-acp` on `PATH` | Path to another trusted `vibe-acp` executable |
+
+See [Provider Auth: Mistral Vibe](/docs/guides/provider-auth/vibe) for keys, limits and sessions.
+
 **fx** (`HARNESS_PROVIDER=fx`):
 
 | Variable | Required | Default | Description |

@@ -41,6 +41,7 @@ import { checkFxCredentials } from "../providers/fx-adapter";
 import { checkGrokCredentials } from "../providers/grok-adapter";
 import { checkOpencodeCredentials } from "../providers/opencode-adapter";
 import type { CredCheckOptions, CredStatus } from "../providers/types";
+import { checkVibeCredentials } from "../providers/vibe-adapter";
 import type {
   AgentAcpStatus,
   AgentCredStatus,
@@ -58,6 +59,7 @@ import {
   checkAnthropicApiKey,
   checkDeepSeekApiKey,
   checkGeminiApiKey,
+  checkMistralApiKey,
   checkOpenAICompatibleProvider,
   checkOpenAiApiKey,
   checkOpenRouter,
@@ -93,7 +95,8 @@ export type SupportedProvider =
   | "amp"
   | "grok"
   | "fx"
-  | "antigravity";
+  | "antigravity"
+  | "vibe";
 
 /**
  * True when the pi harness authenticates against Bedrock rather than a provider
@@ -169,6 +172,7 @@ export const REQUIRED_CRED_VARS_BY_PROVIDER: Record<SupportedProvider, readonly 
   grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
   antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
+  vibe: ["MISTRAL_API_KEY"],
 };
 
 type CredentialChecker = (
@@ -182,6 +186,7 @@ export const CREDENTIAL_PROVIDER_CHECKERS: Record<SupportedProvider, CredentialC
   amp: (env) => checkAmpCredentials(env),
   cursor: (env) => checkCursorCredentials(env),
   grok: (env) => checkGrokCredentials(env),
+  vibe: (env) => checkVibeCredentials(env),
   fx: (env) => checkFxCredentials(env),
   antigravity: (env, opts) => checkAntigravityCredentials(env, opts),
   claude: (env) => checkClaudeCredentials(env),
@@ -697,12 +702,21 @@ export async function validateProviderCredentials(
           latency_ms: Date.now() - startedAt,
         };
       }
+      case "vibe": {
+        const apiKey = env.MISTRAL_API_KEY?.trim();
+        if (apiKey) return checkEachKey("MISTRAL_API_KEY", apiKey, checkMistralApiKey);
+        return {
+          ok: false,
+          error: "Set MISTRAL_API_KEY for vibe.",
+          latency_ms: Date.now() - startedAt,
+        };
+      }
       case "acp":
         return presenceCheckOk();
       default:
         return {
           ok: false,
-          error: `Unknown provider "${provider}". Supported: claude, claude-managed, codex, devin, opencode, pi, acp, dsh, cursor, amp, grok, fx, antigravity.`,
+          error: `Unknown provider "${provider}". Supported: claude, claude-managed, codex, devin, opencode, pi, acp, dsh, cursor, amp, grok, fx, antigravity, vibe.`,
           latency_ms: Date.now() - startedAt,
         };
     }

@@ -970,7 +970,8 @@ class ApiClient {
       | "amp"
       | "grok"
       | "fx"
-      | "antigravity";
+      | "antigravity"
+      | "vibe";
     /** Ignored when `profile` is set. */
     model?: string | null;
     allowCustomModel?: boolean;

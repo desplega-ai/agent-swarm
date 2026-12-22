@@ -74,6 +74,10 @@ export async function createProviderAdapter(provider: string): Promise<ProviderA
       const { FxAdapter } = await import("./fx-adapter");
       return new FxAdapter();
     }
+    case "vibe": {
+      const { VibeAdapter } = await import("./vibe-adapter");
+      return new VibeAdapter();
+    }
     case "antigravity": {
       const { AntigravityAdapter } = await import("./antigravity-adapter");
       return new AntigravityAdapter();
@@ -84,7 +88,7 @@ export async function createProviderAdapter(provider: string): Promise<ProviderA
     }
     default:
       throw new Error(
-        `Unknown HARNESS_PROVIDER: "${provider}". Supported: claude, pi, codex, devin, claude-managed, opencode, acp, dsh, cursor, amp, grok, fx, antigravity`,
+        `Unknown HARNESS_PROVIDER: "${provider}". Supported: claude, pi, codex, devin, claude-managed, opencode, acp, dsh, cursor, amp, grok, fx, antigravity, vibe`,
       );
   }
 }

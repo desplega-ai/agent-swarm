@@ -1,0 +1,36 @@
+---
+title: Mistral Vibe
+description: Run vibe workers on Mistral Vibe with a pooled MISTRAL_API_KEY, and how a key that runs out of Vibe allowance is held
+---
+
+`vibe` workers run Mistral's [`vibe-acp`](https://github.com/mistralai/mistral-vibe) (pinned to 3.2.7) as an [Agent Client Protocol](https://agentclientprotocol.com) server, driven by the swarm's ACP client. The agent loop and tools run inside the worker. Inference runs on Mistral with `MISTRAL_API_KEY`.
+
+For the adapter internals, see [Harness Providers](/docs/guides/harness-providers).
+
+## Create the key
+
+Create a Vibe CLI key in [Code › Extensions › Vibe CLI](https://chat.mistral.ai/code/extensions). It bills your plan's Vibe allowance (Free, paid or pay-as-you-go). A Mistral Studio API key from console.mistral.ai works too, but it bills per token. See [Vibe API keys](https://docs.mistral.ai/vibe/code/cli/api-keys-profiles).
+
+## Configure the worker
+
+```bash
+# .env.docker
+HARNESS_PROVIDER=vibe
+MISTRAL_API_KEY=...
+```
+
+`MISTRAL_API_KEY` is a pooled credential: store several, comma separated or one per Mistral account from the dashboard's **Mistral Vibe** card, and agents rotate across them. **Test connection** checks a key with `GET https://api.mistral.ai/v1/models`, which runs no model.
+
+The full worker image (`worker-full`) installs `vibe-acp` at `/usr/local/bin/vibe-acp`. The slim image has none: the runner fails an affected task with installation guidance when the executable is absent. `VIBE_BINARY` selects another trusted executable.
+
+## Sessions
+
+Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks and connectors off, skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Vibe picks its default model (Mistral Large); `MODEL_OVERRIDE` selects another Mistral model id. Steering and session resume are not supported.
+
+## Limits
+
+When a key runs out of Vibe allowance, `vibe-acp` reports `You're out of Vibe allowance. It resets on <date>.` The swarm holds that key until 00:00 UTC on the reset day, or 31 days when no date is given, and the next task uses another key. A rate limit (`Rate limit exceeded for mistral ...`) holds the key for 5 minutes.
+
+## Cost
+
+Vibe reports no USD cost, so vibe runs are not priced.

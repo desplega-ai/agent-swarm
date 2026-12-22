@@ -79,7 +79,8 @@ export interface CostData {
     | "amp"
     | "grok"
     | "fx"
-    | "antigravity";
+    | "antigravity"
+    | "vibe";
 }
 
 import type { ProviderName, SteerMode } from "../types";
