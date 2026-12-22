@@ -84,6 +84,7 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
+import { activeExtensionSetup, extensionSetup } from "../extensions/setup-task";
 import {
   can,
   decide,
@@ -252,6 +253,12 @@ const installRoute = route({
   rbac: { permission: "extension.write" },
 });
 
+const ExtensionSetupSchema = z
+  .object({
+    task: z.string().nullable().describe("The prompt text. Null when it could not be read."),
+  })
+  .openapi("ExtensionSetup");
+
 const ExtensionCatalogItemSchema = z
   .object({
     name: z.string(),
@@ -267,6 +274,9 @@ const ExtensionCatalogItemSchema = z
       .boolean()
       .describe("The extension is installed from the catalog with an older version."),
     listing: ResolvedExtensionListingSchema,
+    setup: ExtensionSetupSchema.nullable().describe(
+      "The instructions that the first enable of this version sends to the Lead. Null when it sends none.",
+    ),
   })
   .openapi("ExtensionCatalogItem");
 
@@ -361,6 +371,9 @@ const registryDetailRoute = route({
         manifest: ExtensionManifestSchema,
         readme: z.string().nullable(),
         versions: z.array(RegistryExtensionVersionSchema),
+        setup: ExtensionSetupSchema.nullable().describe(
+          "The instructions that the first enable of the latest version sends to the Lead, read from the files of that version after the content hash check. Null when it sends none.",
+        ),
       }).openapi("ExtensionRegistryDetail"),
     },
     404: { description: "Registry extension not found" },
@@ -431,6 +444,9 @@ const getRoute = route({
           .describe(
             "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
           ),
+        setup: ExtensionSetupSchema.nullable().describe(
+          "The instructions that enabling the active version sends to the Lead. Null when it sends none, or when this installation already sent them.",
+        ),
         runtimeOperations: z
           .object({
             active: VersionRuntimeOperationsSchema.nullable(),
@@ -840,6 +856,7 @@ function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | unde
       row.source !== "registry" &&
       isOlder(row, entry.manifest.version),
     listing: entry.listing,
+    setup: extensionSetup(entry.manifest, entry.files),
   };
 }
 
@@ -914,6 +931,17 @@ async function registryInstallSource(registry: NonNullable<ExtensionInstallBody[
     `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
     409,
   );
+}
+
+/** The detail answer of the registry has no files: read the prompt from the content that an install takes. */
+async function registrySetup({ name, version, contentHash }: RegistryExtensionSummary) {
+  try {
+    const { manifest, files } = await registryInstallSource({ name, version, contentHash });
+    return extensionSetup(manifest, files);
+  } catch (error) {
+    if (!(error instanceof ExtensionRegistryError)) throw error;
+    return { task: null };
+  }
 }
 
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
@@ -1424,6 +1452,7 @@ export async function handleExtensions(
         manifest,
         readme,
         versions,
+        setup: manifest.setup ? await registrySetup(summary) : null,
       });
     } catch (error) {
       respondRegistryError(res, error);
@@ -1478,6 +1507,7 @@ export async function handleExtensions(
       manifest: parseStoredExtensionManifest(extension.source, JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
+      setup: extension.setupTaskId == null ? await activeExtensionSetup(extension) : null,
       runtimeOperations: await extensionRuntimeOperations(extension),
     });
     return true;

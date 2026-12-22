@@ -2446,6 +2446,12 @@ export interface ExtensionManifest {
   author?: string;
 }
 
+/** What the first enable of an extension sends to the Lead. */
+export interface ExtensionSetup {
+  /** The prompt text. Null when the server could not read it. */
+  task: string | null;
+}
+
 /** Row served by `GET /api/extensions/catalog` — a predefined bundle from `templates/extensions/`. */
 export interface ExtensionCatalogItem {
   name: string;
@@ -2459,6 +2465,8 @@ export interface ExtensionCatalogItem {
   /** README markdown, when the template ships one. */
   readme: string | null;
   installed: { id: string; version: number; enabled: boolean } | null;
+  /** Null when an enable sends nothing. Absent on an older API. */
+  setup?: ExtensionSetup | null;
 }
 
 /** The listing of a registry extension: the fields of `ResolvedExtensionListing` that the UI reads. */
@@ -2509,6 +2517,8 @@ export interface ExtensionRegistryList {
 /** `GET /api/extensions/registry/{name}`. */
 export interface ExtensionRegistryDetail extends ExtensionRegistryItem {
   readme: string | null;
+  /** Null when an enable sends nothing. Absent on an older API. */
+  setup?: ExtensionSetup | null;
 }
 
 export interface Extension {
@@ -2635,6 +2645,8 @@ export interface ExtensionBundle {
     active: ExtensionVersionRuntimeOperations | null;
     staged: ExtensionVersionRuntimeOperations | null;
   };
+  /** Of the active version. Null when an enable sends nothing, or already did. Absent on an older API. */
+  setup?: ExtensionSetup | null;
 }
 
 /** What to install: a catalog name, or the registry content that the admin saw. */

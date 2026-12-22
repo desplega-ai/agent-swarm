@@ -5,7 +5,8 @@ import { adminToken, installInline } from "./extension-helpers";
 import { Cleanup, callTool, expectToolOk, registerLead, retireAgent } from "./platformb-helpers";
 
 /**
- * `setup.task`: the Lead gets one task at the first enable of an installation.
+ * `setup.task`: the Lead gets one task at the first enable of an installation. Until then the
+ * extension shows the prompt of its active version, not the one of a staged version.
  *
  * A blocking gate fails the first create: the enable still succeeds, the run log shows the
  * error, and a second enable retries. Two concurrent enables then create one task, and a
@@ -18,7 +19,7 @@ const PROMPT = "Draft the competitor list, ask a person, then turn on the weekly
 // Early on 1 January: never due while the suite runs.
 const CRON = "0 3 1 1 *";
 
-function radar(name: string, version: string) {
+function radar(name: string, version: string, prompt = PROMPT) {
   return {
     manifest: {
       name,
@@ -40,7 +41,7 @@ function radar(name: string, version: string) {
       },
     },
     files: {
-      "prompts/setup.md": PROMPT,
+      "prompts/setup.md": prompt,
       "scripts/collect.ts": `export default async function collect(args: { product?: string }) {
   return { product: args.product };
 }
@@ -126,6 +127,18 @@ export const extensionSetupTask: Scenario = {
       };
       const radarId = await install(radar(name, "1.0.0"));
       extensionIds.push(radarId);
+      const shownSetup = async () => {
+        const read = await ctx.api("GET", `/api/extensions/${radarId}`);
+        expectStatus(read, [200], "read the extension");
+        return JSON.stringify(asRecord(read.json).setup);
+      };
+      const promptOfV1 = JSON.stringify({ task: PROMPT });
+      expect((await shownSetup()) === promptOfV1, `setup before enable: ${await shownSetup()}`);
+      await install(radar(name, "1.0.1", "The prompt of a staged version."));
+      expect(
+        (await shownSetup()) === promptOfV1,
+        `setup with a staged version: ${await shownSetup()}`,
+      );
       const gateId = await install(gate(`${name}-gate`, name));
       extensionIds.push(gateId);
       await enable(gateId);
@@ -158,6 +171,8 @@ export const extensionSetupTask: Scenario = {
         `runs ${JSON.stringify(runs())}`,
       );
 
+      expect((await shownSetup()) === promptOfV1, "the next enable still sends the prompt");
+
       // Retry by enabling again, twice at once: one task.
       expectStatus(
         await ctx.api("POST", `/api/extensions/${gateId}/disable`),
@@ -182,6 +197,8 @@ export const extensionSetupTask: Scenario = {
           task.task.includes(PROMPT.trim()),
         `setup task ${JSON.stringify(task)}`,
       );
+
+      expect((await shownSetup()) === "null", `setup after it was sent: ${await shownSetup()}`);
 
       // The Lead asks a person from the task; the answer comes back as the Lead's follow-up.
       const lead = await ctx.connectMcp(leadId);

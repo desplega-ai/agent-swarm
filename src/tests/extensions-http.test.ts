@@ -702,7 +702,10 @@ export default extension;
   });
 
   test("template assets are created on install and removed on delete", async () => {
-    await useFixtureCatalog(["with-assets"]);
+    const bundle = await loadBundleFixture("with-assets");
+    bundle.manifest.setup = { task: "prompts/setup.md" };
+    bundle.files["prompts/setup.md"] = "Ask a person for the list.";
+    await useFixtureCatalog({ "with-assets": bundle });
     const installed = await install("with-assets");
     expect(installed.status).toBe(200);
     const body = await installed.json();
@@ -719,6 +722,7 @@ export default extension;
       expect.objectContaining({
         name: "with-assets",
         assets: { scripts: 1, schedules: 1 },
+        setup: { task: "Ask a person for the list." },
         listing: expect.objectContaining({
           name: "with-assets",
           publisher: "Desplega",

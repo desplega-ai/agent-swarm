@@ -3061,6 +3061,9 @@
           },
           "listing": {
             "$ref": "#/components/schemas/ResolvedExtensionListing"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/ExtensionSetup"
           }
         },
         "required": [
@@ -3072,7 +3075,8 @@
           "readme",
           "installed",
           "updateAvailable",
-          "listing"
+          "listing",
+          "setup"
         ]
       },
       "ResolvedExtensionListing": {
@@ -3813,6 +3817,25 @@
           "object"
         ]
       },
+      "ExtensionSetup": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The prompt text. Null when it could not be read."
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "description": "The instructions that the first enable of this version sends to the Lead. Null when it sends none."
+      },
       "ExtensionCatalogDetail": {
         "allOf": [
           {
@@ -3915,12 +3938,23 @@
                 "items": {
                   "$ref": "#/components/schemas/RegistryExtensionVersion"
                 }
+              },
+              "setup": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ExtensionSetup"
+                  },
+                  {
+                    "description": "The instructions that the first enable of the latest version sends to the Lead, read from the files of that version after the content hash check. Null when it sends none."
+                  }
+                ]
               }
             },
             "required": [
               "manifest",
               "readme",
-              "versions"
+              "versions",
+              "setup"
             ]
           }
         ]
@@ -30594,6 +30628,16 @@
                       },
                       "description": "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out."
                     },
+                    "setup": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ExtensionSetup"
+                        },
+                        {
+                          "description": "The instructions that enabling the active version sends to the Lead. Null when it sends none, or when this installation already sent them."
+                        }
+                      ]
+                    },
                     "runtimeOperations": {
                       "type": "object",
                       "properties": {
@@ -30623,6 +30667,7 @@
                     "manifest",
                     "files",
                     "assets",
+                    "setup",
                     "runtimeOperations"
                   ]
                 }

@@ -11,9 +11,27 @@ import { getStorage } from "@/be/storage";
 import type { ExtensionPrincipal } from "@/rbac/types";
 import { prepareTaskWithSiblingAwareness } from "@/tasks/sibling-awareness";
 import { extensionRequestInfo } from "@/tools/utils";
-import type { Extension } from "@/types";
+import type { Extension, ExtensionManifest } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
+
+/** What the first enable of this content sends to the Lead. Null: nothing. */
+export function extensionSetup(
+  manifest: Pick<ExtensionManifest, "setup">,
+  files: Record<string, string>,
+): { task: string | null } | null {
+  return manifest.setup ? { task: files[manifest.setup.task] ?? null } : null;
+}
+
+/** The setup of the active version, the one that an enable runs. */
+export async function activeExtensionSetup(record: Extension) {
+  const version = await getExtensionVersion(record.id, record.activeVersion);
+  if (!version) return null;
+  return extensionSetup(
+    parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson)),
+    JSON.parse(version.filesJson),
+  );
+}
 
 /**
  * Create the setup task when the enabled extension declares one and has none yet, and return
@@ -25,11 +43,9 @@ export async function createExtensionSetupTask(extensionId: string): Promise<str
   try {
     record = await getExtensionById(extensionId);
     if (!record?.enabled || record.setupTaskId != null) return;
-    const version = await getExtensionVersion(record.id, record.activeVersion);
-    if (!version) return;
-    const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson));
-    if (setup === undefined) return;
-    const prompt = (JSON.parse(version.filesJson) as Record<string, string>)[setup.task] ?? "";
+    const setup = await activeExtensionSetup(record);
+    if (!setup) return;
+    const prompt = setup.task ?? "";
 
     const lead = await getLeadAgent();
     if (!lead) throw new Error("no Lead agent is registered");
