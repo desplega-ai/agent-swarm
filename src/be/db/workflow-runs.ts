@@ -111,6 +111,36 @@ export async function countActiveExtensionStartedRuns(extensionId: string): Prom
   return workflowsRepo().countActiveRunsStartedBy(`extension:${extensionId}@`);
 }
 
+/**
+ * Id of a `pr-review` workflow run in progress that will post a review on this
+ * PR head, or null. The pipeline's claim starts that run, with
+ * `{repo, pr, sha, sideEffects: true}`, seconds before the run creates its
+ * review task. Runs without `sideEffects` and dry runs post nothing, so they
+ * never match.
+ */
+export async function findActivePrReviewRun(
+  repo: string,
+  pr: number,
+  headSha: string,
+): Promise<string | null> {
+  if (!headSha) return null;
+  // shortcut: matched by workflow name. A renamed workflow stops matching, and the request
+  // opens a lead task as it did before this guard.
+  for (const run of await workflowsRepo().listActiveRunTriggers("pr-review")) {
+    const t = run.triggerData ? JSON.parse(run.triggerData) : null;
+    if (
+      t?.sideEffects === true &&
+      t.dryRun !== true &&
+      Number(t.pr) === pr &&
+      String(t.repo).toLowerCase() === repo.toLowerCase() &&
+      String(t.sha).toLowerCase() === headSha.toLowerCase()
+    ) {
+      return run.id;
+    }
+  }
+  return null;
+}
+
 /** The run's ontology origin chain (migration 456); empty outside row and task event chains. */
 export async function getWorkflowRunOriginChain(runId: string): Promise<string[]> {
   return parseOriginChain(await workflowsRepo().getRunOriginChain(runId));

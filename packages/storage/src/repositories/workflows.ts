@@ -450,6 +450,8 @@ export interface WorkflowsRepository {
   countEventRunsSince(workflowId: string, since: string): Promise<number>;
   /** Runs in progress (running or waiting) whose `triggeredByAgentId` starts with `prefix`. */
   countActiveRunsStartedBy(prefix: string): Promise<number>;
+  /** Runs in progress (running or waiting) of the workflow named `name`, newest first. */
+  listActiveRunTriggers(name: string): Promise<{ id: string; triggerData: string | null }[]>;
   /** The run without `context`. */
   getRunSummary(id: string): Promise<WorkflowRunRow | null>;
   /** Summary rows of the given runs, ordered by id. */
@@ -859,6 +861,14 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       SELECT COUNT(*) AS n FROM workflow_runs
        WHERE status IN ('running', 'waiting') AND "triggeredByAgentId" LIKE ${`${prefix}%`}`);
     return Number(row?.n ?? 0);
+  }
+
+  listActiveRunTriggers(name: string): Promise<{ id: string; triggerData: string | null }[]> {
+    return this.db.query<{ id: string; triggerData: string | null }>(sql`
+      SELECT r.id, r."triggerData" FROM workflow_runs r
+        JOIN workflows w ON w.id = r."workflowId"
+       WHERE w.name = ${name} AND r.status IN ('running', 'waiting')
+       ORDER BY r."startedAt" DESC, r.id DESC`);
   }
 
   async countEventRunsSince(workflowId: string, since: string): Promise<number> {
