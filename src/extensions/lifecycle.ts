@@ -251,7 +251,8 @@ export async function disableExtension(
  * An activation refused because the version would run as the extension without a grant for
  * runtime operations its code uses, and nobody consented to grant them: the code names an
  * operation that no grant allows (`unsupported`), or one that the extension does not have yet,
- * while the caller may not grant and the version is not catalog content. Nothing changed. An admin grants them, or activate with `force`.
+ * while the caller may not grant and the version is not catalog content. Nothing changed. An
+ * admin grants them, or activate with `force`.
  * `granted` is the current grant list of the version, to show: a client adds grants with a
  * change (PATCH), never with a replace built from it.
  * `ungranted` is what its code uses without a grant now: `force` grants none of it.

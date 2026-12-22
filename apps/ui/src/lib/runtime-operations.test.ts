@@ -34,7 +34,11 @@ function installResult(
     identityMode?: "legacy" | "principal";
   },
   runtimeOperations: ExtensionVersionRuntimeOperations | null,
-  grants: { autoGranted?: string[]; autoGrantSkipped?: string | null } = {},
+  grants: {
+    autoGranted?: string[];
+    waitingOperations?: string[];
+    autoGrantSkipped?: string | null;
+  } = {},
 ) {
   return {
     extension: { enabled: false, ...extension } as ExtensionInstallResult["extension"],
@@ -131,6 +135,20 @@ describe("installGrantsNotice", () => {
       reason:
         "Its code calls db-query without a grant. An admin's activation grants them in the same step.",
     });
+  });
+
+  test("a staged version names only the new operation, not the ones an upgrade keeps", () => {
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "legacy" },
+          ops({ used: ["db-query", "slack-post"], ungranted: ["db-query", "slack-post"] }),
+          { waitingOperations: ["slack-post"] },
+        ),
+      )?.reason,
+    ).toBe(
+      "Its code calls slack-post without a grant. An admin's activation grants them in the same step.",
+    );
   });
 
   test("a disabled extension keeps a new version staged with its grants", () => {

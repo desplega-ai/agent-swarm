@@ -121,6 +121,7 @@ type GrantCallResult = {
   extension: Pick<Extension, "version" | "activeVersion" | "enabled" | "identityMode">;
   runtimeOperations?: ExtensionVersionRuntimeOperations | null;
   autoGranted?: string[];
+  waitingOperations?: string[];
   autoGrantSkipped?: string | null;
 };
 
@@ -154,9 +155,14 @@ export function installGrantsNotice(
 ): { staged: boolean; version: number; reason: string } | null {
   const ops = result.runtimeOperations;
   const unsupported = ops?.unsupported ?? [];
-  const ungranted = ops?.ungranted ?? [];
   const version = installedVersion(result);
   const staged = version !== result.extension.activeVersion;
+  // A staged version waits only for operations that the extension does not have yet: an upgrade
+  // keeps the others. An older API does not tell them apart.
+  const waiting = staged ? result.waitingOperations : undefined;
+  const ungranted = (ops?.ungranted ?? []).filter(
+    (operation) => !waiting || waiting.includes(operation),
+  );
   const reasons: string[] = [];
   if (unsupported.length > 0) {
     reasons.push(`No grant allows ${unsupported.join(", ")}, which its code calls.`);
