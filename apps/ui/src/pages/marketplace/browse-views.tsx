@@ -1,5 +1,5 @@
 import { ChevronRight, Download, ShieldCheck } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, type ReactElement, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -38,10 +38,13 @@ function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: str
 
 const GIVEAWAY_IMAGE = "/marketplace/giveaway-2026.webp";
 
+/** The red of the Santa hats in the image, a little darker so that white text reads well on it. */
+const SANTA_RED = "linear-gradient(100deg, oklch(0.4 0.16 26), oklch(0.5 0.2 27))";
+
 /**
- * The Giveaway slide. On a wide banner the image keeps its size on the right, so that the sign
- * and the people stay whole, and a blurred copy fills the rest. The heights are those of an
- * extension slide, so that the page below does not move.
+ * The Giveaway slide: the image fades into the red under the text. On a wide banner the image
+ * keeps its size on the right, so that the sign and the people stay whole. The heights are those
+ * of an extension slide, so that the page below does not move.
  */
 function GiveawaySlide() {
   return (
@@ -49,24 +52,15 @@ function GiveawaySlide() {
       <img
         src={GIVEAWAY_IMAGE}
         alt=""
-        className="absolute inset-0 hidden size-full scale-110 object-cover object-top blur-2xl brightness-50 lg:block"
+        className="absolute inset-y-0 right-0 size-full object-cover object-[94%_0%] max-md:mask-b-from-45% max-md:mask-b-to-80% md:object-[50%_10%] md:mask-l-from-35% md:mask-l-to-70% lg:max-w-4xl lg:mask-l-from-45% lg:mask-l-to-95%"
       />
-      <img
-        src={GIVEAWAY_IMAGE}
-        alt=""
-        className="absolute inset-y-0 right-0 size-full object-cover object-[94%_0%] md:object-[50%_10%] lg:max-w-4xl lg:mask-l-from-50% lg:mask-l-to-95%"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-linear-to-t from-black/85 via-black/45 via-35% to-transparent to-60% md:bg-linear-to-r md:from-black/80 md:via-black/50 md:via-35% md:to-60% lg:from-black/60 lg:via-black/30 lg:to-50%"
-      />
-      <span className="relative font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-80">
+      <span className="relative font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-85">
         Until January 7
       </span>
       <h2 className="relative max-w-56 text-2xl font-semibold leading-8 lg:max-w-none">
         The Agent Swarm Giveaway
       </h2>
-      <p className="relative max-w-xs text-sm leading-6 opacity-90 md:max-w-56 lg:max-w-xs">
+      <p className="relative max-w-xs text-sm leading-6 opacity-95 md:max-w-56 lg:max-w-xs">
         Free extensions for your swarm, from the team that builds it.
       </p>
     </div>
@@ -112,7 +106,7 @@ export function FeaturedBanner({
         "relative flex flex-col overflow-hidden rounded-xl md:min-h-80",
         pkg && cover.light ? "text-black" : "text-white",
       )}
-      style={pkg ? cover.style : undefined}
+      style={pkg ? cover.style : { background: SANTA_RED }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -203,8 +197,7 @@ export function FeaturedBanner({
 }
 
 // ---------------------------------------------------------------------------
-// List: a calm list, in two columns where the names fit. A hover card shows the example flow, or
-// the cover of an extension that has no example.
+// The popup of a list row and of a grid card: the example flow of the extension.
 // ---------------------------------------------------------------------------
 
 const PREVIEW_WIDTH = 576;
@@ -217,54 +210,20 @@ const ExamplePreview = lazy(() =>
   ),
 );
 
-function ListRow({
-  pkg,
-  onInstall,
-}: {
-  pkg: MarketplacePackage;
-  onInstall: (pkg: MarketplacePackage) => void;
-}) {
-  const linkState = usePackageLinkState();
-  const mayInstall = useMayInstall(pkg);
-  const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
+function exampleOf(pkg: MarketplacePackage) {
+  return pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
+}
+
+/** Shows the example flow on hover, or the cover of an extension that has no example. */
+function PreviewCard({ pkg, children }: { pkg: MarketplacePackage; children: ReactElement }) {
+  const example = exampleOf(pkg);
   return (
     <HoverCard openDelay={350} closeDelay={60}>
-      <HoverCardTrigger asChild>
-        <li className="group relative flex items-start gap-3.5 border-b border-border py-4">
-          <PackageIcon pkg={pkg} />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <Link
-                to={packageHref(pkg.name)}
-                state={linkState}
-                className="truncate text-sm font-medium leading-5 outline-none after:absolute after:inset-0 group-hover:underline"
-              >
-                {pkg.title}
-              </Link>
-              <VerifiedMark pkg={pkg} />
-              {pkg.installed ? null : <OriginBadge pkg={pkg} />}
-            </div>
-            <p className="truncate text-sm leading-5 text-muted-foreground">{pkg.description}</p>
-            <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground/80" />
-          </div>
-          <div className="relative z-10 shrink-0 self-center">
-            {pkg.installed ? (
-              <StatusBadge pkg={pkg} />
-            ) : !mayInstall ? (
-              <span className="block w-20 text-right text-xs leading-4 text-muted-foreground">
-                {INSTALL_NEEDS_ADMIN}
-              </span>
-            ) : (
-              <Button type="button" size="sm" variant="outline" onClick={() => onInstall(pkg)}>
-                Install
-              </Button>
-            )}
-          </div>
-        </li>
-      </HoverCardTrigger>
+      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
       <HoverCardContent
         side="top"
         align="start"
+        collisionPadding={16}
         className="w-80 overflow-hidden p-0"
         style={example ? { width: PREVIEW_WIDTH } : undefined}
       >
@@ -281,6 +240,56 @@ function ListRow({
         </p>
       </HoverCardContent>
     </HoverCard>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// List: a calm list, in two columns where the names fit.
+// ---------------------------------------------------------------------------
+
+function ListRow({
+  pkg,
+  onInstall,
+}: {
+  pkg: MarketplacePackage;
+  onInstall: (pkg: MarketplacePackage) => void;
+}) {
+  const linkState = usePackageLinkState();
+  const mayInstall = useMayInstall(pkg);
+  return (
+    <PreviewCard pkg={pkg}>
+      <li className="group relative flex items-start gap-3.5 border-b border-border py-4">
+        <PackageIcon pkg={pkg} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <Link
+              to={packageHref(pkg.name)}
+              state={linkState}
+              className="truncate text-sm font-medium leading-5 outline-none after:absolute after:inset-0 group-hover:underline"
+            >
+              {pkg.title}
+            </Link>
+            <VerifiedMark pkg={pkg} />
+            {pkg.installed ? null : <OriginBadge pkg={pkg} />}
+          </div>
+          <p className="truncate text-sm leading-5 text-muted-foreground">{pkg.description}</p>
+          <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground/80" />
+        </div>
+        <div className="relative z-10 shrink-0 self-center">
+          {pkg.installed ? (
+            <StatusBadge pkg={pkg} />
+          ) : !mayInstall ? (
+            <span className="block w-20 text-right text-xs leading-4 text-muted-foreground">
+              {INSTALL_NEEDS_ADMIN}
+            </span>
+          ) : (
+            <Button type="button" size="sm" variant="outline" onClick={() => onInstall(pkg)}>
+              Install
+            </Button>
+          )}
+        </div>
+      </li>
+    </PreviewCard>
   );
 }
 
@@ -308,7 +317,7 @@ function GridCard({
   const linkState = usePackageLinkState();
   const mayInstall = useMayInstall(pkg);
   const [active, setActive] = useState(false);
-  return (
+  const card = (
     <Card
       interactive
       className="relative gap-0 overflow-hidden p-0"
@@ -366,6 +375,8 @@ function GridCard({
       </div>
     </Card>
   );
+  // The card already shows the cover: without an example there is nothing more to preview.
+  return exampleOf(pkg) ? <PreviewCard pkg={pkg}>{card}</PreviewCard> : card;
 }
 
 export function GridView({ packages, onInstall }: BrowseProps) {
