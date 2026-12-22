@@ -1422,7 +1422,8 @@
     },
     "setupTaskId": {
       "exempt": "identifier"
-    }
+    },
+    "setupScript": "scrubbed"
   },
   "harness_model_support": {
     "harness": {

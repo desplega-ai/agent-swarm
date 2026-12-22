@@ -624,6 +624,26 @@ The prompt can tell the Lead to draft values, ask a person with `request-human-i
 
 The task has no requester. If it cannot be created (for example, no Lead is registered), the enable still succeeds and the extension's run log shows a `lifecycle.setup-task` error. Enable the extension again to retry.
 
+### Setup script
+
+`setup.script` runs one of the extension's own scripts before the setup task. Use it alone or with `task`:
+
+```yaml
+setup:
+  script:
+    name: competitor-radar-prepare # a script in assets.scripts
+    args: { days: 7 }
+  task: prompts/setup.md
+```
+
+The first enable runs it once, in the background, for at most 60 seconds. It runs as the extension: only its runtime grants, no secrets, and no rights of the person who enables it. So grant the operations it needs first.
+
+When it succeeds, the Lead gets the setup task. When it fails, there is no task and the extension stays enabled. The error is in `setupScript.error` of the extension and in its run log (`lifecycle.setup-script`). Enable the extension again to retry. After a success it never runs again.
+
+If the server crashes in the middle, the script can run twice. Write it so that it is safe to repeat.
+
+A server from before this key refuses the manifest with `Unrecognized key: "script"`.
+
 ## Extension assets
 
 Install writes the assets in the same transaction as the extension, when the installed version is active.

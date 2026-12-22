@@ -109,6 +109,8 @@ A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.m
 
 Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (share the returned URL: no message is sent), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
 
+To prepare something in code first, add `"setup": { "script": { "name": "<name>-prepare", "args": {} } }`, alone or beside `task`. It names a script of `assets.scripts`. It runs once, in the background, before the task, as the extension: only its runtime grants (grant them before the enable), no secrets, at most 60 seconds. If it fails, there is no task, and `setupScript.error` and a `lifecycle.setup-script` run log entry say why. Enabling again retries. A crash can run it twice, so make it safe to repeat.
+
 ### Catalog template reference (promotion only)
 
 A predefined extension is a directory `templates/extensions/<name>/` with exactly one manifest, `manifest.yaml`, `manifest.yml` or `manifest.json`, plus the files it references and a `README.md`. Only `runtime: "api"` is supported. Type the manifest with the generated JSON Schema, `templates/extensions/manifest.schema.json`:

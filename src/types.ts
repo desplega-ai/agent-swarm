@@ -4586,6 +4586,17 @@ export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
 export const ExtensionSourceSchema = z.enum(["legacy", "builtin", "catalog", "inline", "registry"]);
 export type ExtensionSource = z.infer<typeof ExtensionSourceSchema>;
 
+export const ExtensionSetupScriptSchema = z.object({
+  status: z.enum(["running", "completed", "failed"]),
+  runId: z.string().describe("The script run (`GET /api/script-runs/{id}`) once it ends."),
+  leaseUntil: z
+    .string()
+    .optional()
+    .describe("While `running`: after this time the API that runs it is gone, and it runs again."),
+  error: z.string().optional().describe("While `failed`: why. The next enable runs it again."),
+});
+export type ExtensionSetupScript = z.infer<typeof ExtensionSetupScriptSchema>;
+
 export const ExtensionSchema = z
   .object({
     id: z.string(),
@@ -4617,6 +4628,9 @@ export const ExtensionSchema = z
       .nullable()
       .optional()
       .describe("The one-time setup task that the Lead got for this installation, if any."),
+    setupScript: ExtensionSetupScriptSchema.nullable()
+      .optional()
+      .describe("The one-time setup script of this installation. Null until its first run starts."),
     createdAt: z.string(),
     updatedAt: z.string(),
   })

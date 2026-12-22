@@ -36167,6 +36167,17 @@ export interface components {
             source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
             /** @description The one-time setup task that the Lead got for this installation, if any. */
             setupTaskId?: string | null;
+            /** @description The one-time setup script of this installation. Null until its first run starts. */
+            setupScript?: {
+                /** @enum {string} */
+                status: "running" | "completed" | "failed";
+                /** @description The script run (`GET /api/script-runs/{id}`) once it ends. */
+                runId: string;
+                /** @description While `running`: after this time the API that runs it is gone, and it runs again. */
+                leaseUntil?: string;
+                /** @description While `failed`: why. The next enable runs it again. */
+                error?: string;
+            } | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -36241,10 +36252,19 @@ export interface components {
                     file: string;
                 }[];
             };
-            /** @description One-time setup of an installation, run at its first enable. */
+            /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
             setup?: {
+                /** @description A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat. */
+                script?: {
+                    /** @description The name of a script in `assets.scripts`. */
+                    name: string;
+                    /** @description Fixed arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                };
                 /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
-                task: string;
+                task?: string;
             };
             /** Format: uri */
             homepage?: string;
@@ -36597,10 +36617,19 @@ export interface components {
                     file: string;
                 }[];
             };
-            /** @description One-time setup of an installation, run at its first enable. */
+            /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
             setup?: {
+                /** @description A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat. */
+                script?: {
+                    /** @description The name of a script in `assets.scripts`. */
+                    name: string;
+                    /** @description Fixed arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                };
                 /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
-                task: string;
+                task?: string;
             };
             /** Format: uri */
             homepage?: string;

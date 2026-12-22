@@ -1,6 +1,6 @@
 /**
  * The one-time setup task of an extension that declares `setup.task`
- * (runbooks/extensions.md, "Setup task"). The Lead gets it, created as the extension with the
+ * (runbooks/extensions.md, "Setup"). The Lead gets it, created as the extension with the
  * rules of an agent-task schedule: sender line first, no requester, never memory.
  */
 import { extensionActorId } from "@desplega/extensions/runtime-operations";
@@ -16,11 +16,11 @@ import { scrubSecrets } from "@/utils/secret-scrubber";
 import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
 
 /**
- * Create the setup task when the enabled extension declares one and has none yet, and return
- * its ID. Never throws: a failure goes to the run log, and the next enable or API start tries
- * again.
+ * Create the setup task when the enabled extension declares one and has none yet. Never throws:
+ * a failure goes to the run log, and the next enable or API start tries again. Only
+ * `startExtensionSetup` calls it, once the setup script (if any) has completed.
  */
-export async function createExtensionSetupTask(extensionId: string): Promise<string | undefined> {
+export async function createExtensionSetupTask(extensionId: string): Promise<void> {
   let record: Extension | null = null;
   try {
     record = await getExtensionById(extensionId);
@@ -28,7 +28,7 @@ export async function createExtensionSetupTask(extensionId: string): Promise<str
     const version = await getExtensionVersion(record.id, record.activeVersion);
     if (!version) return;
     const { setup } = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson));
-    if (setup === undefined) return;
+    if (setup?.task === undefined) return;
     const prompt = (JSON.parse(version.filesJson) as Record<string, string>)[setup.task] ?? "";
 
     const lead = await getLeadAgent();
@@ -67,14 +67,14 @@ export async function createExtensionSetupTask(extensionId: string): Promise<str
       return task.id;
     });
     if (!taskId) return;
-    await recordSetupRun(record, "continue", taskId);
-    return taskId;
+    await recordSetupRun(record, "setup-task", "continue", taskId);
   } catch (error) {
     const message = scrubSecrets(error instanceof Error ? error.message : String(error));
     console.error(`[extensions] Setup task of ${record?.name ?? extensionId} failed: ${message}`);
     if (!record) return;
     await recordSetupRun(
       record,
+      "setup-task",
       "error",
       record.name,
       `Setup task not created: ${message}. Enable the extension again to retry.`,
@@ -82,8 +82,10 @@ export async function createExtensionSetupTask(extensionId: string): Promise<str
   }
 }
 
-async function recordSetupRun(
+/** The run log entry of one setup step. */
+export async function recordSetupRun(
   record: Extension,
+  step: "setup-script" | "setup-task",
   action: "continue" | "error",
   subject: string,
   message?: string,
@@ -91,7 +93,7 @@ async function recordSetupRun(
   await insertExtensionRun({
     extensionId: record.id,
     version: record.activeVersion,
-    event: "lifecycle.setup-task",
+    event: `lifecycle.${step}`,
     action,
     subject,
     message,

@@ -480,9 +480,16 @@ declare module "swarm-extension" {
       agentProfiles?: readonly ExtensionAgentProfileAsset[];
       apps?: readonly ExtensionAppAsset[];
     };
-    /** One-time setup at the first enable. `task` is the Markdown prompt of the Lead's task. */
+    /**
+     * One-time setup at the first enable. `script` runs first, as the extension: it names a script
+     * of `assets.scripts`. Then `task`, the Markdown prompt of the Lead's task. One is required.
+     */
     setup?: {
-      task: string;
+      script?: {
+        name: string;
+        args?: Record<string, unknown>;
+      };
+      task?: string;
     };
     homepage?: string;
     author?: string;
