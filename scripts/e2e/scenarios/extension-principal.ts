@@ -56,7 +56,12 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
 
 type Json = Record<string, unknown>;
 
-function hooks(mark: string, label: string): string {
+function hooks(mark: string, label: string, reserved = false): string {
+  // No grant covers a reserved namespace: a version with this call activates only with consent.
+  const reservedCall = `if (args.key === "${mark}-reserved") {
+      // Denied for every extension: a reserved namespace.
+      await ctx.swarm.kv_set({ namespace: "durable:${mark}", key: "k", value: 1 });
+    }`;
   return `
 import { block, type SwarmExtension } from "swarm-extension";
 
@@ -88,10 +93,7 @@ const extension: SwarmExtension = (api) => {
       await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
       await new Promise<void>((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
     }
-    if (args.key === "${mark}-reserved") {
-      // Denied for every extension: a reserved namespace.
-      await ctx.swarm.kv_set({ namespace: "durable:${mark}", key: "k", value: 1 });
-    }
+    ${reserved ? reservedCall : ""}
   });
 };
 
@@ -306,7 +308,7 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
   const name = `e2e-principal-${mark}`;
   const installed = await installInline(ctx, {
     manifest: manifest(name, "1.0.0"),
-    files: { "hooks.ts": hooks(mark, "v1") },
+    files: { "hooks.ts": hooks(mark, "v1", true) },
   });
   expectStatus(installed, [200], "install a new extension");
   const extension = asRecord(asRecord(installed.json).extension);
@@ -1626,7 +1628,7 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
           { manifest: manifest(name, "0.9.0"), files: { "hooks.ts": hooks(mark, "old") } },
         ],
         manifest: manifest(name, "1.0.0"),
-        files: { "hooks.ts": hooks(mark, "legacy") },
+        files: { "hooks.ts": hooks(mark, "legacy", true) },
         enabled: true,
       },
       {

@@ -322,9 +322,11 @@ export const extensionRuntimeGrants: Scenario = {
             JSON.stringify(["get-config"]),
         `prepared grants: ${JSON.stringify(prepared.json)}`,
       );
+      // The hook writes to a namespace that no grant covers, and the operator key does not consent:
+      // only `force` activates it. It keeps the prepared grants.
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {
-          body: { version: 2 },
+          body: { version: 2, force: true },
         }),
         [200],
         "activate version 2",
@@ -340,7 +342,7 @@ export const extensionRuntimeGrants: Scenario = {
       );
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {
-          body: { version: 1 },
+          body: { version: 1, force: true },
         }),
         [200],
         "roll back to version 1",

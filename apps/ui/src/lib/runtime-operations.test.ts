@@ -212,7 +212,7 @@ describe("installGrantsNotice", () => {
   });
 
   test("a staged version names the calls that no grant can be matched to", () => {
-    const call = 'ctx.swarm.kv_get({ key: "k" }) (hooks.ts:6, its namespace is not known)';
+    const call = "ctx.swarm.memory_search({ scope }) (hooks.ts:6, its scope is not known)";
     expect(
       installGrantsNotice(
         installResult(

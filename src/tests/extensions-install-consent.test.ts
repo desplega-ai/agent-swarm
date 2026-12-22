@@ -1507,7 +1507,7 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     const id = await legacyInstall("keep-unmapped", [DB_QUERY, GATE_STATS]);
     const v2 = await bundle("keep-unmapped", [DB_QUERY, GATE_STATS], "1.1.0");
     const staged = await installInline(lead(), v2);
-    const reported = `${GATE_STATS} (hooks.ts:6, no grant covers its namespace, or it is not known)`;
+    const reported = `${GATE_STATS} (hooks.ts:6, no known grant covers its namespace)`;
     expect(staged.body).toMatchObject({
       extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
       carriedGrants: [],
@@ -1559,10 +1559,9 @@ describe("an upgrade keeps the grants that the extension already has", () => {
       "const h = (...swarm) => swarm[0]; h(ctx.swarm)",
       "function h(swarm) {} { const h = (s) => s.task_list({}); h(ctx.swarm) }",
       GATE_STATS,
-      'ctx.swarm.kv_get({ key: "k" })',
       "ctx.swarm.kv_get(options)",
       'ctx.swarm.kv_get({ namespace: "ext:a", ...options })',
-      'ctx.swarm.kv_get({ namespace: `ext:${name}`, key: "k" })',
+      'ctx.swarm.kv_get({ namespace: "ext:" + name, key: "k" })',
       "ctx.swarm.memory_search({ scope })",
       "ctx.swarm.memory_search(options)",
     ]) {
@@ -1576,6 +1575,7 @@ describe("an upgrade keeps the grants that the extension already has", () => {
       'import type { SwarmSdk } from "swarm-sdk"; type S = ApiCtx["swarm"]; type T = typeof ctx.swarm',
       "await Promise.all([(ctx.swarm as any)!.db_query({}), ctx.swarm?.task_list?.({})])",
       'const NS = "ext:a"; ctx.swarm.kv_get({ namespace: NS, key })',
+      'ctx.swarm.kv_get({ key: "its own state" })',
       'ctx.swarm.memory_search({ query, scope: "all" })',
       'log({ scope: "swarm" }); // ctx.swarm[x]',
     ]) {

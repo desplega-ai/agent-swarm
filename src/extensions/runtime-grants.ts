@@ -686,9 +686,11 @@ export function scanRuntimeOperations(files: Record<string, string>): {
     for (const call of kvCalls) {
       const { value, isKnown } = readObjectString(call.arguments[0], "namespace");
       const grant = `${SHARED_STATE_GRANT_PREFIX}${value}`;
-      const isShared = isGrantableRuntimeOperation(grant);
-      if (isShared) used.add(grant);
-      if (!isShared || !isKnown) report(call, "no grant covers its namespace, or it is not known");
+      if (isGrantableRuntimeOperation(grant)) used.add(grant);
+      // Without a namespace, the call uses the extension's own state, which needs no grant.
+      if (!isKnown || (value && !used.has(grant))) {
+        report(call, "no known grant covers its namespace");
+      }
     }
     for (const call of memorySearchCalls) {
       const { value: scope, isKnown } = readObjectString(call.arguments[0], "scope");
