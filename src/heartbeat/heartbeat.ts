@@ -47,6 +47,7 @@ import {
   settleSupersededTaskDependents,
   supersedeTask,
   updateAgentStatus,
+  updateAgentStatusFromCapacity,
   upsertKv,
 } from "../be/db";
 import { repointTrackerSyncBySwarmId } from "../be/db-queries/tracker";
@@ -1419,7 +1420,7 @@ async function escalateStarvedPoolTasks(findings: HeartbeatFindings): Promise<vo
  */
 async function restoreAgentIdleAfterRemediation(agentId: string): Promise<void> {
   if (isMultiRuntimeEnabled() && (await countActiveRuntimeInstancesForAgent(agentId)) === 0) return;
-  await updateAgentStatus(agentId, "idle");
+  await updateAgentStatusFromCapacity(agentId);
 }
 
 /**
