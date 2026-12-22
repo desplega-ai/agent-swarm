@@ -353,8 +353,9 @@ describe("built-in install policy, source boundaries, and write guards", () => {
   });
 
   test("registry content and content of another source never share a row", async () => {
+    const manifest = prefixedManifestFor("team-reports");
     const install = (source: "catalog" | "inline" | "registry") =>
-      installExtension({ manifest: prefixedManifest, files: unprefixedBuiltinFiles, source });
+      installExtension({ manifest, files: unprefixedBuiltinFiles, source });
     for (const [first, second] of [
       ["registry", "inline"],
       ["registry", "catalog"],
@@ -364,7 +365,7 @@ describe("built-in install policy, source boundaries, and write guards", () => {
       await getDbClient().run("DELETE FROM extensions");
       await install(first);
       await expect(install(second)).rejects.toBeInstanceOf(ExtensionSourceConflictError);
-      expect((await getExtensionByName(prefixedManifest.name))?.source).toBe(first);
+      expect((await getExtensionByName(manifest.name))?.source).toBe(first);
     }
   });
 
