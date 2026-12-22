@@ -55,6 +55,8 @@ name owned by another agent (or by an operator) does not transfer ownership.
 `changedByAgentId`. GET and `extension-list` expose the creator. The separate
 `agentId` is the `ext:<name>` agent of a legacy installation (see [Identity modes](#identity-modes)), not its owner.
 
+The Lead prompt lists the extensions that are on, one short line each (`system.agent.lead.installed_extensions`, without the built-in groups). While a newer version is staged, or after a rollback, the line holds only the name: nobody approved the text of a staged version. The worker reads them again for each task. An operator override with an empty body switches the list off.
+
 A new install has `enabled=false` and `status=disabled`. It has no runtime agent:
 it runs as the extension itself. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.

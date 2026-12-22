@@ -180,6 +180,7 @@ import {
   refreshIdentityIfChanged,
   stageSessionInstructions,
 } from "./identity-refresh.ts";
+import { fetchInstalledExtensions, type InstalledExtension } from "./installed-extensions.ts";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
@@ -7632,6 +7633,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   let agentDescription: string | undefined;
   let agentSkillsSummary: { name: string; description: string }[] | undefined;
   let agentMcpServers: string[] | undefined;
+  let installedExtensions: InstalledExtension[] | undefined;
 
   // Generate base prompt (identity fields injected after profile fetch below).
   // Traits are read fresh on each call so a live adapter swap (Section 4)
@@ -7666,6 +7668,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       ...(traits.hasMcp && {
         skillsSummary: agentSkillsSummary,
         mcpServers: agentMcpServers,
+        installedExtensions,
       }),
     };
   };
@@ -9397,12 +9400,14 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           // Refresh the cache under the same lock as the read. Keep the returned
           // snapshot for this task even if another prep refreshes it again.
           const profile = await prepLocks("profile-refresh", async () => {
-            const [skillResult, fields] = await Promise.all([
+            const [skillResult, fields, extensions] = await Promise.all([
               provider !== "claude-managed"
                 ? refreshSkillsIfChanged({ apiUrl, swarmUrl, apiKey, agentId, role }, lastSkillHash)
                 : null,
               refreshTaskIdentity(),
+              role === "lead" ? fetchInstalledExtensions(apiUrl, apiKey, agentId) : undefined,
             ]);
+            installedExtensions = extensions ?? installedExtensions;
             if (skillResult?.changed && skillResult.summary) {
               agentSkillsSummary = skillResult.summary;
               console.log(

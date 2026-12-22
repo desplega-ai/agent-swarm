@@ -276,8 +276,10 @@ export const extensions: Scenario = {
         (item) => item.id === verificationId,
       );
       expect(
-        mcpVerificationRow?.source === "catalog",
-        `extension-list did not return source catalog: ${JSON.stringify(mcpVerificationRow)}`,
+        mcpVerificationRow?.source === "catalog" &&
+          mcpVerificationRow.description === verificationEntry.description &&
+          String(mcpVerificationRow.link).endsWith(`/settings/extensions/${verificationId}`),
+        `extension-list did not return the source, description and link: ${JSON.stringify(mcpVerificationRow)}`,
       );
       const extensionList = await ctx.api("GET", "/api/extensions");
       expectStatus(extensionList, [200], "list extensions after MCP install");

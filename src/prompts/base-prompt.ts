@@ -166,6 +166,8 @@ export type BasePromptArgs = {
   instructionFiles?: SessionInstructionFiles;
   /** Pre-fetched skill summaries for the tools and skills section */
   skillsSummary?: { name: string; description: string }[];
+  /** The extensions that are on. Lead only. */
+  installedExtensions?: { name: string; description: string }[];
   /** Names of the MCP servers connected for this agent */
   mcpServers?: string[];
   /**
@@ -439,6 +441,14 @@ export const getBasePromptWithParts = async (
       prompt += extensionsResult.text;
       section("system.agent.lead.extensions", grown());
     }
+
+    if (role === "lead" && args.installedExtensions?.length) {
+      const installedResult = await resolveTemplateAsync("system.agent.lead.installed_extensions", {
+        extension_list: renderInstalledExtensions(args.installedExtensions),
+      });
+      prompt += installedResult.text;
+      section("system.agent.lead.installed_extensions", grown());
+    }
   }
 
   if (args.instructionFiles) {
@@ -589,6 +599,29 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
 
   return prompt.replace(/\n{3,}/g, "\n\n").trim();
 };
+
+const MAX_LISTED_EXTENSIONS = 15;
+const MAX_EXTENSION_TEXT = 90;
+
+/**
+ * One short line for each extension, in the order of the names, so that the prompt changes only when the
+ * set does. The text comes from the publisher: one line of bounded length.
+ */
+function renderInstalledExtensions(extensions: { name: string; description: string }[]): string {
+  const lines = [...extensions]
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .slice(0, MAX_LISTED_EXTENSIONS)
+    .map(({ name, description }) => {
+      const text = description.replace(/\s+/g, " ").trim();
+      const cut = text.slice(0, MAX_EXTENSION_TEXT).replace(/ \S*$/, "");
+      const short = text.length > MAX_EXTENSION_TEXT ? `${cut}...` : text;
+      return `- \`${name}\`${short && `: ${short}`}`;
+    });
+  const hidden = extensions.length - lines.length;
+  return [...lines, ...(hidden > 0 ? [`- ${hidden} more: call \`extension-list\``] : [])].join(
+    "\n",
+  );
+}
 
 /** True when the skill list includes `name`, or when the list is unknown. */
 function hasSkill(skills: { name: string }[] | undefined, name: string): boolean {
