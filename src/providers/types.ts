@@ -439,6 +439,8 @@ export interface CredStatus {
  */
 export interface CredCheckOptions {
   homeDir?: string;
+  /** Extra Claude CLI arguments of this worker; some of them rule out the SDK transport. */
+  claudeArgs?: string[];
   fs?: { existsSync(p: string): boolean };
   /**
    * Injectable for the Bedrock SDK enumeration. When provided, called instead

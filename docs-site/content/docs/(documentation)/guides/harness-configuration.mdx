@@ -69,7 +69,7 @@ When the runner refreshes an already-cloned repo for a new task, dirty working t
 ## Claude Code (Default)
 
 Claude Code is the default harness.
-It supports two transports: CLI, the default, and the optional Claude Agent SDK.
+It supports two transports: the Claude Agent SDK, the default, and CLI.
 Both transports start the installed Claude Code executable as a child process.
 
 Select **Claude transport** beneath **Harness** on the agent details page.
@@ -77,7 +77,13 @@ Choose **CLI**, **SDK**, or **Inherit** to use the configured default.
 Saving affects future sessions. An active session retains its transport.
 Selecting another harness hides this control and preserves the saved Claude setting.
 
-`CLAUDE_TRANSPORT=cli|sdk` uses the existing configuration precedence: repository, agent, global, deployment environment, then `cli`.
+`CLAUDE_TRANSPORT=cli|sdk` uses the existing configuration precedence: repository, agent, global, deployment environment, then `sdk`.
+When nothing sets it, the worker stays on `cli` where the SDK cannot run:
+
+- Claude Bridge is effective, including direct and legacy bridge binaries.
+- `CLAUDE_BINARY` runs an executable that is not named `claude`. If your wrapper supports the SDK protocol, set `CLAUDE_TRANSPORT=sdk`.
+- The worker's extra Claude arguments include one the SDK sets itself, such as `--resume`, `--mcp-config` or `--append-system-prompt`.
+
 Repository settings apply when the task supplies a registered repository.
 Set the global default under **Settings > Configuration**.
 The SDK supports the same OAuth and API-key credential selection as CLI, including credential pools.
@@ -130,8 +136,8 @@ When the wizard asks for a preset, choose `full`. It deploys the agent roster of
 | `ANTHROPIC_API_KEY` | Alt* | — | Anthropic API key (alternative to OAuth). Also supports multi-credential pools |
 | `SWARM_USE_CLAUDE_BRIDGE` | No | `false` | Enables the bundled `@desplega.ai/claude-bridge` path for interactive Claude sessions. Requires `CLAUDE_CODE_OAUTH_TOKEN`; if only `ANTHROPIC_API_KEY` is available, the worker falls back to stock `claude` |
 | `CLAUDE_BINARY` | No | `claude` | Path to the Claude CLI binary (if not in `$PATH`) |
-| `CLAUDE_TRANSPORT` | No | `cli` | Claude execution transport: `cli` or `sdk`. Applies to future sessions |
-| `CLAUDE_QUEUE_STEERING` | No | automatic probe | Controls raw Claude queue steering. Unset requires stock Claude Code `>=2.1.205`; `0`/`false`/`off`/`no` keeps the legacy `-p` path; `1`/`true`/`on`/`yes` forces stream-json input. |
+| `CLAUDE_TRANSPORT` | No | `sdk` | Claude execution transport: `sdk` or `cli`. Unset stays on `cli` with Claude Bridge, a custom `CLAUDE_BINARY` or arguments the SDK controls. Applies to future sessions |
+| `CLAUDE_QUEUE_STEERING` | No | automatic probe | Controls raw Claude queue steering. `0`/`false`/`off`/`no` turns it off on either transport. With `CLAUDE_TRANSPORT=cli`, unset requires stock Claude Code `>=2.1.205`, false values keep the legacy `-p` path and `1`/`true`/`on`/`yes` forces stream-json input. |
 
 \* One of `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is required.
 

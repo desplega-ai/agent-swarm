@@ -749,10 +749,11 @@ SLACK_ALLOWED_USER_IDS=U12345678,U87654321           # Comma-separated user IDs 
 # Steer an in-progress task from Slack thread replies (default: lead).
 # Values: off | lead | all. Explicit off preserves normal follow-up task routing.
 # SLACK_THREAD_STEERING=lead
-# SLACK_THREAD_STEERING_MODE=queue  # queue (default) | steer
+# SLACK_THREAD_STEERING_MODE=steer  # steer (default) | queue
 
-# Optional: raw Claude queued steering. Unset auto-probes stock Claude >= 2.1.205.
-# 0/false/off/no keeps `-p`; 1/true/on/yes forces stream-json input.
+# Optional: raw Claude queued steering. 0/false/off/no turns it off on either transport.
+# With CLAUDE_TRANSPORT=cli, unset auto-probes stock Claude >= 2.1.205, false values
+# keep `-p` and 1/true/on/yes forces stream-json input.
 # CLAUDE_QUEUE_STEERING=off
 
 # Task steering is enabled by default. Set `false`/`0` (API + worker containers)

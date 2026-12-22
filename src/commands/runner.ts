@@ -3331,7 +3331,7 @@ export interface RunnerState {
   apiDraining?: boolean;
   /** Removes worktrees agents leave behind; unset in callers that never reap. */
   worktreeReaper?: WorktreeReaper;
-  /** Claimed tasks prepared at once (`RUNNER_PREP_CONCURRENCY`); unset means 1. */
+  /** Claimed tasks prepared at once, resolved from `RUNNER_PREP_CONCURRENCY`. Absent means 1. */
   prepConcurrency?: number;
   /** Claimed tasks still in background prep, by task id. They count toward `maxConcurrent`. */
   preparingTasks?: Map<string, Promise<void>>;
@@ -8211,7 +8211,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       bootCredSnapshot = await buildCredStatusReport(
         state.harnessProvider,
         process.env,
-        {},
+        { claudeArgs: opts.additionalArgs },
         "boot",
       );
     } catch (err) {
@@ -8984,6 +8984,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       credentialRefreshState,
       state.harnessProvider,
       latestCredentialEnv ?? process.env,
+      Date.now(),
+      { claudeArgs: opts.additionalArgs },
     ).catch((err) =>
       console.warn(`[${role}] cred_status post_task refresh failed (non-fatal): ${err}`),
     );
@@ -9206,9 +9208,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           iteration: number;
           taskRunnerSessionId: string;
         };
-        // Prep: everything between the claim and the provider spawn. Sequential
-        // by default; RUNNER_PREP_CONCURRENCY > 1 runs it in the background so
-        // the loop can claim the next task (runner-prep.ts holds the guards).
+        // Prep: everything between the claim and the provider spawn. Runs in the
+        // background so the loop can claim the next task (runner-prep.ts holds
+        // the guards); RUNNER_PREP_CONCURRENCY=1 makes it sequential.
         // The claim-time values shadow the live `adapter` and `iteration`.
         const prepareAndStart = async (
           { adapter, provider, iteration, taskRunnerSessionId }: Claimed,

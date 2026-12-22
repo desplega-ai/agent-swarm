@@ -171,7 +171,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "Deliver steering to the harness immediately, or queue it until the agent reaches its next checkpoint.",
         kind: "enum",
         options: ["steer", "queue"],
-        defaultValue: "queue",
+        defaultValue: "steer",
         docsUrl: `${DOCS}guides/task-steering`,
       },
     ],
@@ -225,8 +225,8 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         description:
           "Claimed tasks each worker prepares at once (memories, parent context, repo refresh, skills, prompt) before their sessions start. 1 keeps prep sequential. Tasks in prep count toward the worker's task limit. Workers read it live; an agent-scope value overrides this one.",
         kind: "number",
-        defaultValue: "1",
-        placeholder: "1",
+        defaultValue: "4",
+        placeholder: "4",
         docsUrl: `${DOCS}ui/configuration#task-prep-concurrency`,
       },
     ],
@@ -841,10 +841,10 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "CLAUDE_TRANSPORT",
         label: "Default Claude transport",
         description:
-          "Choose the default Claude execution transport. Agent runtime settings can override it. Existing agents inherit CLI unless you change this value.",
+          "Choose the default Claude execution transport. Agent runtime settings can override it. While unset, agents on Claude Bridge or a custom Claude binary stay on CLI.",
         kind: "enum",
         options: ["cli", "sdk"],
-        defaultValue: "cli",
+        defaultValue: "sdk",
         docsUrl: `${DOCS}guides/harness-providers`,
       },
       {

@@ -6,7 +6,7 @@ Operational rules for editing or adding harness providers (claude, codex, openco
 
 | Provider | `HARNESS_PROVIDER` | Adapter | Notes |
 |----------|--------------------|---------|-------|
-| Claude Code | `claude` | `ClaudeAdapter` | CLI by default; optional Agent SDK transport |
+| Claude Code | `claude` | `ClaudeAdapter` | Agent SDK transport by default; optional CLI transport |
 | Codex | `codex` | `CodexAdapter` | Starts a fresh `codex app-server` for each task. OpenAI/ChatGPT OAuth |
 | opencode | `opencode` | `OpencodeAdapter` | Spawns `opencode` CLI; OpenRouter primary, plus NaN (`nan/*`) and Helmcode (`helmcode/*`); agent-swarm plugin auto-injected. See [harness-configuration § Opencode](/docs/guides/harness-configuration#opencode) and [NaN and Helmcode](#nan-and-helmcode-pi-opencode) below |
 | pi-mono | `pi` | `PiMonoAdapter` | In-process library; OpenRouter, Anthropic, NaN (`nan/*`), Helmcode (`helmcode/*`), Amazon Bedrock (via `MODEL_OVERRIDE=amazon-bedrock/*` — see Bedrock auth below), or the ChatGPT subscription pool (`openai-codex/*`; a bare or `openai/` Codex-line GPT id moves there when the pool has a slot, see [Codex OAuth § Using the pool from pi](/docs/guides/provider-auth/codex-oauth#using-the-pool-from-pi)). Every other provider pi-ai ships a catalog for (`fireworks/*`, `deepseek/*`, `xai/*`, ...) works from that provider's own key var, recognised from pi-ai rather than listed here |
@@ -581,7 +581,9 @@ mid-run cancel, and a bogus-key negative control.
 
 ## Claude transport selection
 
-`CLAUDE_TRANSPORT=cli|sdk` selects execution inside `ClaudeAdapter`. CLI remains the default.
+`CLAUDE_TRANSPORT=cli|sdk` selects execution inside `ClaudeAdapter`. Unset is `sdk`.
+Unset stays on `cli` where the SDK cannot run (`canUseClaudeSdk` in `src/utils/claude-transport.ts`): an effective bridge, a `CLAUDE_BINARY` not named `claude`, or arguments the SDK controls.
+The worker reports the transport it uses without a config row in `cred_status.claudeTransport`, because the API cannot see its container env or arguments.
 The SDK uses the installed Claude executable with pinned SDK `0.3.266`.
 Both transports share configuration, credentials, normalized events, and adapter-owned summaries.
 Both transports remove the legacy `AGENT_SWARM_CLAUDE_OAUTH_TOKEN` mirror from the Claude child environment.
@@ -812,7 +814,7 @@ With `CLAUDE_QUEUE_STEERING` unset, the adapter enables stream-json input only w
 1. reports Claude Code `>= 2.1.205` from `--version`, and
 2. is the stock binary rather than the claude-bridge/tmux wrapper path.
 
-`CLAUDE_QUEUE_STEERING=0|false|off|no` forces the feature off and keeps `-p`. `CLAUDE_QUEUE_STEERING=1|true|on|yes` is an operator force-on override and skips the automatic version/wrapper decision. Invalid or empty values behave like unset.
+`CLAUDE_QUEUE_STEERING=0|false|off|no` forces the feature off. It keeps `-p` only with `CLAUDE_TRANSPORT=cli`; it does not switch an unset transport back to `cli`. `CLAUDE_QUEUE_STEERING=1|true|on|yes` is an operator force-on override and skips the automatic version/wrapper decision. Invalid or empty values behave like unset.
 
 When disabled, the adapter keeps `-p <prompt>` and the live session exposes no `deliverSteering`; an undeliverable message is promoted to a follow-up task. The provider trait remains queue-capable because the stock, supported Claude runtime implements that mode; the per-session gate is an operational availability check.
 

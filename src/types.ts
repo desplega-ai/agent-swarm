@@ -2104,6 +2104,11 @@ export const AgentCredStatusSchema = z
     piModelIds: z.array(z.string()).optional(),
     /** ACP options advertised by the most recently created session. */
     acp: AgentAcpStatusSchema.nullable().default(null),
+    /**
+     * Claude transport the worker uses when no config row sets `CLAUDE_TRANSPORT`.
+     * Absent from workers older than the `sdk` default.
+     */
+    claudeTransport: z.enum(["cli", "sdk"]).optional(),
   })
   .openapi("AgentCredStatus");
 export type AgentCredStatus = z.infer<typeof AgentCredStatusSchema>;
