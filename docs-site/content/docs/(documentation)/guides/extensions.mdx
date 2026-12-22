@@ -502,7 +502,7 @@ The Settings page provides install, edit, activation, version, and run-log contr
 Agents can use the `extension-catalog`, `extension-install`, `extension-list`, `extension-enable`, `extension-disable`, `extension-activate-version`, and `extension-delete` MCP tools.
 The script SDK exposes the same names with underscores, such as `ctx.swarm.extension_enable({ id })`.
 Enable, disable, and activate-version require a lead, operator, or dashboard user. Workers can create extensions and update or delete only their own disabled drafts. Delete refuses enabled extensions; an authorized caller must disable them first.
-The MCP install tool never activates a version.
+The MCP install tool activates a new version of an enabled extension only for a lead that may activate, and only when the version waits for no grant. It never enables an extension.
 Its input is `{ template, priority?, config? }`, or `{ manifest, files, priority?, config? }` for an inline install.
 
 Extensions installed inline before the catalog keep loading, enabling, disabling, and uninstalling.

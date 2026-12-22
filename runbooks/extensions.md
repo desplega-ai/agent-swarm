@@ -57,8 +57,8 @@ name owned by another agent (or by an operator) does not transfer ownership.
 A new install has `enabled=false` and `status=disabled`. It has no runtime agent:
 it runs as the extension itself. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.
-Extension scripts are live from install. Extension schedules, workflows, and skills stay off until enable; see [Assets](#assets). An agent's subsequent version stays
-inactive until explicitly activated. For enabled extensions, workers cannot PATCH
+Extension scripts are live from install. Extension schedules, workflows, and skills stay off until enable; see [Assets](#assets). A worker's subsequent version stays
+inactive until someone activates it. A lead's version follows [An upgrade keeps its grants](#an-upgrade-keeps-its-grants). For enabled extensions, workers cannot PATCH
 or change config/priority through reinstall: those changes reload live code.
 They can stage code-only versions without replacing the active snapshot.
 
@@ -387,7 +387,7 @@ The `extension-install` MCP tool exposes the same fields.
 
 - The flag is checked first, while the body is parsed, so a disabled install answers 400 `inline_install_disabled` before any manifest validation.
 - With the flag on, the `extension.install.inline` verb (legacy rule `lead-or-operator-or-user`) gates the call. A worker gets 403. `extension.write` still applies on top, with the same owner rules as a catalog install.
-- After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a lead reinstall never activates; an operator or dashboard-user reinstall of an enabled extension activates, as for a catalog install.
+- After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a reinstall of an enabled extension by a lead that may activate, an operator or a dashboard user activates, as for a catalog install, unless it waits for a grant.
 - The key is a normal `swarm_config` key, so a lead can set it. Setting `EXTENSION_ALLOW_LEAD_ACTIVATION=false` keeps enable operator-only.
 
 ### Extensions installed inline

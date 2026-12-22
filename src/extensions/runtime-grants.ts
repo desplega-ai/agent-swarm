@@ -898,13 +898,10 @@ async function markGrantsRemoved(extensionId: string, operations: Iterable<strin
 }
 
 /** An admin granted `operations` again: an upgrade may keep them from now on. */
-async function clearRemovedGrants(
-  extensionId: string,
-  operations: readonly string[],
-): Promise<void> {
+async function clearRemovedGrants(id: string, operations: readonly string[]): Promise<void> {
   const { maintenance } = getStorage().repos;
   for (const operation of operations) {
-    const key = removedGrantKey(extensionId, operation);
+    const key = removedGrantKey(id, operation);
     if ((await maintenance.getState(key)) === "removed") await maintenance.setState(key, "granted");
   }
 }
@@ -953,8 +950,8 @@ export type KeptGrant = { operation: string; actor: string | null; reason: strin
  *
  * An operation that an admin removed is never kept, also when the removal named another stored
  * version (`markGrantsRemoved`), until an admin grants it again. `task-content-read` is the
- * exception in both directions: a grant of the active version is always kept, also when
- * `operations` does not name it, because its removal clears it from every stored version.
+ * exception: a grant of the active version is always kept, also when `operations` does not name
+ * it, because its removal clears it from every stored version.
  * Call it for an upgrade only: a rollback keeps nothing.
  */
 export async function keptRuntimeGrants(
@@ -963,6 +960,7 @@ export async function keptRuntimeGrants(
 ): Promise<KeptGrant[]> {
   const snapshot = await getExtensionVersion(extension.id, extension.activeVersion);
   if (!snapshot) return [];
+  const { maintenance } = getStorage().repos;
   const from = `version ${extension.activeVersion}`;
   const { rows } = await versionGrants(extension.id, extension.activeVersion, snapshot.contentHash);
   const legacyUsed =
@@ -971,25 +969,14 @@ export async function keptRuntimeGrants(
   for (const operation of [...new Set([...operations, TASK_CONTENT_READ_OPERATION])].sort()) {
     const row = rows.find((item) => item.operation === operation);
     if (!row && !legacyUsed.includes(operation)) continue;
-    if (!(row && operation === TASK_CONTENT_READ_OPERATION)) {
-      const state = await getStorage().repos.maintenance.getState(
-        removedGrantKey(extension.id, operation),
-      );
-      if (state === "removed") continue;
-    }
-    kept.push(
-      row
-        ? {
-            operation,
-            actor: row.created_by,
-            reason: `granted to ${from} by ${row.created_by ?? "the operator key or catalog content"}`,
-          }
-        : {
-            operation,
-            actor: LEGACY_UPGRADE_ACTOR,
-            reason: `used by ${from}, which ran as a legacy agent without grants`,
-          },
-    );
+    const always = row !== undefined && operation === TASK_CONTENT_READ_OPERATION;
+    const key = removedGrantKey(extension.id, operation);
+    if (!always && (await maintenance.getState(key)) === "removed") continue;
+    const actor = row ? row.created_by : LEGACY_UPGRADE_ACTOR;
+    const reason = row
+      ? `granted to ${from} by ${actor ?? "the operator key or catalog content"}`
+      : `used by ${from}, which ran as a legacy agent without grants`;
+    kept.push({ operation, actor, reason });
   }
   return kept;
 }
@@ -1018,11 +1005,8 @@ export async function carryRuntimeGrants(input: {
       : null;
   const added: KeptGrant[] = [];
   // The required ones first, so that the limit leaves out another one.
-  const isRequired = (grant: KeptGrant) => input.required.includes(grant.operation);
-  for (const grant of [
-    ...input.grants.filter(isRequired),
-    ...input.grants.filter((item) => !isRequired(item)),
-  ]) {
+  const rank = (grant: KeptGrant) => (input.required.includes(grant.operation) ? 0 : 1);
+  for (const grant of [...input.grants].sort((a, b) => rank(a) - rank(b))) {
     if (!held || held.includes(grant.operation)) continue;
     if (held.length + added.length >= MAX_RUNTIME_GRANTS) break;
     await getStorage().repos.extensions.addPermissions({

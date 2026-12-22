@@ -613,7 +613,7 @@ export default extension;
     expect(await getExtensionByName("minimal")).toBeNull();
   });
 
-  test("with the flag on, a lead installs an inline bundle that lands disabled and stays staged on update", async () => {
+  test("with the flag on, a lead installs an inline bundle that lands disabled, and its update goes live only with activation rights", async () => {
     process.env.EXTENSION_ALLOW_INLINE_INSTALL = "true";
     const bundle = await loadBundleFixture("with-assets");
     const installed = await installInline(bundle, leadId);
@@ -643,13 +643,25 @@ export default extension;
     expect((await dispatch(`/api/extensions/${id}/enable`, { method: "POST" })).status).toBe(200);
     expect(await getExtensionByName("with-assets")).toMatchObject({ enabled: true });
 
-    // A lead's inline update of the enabled extension is stored but never goes live.
-    bundle.files["hooks.ts"] += "\n// updated inline by a lead\n";
+    // A lead that may not activate stores an update of the enabled extension: it stays staged.
+    const savedActivation = process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    try {
+      bundle.files["hooks.ts"] += "\n// updated inline by a lead\n";
+      const staged = await installInline(bundle, leadId);
+      expect(staged.status).toBe(200);
+      expect((await staged.json()).extension).toMatchObject({ version: 2, activeVersion: 1 });
+    } finally {
+      if (savedActivation === undefined) delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+      else process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = savedActivation;
+    }
+    // A lead that may activate: the update needs no new grant, so it is active at once.
+    bundle.files["hooks.ts"] += "\n// updated again\n";
     const updated = await installInline(bundle, leadId);
     expect(updated.status).toBe(200);
     expect((await updated.json()).extension).toMatchObject({
-      version: 2,
-      activeVersion: 1,
+      version: 3,
+      activeVersion: 3,
       enabled: true,
     });
 
