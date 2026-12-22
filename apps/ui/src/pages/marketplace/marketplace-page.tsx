@@ -1,4 +1,4 @@
-import { LayoutGrid, List, PackageCheck, PackagePlus, PackageSearch } from "lucide-react";
+import { LayoutGrid, List, PackageSearch } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -11,37 +11,18 @@ import {
   useUrlSearchInput,
   useUrlSearchState,
 } from "@/hooks/use-url-search-state";
-import { type BrowseSection, FeaturedBanner, GridView, ListView } from "./browse-views";
-import {
-  type MarketplaceGroups,
-  type MarketplacePackage,
-  useMarketplace,
-} from "./marketplace-data";
+import { FeaturedBanner, GridView, ListView } from "./browse-views";
+import { type MarketplacePackage, useMarketplace } from "./marketplace-data";
 import { useScrollMemory } from "./marketplace-nav";
 import { InstallDialog } from "./package-parts";
 import { LoadFailed } from "./page-block";
 
-type Filter = "all" | keyof MarketplaceGroups;
+type Filter = "all" | "installed";
 type View = "list" | "grid";
 
-const FILTERS: readonly Filter[] = ["all", "installed", "available"];
+const FILTERS: readonly Filter[] = ["all", "installed"];
 
 const VIEW_KEY = "marketplace-view";
-
-const SECTIONS: Omit<BrowseSection, "packages">[] = [
-  {
-    key: "installed",
-    title: "Installed",
-    note: "On this swarm now. Open one to turn it on or off, or to update it.",
-    icon: PackageCheck,
-  },
-  {
-    key: "available",
-    title: "Available",
-    note: "Not on this swarm yet. They ship with this server, or come from the registry.",
-    icon: PackagePlus,
-  },
-];
 
 /** The extensions of the banner, by name. */
 const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-admin-only"];
@@ -74,7 +55,7 @@ export default function MarketplacePage() {
 }
 
 function MarketplaceBrowse() {
-  const { packages, groups, isLoading, ready, registry, error, retry } = useMarketplace();
+  const { packages, isLoading, ready, registry, error, retry } = useMarketplace();
   // The query, the source filter and the view live in the URL (`?q=&tab=&view=`): a link
   // shows the same page, and Back from an extension returns to it.
   const { searchParams, setParam, setParams } = useUrlSearchState();
@@ -87,15 +68,11 @@ function MarketplaceBrowse() {
   const pageRef = useRef<HTMLDivElement>(null);
   const [installing, setInstalling] = useState<MarketplacePackage | null>(null);
 
-  const sections = useMemo<BrowseSection[]>(
+  const installed = useMemo(() => packages.filter((pkg) => pkg.installed), [packages]);
+  const shown = useMemo(
     () =>
-      SECTIONS.filter((section) => filter === "all" || filter === section.key)
-        .map((section) => ({
-          ...section,
-          packages: groups[section.key].filter((pkg) => matches(pkg, query.trim())),
-        }))
-        .filter((section) => section.packages.length > 0),
-    [groups, filter, query],
+      (filter === "installed" ? installed : packages).filter((pkg) => matches(pkg, query.trim())),
+    [packages, installed, filter, query],
   );
   // The banner shows on the plain page only: a search or a filter hides it.
   const featured = useMemo(
@@ -105,7 +82,6 @@ function MarketplaceBrowse() {
         : [],
     [packages, filter, query],
   );
-  const all = groups.installed.length + groups.available.length;
 
   useScrollMemory(pageRef, !isLoading);
 
@@ -137,9 +113,8 @@ function MarketplaceBrowse() {
               value={filter}
               onValueChange={(next) => setParam("tab", next, { defaultValue: "all" })}
               options={[
-                { value: "all", label: `All ${all}` },
-                { value: "installed", label: `Installed ${groups.installed.length}` },
-                { value: "available", label: `Available ${groups.available.length}` },
+                { value: "all", label: `All ${packages.length}` },
+                { value: "installed", label: `Installed ${installed.length}` },
               ]}
             />
           </div>
@@ -176,7 +151,7 @@ function MarketplaceBrowse() {
           <p className="-mb-4 text-xs text-muted-foreground">{REGISTRY_NOTES[registry]}</p>
         ) : null}
 
-        {sections.length === 0 ? (
+        {shown.length === 0 ? (
           <EmptyState
             icon={PackageSearch}
             title="No extension matches"
@@ -198,9 +173,9 @@ function MarketplaceBrowse() {
             }
           />
         ) : view === "list" ? (
-          <ListView sections={sections} onInstall={setInstalling} />
+          <ListView packages={shown} onInstall={setInstalling} />
         ) : (
-          <GridView sections={sections} onInstall={setInstalling} />
+          <GridView packages={shown} onInstall={setInstalling} />
         )}
       </div>
 

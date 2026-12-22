@@ -2,6 +2,7 @@ import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 
 /** One titled block of the extension page, with an optional count next to the title. */
 export function Block({
@@ -34,7 +35,7 @@ export function LoadFailed({ error, onRetry }: { error: unknown; onRetry: () => 
   return (
     <EmptyState
       icon={CircleAlert}
-      title="The Marketplace did not load"
+      title={`The ${MARKETPLACE_NAME} did not load`}
       description={error instanceof Error ? error.message : "The request failed."}
       action={
         <Button type="button" size="sm" variant="outline" onClick={onRetry}>
