@@ -27,6 +27,10 @@ import { registerWorker } from "./workflow-helpers";
  * the operator key staged grants its operations too. Each automatic grant writes rows that name
  * the admin and a `lifecycle.runtime-grants.consented` run, and the hook's granted calls pass
  * with no PUT.
+ *
+ * An upgrade keeps grants: a Lead installs a version that uses the same operations, and it is
+ * active at once with the admin's grants. After the admin removes one, the Lead's next version
+ * stays staged, and the response and the 409 name only the removed operation.
  */
 
 type Json = Record<string, unknown>;
@@ -318,9 +322,11 @@ export const extensionRuntimeGrants: Scenario = {
             JSON.stringify(["get-config"]),
         `prepared grants: ${JSON.stringify(prepared.json)}`,
       );
+      // The hook writes to a namespace that no grant covers, and the operator key does not consent:
+      // only `force` activates it. It keeps the prepared grants.
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {
-          body: { version: 2 },
+          body: { version: 2, force: true },
         }),
         [200],
         "activate version 2",
@@ -336,7 +342,7 @@ export const extensionRuntimeGrants: Scenario = {
       );
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {
-          body: { version: 1 },
+          body: { version: 1, force: true },
         }),
         [200],
         "roll back to version 1",
@@ -550,6 +556,73 @@ export const extensionRuntimeGrants: Scenario = {
       expect(
         consented.map((row) => row.version).join(",") === "3,2",
         `consent run log: ${JSON.stringify(consented)}`,
+      );
+
+      // ------------------------------------------------------------ an upgrade keeps grants
+      const leadInstall = async (version: string) => {
+        const response = await ctx.api("POST", "/api/extensions/install", {
+          agentId: leadId,
+          body: consentBundle(version, "db+tasks"),
+        });
+        expectStatus(response, [200], `a Lead installs ${version}`);
+        return asRecord(response.json);
+      };
+      const kept = await leadInstall("4.0.0");
+      expect(
+        JSON.stringify(kept.autoGranted) === "[]" &&
+          JSON.stringify(kept.carriedGrants) === JSON.stringify(["db-query", "get-tasks"]) &&
+          asRecord(kept.extension).activeVersion === 4,
+        `the Lead's upgrade did not keep its grants: ${JSON.stringify(kept)}`,
+      );
+      expect(
+        JSON.stringify(consentRows(4)) ===
+          JSON.stringify([
+            { operation: "db-query", created_by: admin.userId },
+            { operation: "get-tasks", created_by: admin.userId },
+          ]),
+        `version 4 grant rows: ${JSON.stringify(consentRows(4))}`,
+      );
+      await consentProbe("lead-upgrade", "consent 4.0.0: db-query ok, get-tasks ok");
+      const carriedLog = await ctx.api("GET", `/api/extensions/${consentId}/runs?limit=50`);
+      const carried = (asRecord(carriedLog.json).runs as Json[]).find(
+        (row) => row.event === "lifecycle.runtime-grants.carried",
+      );
+      expect(
+        carried?.version === 4 &&
+          carried.agentId === leadId &&
+          String(carried.message).includes(`get-tasks (granted to version 3 by ${admin.userId})`),
+        `carried run log: ${JSON.stringify(carried)}`,
+      );
+
+      // The admin removes one grant: the Lead's next version waits for exactly that one.
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${consentId}/runtime-grants`, {
+          ...asAdmin,
+          body: {
+            version: 4,
+            contentHash: asRecord(kept.runtimeOperations).contentHash,
+            add: [],
+            remove: ["get-tasks"],
+          },
+        }),
+        [200],
+        "the admin removes get-tasks",
+      );
+      const waiting = await leadInstall("5.0.0");
+      expect(
+        JSON.stringify(waiting.waitingOperations) === JSON.stringify(["get-tasks"]) &&
+          asRecord(waiting.extension).activeVersion === 4 &&
+          consentRows(5).length === 0,
+        `the removed grant did not hold the upgrade: ${JSON.stringify(waiting)}`,
+      );
+      const refusedLead = await ctx.api("POST", `/api/extensions/${consentId}/activate-version`, {
+        agentId: leadId,
+        body: { version: 5 },
+      });
+      expectStatus(refusedLead, [409], "a Lead cannot bring the removed grant back");
+      expect(
+        JSON.stringify(asRecord(refusedLead.json).operations) === JSON.stringify(["get-tasks"]),
+        `409 operations: ${JSON.stringify(refusedLead.json)}`,
       );
 
       // ------------------------------------------------------------ RBAC off

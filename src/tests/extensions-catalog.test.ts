@@ -49,6 +49,7 @@ describe("predefined extension catalog", () => {
           bundleContentHash(entry!.manifest, canonicalFiles(entry!.files)),
         );
         expect(entry!.listing.operations).toEqual(scanRuntimeOperations(entry!.files).used);
+        expect(scanRuntimeOperations(entry!.files).unmapped).toEqual([]);
         const result = await validateBundle({ manifest: entry!.manifest, files: entry!.files });
         expect(result).toMatchObject({ ok: true });
         expect(getCatalogEntry("task-digest")?.manifestFile).toBe("manifest.yaml");

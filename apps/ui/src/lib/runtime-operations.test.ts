@@ -34,7 +34,11 @@ function installResult(
     identityMode?: "legacy" | "principal";
   },
   runtimeOperations: ExtensionVersionRuntimeOperations | null,
-  grants: { autoGranted?: string[]; autoGrantSkipped?: string | null } = {},
+  grants: {
+    autoGranted?: string[];
+    waitingOperations?: string[];
+    autoGrantSkipped?: string | null;
+  } = {},
 ) {
   return {
     extension: { enabled: false, ...extension } as ExtensionInstallResult["extension"],
@@ -133,6 +137,33 @@ describe("installGrantsNotice", () => {
     });
   });
 
+  test("a staged version names only the new operation, not the ones an upgrade keeps", () => {
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "legacy" },
+          ops({ used: ["db-query", "slack-post"], ungranted: ["db-query", "slack-post"] }),
+          { waitingOperations: ["slack-post"] },
+        ),
+      )?.reason,
+    ).toBe(
+      "Its code calls slack-post without a grant. An admin's activation grants them in the same step.",
+    );
+  });
+
+  test("a staged version names an operation with the reason that the server gives", () => {
+    const entry = "get-task-details (less than the legacy agent can do: read its own tasks)";
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "legacy" },
+          ops({ used: ["get-task-details"], ungranted: ["get-task-details"] }),
+          { waitingOperations: [entry] },
+        ),
+      )?.reason,
+    ).toStartWith(`Its code calls ${entry} without a grant.`);
+  });
+
   test("a disabled extension keeps a new version staged with its grants", () => {
     expect(
       installGrantsNotice(
@@ -191,6 +222,18 @@ describe("installGrantsNotice", () => {
     ).toBe(
       "Its code calls get-tasks without a grant. A version holds at most 64 grants. Remove grants first.",
     );
+  });
+
+  test("a staged version names the calls that no grant can be matched to", () => {
+    const call = "ctx.swarm.memory_search({ scope }) (hooks.ts:6, its scope is not known)";
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "legacy" },
+          ops({ unmapped: [call] }),
+        ),
+      )?.reason,
+    ).toBe(`No grant can be matched to these calls, so they may be denied: ${call}.`);
   });
 
   test("the active version of a legacy install ignores grants: no warning", () => {

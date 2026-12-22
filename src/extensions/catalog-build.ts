@@ -190,7 +190,7 @@ export function resolveCatalogListing(input: {
     if (override.preview !== undefined) target.preview = override.preview;
   }
 
-  const operations = scanRuntimeOperations(files).used;
+  const operations = scanRuntimeOperations(files, manifest.assets.hooks).used;
   const contentHash = bundleContentHash(manifest, canonicalFiles(files));
   return ResolvedExtensionListingSchema.parse({
     ...author,

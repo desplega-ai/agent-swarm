@@ -41,8 +41,10 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  *
  * A legacy install (from before migration 463, prepared in a fixture) behaves as before: it
  * acts through its `ext:` agent with Lead equivalence and only records denials, also after a
- * rollback to an older legacy version. A new version waits for its grants: the install stays
- * staged, and activating it is refused with 409 until an admin grants the staged version. Then
+ * rollback to an older legacy version. A new version that uses the same operations activates at
+ * once and keeps them as grants, without an admin. A gate whose KV call no grant covers stays
+ * staged instead, and the legacy version keeps blocking. After an admin removed one, the new version
+ * stays staged, and activating it is refused with 409 until an admin grants that version. Then
  * it runs as the extension, with the state of its legacy agent copied into its own namespace,
  * and no new agent. A rollback to a legacy version keeps it a principal: that version needs its
  * own grants (prepared before the rollback) or `force`.
@@ -54,7 +56,12 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
 
 type Json = Record<string, unknown>;
 
-function hooks(mark: string, label: string): string {
+function hooks(mark: string, label: string, reserved = false): string {
+  // No grant covers a reserved namespace: a version with this call activates only with consent.
+  const reservedCall = `if (args.key === "${mark}-reserved") {
+      // Denied for every extension: a reserved namespace.
+      await ctx.swarm.kv_set({ namespace: "durable:${mark}", key: "k", value: 1 });
+    }`;
   return `
 import { block, type SwarmExtension } from "swarm-extension";
 
@@ -86,10 +93,7 @@ const extension: SwarmExtension = (api) => {
       await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
       await new Promise<void>((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
     }
-    if (args.key === "${mark}-reserved") {
-      // Denied for every extension: a reserved namespace.
-      await ctx.swarm.kv_set({ namespace: "durable:${mark}", key: "k", value: 1 });
-    }
+    ${reserved ? reservedCall : ""}
   });
 };
 
@@ -304,7 +308,7 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
   const name = `e2e-principal-${mark}`;
   const installed = await installInline(ctx, {
     manifest: manifest(name, "1.0.0"),
-    files: { "hooks.ts": hooks(mark, "v1") },
+    files: { "hooks.ts": hooks(mark, "v1", true) },
   });
   expectStatus(installed, [200], "install a new extension");
   const extension = asRecord(asRecord(installed.json).extension);
@@ -555,7 +559,7 @@ async function sdkPaths(
       again.success === false && again.status === 404,
       `kv_delete of a missing key: ${JSON.stringify(again)}`,
     );
-    // db_query answers the REST body, without the tool envelope.
+    // db_query answers the REST body, without the tool envelope, with the REST row limit (1000).
     const queried = asRecord(report.queried);
     const queriedData = asRecord(queried.data);
     expect(
@@ -569,6 +573,7 @@ async function sdkPaths(
           "rowLimit",
           "dialect",
         ]) &&
+        queriedData.rowLimit === 1000 &&
         JSON.stringify(queriedData.columns) === JSON.stringify(["one"]) &&
         JSON.stringify(queriedData.rows) === JSON.stringify([[1]]),
       `db_query: ${JSON.stringify(queried)}`,
@@ -1583,6 +1588,25 @@ async function reinstallAfterRollback(ctx: ScenarioContext, mark: string): Promi
   }
 }
 
+/** A gate on tasks whose text holds `<mark>-bad`. The extension itself may not write `gate-stats`. */
+function unmappedGateHooks(mark: string, comment: string): string {
+  return `
+import { block, type SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", async (event, ctx) => {
+    // ${comment}
+    if (!event.description.includes("${mark}-bad")) return;
+    await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
+    const count = await ctx.swarm.kv_incr({ namespace: "gate-stats", key: "total" });
+    if (count.success) return block("unmapped gate");
+  });
+};
+
+export default extension;
+`;
+}
+
 async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
@@ -1590,6 +1614,10 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
   const stateId = `legacy-state-${mark}`;
   const gateName = `e2e-gate-${mark}`;
   const gateId = `gate-${mark}`;
+  const keepMark = `${mark}k`;
+  const keepName = `e2e-legacy-keep-${mark}`;
+  const keepId = `legacy-keep-${mark}`;
+  const unmappedName = `e2e-legacy-unmapped-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
     const legacyFixture = await legacyExtensionsFixture(`extension-principal-${mark}`, [
@@ -1601,7 +1629,7 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
           { manifest: manifest(name, "0.9.0"), files: { "hooks.ts": hooks(mark, "old") } },
         ],
         manifest: manifest(name, "1.0.0"),
-        files: { "hooks.ts": hooks(mark, "legacy") },
+        files: { "hooks.ts": hooks(mark, "legacy", true) },
         enabled: true,
       },
       {
@@ -1609,6 +1637,20 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
         name: stateName,
         manifest: manifest(stateName, "1.0.0"),
         files: { "hooks.ts": stateHooks(mark, "legacy-state") },
+        enabled: true,
+      },
+      {
+        id: keepId,
+        name: keepName,
+        manifest: manifest(keepName, "1.0.0"),
+        files: { "hooks.ts": hooks(keepMark, "keep-legacy") },
+        enabled: true,
+      },
+      {
+        id: `legacy-unmapped-${mark}`,
+        name: unmappedName,
+        manifest: manifest(unmappedName, "1.0.0"),
+        files: { "hooks.ts": unmappedGateHooks(mark, "first") },
         enabled: true,
       },
       {
@@ -1702,7 +1744,66 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     );
     expect(checked(legacyNamespace) === "2", `legacy state: ${checked(legacyNamespace)}`);
 
-    // ---------------------------------------------------------------- an upgrade waits for its grants
+    // ---------------------------------------------------------------- an upgrade keeps what the legacy code used
+    // The operator key may not grant with RBAC on, and nobody else consents.
+    const keepUpgrade = await api("POST", "/api/extensions/install", {
+      body: {
+        manifest: manifest(keepName, "1.1.0"),
+        files: { "hooks.ts": hooks(keepMark, "keep-v2") },
+      },
+    });
+    expectStatus(keepUpgrade, [200], "upgrade a legacy install with the same operations");
+    const keepBody = asRecord(keepUpgrade.json);
+    expect(
+      asRecord(keepBody.extension).activeVersion === 2 &&
+        asRecord(keepBody.extension).identityMode === "principal" &&
+        JSON.stringify(keepBody.autoGranted) === "[]" &&
+        JSON.stringify(keepBody.carriedGrants) === JSON.stringify(["db-query"]),
+      `the upgrade did not keep db-query: ${JSON.stringify(keepBody)}`,
+    );
+    expectToolError(
+      await probe(connectMcp, workerId, `${keepMark}-gate`),
+      "the upgraded install runs as itself with the kept grant",
+      "keep-v2: checked 1",
+    );
+
+    // ---------------------------------------------------------------- a call that no grant covers holds the upgrade
+    const badTask = () => api("POST", "/api/tasks", { body: { task: `${mark}-bad task` } });
+    expectStatus(await badTask(), [422], "the legacy gate blocks a bad task");
+    const heldUpgrade = await api("POST", "/api/extensions/install", {
+      body: {
+        manifest: manifest(unmappedName, "1.1.0"),
+        files: { "hooks.ts": unmappedGateHooks(mark, "only this comment changed") },
+      },
+    });
+    expectStatus(heldUpgrade, [200], "install the same gate with another comment");
+    const held = asRecord(heldUpgrade.json);
+    const waitingCalls = held.waitingOperations as string[];
+    expect(
+      asRecord(held.extension).activeVersion === 1 &&
+        waitingCalls.length === 1 &&
+        waitingCalls[0]?.includes("ctx.swarm.kv_incr") === true,
+      `the upgrade did not wait for its KV call: ${JSON.stringify(held)}`,
+    );
+    expectStatus(await badTask(), [422], "the gate still blocks a bad task");
+
+    // ---------------------------------------------------------------- an upgrade waits for a removed grant
+    // An admin takes db-query away from the legacy install: no upgrade brings it back.
+    const admin = await adminToken(api, `Legacy admin ${mark}`);
+    const legacyGrants = asRecord((await api("GET", `/api/extensions/${id}/runtime-grants`)).json);
+    expectStatus(
+      await api("PATCH", `/api/extensions/${id}/runtime-grants`, {
+        apiKey: admin.token,
+        body: {
+          version: 1,
+          contentHash: legacyGrants.activeContentHash,
+          add: [],
+          remove: ["db-query"],
+        },
+      }),
+      [200],
+      "admin removes db-query from the legacy install",
+    );
     const installV3 = await api("POST", "/api/extensions/install", {
       body: { manifest: manifest(name, "2.0.0"), files: { "hooks.ts": hooks(mark, "v3") } },
     });
@@ -1735,7 +1836,6 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     );
 
     // ---------------------------------------------------------------- an admin grants the staged version
-    const admin = await adminToken(api, `Legacy admin ${mark}`);
     const before = asRecord((await api("GET", `/api/extensions/${id}/runtime-grants`)).json);
     const stagedGrants = asRecord(before.staged);
     expect(
@@ -1842,7 +1942,13 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
     );
     expect(checked(ownNamespace) === "5", `state after the rollback: ${checked(ownNamespace)}`);
 
-    // Version 3 lost its grant when version 1 became active: only force activates it now.
+    // Version 3 lost its grant when version 1 became active, and an admin now revokes the grants
+    // of version 1 too: there is nothing to keep, so only force activates version 3.
+    expectStatus(
+      await api("DELETE", `/api/extensions/${id}/runtime-grants`, { apiKey: admin.token }),
+      [200],
+      "admin revokes the grants",
+    );
     expectRefused(await activate(3), 3, "activate version 3 again without its grant");
     // A grant that does not cover the call still refuses, and the 409 lists the grants that
     // the version has, so that a client can keep them in the replace.

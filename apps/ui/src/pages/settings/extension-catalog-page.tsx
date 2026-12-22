@@ -372,7 +372,7 @@ export default function ExtensionCatalogPage() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Install extension"
-        description="Predefined bundles shipped with this server. Installing adds the extension disabled; enable it from its details. Reinstalling stages a new version only when the bundle changed."
+        description="Predefined extensions shipped with this server. Installing adds the extension disabled; enable it from its details. Reinstalling adds a new version only when the extension changed."
         action={
           <Button type="button" size="sm" variant="ghost" asChild>
             <Link ref={backLink} to="/settings/extensions">

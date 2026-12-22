@@ -650,6 +650,61 @@ export default extension;
     ).toEqual(["lifecycle.runtime-grants.consented", "lifecycle.runtime-grants.consented"]);
   });
 
+  test("an upgrade keeps the grants of the active version once, and never a removed one", async () => {
+    const base = await loadBundleFixture("minimal");
+    const bundle = (version: string) => ({
+      manifest: { ...base.manifest, name: "kept-grants", version },
+      files: base.files,
+    });
+    const operations = ["db-query", "get-config"];
+    const v1 = await installExtensionWithAssets({
+      ...bundle("1.0.0"),
+      grant: { consent: "admin", operations, actor: "admin-user" },
+    });
+    const id = v1.extension.id;
+    const v2 = await installExtensionWithAssets({
+      ...bundle("1.1.0"),
+      activate: true,
+      keep: operations,
+    });
+    expect(v2).toMatchObject({
+      autoGranted: [],
+      carriedGrants: operations,
+      extension: { activeVersion: 2 },
+    });
+    const kept = await getStorage().repos.extensions.listPermissions(
+      id,
+      2,
+      v2.extension.contentHash,
+    );
+    expect(kept.map((row) => [row.operation, row.created_by])).toEqual([
+      ["db-query", "admin-user"],
+      ["get-config", "admin-user"],
+    ]);
+    expect(
+      (await listExtensionRuns(id)).filter(
+        (run) => run.event === "lifecycle.runtime-grants.carried",
+      ),
+    ).toHaveLength(1);
+
+    await changeRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: v2.extension.contentHash,
+      add: [],
+      remove: ["get-config"],
+      actor: "admin-user",
+    });
+    // The caller still expects get-config: the install rolls back.
+    await expect(
+      installExtensionWithAssets({ ...bundle("1.2.0"), activate: true, keep: operations }),
+    ).rejects.toThrow("can no longer keep get-config");
+    expect(await activeRuntimeGrants({ id, activeVersion: 2 })).toMatchObject({
+      operations: ["db-query"],
+      staged: null,
+    });
+  });
+
   test("the one-time task-content-read upgrade is idempotent and does not restore a removed grant", async () => {
     const base = await loadBundleFixture("minimal");
     const existing = (
