@@ -1849,3 +1849,69 @@ Every verdict comes from the cache (the `.tla`, the configs and tla2tools are un
 their verdicts and distinct-state counts from the #4236 table above, including `Workflows.cfg`
 (`JoinWaitsForBranches` violated, CX20, 209,315 distinct states). `Long.cfg` was not re-run, so it
 has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #4339, #4348, #4349, #4352, #4353, #4378 and #4390 (`main` @ `fbd73d739e`)
+
+#4352 and #4353 add failures that skip the retry policy. Before them the model let a branch fail
+only through its policy, so with `MaxRetries = 1` a walk's first attempt always queued a retry. Two
+outcomes in `BranchOutcomes` now cover the rest, both settled through the F8 fence:
+
+- `"refuse"`: the executor returns `failed` with `retryable: false`. #4353 refuses a node of a run
+  that an extension started before its executor runs (`base.ts:125-127`), #4352 refuses an inline
+  script node of a run that acts as an extension (`script.ts:159-168`). The step and the run fail in one transaction, on a
+  first attempt too (`XRefuse`), and in the poller whatever the row's `retryCount` (`P7NoRetry`).
+- `"halt"`: the executor succeeds and its `mustPass` validation stops the step. #4352 changes the
+  guard: a validator that failed with `retryable: false` now halts even with a `validation.retry`
+  (`validation.ts:135`). In a walk the step fails for good and the run stays live (`XHalt`,
+  `engine.ts:1341-1348`); in the poller the run fails too (`P7NoRetry`, `retry-poller.ts:246-256`). A
+  `mustPass` validation without a retry policy took this path before #4352 as well, and the model did
+  not have it.
+
+#4349 adds a refusal between the agent-task executor's bound-task read and its insert
+(`agent-task.ts:126-129`). It keeps the retry policy, so on a first call it is the `fail` outcome
+`XRun` and `P5` already pick; `TaskIns` now also allows it on a re-claimed row.
+
+The other changes add no run or step write and move no guard, and an existing action covers each:
+#4348's wait for a script run slot runs inside the step deadline (`XRun` takes longer, or fails) and
+the poller never waits (`P5` fails); #4353's refused start leaves no run (an `IStart` that never
+fires), its refused retry only reads (a `U1` that never fires), and its two callbacks write no run or
+step; #4378 adds a column to the approval INSERT and lets more callers cancel an approval (`Cancel`;
+approvals are not modelled); #4390 narrows the owner read of the principal decision (`IStart`). #4339
+only moves `db.ts` lines.
+
+Four new configs check the new outcomes against the current flags, and all hold:
+
+- `Probe-no-retry.cfg`: join graph, all five outcomes, user cancel. A refused or halted branch never
+  lets the join run early, and a completed run stays completed and quiescent.
+- `Probe-no-retry-sweep.cfg`: leaves, one heartbeat sweep. No second execution of a refused or halted
+  step.
+- `Probe-no-retry-user.cfg`: leaves, a user retry. A refusal fails the run while the refusing walk is
+  still live, so the user can retry before that walk ends; the two walks still execute each node
+  once. `CompletedRunQuiescent` is left out, as in `Probe-user-retry-disarm.cfg`: the user retry's
+  reset `pending` row is orphaned and a stale walk's finalizer does not count it (CX10, still open).
+  That violation does not need the new outcomes: with `{"ok", "fail"}` TLC finds it too (trace 32,
+  26 with a refusal).
+- `Probe-task-crash-refusal.cfg`: a re-claimed agent-task row that is refused, before or after its
+  bound-task read, never leaves a second task.
+
+No new counterexample.
+
+Re-run with tla2tools 2026.12.16, BFS, `-workers 4 -deadlock` (`-workers 8` for
+`Probe-join-retry-sweep.cfg`); the `.tla` changed, so no verdict comes from the cache (56 configs, 4
+new; `Long.cfg` not re-run, no verdict this sync). All 52 earlier configs keep their verdicts from the
+#4236 table, and every one of them that holds keeps its distinct-state count, so the `TaskIns` change
+adds no state to them. Counts at a violation vary with worker scheduling. The same 13 workflow test
+files (with #4348's new case in `workflow-agent-task-retry`): 200 pass / 0 fail / 0 `test.failing`;
+#4353's `extension-workflow-trigger`: 14 pass / 0 fail.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Probe-no-retry.cfg` (new) | holds | 3,004,033 | - |
+| `Probe-no-retry-sweep.cfg` (new) | holds | 32,564 | - |
+| `Probe-no-retry-user.cfg` (new) | holds | 338,198 | - |
+| `Probe-task-crash-refusal.cfg` (new) | holds | 8,292 | - |
+| `Workflows.cfg` | `JoinWaitsForBranches` violated (CX20) | 184,854 | 27 |
+| `Probe-join-retry-user.cfg` / control | CX20 window / found | 1,499,460 / 1,100,394 | 32 / 32 |
+| `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
+| `Probe-child-run-unreadable.cfg`, `Probe-replay-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,217 / 943 | 18 / 18 |
+| `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the #4236 table | - | - |
