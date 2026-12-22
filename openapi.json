@@ -2539,7 +2539,7 @@
               "inline",
               "registry"
             ],
-            "description": "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: reserved for a planned remote registry (unused). `legacy`: installed before provenance was recorded."
+            "description": "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: installed by an admin from the remote extension registry. `legacy`: installed before provenance was recorded."
           },
           "createdAt": {
             "type": "string"
@@ -2913,6 +2913,32 @@
             "minLength": 1,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             "description": "Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`."
+          },
+          "registry": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+              },
+              "contentHash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The `listing.contentHash` that the admin reviewed. The install is refused when the content of the registry has another hash."
+              }
+            },
+            "required": [
+              "name",
+              "version",
+              "contentHash"
+            ],
+            "additionalProperties": false,
+            "description": "One version of an extension in the remote registry (`GET /api/extensions/registry`). Only an admin may send it. Mutually exclusive with the other sources."
           },
           "manifest": {
             "allOf": [
@@ -3768,6 +3794,118 @@
               "files"
             ]
           }
+        ]
+      },
+      "ExtensionRegistryItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "installed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "enabled"
+            ]
+          },
+          "listing": {
+            "$ref": "#/components/schemas/ResolvedExtensionListing"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "updateAvailable": {
+            "type": "boolean",
+            "description": "The extension is installed from the registry with an older version."
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "version",
+          "installed",
+          "listing",
+          "updatedAt",
+          "updateAvailable"
+        ]
+      },
+      "ExtensionRegistryDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExtensionRegistryItem"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "manifest": {
+                "$ref": "#/components/schemas/ExtensionManifest"
+              },
+              "readme": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RegistryExtensionVersion"
+                }
+              }
+            },
+            "required": [
+              "manifest",
+              "readme",
+              "versions"
+            ]
+          }
+        ]
+      },
+      "RegistryExtensionVersion": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+            "description": "Published semantic version."
+          },
+          "contentHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting."
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO-8601 publish timestamp."
+          }
+        },
+        "required": [
+          "version",
+          "contentHash",
+          "publishedAt"
         ]
       },
       "StoredExtensionManifest": {
@@ -29503,8 +29641,8 @@
     "/api/extensions/install": {
       "post": {
         "operationId": "extensions_install",
-        "summary": "Install an extension from the catalog or inline",
-        "description": "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+        "summary": "Install an extension from the catalog, the registry or inline",
+        "description": "Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
         "tags": [
           "Extensions"
         ],
@@ -29720,7 +29858,7 @@
             }
           },
           "400": {
-            "description": "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or extension validation failed",
+            "description": "Inline install disabled, invalid body (template, registry and manifest/files are mutually exclusive), or extension validation failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -29730,7 +29868,7 @@
             }
           },
           "403": {
-            "description": "Permission denied, including inline installs from workers",
+            "description": "Permission denied, including inline installs from workers and registry installs from anyone but an admin (`registry_install_requires_admin`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -29740,7 +29878,7 @@
             }
           },
           "404": {
-            "description": "Template not found in the catalog",
+            "description": "Template not found in the catalog, or version not found in the registry",
             "content": {
               "application/json": {
                 "schema": {
@@ -29750,7 +29888,17 @@
             }
           },
           "409": {
-            "description": "The name is reserved for or belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+            "description": "The name is reserved for or belongs to a built-in extension, a registry extension has the name of a catalog or built-in extension (`registry_name_reserved`), the registry content is not the content reviewed (`registry_content_mismatch`), an extension of that name is installed from another source than the registry (or from the registry, for another install), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable or turned off (registry installs only)",
             "content": {
               "application/json": {
                 "schema": {
@@ -29836,6 +29984,157 @@
           },
           "404": {
             "description": "Catalog extension not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/extensions/registry": {
+      "get": {
+        "operationId": "extensions_registry",
+        "summary": "List extensions of the remote registry",
+        "description": "Asks the registry at `EXTENSION_REGISTRY_URL`, and adds the installed state. It answers 200 also when the registry is down or off: `status` says so and `extensions` is empty. An extension with the name of a catalog or built-in extension is left out, because it cannot be installed.",
+        "tags": [
+          "Extensions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Fuzzy search query matched against the registry's build-time Orama index (name, title, description, category, tags, highlights, and asset names, typo-tolerant). When set, each returned item includes `score`. When omitted, returns the full list without `score`."
+            },
+            "required": false,
+            "description": "Fuzzy search query matched against the registry's build-time Orama index (name, title, description, category, tags, highlights, and asset names, typo-tolerant). When set, each returned item includes `score`. When omitted, returns the full list without `score`.",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60,
+              "description": "Optional category filter."
+            },
+            "required": false,
+            "description": "Optional category filter.",
+            "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Optional maximum number of extensions to return (1 to 100)."
+            },
+            "required": false,
+            "description": "Optional maximum number of extensions to return (1 to 100).",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registry extensions, ranked by `listing.score` when `q` is set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "unavailable",
+                        "disabled"
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Why the status is not `ok`. Null otherwise."
+                    },
+                    "extensions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExtensionRegistryItem"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "extensions"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/extensions/registry/{name}": {
+      "get": {
+        "operationId": "extensions_registry_get",
+        "summary": "Get one extension of the remote registry",
+        "tags": [
+          "Extensions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "required": true,
+            "name": "name",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registry extension with its manifest, README and published versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionRegistryDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Registry extension not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable or turned off",
             "content": {
               "application/json": {
                 "schema": {
