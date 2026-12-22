@@ -2488,6 +2488,8 @@ export interface ExtensionRegistryListing {
   }[];
   hooks?: { event: string; summary?: string }[];
   events: string[];
+  /** A small graph of the extension at work. The marketplace draws version 1. */
+  example?: { version: number; nodes?: unknown[]; edges?: unknown[] };
   /** Empty also when the registry could not read the operations from the code. */
   operations: string[];
   /** `kind` is an open string: `hooks`, `script`, `agent-profile` and so on. */

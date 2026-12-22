@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
-import { exampleGraphData } from "./example-data";
+import { GiveawaySlide, SANTA_RED } from "./giveaway";
 import { InstallButton } from "./install-button";
 import {
   accessSummary,
@@ -36,37 +36,6 @@ function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: str
 // The featured banner: the Giveaway while it runs, then one extension at a time.
 // ---------------------------------------------------------------------------
 
-const GIVEAWAY_IMAGE = "/marketplace/giveaway-2026.webp";
-
-/** The red of the Santa hats in the image, a little darker so that white text reads well on it. */
-const SANTA_RED = "linear-gradient(100deg, oklch(0.4 0.16 26), oklch(0.5 0.2 27))";
-
-/**
- * The Giveaway slide: the image fades into the red under the text. On a wide banner the image
- * keeps its size on the right, so that the sign and the people stay whole. The heights are those
- * of an extension slide, so that the page below does not move.
- */
-function GiveawaySlide() {
-  return (
-    <div className="flex min-h-[26.3125rem] flex-1 flex-col justify-end gap-2 p-5 pb-3 md:min-h-0 md:justify-center md:px-8">
-      <img
-        src={GIVEAWAY_IMAGE}
-        alt=""
-        className="absolute inset-y-0 right-0 size-full object-cover object-[94%_0%] max-md:mask-b-from-45% max-md:mask-b-to-80% md:object-[50%_10%] md:mask-l-from-35% md:mask-l-to-70% lg:max-w-4xl lg:mask-l-from-45% lg:mask-l-to-95%"
-      />
-      <span className="relative font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-85">
-        Until January 7
-      </span>
-      <h2 className="relative max-w-56 text-2xl font-semibold leading-8 lg:max-w-none">
-        The Agent Swarm Giveaway
-      </h2>
-      <p className="relative max-w-xs text-sm leading-6 opacity-95 md:max-w-56 lg:max-w-xs">
-        Free extensions for your swarm, from the team that builds it.
-      </p>
-    </div>
-  );
-}
-
 export function FeaturedBanner({
   packages,
   giveaway,
@@ -84,7 +53,8 @@ export function FeaturedBanner({
   // action must act on the extension that the user sees.
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const paused = hovered || focused;
+  const [signupOpen, setSignupOpen] = useState(false);
+  const paused = hovered || focused || signupOpen;
   // `null` is the Giveaway.
   const slides = giveaway ? [null, ...packages] : packages;
   const count = slides.length;
@@ -172,7 +142,7 @@ export function FeaturedBanner({
           />
         </div>
       ) : (
-        <GiveawaySlide />
+        <GiveawaySlide signupOpen={signupOpen} onSignupOpenChange={setSignupOpen} />
       )}
       {/* The dots keep their row with one slide: the banner has one height. */}
       <div
@@ -210,13 +180,9 @@ const ExamplePreview = lazy(() =>
   ),
 );
 
-function exampleOf(pkg: MarketplacePackage) {
-  return pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
-}
-
 /** Shows the example flow on hover, or the cover of an extension that has no example. */
 function PreviewCard({ pkg, children }: { pkg: MarketplacePackage; children: ReactElement }) {
-  const example = exampleOf(pkg);
+  const { example } = pkg;
   return (
     <HoverCard openDelay={350} closeDelay={60}>
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
@@ -376,7 +342,7 @@ function GridCard({
     </Card>
   );
   // The card already shows the cover: without an example there is nothing more to preview.
-  return exampleOf(pkg) ? <PreviewCard pkg={pkg}>{card}</PreviewCard> : card;
+  return pkg.example ? <PreviewCard pkg={pkg}>{card}</PreviewCard> : card;
 }
 
 export function GridView({ packages, onInstall }: BrowseProps) {

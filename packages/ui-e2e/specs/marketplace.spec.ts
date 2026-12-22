@@ -201,6 +201,27 @@ async function startRegistry(admin: Api) {
       category: "reporting",
       highlights: ["Reports each new task"],
       pricing: { kind: "free" },
+      example: {
+        version: 1,
+        nodes: [
+          { id: "in", type: "event", eventKind: "task", header: "New task", body: "Fix the login" },
+          { id: "ext", type: "extension", verb: "Reports" },
+          {
+            id: "out",
+            type: "result",
+            resultKind: "report",
+            tone: "done",
+            badge: "Report",
+            body: "Probe report sent",
+          },
+        ],
+        edges: [
+          { id: "a", source: "in", target: "ext", tone: "incoming" },
+          { id: "b", source: "ext", target: "out", tone: "done" },
+          // The registry does not refuse a loop: the page must still draw it.
+          { id: "c", source: "out", target: "in", tone: "done" },
+        ],
+      },
       needs: [],
       events: ["post.task.created"],
       operations: [],
@@ -470,6 +491,59 @@ test("the browse page shows the Giveaway until January 7, and examples on hover"
     await expect(banner.getByRole("button", { name: "Show the Giveaway" })).toHaveCount(0);
   } finally {
     await removeIfInstalled(api, "task-digest");
+    await setFlag(api, "false");
+  }
+});
+
+test("the Giveaway takes an email once, and remembers it", async ({ page, api, seed }) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  // The default endpoint is the production one: a stand-in takes the email.
+  const endpoint = "https://feedback.e2e.test/v1/feedback";
+  const config = await api.put<{ id: string }>("/api/config", {
+    scope: "global",
+    key: "feedback_endpoint",
+    value: endpoint,
+    isSecret: false,
+  });
+  const posts: { email?: string; message?: string }[] = [];
+  let status = 500;
+  await page.route(`${endpoint}**`, async (route) => {
+    const preflight = route.request().method() === "OPTIONS";
+    if (!preflight) posts.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: preflight ? 204 : status,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": "content-type",
+      },
+    });
+  });
+  try {
+    await page.clock.setFixedTime(new Date(2026, 11, 24, 12));
+    await page.goto("/marketplace");
+    const banner = page.getByRole("region", { name: "Featured extensions" });
+    await banner.getByRole("button", { name: "Keep me posted" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Email").fill("me@acme.example");
+    // A failed send keeps the form and the text.
+    await dialog.getByRole("button", { name: "Keep me posted" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByLabel("Email")).toHaveValue("me@acme.example");
+    status = 200;
+    await dialog.getByRole("button", { name: "Keep me posted" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(banner.getByText("We keep you posted")).toBeVisible();
+    expect(posts.at(-1)).toMatchObject({
+      email: "me@acme.example",
+      message: "[notification] key=giveaway_updates Giveaway updates",
+    });
+    await page.reload();
+    await expect(banner.getByText("We keep you posted")).toBeVisible();
+    await expect(banner.getByRole("button", { name: "Keep me posted" })).toHaveCount(0);
+  } finally {
+    await api.delete(`/api/config/${config.id}`);
     await setFlag(api, "false");
   }
 });
@@ -897,11 +971,16 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await expect(probe).toContainText("Probe Labs");
     await expect(page.getByRole("link", { name: "Task digest" })).toBeVisible();
     await expect(page.getByText("The extension registry")).toHaveCount(0);
+    // The example comes from the listing of the registry.
+    const flow = page.getByRole("figure", { name: "Example flow for Registry probe" });
+    await page.getByRole("link", { name: "Registry probe" }).hover();
+    await expect(flow.getByText("Probe report sent")).toBeVisible();
 
     // The link that an agent gives to an admin opens the page of the extension.
     await page.goto(`/marketplace/${PROBE}`);
     await expect(page.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
     await expect(page.getByText("The probe readme text.")).toBeVisible();
+    await expect(flow.getByText("Probe report sent")).toBeVisible();
     await page.getByRole("button", { name: /post\.task\.created/ }).click();
     await expect(page.getByRole("dialog")).toContainText("The code shows here after the install");
     await page.keyboard.press("Escape");

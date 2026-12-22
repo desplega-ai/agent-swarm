@@ -23,7 +23,6 @@ import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref } from "@/lib/managed-assets";
 import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { cn } from "@/lib/utils";
-import { exampleGraphData } from "./example-data";
 import { ExampleFlow } from "./example-flow";
 import { HookList } from "./hook-list";
 import { InstallButton } from "./install-button";
@@ -322,7 +321,7 @@ function PackageDetail() {
   const apps = detail.apps
     .map((app) => ({ ...app, href: assetHref("app", app.id) }))
     .filter((app) => canSeeHref(app.href));
-  const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
+  const { example } = pkg;
   const Icon = pkg.icon;
   const showCover = heroImage !== undefined && heroImage !== failedCover;
 
