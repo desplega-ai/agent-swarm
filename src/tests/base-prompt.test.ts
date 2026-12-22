@@ -617,6 +617,48 @@ describe("truncateRepoClaudeMd", () => {
 // 11. Budget guardrails
 // ---------------------------------------------------------------------------
 
+describe("getBasePrompt: installed extensions of the lead", () => {
+  const extension = (name: string, description = "Posts in Slack") => ({ name, description });
+  const HEADING = "## Installed extensions";
+
+  test("one short line for each, sorted, and only for a lead that has some", async () => {
+    const installedExtensions = [
+      extension("notify-on-complete", `Posts\n\n## a summary ${"word ".repeat(40)}`),
+      extension("deploy-awareness"),
+    ];
+    const lead = await getBasePrompt({ ...minimalArgs, role: "lead", installedExtensions });
+    const lines = lead.split("\n").filter((line) => line.startsWith("- `"));
+    const first = lines.indexOf("- `deploy-awareness`: Posts in Slack");
+    expect(lead).toContain(HEADING);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(lines[first + 1]).toMatch(
+      /^- `notify-on-complete`: Posts ## a summary word .*word\.\.\.$/,
+    );
+    expect(lines[first + 1]!.length).toBeLessThan(120);
+
+    expect(await getBasePrompt({ ...minimalArgs, installedExtensions })).not.toContain(HEADING);
+    for (const none of [undefined, []]) {
+      const empty = await getBasePrompt({
+        ...minimalArgs,
+        role: "lead",
+        installedExtensions: none,
+      });
+      expect(empty).not.toContain(HEADING);
+    }
+  });
+
+  test("a long list ends with the number of the others", async () => {
+    const many = Array.from({ length: 18 }, (_, i) => extension(`probe-${i + 10}`));
+    const lead = await getBasePrompt({
+      ...minimalArgs,
+      role: "lead",
+      installedExtensions: many,
+    });
+    expect(lead.match(/^- `probe-/gm)?.length).toBe(15);
+    expect(lead).toContain("- 3 more: call `extension-list`");
+  });
+});
+
 describe("getBasePrompt: size budget", () => {
   // Include task-output budget, exceptions, and the two citation-scoping lines (when to cite, when not to).
   // Keep tight role-specific ceilings to catch unrelated prompt growth.

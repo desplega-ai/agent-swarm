@@ -8,6 +8,8 @@ export const EXTENSION_TRANSPORT_ERROR =
 const extensionListItemSchema = z.looseObject({
   id: z.string().optional(),
   name: z.string().optional(),
+  description: z.string().optional(),
+  link: z.string().optional().describe("The settings page of the extension in the dashboard."),
   source: z.string().optional(),
   version: z.number().optional(),
   activeVersion: z.number().optional(),
