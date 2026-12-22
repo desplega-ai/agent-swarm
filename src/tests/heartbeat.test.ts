@@ -11,6 +11,7 @@ import {
   createWorkflowRunStep,
   failTask,
   getActiveSessionForTask,
+  getAgentById,
   getDbClient,
   getOrphanedInProgressTasksForAgent,
   getPendingTaskForAgent,
@@ -25,6 +26,7 @@ import {
   updateAgentStatus,
   updateTaskClaudeSessionId,
 } from "../be/db";
+import { upsertRuntimeInstance } from "../be/multi-runtime";
 import {
   codeLevelTriage,
   getBootTriageFindings,
@@ -65,6 +67,7 @@ describe("Heartbeat Triage", () => {
     await getDbClient().run("DELETE FROM agent_tasks");
     await getDbClient().run("DELETE FROM agents");
     await getDbClient().run("DELETE FROM active_sessions");
+    await getDbClient().run("DELETE FROM runtime_instances");
   });
 
   // ==========================================================================
@@ -196,6 +199,62 @@ describe("Heartbeat Triage", () => {
       const updated = await getTaskById(task.id);
       expect(updated?.status).toBe("superseded");
       expect(updated?.failureReason).toBeFalsy();
+    });
+
+    test("failing a stale task preserves offline and waiting_for_credentials status while restoring busy to idle", async () => {
+      const offlineAgent = await createAgent({
+        name: "offline-worker",
+        isLead: false,
+        status: "offline",
+      });
+      const credAgent = await createAgent({
+        name: "cred-worker",
+        isLead: false,
+        status: "waiting_for_credentials",
+      });
+      const busyAgent = await createAgent({
+        name: "busy-worker",
+        isLead: false,
+        status: "busy",
+      });
+
+      for (const agent of [offlineAgent, credAgent, busyAgent]) {
+        await upsertRuntimeInstance({
+          id: `rt-${agent.id}`,
+          agentId: agent.id,
+          reportedSlots: 1,
+        });
+      }
+
+      const oldTime = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      const tasks = [];
+      for (const agent of [offlineAgent, credAgent, busyAgent]) {
+        const task = await createTaskExtended("Stale system task", {
+          agentId: agent.id,
+          taskType: "heartbeat-checklist",
+        });
+        await startTask(task.id);
+        await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
+          oldTime,
+          task.id,
+        ]);
+        tasks.push(task);
+      }
+
+      await updateAgentStatus(offlineAgent.id, "offline");
+      await updateAgentStatus(credAgent.id, "waiting_for_credentials");
+      await updateAgentStatus(busyAgent.id, "busy");
+
+      const findings = await codeLevelTriage();
+
+      expect(findings.autoFailedTasks.length).toBe(3);
+      for (const task of tasks) {
+        expect((await getTaskById(task.id))?.status).toBe("failed");
+      }
+
+      expect((await getAgentById(offlineAgent.id))?.status).toBe("offline");
+      expect((await getAgentById(credAgent.id))?.status).toBe("waiting_for_credentials");
+      expect((await getAgentById(busyAgent.id))?.status).toBe("idle");
     });
 
     test("auto-supersedes stalled task with stale session heartbeat (DES-523)", async () => {
