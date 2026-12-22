@@ -69,6 +69,7 @@ export const PROVIDER_CREDENTIAL_VARS: Record<string, readonly string[]> = {
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
   antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
   opencode: ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+  vibe: ["MISTRAL_API_KEY"],
 };
 
 /**
@@ -161,9 +162,8 @@ export function deriveProviderFromKeyType(keyType: string): string {
       return "antigravity";
     case "DEVIN_API_KEY":
       return "devin";
-    // Mistral Vibe runs on the custom ACP target until it has its own harness.
     case "MISTRAL_API_KEY":
-      return "acp";
+      return "vibe";
     default:
       return "claude";
   }

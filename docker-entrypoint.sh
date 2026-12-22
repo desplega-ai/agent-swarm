@@ -100,6 +100,10 @@ elif [ "$HARNESS_PROVIDER" = "grok" ]; then
     if [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
         echo "Warning: grok provider has no credentials yet (XAI_API_KEY or OPENROUTER_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
     fi
+elif [ "$HARNESS_PROVIDER" = "vibe" ]; then
+    if [ -z "${MISTRAL_API_KEY:-}" ]; then
+        echo "Warning: vibe provider has no credentials yet (MISTRAL_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
+    fi
 elif [ "$HARNESS_PROVIDER" = "fx" ]; then
     # fx reaches models through OpenRouter (openrouter/<vendor>/<id>), OpenAI
     # (a bare id) or Vercel AI Gateway (vercel/<vendor>/<id>). It cannot use

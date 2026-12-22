@@ -43,7 +43,7 @@ import { groupHasMemberOnHarness } from "./model-group-resolution";
 import { resolveLatestAlias } from "./model-tier-resolution";
 
 /** Harnesses whose model ids the catalog does not describe. */
-const FREE_FORM_HARNESSES = new Set(["acp", "devin", "dsh", "cursor"]);
+const FREE_FORM_HARNESSES = new Set(["acp", "devin", "dsh", "cursor", "vibe"]);
 
 /** Claude CLI context-window suffix (`sonnet[1m]`): the CLI reads it, the catalog does not list it. */
 const CONTEXT_SUFFIX_RE = /\[1m\]$/i;

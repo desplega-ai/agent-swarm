@@ -221,7 +221,7 @@ export const AI_PROVIDERS: AiProvider[] = [
     group: "subscription",
     type: "Subscription",
     logo: { src: "/provider-logos/mistral.svg" },
-    harnesses: ["acp"],
+    harnesses: ["vibe"],
     noun: "key",
     vendor: "Mistral",
     poolVar: "MISTRAL_API_KEY",
