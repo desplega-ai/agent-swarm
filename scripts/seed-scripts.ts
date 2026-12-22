@@ -9,7 +9,8 @@
  * after a DB reset, or after editing a catalog entry.
  *
  * Re-seeding is version-aware: a pristine entity updates when its source
- * changes, a user-modified one is preserved. See `src/be/seed`.
+ * changes, a user-modified one is preserved. See `src/be/seed`. An asset that a built-in
+ * extension tracks is skipped: the boot installer updates it.
  *
  * Usage:
  *   bun run seed:scripts
@@ -26,8 +27,8 @@ await loadGlobalConfigsIntoEnv(true);
 
 // Catalog modules read startup flags when imported, after stored config wins
 // over the deployment env, just like the API boot path.
-const { runAllSeeders } = await import("../src/be/seed");
-const results = await runAllSeeders();
+const { seedBesideBuiltins } = await import("../src/be/extensions/builtin-install");
+const results = await seedBesideBuiltins();
 const failed = results.reduce((n, r) => n + r.failed.length, 0);
 if (failed > 0) {
   console.error(`[seed] ${failed} entit(ies) failed to seed — see errors above.`);

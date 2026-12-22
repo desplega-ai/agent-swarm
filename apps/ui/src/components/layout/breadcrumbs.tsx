@@ -27,6 +27,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { chatSdkPageChannel } from "@/lib/channel-cards";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { connectPageHref, connectPageTitle, INTEGRATIONS } from "@/lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { shortId } from "@/lib/short-id";
 import { useCanSee } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,7 @@ import { useTaskPath } from "./use-task-path";
 const routeLabels: Record<string, string> = {
   dashboard: "Dashboard",
   apps: "Apps",
+  marketplace: MARKETPLACE_NAME,
   agents: "Agents",
   tasks: "Tasks",
   sessions: "Sessions",

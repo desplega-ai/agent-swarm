@@ -1,4 +1,11 @@
-import { ArrowLeft, CircleAlert, PackageX, Settings2, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleAlert,
+  LayoutGrid,
+  PackageX,
+  Settings2,
+  TriangleAlert,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
@@ -10,6 +17,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
+import { assetHref } from "@/lib/managed-assets";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { cn } from "@/lib/utils";
 import { exampleGraphData } from "./example-data";
 import { ExampleFlow } from "./example-flow";
@@ -245,6 +255,7 @@ function PackageDetail() {
   const cover = useCoverLook(pkg);
   const detail = usePackageContent(pkg);
   const { content, grants } = detail;
+  const canSeeHref = useCanSeeHref();
 
   // A link to another extension keeps this page mounted: start it at the top again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the extension changes
@@ -264,7 +275,7 @@ function PackageDetail() {
         <Button type="button" size="sm" variant="ghost" className="-ml-2 self-start" asChild>
           <Link to={browseHref}>
             <ArrowLeft />
-            Marketplace
+            {MARKETPLACE_NAME}
           </Link>
         </Button>
         {registryError ? (
@@ -282,7 +293,7 @@ function PackageDetail() {
           <EmptyState
             icon={PackageX}
             title="Extension not found"
-            description={`The marketplace has no extension named ${name ?? ""}.`}
+            description={`The ${MARKETPLACE_NAME} has no extension named ${name ?? ""}.`}
           />
         )}
       </div>
@@ -290,6 +301,9 @@ function PackageDetail() {
   }
 
   const heroImage = coverSrcOf(pkg);
+  const apps = detail.apps
+    .map((app) => ({ ...app, href: assetHref("app", app.id) }))
+    .filter((app) => canSeeHref(app.href));
   const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
   const Icon = pkg.icon;
 
@@ -303,7 +317,7 @@ function PackageDetail() {
       {/* Sticky: the name and the main action stay while the page scrolls. */}
       <header className="sticky top-0 z-20 -mx-1 mb-6 flex items-center gap-3 border-b border-border bg-background/95 px-1 py-3 backdrop-blur">
         <Button type="button" size="icon-sm" variant="ghost" className="shrink-0" asChild>
-          <Link to={browseHref} aria-label="Back to the Marketplace">
+          <Link to={browseHref} aria-label={`Back to the ${MARKETPLACE_NAME}`}>
             <ArrowLeft />
           </Link>
         </Button>
@@ -374,6 +388,18 @@ function PackageDetail() {
             </div>
           ) : null}
           <p className="text-[15px] leading-7">{pkg.description}</p>
+          {apps.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {apps.map((app) => (
+                <Button key={app.id} type="button" asChild>
+                  <Link to={app.href}>
+                    <LayoutGrid />
+                    {apps.length === 1 ? "Open app" : `Open ${app.name}`}
+                  </Link>
+                </Button>
+              ))}
+            </div>
+          ) : null}
           {pkg.enableWarning && !pkg.installed?.enabled ? (
             <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
           ) : null}

@@ -15,6 +15,7 @@ import {
   FlaskConical,
   FolderGit2,
   FolderOpen,
+  Gift,
   Globe,
   Key,
   KeyRound,
@@ -61,6 +62,7 @@ import {
   INTEGRATIONS,
   type IntegrationCategory,
 } from "../lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "../lib/marketplace-name";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
 import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
 import { SESSIONS_V2_MIN_VERSION } from "../lib/sessions-v2";
@@ -865,9 +867,9 @@ export const appRoutes: RouteObject[] = [
         element: guard("extensions", <MarketplacePage />),
         handle: nav(
           {
-            title: "Marketplace",
-            icon: Store,
-            keywords: ["packages", "extensions", "install", "store"],
+            title: MARKETPLACE_NAME,
+            icon: Gift,
+            keywords: ["marketplace", "packages", "extensions", "install", "store"],
             requires: "marketplace",
             section: "extensions",
           },

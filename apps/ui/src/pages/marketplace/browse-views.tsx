@@ -1,4 +1,4 @@
-import { ChevronRight, Download, type LucideIcon, ShieldCheck } from "lucide-react";
+import { ChevronRight, Download, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,6 @@ import { InstallButton } from "./install-button";
 import {
   accessSummary,
   INSTALL_NEEDS_ADMIN,
-  type MarketplaceGroups,
   type MarketplacePackage,
   useMayInstall,
 } from "./marketplace-data";
@@ -17,16 +16,8 @@ import { packageHref, usePackageLinkState } from "./marketplace-nav";
 import { OriginBadge, PublisherMark, StatusBadge, VerifiedMark } from "./package-parts";
 import { Cover, PackageIcon, useCoverLook } from "./package-visuals";
 
-export interface BrowseSection {
-  key: keyof MarketplaceGroups;
-  title: string;
-  note: string;
-  icon: LucideIcon;
-  packages: MarketplacePackage[];
-}
-
 interface BrowseProps {
-  sections: BrowseSection[];
+  packages: MarketplacePackage[];
   onInstall: (pkg: MarketplacePackage) => void;
 }
 
@@ -37,20 +28,6 @@ function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: str
       <span className="truncate">{pkg.kinds.join(", ") || "No items"} · By</span>
       <PublisherMark pkg={pkg} />
     </p>
-  );
-}
-
-function SectionHeading({ section }: { section: BrowseSection }) {
-  return (
-    <div className="min-w-0">
-      <h2 className="flex items-center gap-2 text-base font-medium">
-        {section.title}
-        <span className="font-mono text-xs font-normal text-muted-foreground">
-          {section.packages.length}
-        </span>
-      </h2>
-      <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{section.note}</p>
-    </div>
   );
 }
 
@@ -232,20 +209,13 @@ function ListRow({
   );
 }
 
-export function ListView({ sections, onInstall }: BrowseProps) {
+export function ListView({ packages, onInstall }: BrowseProps) {
   return (
-    <div className="flex flex-col gap-9">
-      {sections.map((section) => (
-        <section key={section.key}>
-          <SectionHeading section={section} />
-          <ul className="mt-1 grid grid-cols-1 gap-x-10 md:grid-cols-2">
-            {section.packages.map((pkg) => (
-              <ListRow key={pkg.name} pkg={pkg} onInstall={onInstall} />
-            ))}
-          </ul>
-        </section>
+    <ul className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+      {packages.map((pkg) => (
+        <ListRow key={pkg.name} pkg={pkg} onInstall={onInstall} />
       ))}
-    </div>
+    </ul>
   );
 }
 
@@ -277,7 +247,7 @@ function GridCard({
         <PackageIcon pkg={pkg} size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <h3 className="truncate text-sm font-medium leading-5">
+            <h2 className="truncate text-sm font-medium leading-5">
               <Link
                 to={packageHref(pkg.name)}
                 state={linkState}
@@ -285,7 +255,7 @@ function GridCard({
               >
                 {pkg.title}
               </Link>
-            </h3>
+            </h2>
             <VerifiedMark pkg={pkg} />
           </div>
           <MetaLine pkg={pkg} className="text-xs leading-5 text-muted-foreground/80" />
@@ -323,18 +293,11 @@ function GridCard({
   );
 }
 
-export function GridView({ sections, onInstall }: BrowseProps) {
+export function GridView({ packages, onInstall }: BrowseProps) {
   return (
-    <div className="flex flex-col gap-9">
-      {sections.map((section) => (
-        <section key={section.key} className="flex flex-col gap-3">
-          <SectionHeading section={section} />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {section.packages.map((pkg) => (
-              <GridCard key={pkg.name} pkg={pkg} onInstall={onInstall} />
-            ))}
-          </div>
-        </section>
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {packages.map((pkg) => (
+        <GridCard key={pkg.name} pkg={pkg} onInstall={onInstall} />
       ))}
     </div>
   );
