@@ -35,7 +35,9 @@ import {
 import { resolveAntigravityOAuthBaseUrl } from "../providers/antigravity-oauth/flow";
 import {
   deriveAntigravityKeySuffix,
+  materializeAntigravityTokenFile,
   parseAntigravityCredentials,
+  readAntigravityTokenFile,
   redactAntigravityTokens,
 } from "../providers/antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
@@ -226,6 +228,33 @@ describe("Antigravity OAuth helpers", () => {
     expect(redacted).not.toContain("1//ref456");
   });
 
+  test("unified credentials retain plan and settings through storage and CLI files", async () => {
+    const home = makeTempDir();
+    const profile = {
+      ...makeCreds("business@example.test", "business"),
+      auth_method: "gcp",
+      unified: true,
+      project_id: "test-project",
+      region: "us",
+      user_tier: "gcp-ge-standard-tier",
+    };
+    const parsed = parseAntigravityCredentials(JSON.stringify(profile));
+    expect(parsed).toEqual(profile);
+    const path = await materializeAntigravityTokenFile(home, parsed!);
+    expect(path).toEndWith("antigravity-oauth-token-unified");
+    await Bun.write(
+      join(home, ".gemini", "antigravity-cli", "settings.json"),
+      JSON.stringify({
+        gcp: { project: "test-project", location: "us" },
+      }),
+    );
+    const loaded = await readAntigravityTokenFile(home);
+    expect(parseAntigravityCredentials(JSON.stringify(loaded))).toEqual({
+      ...profile,
+      gcp: { project: "test-project", location: "us" },
+    });
+  });
+
   test("resolveAntigravityOAuthBaseUrl allows only loopback http origins", () => {
     expect(resolveAntigravityOAuthBaseUrl("http://127.0.0.1:4321/extra")).toBe(
       "http://127.0.0.1:4321",
@@ -340,7 +369,7 @@ describe("Antigravity OAuth end-to-end with Vercel emulate (google service)", ()
 });
 
 describe("Antigravity OAuth CLI-backed flow and accounts RBAC", () => {
-  test("drives fake `agy acp --login`, completes on pasted code, and cancels cleanly", async () => {
+  test("drives unified CLI sign-in with and without plan selection and cancels cleanly", async () => {
     const dir = makeTempDir("fake-agy-login-");
     const fakeAgy = join(dir, "agy");
     const bunPath = process.execPath;
@@ -348,6 +377,8 @@ describe("Antigravity OAuth CLI-backed flow and accounts RBAC", () => {
     const script = `#!${bunPath}
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+if (process.argv.slice(2).join(" ") !== "login --no-browser") process.exit(98);
 
 // Verify API secrets never leak into the spawned agy login process env.
 if (process.env.SECRETS_ENCRYPTION_KEY || process.env.API_KEY) {
@@ -358,20 +389,22 @@ if (process.env.SECRETS_ENCRYPTION_KEY || process.env.API_KEY) {
 console.log("Open this URL to sign in:");
 console.log("https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=cli-st");
 
-const decoder = new TextDecoder();
-let input = "";
-for await (const chunk of Bun.stdin.stream()) {
-  input += decoder.decode(chunk, { stream: true });
-  if (input.includes("\\n")) break;
-}
-
-const code = input.trim();
+const input = createInterface({input: process.stdin})[Symbol.asyncIterator]();
+const code = (await input.next()).value?.trim();
 if (!code) process.exit(1);
+const business = code === "business-code";
+if (business) {
+  console.log("Select a plan for cli-user@example.test:");
+  console.log("  1. Personal");
+  console.log("  2. Gemini Enterprise");
+  process.stdout.write("Enter plan number (1-2, or q to cancel): ");
+  if ((await input.next()).value !== "2") process.exit(2);
+}
 
 const tokenDir = join(process.env.HOME || "", ".gemini", "antigravity-cli");
 mkdirSync(tokenDir, { recursive: true });
 writeFileSync(
-  join(tokenDir, "antigravity-oauth-token"),
+  join(tokenDir, business ? "antigravity-oauth-token-unified" : "antigravity-oauth-token"),
   JSON.stringify({
     token: {
       access_token: "ya29.cli-access-" + code,
@@ -379,10 +412,19 @@ writeFileSync(
       refresh_token: "1//cli-refresh-" + code,
       expiry: new Date(Date.now() + 3600_000).toISOString(),
     },
-    auth_method: "consumer",
+    ...(business ? {
+      auth_method: "gcp",
+      unified: true,
+      project_id: "test-project",
+      region: "us",
+      user_tier: "gcp-ge-standard-tier",
+    } : { auth_method: "consumer" }),
     id_token_email: "cli-user@example.test",
   }),
 );
+if (business) {
+  writeFileSync(join(tokenDir, "settings.json"), JSON.stringify({ gcp: { project: "test-project", location: "us" } }));
+}
 process.exit(0);
 `;
     await Bun.write(fakeAgy, script);
@@ -421,6 +463,34 @@ process.exit(0);
         status: "complete",
         slot: 2,
         email: "cli-user@example.test",
+      });
+
+      const businessStart = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      expect(businessStart.status).toBe(200);
+      const business = (await businessStart.json()) as { flowId: string };
+      const completionPath = `/api/antigravity-oauth/auth/${business.flowId}/complete`;
+      const choose = await apiRequest(completionPath, {
+        method: "POST",
+        body: { code: "business-code", slot: 3 },
+      });
+      expect(choose.status).toBe(200);
+      expect(await choose.json()).toEqual({
+        status: "select_plan",
+        plans: ["Personal", "Gemini Enterprise"],
+      });
+      const invalid = await apiRequest(completionPath, { method: "POST", body: { plan: 3 } });
+      expect(invalid.status).toBe(400);
+      const chosen = await apiRequest(completionPath, { method: "POST", body: { plan: 2 } });
+      expect(chosen.status).toBe(200);
+      expect(await chosen.json()).toMatchObject({ status: "complete", slot: 3 });
+      const accountsRes = await apiRequest("/api/antigravity-oauth/accounts");
+      const accounts = (await accountsRes.json()) as AntigravityAccountsResponse;
+      expect(accounts.accounts.find((account) => account.slot === 3)).toMatchObject({
+        authMethod: "gcp",
+        tier: "gcp-ge-standard-tier",
       });
 
       // 2. Start another flow and cancel it via DELETE.

@@ -20,8 +20,9 @@ export const ANTIGRAVITY_TOKEN_RELATIVE_PATH = join(
   "antigravity-oauth-token",
 );
 
-export function antigravityTokenFilePath(home: string): string {
-  return join(home, ANTIGRAVITY_TOKEN_RELATIVE_PATH);
+export function antigravityTokenFilePath(home: string, unified = false): string {
+  const path = join(home, ANTIGRAVITY_TOKEN_RELATIVE_PATH);
+  return unified ? `${path}-unified` : path;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -30,6 +31,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function parseGcpSettings(raw: unknown): AntigravityOAuthCredentials["gcp"] {
+  if (!isRecord(raw)) return undefined;
+  const project = nonEmptyString(raw.project);
+  const location = nonEmptyString(raw.location);
+  return project || location
+    ? { ...(project ? { project } : {}), ...(location ? { location } : {}) }
+    : undefined;
 }
 
 /**
@@ -50,8 +60,9 @@ export function parseAntigravityCredentials(raw: unknown): AntigravityOAuthCrede
   if (!isRecord(raw)) return null;
 
   const authMethodRaw = nonEmptyString(raw.auth_method);
-  const authMethod: "consumer" | "enterprise" =
-    authMethodRaw === "enterprise" ? "enterprise" : "consumer";
+  const authMethod =
+    authMethodRaw === "gcp" || authMethodRaw === "enterprise" ? authMethodRaw : "consumer";
+  const unified = raw.unified === true || authMethod === "gcp";
 
   const tokenObj = isRecord(raw.token) ? raw.token : raw;
   const accessToken = nonEmptyString(tokenObj.access_token);
@@ -74,6 +85,8 @@ export function parseAntigravityCredentials(raw: unknown): AntigravityOAuthCrede
   const userTier = nonEmptyString(raw.user_tier);
   const projectId = nonEmptyString(raw.project_id);
   const location = nonEmptyString(raw.location);
+  const region = nonEmptyString(raw.region);
+  const gcp = parseGcpSettings(raw.gcp);
 
   return {
     token: {
@@ -83,6 +96,9 @@ export function parseAntigravityCredentials(raw: unknown): AntigravityOAuthCrede
       expiry,
     },
     auth_method: authMethod,
+    ...(unified ? { unified: true } : {}),
+    ...(region ? { region } : {}),
+    ...(gcp ? { gcp } : {}),
     ...(email ? { id_token_email: email } : {}),
     ...(userTier ? { user_tier: userTier } : {}),
     ...(projectId ? { project_id: projectId } : {}),
@@ -145,13 +161,18 @@ export async function materializeAntigravityTokenFile(
   home: string,
   creds: AntigravityOAuthCredentials,
 ): Promise<string> {
-  const target = antigravityTokenFilePath(home);
+  const { gcp: _gcp, ...token } = creds;
+  const target = antigravityTokenFilePath(home, creds.unified);
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const tmp = `${target}.swarm-${process.pid}-${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, `${JSON.stringify(creds, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(tmp, `${JSON.stringify(token, null, 2)}\n`, { mode: 0o600 });
     await chmod(tmp, 0o600);
     await rename(tmp, target);
+    // The CLI uses this marker to select the unified profile.
+    if (creds.unified) {
+      await writeFile(`${antigravityTokenFilePath(home)}-unified-session`, "1", { mode: 0o600 });
+    }
   } catch (error) {
     await rm(tmp, { force: true });
     throw error;
@@ -159,15 +180,27 @@ export async function materializeAntigravityTokenFile(
   return target;
 }
 
-/** Read and parse `<home>/.gemini/antigravity-cli/antigravity-oauth-token` if present. */
+/** Prefer unified credentials when both CLI files are present. */
 export async function readAntigravityTokenFile(
   home: string,
 ): Promise<AntigravityOAuthCredentials | null> {
-  const target = antigravityTokenFilePath(home);
-  const file = Bun.file(target);
-  if (!(await file.exists())) return null;
   try {
-    return parseAntigravityCredentials(await file.text());
+    const unifiedPath = antigravityTokenFilePath(home, true);
+    const unified = Bun.file(unifiedPath);
+    if (await unified.exists()) {
+      const raw: unknown = await unified.json();
+      if (!isRecord(raw)) return null;
+      const creds = parseAntigravityCredentials({ ...raw, unified: true });
+      if (!creds || creds.auth_method !== "gcp") return creds;
+
+      const settings = Bun.file(join(dirname(unifiedPath), "settings.json"));
+      if (!(await settings.exists())) return creds;
+      const rawSettings: unknown = await settings.json();
+      const gcp = isRecord(rawSettings) ? parseGcpSettings(rawSettings.gcp) : undefined;
+      return gcp ? { ...creds, gcp } : creds;
+    }
+    const legacy = Bun.file(antigravityTokenFilePath(home));
+    return (await legacy.exists()) ? parseAntigravityCredentials(await legacy.text()) : null;
   } catch {
     return null;
   }

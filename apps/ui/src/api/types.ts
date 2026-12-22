@@ -5118,7 +5118,8 @@ export interface AntigravityAuthStartResponse {
 }
 
 export interface AntigravityAuthCompleteResponse {
-  status: "complete" | "failed" | "expired";
+  status: "complete" | "failed" | "expired" | "select_plan";
+  plans?: string[];
   slot?: number;
   email?: string | null;
   error?: string;
@@ -5146,7 +5147,7 @@ export interface AntigravityAccount {
   configKey: string;
   suffix: string | null;
   email: string | null;
-  authMethod: "consumer" | "enterprise" | null;
+  authMethod: "consumer" | "enterprise" | "gcp" | null;
   tier: string | null;
   status: AntigravityAccountStatus;
 }
