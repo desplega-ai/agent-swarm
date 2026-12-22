@@ -70,9 +70,11 @@ npx skills add desplega-ai/agent-swarm
 |---|---|
 | Claude Code | `/plugin marketplace add desplega-ai/agent-swarm` then `/plugin install agent-swarm@agent-swarm` |
 | Codex | `codex plugin marketplace add desplega-ai/agent-swarm && codex plugin add agent-swarm@agent-swarm` |
-| Cursor | `/add-plugin desplega-ai/agent-swarm` |
+| Cursor (now Grok Build) | `/add-plugin desplega-ai/agent-swarm` |
 | Gemini CLI | `gemini extensions install https://github.com/desplega-ai/agent-swarm` |
 | Antigravity / Factory Droid | `droid plugin marketplace add https://github.com/desplega-ai/agent-swarm` then `droid plugin install agent-swarm@agent-swarm` |
+
+The Cursor plugin also connects Cursor to your running swarm, so you can send, track, steer and cancel tasks from the editor. After you install it, sign in to agent-swarm.dev when Cursor asks, then link your swarm at [mcp.agent-swarm.dev/connections](https://mcp.agent-swarm.dev/connections?client=cursor). Your swarm needs a public `https://` URL. See [Cursor setup](https://docs.agent-swarm.dev/docs/guides/user-mcp#cursor-and-vs-code).
 
 The plugin's [privacy](https://www.agent-swarm.dev/privacy) and [terms](https://www.agent-swarm.dev/terms) links describe the Agent Swarm website and Cloud service. Self-hosted software stays under the [MIT License](./LICENSE).
 
