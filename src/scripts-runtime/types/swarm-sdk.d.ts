@@ -987,6 +987,11 @@ declare module "swarm-sdk" {
           },
     ): Promise<unknown>;
     extension_list(args?: { enabledOnly?: boolean }): Promise<unknown>;
+    extension_search(args?: {
+      query?: string;
+      category?: string;
+      limit?: number;
+    }): Promise<unknown>;
     extension_delete(args: { id: string }): Promise<unknown>;
     extension_enable(args: { id: string }): Promise<unknown>;
     extension_disable(args: { id: string }): Promise<unknown>;

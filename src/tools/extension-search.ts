@@ -17,9 +17,6 @@ import {
 import { getAppUrl } from "@/utils/constants";
 import { proxyExtensionsApi } from "./extension-common";
 
-export const EXTENSION_SEARCH_DESCRIPTION =
-  "Search the extensions that an admin can add to this swarm: the built-in ones and the ones in the extension registry. Each result says what the extension may do, what it needs, whether it is installed, and its marketplace link. This tool installs nothing: give the link to an admin.";
-
 const MAX_RESULTS = 20;
 const MAX_TEXT = 240;
 const MAX_LIST = 8;
@@ -79,7 +76,9 @@ function operationText(operation: string): string {
     return `Use the shared state ${operation.slice(SHARED_STATE_GRANT_PREFIX.length)}`;
   }
   const descriptions: Record<string, string> = EXTENSION_RUNTIME_OPERATION_DESCRIPTIONS;
-  return Object.hasOwn(descriptions, operation) ? (descriptions[operation] ?? operation) : operation;
+  return Object.hasOwn(descriptions, operation)
+    ? (descriptions[operation] ?? operation)
+    : operation;
 }
 
 function result({ name, installed, updateAvailable, listing }: Item, source: Source) {
@@ -98,7 +97,7 @@ function result({ name, installed, updateAvailable, listing }: Item, source: Sou
   };
 }
 
-/** How many of the words the listing holds, and a rank that counts the title and name twice. */
+/** How many of the words the listing holds, and a rank in which a word in the name or title counts more. */
 function match({ name, listing }: Item, words: string[]) {
   const title = `${name} ${listing.title}`.toLowerCase();
   const text = [
@@ -113,7 +112,7 @@ function match({ name, listing }: Item, words: string[]) {
     .join(" ")
     .toLowerCase();
   const hits = words.filter((word) => text.includes(word)).length;
-  return { hits, rank: hits + words.filter((word) => title.includes(word)).length };
+  return { hits, rank: 2 * hits + words.filter((word) => title.includes(word)).length };
 }
 
 /**
@@ -158,7 +157,8 @@ export const registerExtensionSearchTool = (server: McpServer) => {
     "extension-search",
     {
       title: "Extension Search",
-      description: EXTENSION_SEARCH_DESCRIPTION,
+      description:
+        "Search the extensions that an admin can add to this swarm: the built-in ones and the ones in the extension registry. Each result says what the extension may do, what it needs, whether it is installed, and its marketplace link. This tool installs nothing: give the link to an admin.",
       annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: z
         .object({
@@ -177,7 +177,9 @@ export const registerExtensionSearchTool = (server: McpServer) => {
             .min(1)
             .max(60)
             .optional()
-            .describe("Only this category, for example Slack, Guardrails, Operations or Reporting."),
+            .describe(
+              "Only this category, for example Slack, Guardrails, Operations or Reporting.",
+            ),
           limit: z
             .number()
             .int()

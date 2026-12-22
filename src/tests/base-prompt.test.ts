@@ -674,6 +674,36 @@ describe("getBasePrompt: size budget", () => {
   });
 });
 
+describe("getBasePrompt: lead extension pointer", () => {
+  const POINTER = "load the `extension-discovery` skill";
+  const lead: BasePromptArgs = {
+    ...minimalArgs,
+    role: "lead",
+    traits: localTraits,
+    serverCapabilities: ["core", "scripts"],
+  };
+
+  test("a lead gets one line under 40 words, also while its skill list is unknown", async () => {
+    const line = (await getBasePrompt(lead)).split("\n").find((text) => text.includes(POINTER));
+    expect(line?.split(/\s+/).length).toBeLessThan(40);
+    const withSkill = {
+      ...lead,
+      skillsSummary: [{ name: "extension-discovery", description: "" }],
+    };
+    expect(await getBasePrompt(withSkill)).toContain(POINTER);
+  });
+
+  test.each<[string, Partial<BasePromptArgs>]>([
+    ["a worker", { role: "worker" }],
+    ["a lead without MCP", { traits: remoteTraits }],
+    ["a server without the scripts capability", { serverCapabilities: ["core"] }],
+    ["a server that does not report its capabilities", { serverCapabilities: undefined }],
+    ["a lead without the skill", { skillsSummary: [{ name: "commit", description: "" }] }],
+  ])("%s gets no line", async (_label, args) => {
+    expect(await getBasePrompt({ ...lead, ...args })).not.toContain(POINTER);
+  });
+});
+
 describe("getBasePrompt: harness tool discovery", () => {
   const deferred =
     "Most swarm tools are deferred. Load one with your harness tool search before the first call.";

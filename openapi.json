@@ -3018,6 +3018,10 @@
               "enabled"
             ]
           },
+          "updateAvailable": {
+            "type": "boolean",
+            "description": "The extension is installed from the catalog with an older version."
+          },
           "listing": {
             "$ref": "#/components/schemas/ResolvedExtensionListing"
           }
@@ -3030,6 +3034,7 @@
           "assets",
           "readme",
           "installed",
+          "updateAvailable",
           "listing"
         ]
       },

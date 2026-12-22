@@ -4,8 +4,14 @@ import { sql } from "../db";
 import { type ApiOptions, asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import { adminToken } from "./extension-helpers";
-import { callTool, jsonResponse, type MockRequest, startMockServer } from "./platform-helpers";
-import { Cleanup, registerLead } from "./platformb-helpers";
+import {
+  callTool,
+  expectToolOk,
+  jsonResponse,
+  type MockRequest,
+  startMockServer,
+} from "./platform-helpers";
+import { Cleanup, registerLead, registerWorker } from "./platformb-helpers";
 
 /**
  * The remote extension registry, against a local stand-in: an admin lists it, reviews one
@@ -130,6 +136,26 @@ export const extensionRegistry: Scenario = {
         };
       };
 
+      /** What `extension-search` tells an agent, by extension name. */
+      const search = async (agentId: string, args: Record<string, unknown>) => {
+        const connection = await ctx.connectMcp(agentId);
+        try {
+          const { data, text } = expectToolOk(
+            await callTool(connection, "extension-search", args),
+            `extension-search ${JSON.stringify(args)}`,
+          );
+          const found = asRecords(data, "extensions");
+          return {
+            text,
+            registry: data.registry,
+            find: (n: string) => found.find((e) => e.name === n),
+          };
+        } finally {
+          await connection.close();
+        }
+      };
+      const workerId = await registerWorker(ctx, `${name}-worker`);
+
       // ── List and detail ──────────────────────────────────────────────────────
       const listed = await list("?q=prob&category=Reporting&limit=5");
       const [item] = listed.extensions;
@@ -148,6 +174,24 @@ export const extensionRegistry: Scenario = {
         asked?.query.toString() === "q=prob&category=Reporting&limit=5" &&
           !asked.headers.has("authorization"),
         `the search goes to the registry with no credential: ${asked?.query}`,
+      );
+      for (const agentId of [leadId, workerId]) {
+        const { registry: status, find } = await search(agentId, { query: "probe" });
+        const { link, ...hit } = asRecord(find(name));
+        expect(
+          status === "ok" &&
+            hit.source === "registry" &&
+            hit.installed === false &&
+            JSON.stringify(hit.mayDo).includes("Ask any agent") &&
+            /^https?:\/\/[^/]+\/marketplace\//.test(String(link)) &&
+            String(link).endsWith(`/marketplace/${name}`),
+          `extension-search must give the registry extension and its link: ${JSON.stringify(hit)} ${link}`,
+        );
+      }
+      const digest = (await search(workerId, { query: "task digest" })).find("task-digest");
+      expect(
+        digest?.source === "built-in",
+        `the shipped extension wins: ${JSON.stringify(digest)}`,
       );
       const detail = await ctx.api("GET", `/api/extensions/registry/${name}`);
       expectStatus(detail, [200], "registry extension detail");
@@ -308,6 +352,13 @@ export const extensionRegistry: Scenario = {
 
       latest = v2;
       expect((await list()).extensions[0]?.updateAvailable === true, "an update must show");
+      const outdated = (await search(leadId, { query: "probe" })).find(name);
+      expect(
+        outdated?.installed === true &&
+          outdated.enabled === false &&
+          outdated.updateAvailable === true,
+        `extension-search must show the install and the update: ${JSON.stringify(outdated)}`,
+      );
       expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable");
       const upgraded = await install(v2);
       expectStatus(upgraded, [200], "an admin installs the update");
@@ -331,6 +382,13 @@ export const extensionRegistry: Scenario = {
         const catalog = await ctx.api("GET", "/api/extensions/catalog");
         expectStatus(catalog, [200], `${label}: built-in catalog`);
         expect(asRecords(catalog.json, "extensions").length > 0, `${label}: empty catalog`);
+        const found = await search(leadId, { query: "task digest" });
+        expect(
+          found.registry === status &&
+            found.text.includes("Only built-in ones") &&
+            found.find("task-digest") !== undefined,
+          `${label}: extension-search must keep the built-in results: ${found.text}`,
+        );
       };
       answer = () => jsonResponse({ extensions: [{ name }] });
       await expectNoRegistry("unavailable", "an answer that breaks the contract");
