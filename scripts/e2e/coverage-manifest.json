@@ -1151,6 +1151,7 @@
         "workflow-predicate-sandbox",
         "workflow-predicate-compat",
         "workflow-script-node-executor-setting",
+        "workflow-script-identity",
         "workflow-executable-config-sources",
         "workflow-edited-script-principal",
         "workflow-script-node-run-row",

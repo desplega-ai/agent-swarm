@@ -694,6 +694,21 @@ access except the host calls below. These are the differences from `native`:
   run ends, the executor aborts every host call that is still open, including
   a `fetch` that the script did not await.
 
+### Workflow script user
+
+When the API runs as root with `setpriv` installed, scripts run as the reduced
+user `nobody`. Workflow `script` nodes keep the user of the API unless you set
+`WORKFLOW_SCRIPT_DROP_PRIVILEGES=true` in the API deployment environment. With it
+on, `script` nodes use the same reduced user:
+
+- `HOME` and `TMPDIR` point to a private folder that is removed after the step.
+- A step with `cwd` starts in that folder when `nobody` can read it. If not, the
+  step fails and the error names the folder.
+- A script that writes into a folder of the API user needs another folder, for
+  example `$TMPDIR` or a folder that `nobody` can write.
+- When the API cannot switch users, `script` nodes fail in workflows that an agent
+  created or last changed. Other workflows run as before.
+
 ## Egress policy
 
 **The `quickjs` executor** checks every outbound request it makes for a

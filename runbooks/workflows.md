@@ -459,6 +459,8 @@ Both executors emit the `success` port. To branch on a check, add a `validation`
 
 A `script` node runs as a native subprocess. When the API server sets `SCRIPT_EXECUTOR=quickjs`, the step fails before it spawns; use a `swarm-script` node there.
 
+With `WORKFLOW_SCRIPT_DROP_PRIVILEGES=true` in the API deployment environment, the node runs with the same reduced user as other scripts (`src/workflows/script-identity.ts`). `HOME` and `TMPDIR` are then a private folder, and `cwd` must be readable for that user. Scripts that write into folders of the API user need another folder. An API that cannot switch users (not root, or no `setpriv`) fails the step in workflows that an agent created or last changed; other workflows keep the user of the API.
+
 Reserved `env` names:
 
 | Group | Rejected names |
