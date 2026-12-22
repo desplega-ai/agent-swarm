@@ -20,12 +20,16 @@ import { adminToken, installInline } from "./extension-helpers";
  *   empty strings), while `pre.task.create` still receives `description`.
  * - Upgrade: carries `task-content-read` over when the active version holds it, and does not
  *   restore it after an admin removed it.
+ * - Types: the probe reads task content as `string` with no guard, as extensions released before
+ *   this grant do. Install type-checks the code, so a narrower hook type refuses every install here.
  */
 
 type Json = Record<string, unknown>;
 
 function recorderHooks(mark: string, label: string): string {
   return `import type { SwarmExtension } from "swarm-extension";
+
+const cut = (text: string): string => text.slice(0, 40);
 
 const extension: SwarmExtension = (api) => {
   api.on("pre.task.create", async (event, ctx) => {
@@ -34,7 +38,8 @@ const extension: SwarmExtension = (api) => {
   });
   api.on("post.task.created", async (event, ctx) => {
     if (!event.task.tags.includes("${mark}")) return;
-    const contentProbe = event.task.task ?? null;
+    const taskText: string = event.task.task;
+    const contentProbe = taskText ?? null;
     await ctx.state.set("created:${label}:" + event.task.id, {
       task: event.task,
       hasTaskText: "task" in event.task,
@@ -46,7 +51,8 @@ const extension: SwarmExtension = (api) => {
   });
   api.on("post.task.completed", async (event, ctx) => {
     if (!event.task.tags.includes("${mark}")) return;
-    const outputProbe = event.output ?? null;
+    const output: string = event.output;
+    const outputProbe = output ?? null;
     await ctx.state.set("completed:${label}:" + event.task.id, {
       task: event.task,
       output: event.output,
@@ -55,6 +61,9 @@ const extension: SwarmExtension = (api) => {
       hasTaskOutput: "output" in event.task,
       outputProbe,
     });
+  });
+  api.on("post.task.failed", (event) => {
+    if (event.task.tags.includes("${mark}")) cut(event.failureReason);
   });
 };
 

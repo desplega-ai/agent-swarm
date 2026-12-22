@@ -266,6 +266,35 @@ A built-in schedule does not fire a script that its extension does not manage, o
 
 A `replaced` asset is the user's own content and follows the rules for user content. An ordinary extension (`legacy`, `catalog`, `inline`, `registry`) never gets these rules, whatever its names or content.
 
+### Built-in extensions and reserved names
+
+Six extension names are reserved for built-in extensions in `src/be/extensions/install-policy.ts`: `swarm-core` (required), `swarm-dev-workflow`, `swarm-dreaming`, `swarm-reports`, `swarm-github`, and `swarm-integrations`.
+
+- New catalog or inline installs under a reserved name fail with 409 (over HTTP and MCP). A pre-existing non-built-in row under one of those names keeps working and can still be upgraded, patched, disabled, and uninstalled.
+- Rows with `source: "builtin"` are read-only over HTTP and MCP: install/upgrade overwrites, `PATCH /api/extensions/{id}`, `DELETE /api/extensions/{id}`, `POST /api/extensions/{id}/activate-version`, `PUT`/`PATCH`/`DELETE /api/extensions/{id}/runtime-grants`, and `POST /api/assets/{kind}/{id}/detach` all fail with 409 and write nothing.
+- Optional built-in extensions can be disabled and re-enabled over HTTP and MCP. Required `swarm-core` refuses `POST /api/extensions/{id}/disable` with 409.
+- Read routes stay open and unchanged. `GET /api/extensions` and `GET /api/extensions/{id}` report `source`. `GET /api/extensions/catalog`, versions, runs, and `GET /runtime-grants` do not carry it: read `source` from the extension itself. No HTTP or MCP caller can set `source: "builtin"`.
+
+### Execution rules of built-in assets
+
+An unedited asset of a built-in extension runs with the rules of a seeded asset that no extension owns. `restrictedAssetOwner` (`src/extensions/principal.ts`) decides this at each run. The proof comes only from stored state (`isVerifiedBuiltinAsset`, `src/extensions/managed-run.ts`):
+
+1. The extension has `source: "builtin"` and is enabled.
+2. Its tracking row manages this asset ID and name.
+3. The live content is what the installer wrote.
+4. A stored version of the same extension ships that content, and the caller runs that content. It can be an older version: an upgrade with `SEED_SCRIPTS_ENABLED=false` or `SEED_WORKFLOWS_ENABLED=false` activates a new version and leaves those assets as they are. Only a `builtin` install can write a version of a built-in extension (`installExtension`, `src/be/extensions/db.ts`).
+
+| Asset | With the proof | Without the proof |
+|---|---|---|
+| Script (`app-sync-run`, the heartbeat gate, a workflow node, an app, a script API) | runs as its caller. A scheduled `app-sync-run` syncs in-process | refused |
+| Schedule | fires as a creator-less schedule, when its extension manages the target too | the rules of an ordinary extension: refused when edited |
+| Workflow, started by an agent or a person | runs as the agent that started it, inline script nodes included | runs as the extension, so an edited workflow cannot run a script |
+| Workflow, fired by a creator-less schedule | runs as the Lead, while it has no install params | does not fire |
+
+A built-in schedule does not fire a script that its extension does not manage, or a workflow that its extension does not manage and that has no `createdByAgentId`. Such a run would have the operator key, and any worker can edit a `replaced` workflow. A workflow with a creator runs as that agent.
+
+A `replaced` asset is the user's own content and follows the rules for user content. An ordinary extension (`legacy`, `catalog`, `inline`, `registry`) never gets these rules, whatever its names or content.
+
 ### Assets
 
 `src/be/extensions/assets.ts` owns asset writes.
