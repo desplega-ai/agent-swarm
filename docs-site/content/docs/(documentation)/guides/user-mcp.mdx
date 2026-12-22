@@ -14,7 +14,7 @@ Every call acts as you. Tasks you send are recorded as requested by you, and you
 
 | Path | Endpoint | Auth | Use it from |
 |---|---|---|---|
-| [ChatGPT app](#chatgpt) | `https://mcp.agent-swarm.dev/mcp` (hosted by agent-swarm.dev) | Sign in to agent-swarm.dev, then link your swarm once | ChatGPT |
+| Hosted connector | `https://mcp.agent-swarm.dev/mcp` (hosted by agent-swarm.dev) | Sign in to agent-swarm.dev, then link your swarm once | [ChatGPT app](#chatgpt), [Cursor plugin](#cursor-and-vs-code) |
 | [Direct endpoint](#get-a-token) | `<API URL>/mcp-user` on your swarm | Personal `aswt_` bearer token | Claude Code, Claude Desktop, Codex, Cursor, VS Code, Grok Bot and any client that sends a bearer header |
 
 The direct endpoint has no OAuth flow. A client must send the token in an `Authorization: Bearer aswt_…` header. Clients that only support OAuth or no-auth servers cannot use it directly; see [Claude](#claude) and [Grok](#grok).
@@ -151,7 +151,16 @@ bearer_token_env_var = "AGENT_SWARM_USER_TOKEN"
 
 ## Cursor and VS Code
 
-Cursor reads `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
+**Cursor plugin.** The Agent Swarm plugin connects Cursor (now Grok Build) to your swarm through the hosted connector and adds the operator skill. You do not copy a token.
+
+1. In Cursor, run `/add-plugin desplega-ai/agent-swarm`.
+2. Sign in to agent-swarm.dev when Cursor asks. If it does not ask, open **Customize**, find the `agent-swarm` MCP server and sign in there.
+3. Open [mcp.agent-swarm.dev/connections](https://mcp.agent-swarm.dev/connections?client=cursor), select **Continue to your swarm**, and approve the link in the tab that opens. Your swarm needs a public `https://` URL.
+4. Ask Cursor: "List my swarm tasks."
+
+The `grok` terminal client installs only the skill from this repository, not the connector. Connect it to the [direct endpoint](#grok) instead.
+
+**Cursor with a token.** Without the plugin, Cursor reads `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
 
 ```json
 {
