@@ -161,6 +161,19 @@ Load the \`swarm-docs\` skill only when a person asks for something no skill, wo
   category: "system",
 });
 
+// Lead extension pointer. base-prompt.ts appends it only when the API server
+// registers the extension tools and the lead has the `extension-discovery` skill (or the skill
+// list is unknown). An operator override with an empty body switches it off.
+registerTemplate({
+  eventType: "system.agent.lead.extensions",
+  header: "",
+  defaultBody: `
+When a person asks for something this swarm cannot do yet, or about an integration, or you see a repeated manual step, load the \`extension-discovery\` skill. It finds extensions that an admin can install.
+`,
+  variables: [],
+  category: "system",
+});
+
 // Remote providers (no MCP, no container): the task arrives in the session
 // prompt and the final message is the output. No tools to name.
 registerTemplate({

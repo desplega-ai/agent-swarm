@@ -97,6 +97,7 @@ export const SDK_TOOL_NAME_MAP = {
   extension_catalog: "extension-catalog",
   extension_install: "extension-install",
   extension_list: "extension-list",
+  extension_search: "extension-search",
   runtime_pool_list: "runtime-pool-list",
   runtime_pool_upsert: "runtime-pool-upsert",
   runtime_pool_delete: "runtime-pool-delete",

@@ -421,10 +421,21 @@ export const getBasePromptWithParts = async (
     // Lead docs pointer: only when the lead has the `swarm-docs` skill. The
     // skill list is unknown on claude-managed (the cloud sandbox owns skill
     // delivery) and before the first skill load, so render it then.
-    if (role === "lead" && hasSwarmDocsSkill(args.skillsSummary)) {
+    if (role === "lead" && hasSkill(args.skillsSummary, "swarm-docs")) {
       const docsResult = await resolveTemplateAsync("system.agent.lead.docs", {});
       prompt += docsResult.text;
       section("system.agent.lead.docs", grown());
+    }
+
+    // Lead extension pointer: `extension-search` registers under the `scripts` capability.
+    if (
+      role === "lead" &&
+      serverHasCapability("scripts", false) &&
+      hasSkill(args.skillsSummary, "extension-discovery")
+    ) {
+      const extensionsResult = await resolveTemplateAsync("system.agent.lead.extensions", {});
+      prompt += extensionsResult.text;
+      section("system.agent.lead.extensions", grown());
     }
   }
 
@@ -577,9 +588,9 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
   return prompt.replace(/\n{3,}/g, "\n\n").trim();
 };
 
-/** True when the skill list includes `swarm-docs`, or when the list is unknown. */
-function hasSwarmDocsSkill(skills: { name: string }[] | undefined): boolean {
-  return skills === undefined || skills.some((skill) => skill.name === "swarm-docs");
+/** True when the skill list includes `name`, or when the list is unknown. */
+function hasSkill(skills: { name: string }[] | undefined, name: string): boolean {
+  return skills === undefined || skills.some((skill) => skill.name === name);
 }
 
 /**
