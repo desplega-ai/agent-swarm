@@ -336,6 +336,9 @@ const ExtensionManifestBaseSchema = z
           ),
       })
       .strict(),
+    setupTask: ExtensionBundlePathSchema.optional().describe(
+      "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
+    ),
     homepage: z.string().url().optional(),
     author: z.string().min(1).optional(),
     toolSources: z
@@ -363,6 +366,13 @@ function refineExtensionManifest(
       code: "custom",
       path: ["assets"],
       message: "An extension needs hooks or at least one asset",
+    });
+  }
+  if (manifest.setupTask !== undefined && !manifest.setupTask.endsWith(".md")) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["setupTask"],
+      message: "setupTask must be the path of a Markdown (.md) file",
     });
   }
   const prefix = `${manifest.name}-`;

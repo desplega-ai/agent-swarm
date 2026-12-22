@@ -608,6 +608,17 @@ export async function preflightAssets(
     workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
   }
 
+  if (manifest.setupTask !== undefined) {
+    const prompt = files[manifest.setupTask];
+    if (!prompt?.trim()) {
+      diagnostics.push(`setupTask: prompt "${manifest.setupTask}" is empty or missing`);
+    } else if (scrubSecrets(prompt) !== prompt) {
+      diagnostics.push(
+        `setupTask: prompt "${manifest.setupTask}" holds text that looks like a secret. Remove it.`,
+      );
+    }
+  }
+
   // After the workflows: a workflow target names a workflow file of this bundle.
   const schedules: SchedulePlan[] = [];
   for (const schedule of schedulesEnabled ? (manifest.assets.schedules ?? []) : []) {

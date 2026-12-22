@@ -50,6 +50,8 @@ export type ExtensionRow = {
   createdByAgentId: string | null;
   identityMode: ExtensionIdentityMode;
   source: ExtensionSource;
+  /** The one-time setup task of this installation. Null until the server creates it. */
+  setupTaskId: string | null;
   created_by: string | null;
   updated_by: string | null;
   createdAt: string;
@@ -258,6 +260,12 @@ export type ExtensionRunCredentialRow = {
 export interface ExtensionsRepository {
   findById(id: string): Promise<ExtensionRow | null>;
   findByName(name: string): Promise<ExtensionRow | null>;
+  /**
+   * Take the one-time setup task of an enabled installation. True for one caller only. Call it
+   * in the transaction that creates the task and calls `setSetupTaskId`.
+   */
+  claimSetupTask(id: string): Promise<boolean>;
+  setSetupTaskId(id: string, taskId: string): Promise<void>;
   /** Ordered by priority, then name. */
   list(): Promise<ExtensionRow[]>;
   insert(extension: NewExtension): Promise<ExtensionRow | null>;
@@ -421,6 +429,18 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   findByName(name: string): Promise<ExtensionRow | null> {
     return this.db.get<ExtensionRow>(sql`SELECT * FROM extensions WHERE name = ${name}`);
+  }
+
+  async claimSetupTask(id: string): Promise<boolean> {
+    const row = await this.db.get<{ id: string }>(sql`
+      UPDATE extensions SET "setupTaskId" = ''
+      WHERE id = ${id} AND enabled = ${1} AND "setupTaskId" IS NULL
+      RETURNING id`);
+    return row !== null;
+  }
+
+  async setSetupTaskId(id: string, taskId: string): Promise<void> {
+    await this.db.run(sql`UPDATE extensions SET "setupTaskId" = ${taskId} WHERE id = ${id}`);
   }
 
   list(): Promise<ExtensionRow[]> {

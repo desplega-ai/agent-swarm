@@ -574,6 +574,35 @@ curl -X POST "$API/api/extensions/install" \
 `EXTENSION_REGISTRY_URL` sets the registry. The default is `https://registry.agent-swarm.dev`, and an empty value turns the registry off.
 Only a user can change it through config. With RBAC enabled, the user must be an admin.
 
+## Setup task
+
+An extension can ask the Lead to set it up. Add `setupTask`, the path of a Markdown prompt file:
+
+```yaml
+name: competitor-radar
+description: Weekly competitor update
+version: 1.0.0
+runtime: api
+setupTask: prompts/setup.md
+assets:
+  scripts:
+    - name: competitor-radar-collect
+      file: scripts/collect.ts
+      description: Collect competitor news
+  schedules:
+    - name: competitor-radar-weekly
+      script: competitor-radar-collect
+      cronExpression: "0 9 * * 1"
+      placeholders: [PRODUCT, COMPETITORS]
+      args: { product: "{{PRODUCT}}", competitors: "{{COMPETITORS}}" }
+```
+
+The first time you enable the extension, the Lead gets one task with that prompt. Disable and enable, an upgrade and an API restart do not send it again. The extension needs no hook code and no grant for it.
+
+The prompt can tell the Lead to draft values, ask a person with `request-human-input`, and then save them with `update-schedule` (`params` and `enabled: true`). The schedule stays managed by the extension. The approval request waits on the dashboard. No chat message is sent for it.
+
+The task has no requester. If it cannot be created (for example, no Lead is registered), the enable still succeeds and the extension's run log shows a `lifecycle.setup-task` error. Enable the extension again to retry.
+
 ## Extension assets
 
 Install writes the assets in the same transaction as the extension, when the installed version is active.

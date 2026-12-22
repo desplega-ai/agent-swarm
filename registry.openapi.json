@@ -1080,6 +1080,11 @@
             },
             "additionalProperties": false
           },
+          "setupTask": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text."
+          },
           "homepage": {
             "type": "string",
             "format": "uri"

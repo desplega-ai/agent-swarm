@@ -36046,6 +36046,8 @@ export interface components {
              * @enum {string}
              */
             source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
+            /** @description The one-time setup task that the Lead got for this installation, if any. */
+            setupTaskId?: string | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -36120,6 +36122,8 @@ export interface components {
                     file: string;
                 }[];
             };
+            /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+            setupTask?: string;
             /** Format: uri */
             homepage?: string;
             author?: string;
@@ -36471,6 +36475,8 @@ export interface components {
                     file: string;
                 }[];
             };
+            /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+            setupTask?: string;
             /** Format: uri */
             homepage?: string;
             author?: string;
