@@ -181,7 +181,6 @@ The workflow and the schedule seed disabled, whatever `SEED_AUTOMATIONS_ENABLED`
 | `trackedUserId` | empty, **required** | Swarm user id of the person whose messages the friction lane reads. |
 | `dmTarget` | empty, **required** | Slack user, DM or channel id that gets the summary and the skill approval card. |
 | `approverUserId` | empty | Swarm user id that approves skill installs. Empty means drafts are written and nothing is installed. |
-| `memoryJudgeAgentId` | empty | Who judges the memory lane. Empty means the agent the run acts as, normally the lead, because its findings are written with the lead's rights. |
 | `asksJudgeAgentId`, `frictionJudgeAgentId` | empty | Who judges these lanes. Empty leaves the task in the pool for any worker. |
 | `agentFsOrgId`, `agentFsDriveId` | empty | Where the files go. Empty means the default drive. The scripts write only to the lead's default drive, so another one is refused. |
 | `appUrl` | empty | Dashboard base URL for links in the report. Empty means ids and paths without links. |
@@ -189,13 +188,15 @@ The workflow and the schedule seed disabled, whatever `SEED_AUTOMATIONS_ENABLED`
 To start it:
 
 1. Give the lead agent-fs access. Every lane reads and writes files under `shared/weekly-dreaming/<run date>/`.
-2. Set the inputs with `update-workflow`, and enable the workflow with `enabled: true`. Nothing starts it while the schedule is off.
+2. As the lead or in the dashboard, set the inputs (`update-workflow`) and enable the workflow with `enabled: true`. Nothing starts it while the schedule is off.
 3. As the lead, run `trigger-workflow(id: "<weekly-dreaming workflow id>", triggerData: { "dryRun": true })` and read `report.md`. A dry run changes no memory, sends no message and opens no approval. It still writes its files to agent-fs, and its judge tasks still cost tokens.
 4. Turn on the schedule with `update-schedule(name: "weekly-dreaming", enabled: true)`.
 
+The run acts as the lead, and any agent can edit a workflow. So the first step stops the run when an agent that is not a lead saved the workflow last. Check the settings, save the workflow as the lead or a person, and start a new run.
+
 Any agent can write to the shared drive, so the files that lead to a write are bound by their sha256. The run applies memory findings only when the candidates file is the one the gather step wrote and the findings file is the one the judge reported, and installs a skill draft only when its file is unchanged since the approval opened.
 
-The memory judge reads memories that any agent can write. Its prompt marks them as data, but no tool limit enforces that. Read the first reports before you leave the schedule on.
+The lead judges the memory lane, because its findings are written with the lead's rights, and apply writes nothing when anyone else completed that task. The judge reads memories that any agent can write. Its prompt marks them as data, but no tool limit enforces that. Read the first reports before you leave the schedule on.
 
 Each memory is backed up in KV, where only a lead can change the backup, before its write and re-read after it. To undo one run, use the date in the report. The first call shows the plan:
 

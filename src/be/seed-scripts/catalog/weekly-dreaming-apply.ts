@@ -65,6 +65,9 @@ async function main(a: z.infer<typeof argsSchema>, ctx: any) {
 
   const mem = laneValue(a.mem);
   if (!mem.ok) return await nothing("skipped", `memory lane failed: ${mem.error}`);
+  // These edits run as the lead, so a worker that got hold of the judge task must not choose them.
+  const [judge] = await q(ctx, `SELECT t."agentId", j."isLead" FROM agent_tasks t JOIN workflow_run_steps s ON s.id = t."workflowRunStepId" LEFT JOIN agents j ON j.id = t."agentId" WHERE t."workflowRunId" = $1 AND s."nodeId" = 'memory' AND t.status = 'completed' ORDER BY t."createdAt" DESC LIMIT 1`, [runId]);
+  if (!Number(judge?.isLead)) throw new Error(`APPLY_JUDGE_NOT_LEAD: the memory task of run ${runId} was completed by ${judge?.agentId ?? "no agent"}, not by a lead, so nothing was written`);
   const file = setting(mem.value?.findingsFile) || `${win.outDir}memory-findings.json`;
   const text = await readText(ctx, file);
   if (text === undefined) throw new Error(`APPLY_NO_FINDINGS: ${file} is missing`);

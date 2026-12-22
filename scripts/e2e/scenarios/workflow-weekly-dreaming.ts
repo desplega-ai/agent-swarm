@@ -21,6 +21,8 @@ import {
   startAgentFsStub,
 } from "./sheets-helpers";
 import {
+  createWorkflow,
+  deleteWorkflowQuietly,
   hasStep,
   outputOf,
   type RunDetail,
@@ -73,8 +75,9 @@ function memoryContent(ctx: ScenarioContext, id: string): string | undefined {
  * Without settings a run stops at the first step. A dry run reaches the apply step and changes
  * nothing. A live run writes the one safe finding behind a backup, sends one message, and installs
  * only the skill draft that the approver ticked. The rollback script restores the memory. A
- * candidates file, findings file or skill draft that changed after its step is refused, and a
- * worker cannot write the backup.
+ * candidates file, findings file or skill draft that changed after its step is refused. A worker
+ * cannot write the backup, start a run with its own settings, or judge the memory lane. A write
+ * that apply did not record is reported, and a second rollback restores nothing twice.
  */
 export const workflowWeeklyDreaming: Scenario = {
   name: "workflow-weekly-dreaming",
@@ -104,7 +107,7 @@ export const workflowWeeklyDreaming: Scenario = {
         asRecord((await ctx.api("GET", `/api/workflows/${workflow.id}`)).json).input,
       ) as Record<string, string>;
       expect(
-        Object.keys(seededInput).length === 9 && Object.values(seededInput).every((v) => v === ""),
+        Object.keys(seededInput).length === 8 && Object.values(seededInput).every((v) => v === ""),
         `the settings seed empty, got ${JSON.stringify(seededInput)}`,
       );
       cleanup.add("restore the seeded settings", () => settings(seededInput, false));
@@ -341,6 +344,42 @@ export const workflowWeeklyDreaming: Scenario = {
         "a dry run stores no backup and no ledger",
       );
 
+      // ── a worker saves its own settings and fires the schedule: the run stops at once ─
+      const asWorker = { agentId: judge.agentId };
+      const own = {
+        ...required,
+        frictionJudgeAgentId: judge.agentId,
+        memoryJudgeAgentId: judge.agentId,
+      };
+      expectStatus(
+        await ctx.api("PUT", `/api/workflows/${workflow.id}`, {
+          ...asWorker,
+          body: { enabled: true, input: own },
+        }),
+        [200],
+        "a worker saves the workflow input",
+      );
+      const hijackId = await fire();
+      const stopped = async (reason: string) => {
+        const detail = await waitForRun(ctx, hijackId, "failed");
+        // A retry adds a step row, so read the newest one.
+        const error = String(detail.steps.findLast((step) => step.nodeId === "friction")?.error);
+        expect(error.includes(reason), `the first step refuses with "${reason}", got ${error}`);
+        expect(!hasStep(detail, "mem-gather"), "no later step ran on a worker's settings");
+        expect(judged.length === 3, `no judge got a task, got ${judged.join()}`);
+        expect(dm().length === dmBefore, "a run on a worker's settings sends nothing");
+        expect(memoryContent(ctx, staleId) === stale, "and changes no memory");
+      };
+      await stopped(`last saved by agent ${judge.agentId}`);
+      // A retry keeps the worker's input, so a good save after it must not let that run through.
+      await settings(required);
+      expectStatus(
+        await ctx.api("POST", `/api/workflow-runs/${hijackId}/retry`, asWorker),
+        [200],
+        "retry the stopped run",
+      );
+      await stopped("saved after this run started");
+
       // ── the findings file changed after the judge finished ───────────────────────
       const { runDate } = planned;
       const findingsPath = `${ROOT}${runDate}/memory-findings.json`;
@@ -351,7 +390,7 @@ export const workflowWeeklyDreaming: Scenario = {
       const refused = await runScript(ctx, leadId, {
         name: "weekly-dreaming-apply",
         scope: "global",
-        args: { win: { runDate }, mem: outputOf(dryRun, "memory") },
+        args: { win: { runDate }, runId: dry.runId, mem: outputOf(dryRun, "memory") },
       });
       expect(
         String(asRecord(refused.result).error).startsWith("APPLY_FINDINGS_CHANGED"),
@@ -369,6 +408,7 @@ export const workflowWeeklyDreaming: Scenario = {
         scope: "global",
         args: {
           win: { runDate },
+          runId: dry.runId,
           mem: outputOf(dryRun, "memory"),
           gather: outputOf(dryRun, "mem-gather").result,
           dryRun: true,
@@ -452,7 +492,6 @@ export const workflowWeeklyDreaming: Scenario = {
       // ── a worker cannot forge the rows that rollback and install act on ──────────
       const kv = (key: string) => `/api/kv/_/dreaming-v2/${encodeURIComponent(key)}`;
       const backupKey = `weekly/backup/${applied.runDate}`;
-      const asWorker = { agentId: judge.agentId };
       const forgedRow = { ...asWorker, body: { value: { items: [] } } };
       expectStatus(await ctx.api("PUT", kv(backupKey), forgedRow), [403], "forge the backup");
       expectStatus(await ctx.api("DELETE", kv(backupKey), asWorker), [403], "drop the backup");
@@ -479,6 +518,91 @@ export const workflowWeeklyDreaming: Scenario = {
         memoryContent(ctx, staleId) === stale,
         `the rollback restores the memory, got ${JSON.stringify(undo.result).slice(0, 400)}`,
       );
+
+      // ── a delete finding: refused from a worker's memory task, applied from the lead's ─
+      const win = { runDate: "2020-01-13" };
+      const dropPath = `${ROOT}${win.runDate}/memory-findings.json`;
+      const drop = JSON.stringify([
+        {
+          id: "d1",
+          type: "stale",
+          action: "delete",
+          risk: "high",
+          source: "live_lookup",
+          memoryId: guessId,
+          truth: "checked the calendar",
+        },
+      ]);
+      fake.files.set(dropPath, { body: drop, version: 1 });
+      fake.files.set(`${ROOT}${win.runDate}/memory-candidates.json`, {
+        body: candidates,
+        version: 1,
+      });
+      const weekly = async (step: string, args: Record<string, unknown>) =>
+        asRecord(
+          (await runScript(ctx, leadId, { name: `weekly-dreaming-${step}`, scope: "global", args }))
+            .result,
+        );
+      const applyDrop = (runId: string) =>
+        weekly("apply", {
+          win,
+          runId,
+          mem: { findingsFile: dropPath, findingsSha256: sha256(drop) },
+          gather: { sha256: sha256(candidates) },
+        });
+      const workerJudged = await createWorkflow(ctx, "weekly-worker-judge", {
+        nodes: [
+          {
+            id: "memory",
+            type: "agent-task",
+            config: { agentId: judge.agentId, template: "Not the lead." },
+          },
+        ],
+      });
+      cleanup.add("delete the worker-judged workflow", () =>
+        deleteWorkflowQuietly(ctx, workerJudged),
+      );
+      const { runId: workerRunId } = await triggerWorkflow(ctx, workerJudged);
+      await waitForRun(ctx, workerRunId, "completed");
+      const notLead = await applyDrop(workerRunId);
+      expect(
+        String(notLead.error).startsWith("APPLY_JUDGE_NOT_LEAD"),
+        `apply refuses findings from a worker's task, got ${JSON.stringify(notLead).slice(0, 400)}`,
+      );
+      expect(memoryContent(ctx, guessId) === guess, "a worker's finding deletes nothing");
+      const dropped = await applyDrop(liveId);
+      expect(
+        dropped.applied === 1 && memoryContent(ctx, guessId) === undefined,
+        `the lead's delete finding lands, got ${JSON.stringify(dropped).slice(0, 400)}`,
+      );
+
+      // ── apply stopped before it stored its ledger: the report still offers the undo ──
+      expectStatus(
+        await ctx.api("DELETE", kv(`weekly/apply/${win.runDate}`), { agentId: leadId }),
+        [204],
+        "drop the ledger",
+      );
+      const timedOut = { ok: false, error: "timed out" };
+      const unrecorded = await weekly("verify", { win, apply: timedOut });
+      expect(
+        unrecorded.status === "unknown",
+        `verify reports the unrecorded write, got ${JSON.stringify(unrecorded).slice(0, 400)}`,
+      );
+      const warned = await weekly("report", { win, apply: timedOut, verify: unrecorded });
+      expect(
+        String((warned.decisions as unknown[])[0]).includes("weekly-dreaming-rollback"),
+        `the report names the rollback script, got ${JSON.stringify(warned.decisions)}`,
+      );
+
+      // ── a deleted memory comes back once, however often the rollback runs ────────
+      for (const attempt of ["first", "second"]) {
+        const again = await weekly("rollback", { runDate: win.runDate, execute: true });
+        const copies = ctx.db.query(sql`SELECT id FROM agent_memory WHERE content = ${guess}`);
+        expect(
+          again.ok === true && copies.length === 1,
+          `one copy after the ${attempt} rollback, got ${copies.length}: ${JSON.stringify(again).slice(0, 400)}`,
+        );
+      }
     });
   },
 };

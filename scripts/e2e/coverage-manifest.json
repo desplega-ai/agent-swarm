@@ -754,7 +754,7 @@
       "scenarios": ["script-dreaming-audits"]
     },
     "weekly-dreaming": {
-      "description": "The seeded weekly-dreaming workflow and schedule arrive disabled with empty settings. Without the required settings a run stops at its first step, writes no file and sends nothing. A dry run reaches the apply step and changes no memory, sends no message and opens no approval. A live run applies only a proven finding behind a KV backup, verifies it, posts one Slack message, and installs only the skill draft the approver ticked; weekly-dreaming-rollback restores the memory.",
+      "description": "The seeded weekly-dreaming workflow and schedule arrive disabled with empty settings. Without the required settings a run stops at its first step, writes no file and sends nothing. A dry run reaches the apply step and changes no memory, sends no message and opens no approval. A live run applies only a proven finding behind a KV backup, verifies it, posts one Slack message, and installs only the skill draft the approver ticked; weekly-dreaming-rollback restores the memory, once. Settings saved by a worker stop the run at its first step, apply refuses findings from a memory task that no lead completed, and a write without a ledger entry is reported with the rollback step.",
       "scenarios": ["workflow-weekly-dreaming"]
     },
     "script-procmem-mine": {

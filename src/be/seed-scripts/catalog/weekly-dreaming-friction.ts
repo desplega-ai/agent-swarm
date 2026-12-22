@@ -22,10 +22,10 @@ export const argsSchema = z.object({
   trackedUserId: z.string().optional().describe("Swarm user id of the person whose messages and requests are tracked. Required"),
   dmTarget: z.string().optional().describe("Slack user, DM or channel id that gets the weekly message. Required"),
   approverUserId: z.string().optional().describe("Swarm user id that approves skill installs. Empty: drafts are written, nothing is installed"),
-  memoryJudgeAgentId: z.string().optional().describe("Agent that judges the memory lane. Empty: the agent the run acts as"),
   agentFsOrgId: z.string().optional().describe("agent-fs org. Empty: the swarm's default"),
   agentFsDriveId: z.string().optional().describe("agent-fs drive. Empty: the swarm's default"),
   appUrl: z.string().optional().describe("Dashboard base URL for links. Empty: ids and paths without links"),
+  runId: z.string().optional().describe("Workflow run whose saved settings these are. Set by the workflow"),
   win: z.any().optional().describe("Override the window with { runDate, windowStart, windowEnd }"),
   baselineWeeks: z.number().int().positive().optional(),
 });
@@ -46,10 +46,20 @@ async function settingsAndWindow(a: z.infer<typeof argsSchema>, ctx: any): Promi
     if (id && !(await q(ctx, `SELECT id FROM users WHERE id = $1`, [id])).length) problems.push(`${name} "${id}" is not a user of this swarm`);
   }
 
-  // The apply step writes the memory judge's findings with this run's rights, so a pool worker never judges by default.
-  const me: any = setting(a.memoryJudgeAgentId) ? null : await ctx.swarm.agent_info();
-  const memoryJudge = setting(a.memoryJudgeAgentId) || String(me?.data?.id ?? me?.id ?? "");
-  if (!memoryJudge) problems.push("the run acts as no agent: start it as the lead, or set memoryJudgeAgentId");
+  // The run writes memories, sends the message and installs skills as the lead, so the lead also judges the memory lane.
+  const info: any = await ctx.swarm.agent_info();
+  const me = info?.data ?? info;
+  if (!me?.id || !me.isLead) problems.push("the run does not act as the lead: start it with the weekly-dreaming schedule, or trigger it as the lead");
+
+  // Any agent can edit a workflow's input, and these settings steer what the lead reads, sends and installs. A retry keeps
+  // the input its run started with, so a later save by the lead must not approve it.
+  const runId = setting(a.runId);
+  if (runId) {
+    const [saved] = await q(ctx, `SELECT r."startedAt", w."lastUpdatedAt", w."updatedByAgentId" AS editor, e."isLead" FROM workflow_runs r JOIN workflows w ON w.id = r."workflowId" LEFT JOIN agents e ON e.id = w."updatedByAgentId" WHERE r.id = $1`, [runId]);
+    if (!saved) problems.push(`run ${runId} was not found`);
+    else if (saved.editor && !Number(saved.isLead)) problems.push(`the workflow was last saved by agent ${saved.editor}, which is not a lead: check every setting, then save the workflow as the lead or a person and start a new run`);
+    else if (new Date(saved.lastUpdatedAt) > new Date(saved.startedAt)) problems.push("the workflow was saved after this run started: start a new run");
+  }
 
   try {
     await ctx.fs.readdir("/afs");
@@ -82,7 +92,7 @@ async function settingsAndWindow(a: z.infer<typeof argsSchema>, ctx: any): Promi
     trackedUserId: tracked,
     dmTarget,
     approverUserId: approver,
-    memoryJudgeAgentId: memoryJudge,
+    memoryJudgeAgentId: String(me.id),
     appUrl,
     filesUrl: appUrl && known ? `${appUrl}/file/~/${place.agentFsOrgId}/${place.agentFsDriveId}/` : "",
     afsFlags: known ? `--org ${place.agentFsOrgId} --drive ${place.agentFsDriveId}` : "",

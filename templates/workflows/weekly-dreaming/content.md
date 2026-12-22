@@ -4,7 +4,7 @@ Weekly self-improvement report. The `weekly-dreaming` schedule starts it on Mond
 
 ## Set it up
 
-1. Set the inputs below on the workflow. `trackedUserId` and `dmTarget` are required.
+1. Set the inputs below on the workflow, as the lead or in the dashboard. `trackedUserId` and `dmTarget` are required.
 2. Enable the workflow. Nothing starts it while the schedule is off.
 3. Trigger it once by hand, as the lead, with `{"dryRun": true}` and read the report.
 4. Enable the `weekly-dreaming` schedule. Its cron and timezone are yours to change.
@@ -14,18 +14,17 @@ Weekly self-improvement report. The `weekly-dreaming` schedule starts it on Mond
 | `trackedUserId` | empty, required | Swarm user id of the person whose messages the friction lane reads. |
 | `dmTarget` | empty, required | Slack user, DM or channel id that gets the summary and the skill approval card. |
 | `approverUserId` | empty | Swarm user id that approves skill installs. Empty = drafts are written, no approval opens and nothing is installed. |
-| `memoryJudgeAgentId` | empty | Empty = the agent the run acts as, normally the lead. Its findings are written with the lead's rights, so pick an agent you trust with every swarm memory. It reads memories that any agent can write. The prompt marks them as data, but no tool limit enforces that. |
 | `asksJudgeAgentId`, `frictionJudgeAgentId` | empty | Empty = unassigned pool tasks for any worker. |
 | `agentFsOrgId`, `agentFsDriveId` | empty | Empty = the swarm's default drive. Scripts can write only to the lead's default drive, so a different one is refused. |
 | `appUrl` | empty | Dashboard base URL for links in the report and the message. Empty = ids and paths without links. |
 
-The first step checks these settings. With one missing or wrong, the run fails there and names every problem. No later step runs, so nothing is written or sent. The lead also needs agent-fs: every lane reads and writes files under `shared/weekly-dreaming/<run date>/`.
+The first step checks these settings. With one missing or wrong, the run fails there and names every problem. No later step runs, so nothing is written or sent. The run acts as the lead, and any agent can edit a workflow, so it also stops when the workflow was last saved by an agent that is not a lead. Check the settings, save the workflow as the lead or a person, and start a new run. The lead also needs agent-fs: every lane reads and writes files under `shared/weekly-dreaming/<run date>/`.
 
 ## How a run works
 
 - `friction` (script) checks the settings, fixes the 7-day window, and measures how many of the tracked person's messages correct an agent, with keyword rules, against the 8 weeks before. `friction-judge` labels each message and checks whether earlier fixes helped.
-- `mem-gather` picks swarm memories to audit: those changed in the window, a rotating eighth of the rest, and open findings of the previous run. `memory` judges them as stale, contradictory or duplicate.
-- `apply` writes only high and medium findings that a live fact or the code proves. It reads the candidates and the findings only when each file still has the sha256 that its step returned, stores every original in KV namespace `dreaming-v2` under `weekly/` first (only a lead can write there), writes none when more than 40 qualify, deletes at most 10, and skips memories that changed since the gather, `/longterm/` documents and multi-chunk memories. `verify` re-reads every write.
+- `mem-gather` picks swarm memories to audit: those changed in the window, a rotating eighth of the rest, and open findings of the previous run. `memory`, always run by the lead, judges them as stale, contradictory or duplicate. It reads memories that any agent can write. The prompt marks them as data, but no tool limit enforces that.
+- `apply` writes only high and medium findings that a live fact or the code proves, and only when a lead completed the `memory` task. It reads the candidates and the findings only when each file still has the sha256 that its step returned, stores every original in KV namespace `dreaming-v2` under `weekly/` first (only a lead can write there), writes none when more than 40 qualify, deletes at most 10, and skips memories that changed since the gather, `/longterm/` documents and multi-chunk memories. `verify` re-reads every write, and reports a backed-up memory that changed without a record.
 - `asks-gather` collects what all people asked the swarm for. `asks` groups the asks, keeps a running catalog in `shared/weekly-dreaming/asks-catalog.json`, and drafts a skill for a repeated ask that no automation serves.
 - `spend` and `ops-health` report cost, failures, erroring schedules and idle skills.
 - `report` merges the lanes, with a summary and at most 5 decisions first. A failed lane shows as failed and the rest still report.
@@ -44,7 +43,6 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
     "trackedUserId": "",
     "dmTarget": "",
     "approverUserId": "",
-    "memoryJudgeAgentId": "",
     "asksJudgeAgentId": "",
     "frictionJudgeAgentId": "",
     "agentFsOrgId": "",
@@ -65,10 +63,10 @@ Manual trigger options: `{"dryRun": true}` changes no memory, sends no message a
           "trackedUserId": "{{input.trackedUserId}}",
           "dmTarget": "{{input.dmTarget}}",
           "approverUserId": "{{input.approverUserId}}",
-          "memoryJudgeAgentId": "{{input.memoryJudgeAgentId}}",
           "agentFsOrgId": "{{input.agentFsOrgId}}",
           "agentFsDriveId": "{{input.agentFsDriveId}}",
-          "appUrl": "{{input.appUrl}}"
+          "appUrl": "{{input.appUrl}}",
+          "runId": "{{run.id}}"
         }
       },
       "next": "mem-gather"

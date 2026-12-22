@@ -16,7 +16,7 @@ export type Win = {
   trackedUserId: string;
   dmTarget: string;
   approverUserId: string;
-  /** Judges the memory lane. Set by the first step, never empty in a run. */
+  /** Judges the memory lane: the lead that the run acts as. Set by the first step. */
   memoryJudgeAgentId: string;
   /** Dashboard base URL for task, run and approval links. Empty: ids without links. */
   appUrl: string;

@@ -89,7 +89,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
 
   const tldr = [
     memory
-      ? `Memory: ${plural(memory.total, "finding")} (${memory.high} high, ${memory.medium} medium, ${memory.low} low)${delta(memory.total, prev?.memory?.total)}. ${ap.status === "dry-run" ? `Dry run: ${(ap.wouldApply ?? []).length} would be applied` : `Applied ${ap.applied ?? 0}, verified ${ve.verified ?? 0}`}. ${left.length} high or medium left for a person.`
+      ? `Memory: ${plural(memory.total, "finding")} (${memory.high} high, ${memory.medium} medium, ${memory.low} low)${delta(memory.total, prev?.memory?.total)}. ${ap.status === "dry-run" ? `Dry run: ${(ap.wouldApply ?? []).length} would be applied` : verifyStatus === "unknown" ? `Apply stopped midway: ${plural(ve.unrecorded.length, "memory", "memories")} changed without a record` : `Applied ${ap.applied ?? 0}, verified ${ve.verified ?? 0}`}. ${left.length} high or medium left for a person.`
       : "Memory: the judge FAILED, nothing applied.",
     judgedRate !== null
       ? `Friction: ${plural(Number(judged.corrections), "correction")} in ${judged.messages} messages, ${judgedRate}%${delta(judgedRate, prev?.friction?.judgedRatePct)}. Keyword proxy: ${fr.ratePct ?? "n/a"}%.`
@@ -102,7 +102,7 @@ export default async function (rawArgs: z.infer<typeof argsSchema> | undefined, 
   ];
 
   const decisions: string[] = [];
-  if (verifyStatus === "mismatch" || (verifyStatus === "failed" && written.length)) {
+  if (["mismatch", "unknown"].includes(verifyStatus) || (verifyStatus === "failed" && written.length)) {
     decisions.push(`Verify could not confirm this run's memory writes (${cell(lanes.verify.error, 120)}). Undo them? Run script ${ROLLBACK_SCRIPT} with {runDate: "${win.runDate}", execute: true}.`);
   } else if (verifyStatus === "partial") {
     decisions.push(`${ve.failedWrites} memory writes failed, and the ${ve.verified} that landed match. The failed ones come back next week. Fix them by hand before that?`);
