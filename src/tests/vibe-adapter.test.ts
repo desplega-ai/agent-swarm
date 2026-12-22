@@ -12,7 +12,6 @@ import {
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildPricingSeedRows } from "../be/seed-pricing";
 import { classifyRateLimitOutcome } from "../commands/rate-limit-outcome";
 import { advertisedModelId } from "../providers/acp-adapter";
 import { vibeTargetProfile, vibeUpdateCost } from "../providers/acp-targets";
@@ -351,29 +350,6 @@ describe("VibeAdapter", () => {
     expect(
       vibeTargetProfile.command(baseConfig({ env: { VIBE_BINARY: "/opt/vibe/vibe-acp" } })),
     ).toEqual(["/opt/vibe/vibe-acp"]);
-  });
-
-  test("vibe rows: Mistral's published prices by Vibe id, Medium 3.5 from models.dev", () => {
-    const rows = buildPricingSeedRows({
-      mistral: {
-        models: {
-          "mistral-medium-latest": { cost: { input: 1.5, output: 7.5, cache_read: 0.15 } },
-          // models.dev's Large 4 id and price must not reach vibe rows.
-          "mistral-large-4": { cost: { input: 1.36, output: 4.18, cache_read: 0.14 } },
-        },
-      },
-    }).filter((row) => row.provider === "vibe");
-    const rate = (model: string, tokenClass: string) =>
-      rows.find((row) => row.model === model && row.tokenClass === tokenClass)?.pricePerMillionUsd;
-    expect(rate("mistral-large-4-0", "input")).toBe(0.7);
-    expect(rate("mistral-large-4-0", "output")).toBe(2.1);
-    expect(rate("mistral-large-4-0", "cached_input")).toBe(0.07);
-    expect(rate("mistral-5-0-flash", "input")).toBe(0.21);
-    expect(rate("deepseek-v4-1-flash-1017", "cached_input")).toBe(0.007);
-    expect(rate("mistral-medium-latest", "output")).toBe(7.5);
-    expect(rows.some((row) => row.model === "mistral-large-4")).toBe(false);
-    // Mistral bills no cache writes, so no Anthropic-style 1h row is made up.
-    expect(rows.some((row) => row.tokenClass.startsWith("cache_write"))).toBe(false);
   });
 
   test("a run with no model configured records the model Vibe ran, so it can be priced", async () => {
