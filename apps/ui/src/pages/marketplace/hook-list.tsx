@@ -5,7 +5,15 @@ import type { MarketplacePackage } from "./marketplace-data";
 import type { PackageHook } from "./package-content";
 
 /** The hooks of the extension: when each one runs and what it can do. */
-export function HookList({ pkg, hooks }: { pkg: MarketplacePackage; hooks: PackageHook[] }) {
+export function HookList({
+  pkg,
+  hooks,
+  error,
+}: {
+  pkg: MarketplacePackage;
+  hooks: PackageHook[];
+  error?: string;
+}) {
   const [selected, setSelected] = useState<PackageHook | null>(null);
 
   if (hooks.length === 0) {
@@ -49,7 +57,7 @@ export function HookList({ pkg, hooks }: { pkg: MarketplacePackage; hooks: Packa
           );
         })}
       </ul>
-      <HookPreview hook={selected} pkg={pkg} onClose={() => setSelected(null)} />
+      <HookPreview hook={selected} pkg={pkg} error={error} onClose={() => setSelected(null)} />
     </>
   );
 }

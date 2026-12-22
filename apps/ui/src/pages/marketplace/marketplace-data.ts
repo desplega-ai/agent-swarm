@@ -84,8 +84,12 @@ export interface MarketplacePackage {
   readme: string | null;
   /** The extension at work, as a small graph. Null when nobody wrote one. */
   example: ExampleGraphData | null;
-  /** The hooks and the items by name, for a registry extension: its code is not here yet. */
-  listed: Pick<ExtensionRegistryListing, "hooks" | "events" | "assets" | "icon" | "cover"> | null;
+  /** What the registry says about the code of its extension, and its images. The list has no manifest. */
+  listed:
+    | (Pick<ExtensionRegistryListing, "hooks" | "events" | "icon" | "cover"> & {
+        manifest?: ExtensionManifest;
+      })
+    | null;
   installed: InstalledPackage | null;
   update: PackageUpdate | null;
 }
@@ -105,11 +109,17 @@ const KIND_LABELS: Record<string, string> = {
   apps: "app",
 };
 
+const HOOKS_KIND = "Hooks";
+
 function kindLabels(counts: Record<string, number>, hooks: boolean): string[] {
   const kinds = Object.entries(counts)
     .filter(([, count]) => count > 0)
     .map(([kind, count]) => `${count} ${KIND_LABELS[kind] ?? kind}${count === 1 ? "" : "s"}`);
-  return hooks ? ["Hooks", ...kinds] : kinds;
+  return hooks ? [HOOKS_KIND, ...kinds] : kinds;
+}
+
+export function hasHooks(pkg: MarketplacePackage): boolean {
+  return pkg.kinds.includes(HOOKS_KIND);
 }
 
 function manifestOf(row: Extension): ExtensionManifest | null {
@@ -244,7 +254,13 @@ export function registryPackage(
       registry: { name: item.name, version: item.version, contentHash: listing.contentHash },
     },
     keywords: [listing.publisher, ...(listing.tags ?? [])],
-    kinds: [...(listing.events.length > 0 ? ["Hooks"] : []), ...assetLabels(listing.assets)],
+    kinds: [
+      // The registry cannot read the events of every hook file.
+      ...(listing.events.length > 0 || listing.assets.some(({ kind }) => kind === "hooks")
+        ? [HOOKS_KIND]
+        : []),
+      ...assetLabels(listing.assets),
+    ],
     operations: listing.operations.length > 0 ? listing.operations : null,
     permissionsAfterInstall: listing.operations.length === 0,
     needs: listing.needs,
@@ -257,7 +273,7 @@ export function registryPackage(
     enableWarning: listing.enableWarning ?? null,
     readme: "readme" in item ? item.readme : null,
     example: listedExample(listing.example),
-    listed: listing,
+    listed: { ...listing, manifest: "manifest" in item ? item.manifest : undefined },
     installed: row ? installedOf(row) : null,
     update: row ? updateOf(row, item.version) : null,
   };

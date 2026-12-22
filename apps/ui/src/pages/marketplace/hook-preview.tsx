@@ -6,6 +6,7 @@ import {
   ResponsiveOverlayContent,
   useOverlayKind,
 } from "@/components/shared/responsive-overlay";
+import { AlertCallout } from "@/components/ui/alert-callout";
 import { Badge } from "@/components/ui/badge";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -186,7 +187,15 @@ function ExampleCodeBlock({
   );
 }
 
-function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePackage }) {
+function HookPreviewBody({
+  hook,
+  pkg,
+  error,
+}: {
+  hook: PackageHook;
+  pkg: MarketplacePackage;
+  error?: string;
+}) {
   const touch = useOverlayKind() === "drawer";
   const info = hookEventInfo(hook.event);
   // An example describes the hook code of this release. It shows only next to that code.
@@ -254,10 +263,8 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
           </div>
         ) : null}
 
-        {hook.source === null ? (
-          <p className="text-xs leading-5 text-muted-foreground">
-            The code shows here after the install.
-          </p>
+        {hook.source === undefined ? (
+          <AlertCallout tone="error">{error ?? "The extension has no such file."}</AlertCallout>
         ) : (
           <CodeViewer
             source={hook.source}
@@ -277,10 +284,13 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
 export function HookPreview({
   hook,
   pkg,
+  error,
   onClose,
 }: {
   hook: PackageHook | null;
   pkg: MarketplacePackage;
+  /** Why the code is not here. */
+  error?: string;
   onClose: () => void;
 }) {
   return (
@@ -292,7 +302,7 @@ export function HookPreview({
       }}
     >
       <ResponsiveOverlayContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        {hook ? <HookPreviewBody hook={hook} pkg={pkg} /> : null}
+        {hook ? <HookPreviewBody hook={hook} pkg={pkg} error={error} /> : null}
       </ResponsiveOverlayContent>
     </ResponsiveOverlay>
   );
