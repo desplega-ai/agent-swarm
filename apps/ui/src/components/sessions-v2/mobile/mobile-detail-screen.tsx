@@ -100,7 +100,6 @@ export function MobileDetailScreen({
         <SessionConversation
           rootTaskId={rootTaskId}
           showInternalHandoffs={showHandoffs}
-          timeline="turns"
           // A scroll at the end of the conversation does not move the page under the screen.
           scrollClassName="overscroll-contain px-4 py-4"
           composer={{

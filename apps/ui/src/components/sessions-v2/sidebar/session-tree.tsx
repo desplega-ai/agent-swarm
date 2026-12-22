@@ -44,7 +44,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useMinuteClock } from "@/hooks/use-minute-clock";
-import type { SessionsViewMode } from "@/hooks/use-sessions-view";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { useSessionsFilter } from "@/lib/sessions-show";
 import { type SessionSection, userName } from "@/lib/sessions-v2";
@@ -108,8 +107,6 @@ interface SessionTreeProps {
   /** The sidebar search (`?q=`). */
   query: string;
   setQuery: (query: string) => void;
-  /** "Legacy sessions" in Cmd+K. */
-  onViewChange: (view: SessionsViewMode) => void;
   /** Cmd+K "Rename session": the pane header's title turns into its rename field. */
   onRename: () => void;
   /** The split and the guide: `v`, "Open in split" in the row menu, and their Cmd+K commands. */
@@ -148,7 +145,6 @@ export function SessionTree({
   setView,
   query,
   setQuery,
-  onViewChange,
   onRename,
   paneCommands,
   ref,
@@ -593,7 +589,6 @@ export function SessionTree({
       const row = navRows.find((r) => r.type === "session" && r.session.root.id === id);
       menuAtRow(row?.key ?? null, "later", session, [session]);
     },
-    legacy: () => onViewChange("legacy"),
     pickSplit: paneCommands.pickSplit,
     closeSplit: paneCommands.closeSplit,
     showGuide: paneCommands.showGuide,

@@ -167,11 +167,7 @@ const navGroups: NavGroup[] = [
         path: "/sessions",
         icon: MessageSquareIcon,
         section: "sessions",
-        gate: { minVersion: "1.76.0" },
-        newTag: {
-          tooltip: "The new sessions view: groups, triage, tabs, and a split",
-          minVersion: SESSIONS_V2_MIN_VERSION,
-        },
+        gate: { minVersion: SESSIONS_V2_MIN_VERSION },
       },
       {
         title: "Files",
@@ -315,11 +311,11 @@ function useNavGates() {
   // Feature-gate lookups for nav items whose backing routes need a min API
   // version. Add a new entry here when introducing another gated surface.
   const gates: Record<string, ReturnType<typeof useFeatureGate>> = {
-    "1.76.0": useFeatureGate("1.76.0"), // Sessions
+    "1.76.0": useFeatureGate("1.76.0"), // Version load for nav pending
     "1.79.0": useFeatureGate("1.79.0"), // Pages
     "1.80.0": useFeatureGate("1.80.0"), // People (users count)
     "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
-    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
+    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions
     [RBAC_ROLES_MIN_VERSION]: useFeatureGate(RBAC_ROLES_MIN_VERSION), // Roles
   };
   const grants = useGrantsState();

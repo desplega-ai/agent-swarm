@@ -27,7 +27,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { LinkPreviewOpener } from "@/components/link-preview/link-preview-state";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { SessionsViewMode } from "@/hooks/use-sessions-view";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { assetTabId, type LinkPreviewTarget } from "@/lib/link-preview";
 import { MAIN_BLEED } from "@/lib/main-gutter";
@@ -191,12 +190,7 @@ function useFocusOnPop(state: {
   }, [sessionId, groupView, isNew]);
 }
 
-export function MobileSessions({
-  onViewChange,
-}: {
-  /** Switch views. The page owns the one `useSessionsView()` instance. */
-  onViewChange: (view: SessionsViewMode) => void;
-}) {
+export function MobileSessions() {
   const { rootTaskId } = useParams<{ rootTaskId: string }>();
   const [searchParams] = useSearchParams();
   const { setParam } = useUrlSearchState();
@@ -299,7 +293,6 @@ export function MobileSessions({
             openSession={openSession}
             newSession={newSession}
             setView={openView}
-            onViewChange={onViewChange}
             showGuide={() => guide.open(0)}
             treeRef={treeRef}
           />

@@ -53,8 +53,7 @@ function optimisticRow(action: TriageAction): RowPatch {
  * Whether a list page still holds a row in `state`. Inbox, Working, group,
  * and No group lists hold Inbox sessions only (read or unread), as the
  * server does. A source group (Slack, ...) holds every state. Later, Done,
- * and Unread lists hold their own state. Any other list (the legacy view)
- * holds every state.
+ * and Unread lists hold their own state. Any other list holds every state.
  */
 function listHolds(params: SessionListParams | undefined, state: SessionReadState): boolean {
   switch (params?.triage) {

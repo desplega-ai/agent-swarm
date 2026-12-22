@@ -6,7 +6,6 @@ import {
   CircleHelp,
   Columns2,
   FolderInput,
-  History,
   Inbox,
   Mail,
   MailOpen,
@@ -96,7 +95,6 @@ export interface SessionsCommandsApi {
   triage: Pick<RowMenuActions, "toggleRead" | "done" | "backToInbox">;
   /** Open the Later choices for the session, at its row. */
   later: (session: SessionListItem) => void;
-  legacy: () => void;
   /** "Open in split…": pick a session for the split pane. */
   pickSplit: () => void;
   /** "Close the split": only while a split is open. */
@@ -124,11 +122,9 @@ function byAttention(a: SessionListItem, b: SessionListItem): number {
  * most from the loaded lists; with text, the server's 8 best matches, so
  * the palette finds every session, not only the loaded rows (brainstorm
  * decision 15). Then the actions on the focused session, "Open in split…",
- * "Close the split", "Show the guide" (Phase 8), and the switch to the
- * Legacy view.
+ * "Close the split", and "Show the guide" (Phase 8).
  *
- * It owns the one registration of the group id `sessions` in the v2 view
- * (the legacy page registers its own only in the legacy view).
+ * It owns the one registration of the group id `sessions`.
  */
 export function useSessionsCommands({
   focused,
@@ -292,12 +288,6 @@ export function useSessionsCommands({
       shortcut: "?",
       keywords: ["help", "keys", "shortcuts"],
       onSelect: run((a) => a.showGuide()),
-    });
-    actions.push({
-      id: "legacy",
-      label: "Legacy sessions",
-      icon: History,
-      onSelect: run((a) => a.legacy()),
     });
     const jumps = jumpSessions.map(
       (session): CommandMenuItem => ({
