@@ -1234,15 +1234,15 @@ test("a built-in and an inline extension show their setup prompt before the enab
     });
     await page.goto(`/marketplace/${PROBE}`);
     await expectSetupScript(page);
-    await page.getByRole("switch", { name: `Turn ${PROBE} on` }).click();
-    const turnOff = page.getByRole("switch", { name: `Turn ${PROBE} off` });
+    await page.getByRole("switch", { name: "Turn E2e registry probe on" }).click();
+    const turnOff = page.getByRole("switch", { name: "Turn E2e registry probe off" });
     await expect(turnOff).toBeVisible();
     await expect(page.getByText(RUNS_SCRIPT)).toHaveCount(0);
     await expect
       .poll(async () => (await api.get<{ setup: unknown }>(`/api/extensions/${prepared.id}`)).setup)
       .toBeNull();
     await turnOff.click();
-    await expect(page.getByRole("switch", { name: `Turn ${PROBE} on` })).toBeEnabled();
+    await expect(page.getByRole("switch", { name: "Turn E2e registry probe on" })).toBeEnabled();
     await expect(page.getByText(RUNS_SCRIPT)).toHaveCount(0);
     await clean.assertClean();
   } finally {
