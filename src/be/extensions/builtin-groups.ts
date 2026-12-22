@@ -142,7 +142,7 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
   {
     name: "swarm-dreaming",
     description:
-      "Nightly self-improvement loop: the dreaming workflow, its daily schedule, its core scripts, and its pre-gather audit scripts.",
+      "Self-improvement loops: the nightly dreaming workflow and the weekly-dreaming report, their schedules and scripts, and the nightly pre-gather audit scripts.",
     required: false,
     scripts: [
       "context-budget-gate",
@@ -163,11 +163,23 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
       "script-latency-headroom",
       "script-storm-scan",
       "stalled-approvals-scan",
+      "weekly-dreaming-apply",
+      "weekly-dreaming-asks-gather",
+      "weekly-dreaming-dm",
+      "weekly-dreaming-friction",
+      "weekly-dreaming-memory-gather",
+      "weekly-dreaming-ops-health",
+      "weekly-dreaming-report",
+      "weekly-dreaming-rollback",
+      "weekly-dreaming-skills-install",
+      "weekly-dreaming-skills-prep",
+      "weekly-dreaming-spend",
+      "weekly-dreaming-verify",
       "workflow-silent-gate-scan",
     ],
     skills: [],
-    workflows: ["dreaming"],
-    schedules: ["dreaming-daily"],
+    workflows: ["dreaming", "weekly-dreaming"],
+    schedules: ["dreaming-daily", "weekly-dreaming"],
   },
   {
     name: "swarm-reports",
@@ -358,6 +370,7 @@ const DEFAULT_AUTOMATION_META: BuiltinAutomationMeta = Object.freeze({
 
 const WORKFLOW_AUTOMATION_OVERRIDES: Readonly<Record<string, BuiltinAutomationMeta>> = {
   dreaming: { autoEnableCandidate: true, templateRecommendsEnabled: true },
+  "weekly-dreaming": { autoEnableCandidate: false, templateRecommendsEnabled: false },
 };
 
 const SCHEDULE_AUTOMATION_OVERRIDES: Readonly<Record<string, BuiltinAutomationMeta>> = {
@@ -366,6 +379,7 @@ const SCHEDULE_AUTOMATION_OVERRIDES: Readonly<Record<string, BuiltinAutomationMe
   "daily-status-report": { autoEnableCandidate: true, templateRecommendsEnabled: true },
   "daily-swarm-update-check": { autoEnableCandidate: true, templateRecommendsEnabled: true },
   "dreaming-daily": { autoEnableCandidate: true, templateRecommendsEnabled: true },
+  "weekly-dreaming": { autoEnableCandidate: false, templateRecommendsEnabled: false },
 };
 
 /** Trusted built-in enablement gate inputs for a seeded workflow or schedule. */

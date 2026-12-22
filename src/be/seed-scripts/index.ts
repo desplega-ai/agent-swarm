@@ -76,6 +76,30 @@ import taskFailureAuditSrc from "./catalog/task-failure-audit.ts" with { type: "
 import textDiffSrc from "./catalog/text-diff.ts" with { type: "text" };
 import toolUsageSrc from "./catalog/tool-usage.ts" with { type: "text" };
 import waitForTaskSrc from "./catalog/wait-for-task.ts" with { type: "text" };
+import weeklyDreamingApplySrc from "./catalog/weekly-dreaming-apply.ts" with { type: "text" };
+import weeklyDreamingAsksGatherSrc from "./catalog/weekly-dreaming-asks-gather.ts" with {
+  type: "text",
+};
+import weeklyDreamingDmSrc from "./catalog/weekly-dreaming-dm.ts" with { type: "text" };
+import weeklyDreamingFrictionSrc from "./catalog/weekly-dreaming-friction.ts" with { type: "text" };
+import weeklyDreamingMemoryGatherSrc from "./catalog/weekly-dreaming-memory-gather.ts" with {
+  type: "text",
+};
+import weeklyDreamingOpsHealthSrc from "./catalog/weekly-dreaming-ops-health.ts" with {
+  type: "text",
+};
+// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+import weeklyDreamingPreludeSrc from "./catalog/weekly-dreaming-prelude.ts" with { type: "text" };
+import weeklyDreamingReportSrc from "./catalog/weekly-dreaming-report.ts" with { type: "text" };
+import weeklyDreamingRollbackSrc from "./catalog/weekly-dreaming-rollback.ts" with { type: "text" };
+import weeklyDreamingSkillsInstallSrc from "./catalog/weekly-dreaming-skills-install.ts" with {
+  type: "text",
+};
+import weeklyDreamingSkillsPrepSrc from "./catalog/weekly-dreaming-skills-prep.ts" with {
+  type: "text",
+};
+import weeklyDreamingSpendSrc from "./catalog/weekly-dreaming-spend.ts" with { type: "text" };
+import weeklyDreamingVerifySrc from "./catalog/weekly-dreaming-verify.ts" with { type: "text" };
 import workflowSilentGateScanSrc from "./catalog/workflow-silent-gate-scan.ts" with {
   type: "text",
 };
@@ -100,6 +124,12 @@ function bundleCatalogReport(source: string): string {
   const helper = asText(catalogReportSrc);
   if (!CATALOG_REPORT_IMPORT_RE.test(source)) return source;
   return `${helper}\n\n${source.replace(CATALOG_REPORT_IMPORT_RE, "")}`;
+}
+
+const WEEKLY_DREAMING_IMPORT_RE = /^import\s+\{[^}]*\}\s+from "\.\/weekly-dreaming-prelude";$/m;
+
+function bundleWeeklyDreaming(source: unknown): string {
+  return asText(source).replace(WEEKLY_DREAMING_IMPORT_RE, () => asText(weeklyDreamingPreludeSrc));
 }
 
 export const SEED_SCRIPTS: SeedScript[] = [
@@ -440,6 +470,91 @@ export const SEED_SCRIPTS: SeedScript[] = [
     source: asText(dreamingVerifySrc),
   },
   {
+    name: "weekly-dreaming-apply",
+    description:
+      "Weekly dreaming: backs up, then writes the high and medium risk memory findings the judge marked safe. At most 40 edits per run, guarded per row, with a KV ledger and a dry run.",
+    intent: "Apply the weekly memory findings with a backup of every row before its write.",
+    source: bundleWeeklyDreaming(weeklyDreamingApplySrc),
+  },
+  {
+    name: "weekly-dreaming-asks-gather",
+    description:
+      "Weekly dreaming: collects the asks people sent to the swarm in the window, the ask clusters of earlier runs and the live automation, for the asks judge. Read-only on swarm data.",
+    intent:
+      "Collect repeated asks from people so a judge can find work worth a skill, script or workflow.",
+    source: bundleWeeklyDreaming(weeklyDreamingAsksGatherSrc),
+  },
+  {
+    name: "weekly-dreaming-dm",
+    description:
+      "Weekly dreaming: sends the report summary and the decisions as one Slack message to the target set on the workflow. A dry run sends nothing.",
+    intent: "Post the weekly dreaming summary to the configured person or channel.",
+    source: bundleWeeklyDreaming(weeklyDreamingDmSrc),
+  },
+  {
+    name: "weekly-dreaming-friction",
+    description:
+      "Weekly dreaming step 1: checks the workflow settings, fixes the run window, and measures how often the tracked person had to correct an agent, by cause, against a baseline.",
+    intent: "Validate the weekly dreaming settings and measure user friction and corrections.",
+    source: bundleWeeklyDreaming(weeklyDreamingFrictionSrc),
+  },
+  {
+    name: "weekly-dreaming-memory-gather",
+    description:
+      "Weekly dreaming: picks the swarm memories to audit (changed this week, a rotating slice of the rest, open findings carried over) with checks a judge can use. Read-only on swarm data.",
+    intent: "Collect memory audit candidates for stale, contradictory or duplicate facts.",
+    source: bundleWeeklyDreaming(weeklyDreamingMemoryGatherSrc),
+  },
+  {
+    name: "weekly-dreaming-ops-health",
+    description:
+      "Weekly dreaming: health of tasks, workflows, schedules, scripts and skills in the window: repeated failures, erroring schedules, idle skills. Read-only on swarm data.",
+    intent: "Weekly automation and failure health report.",
+    source: bundleWeeklyDreaming(weeklyDreamingOpsHealthSrc),
+  },
+  {
+    name: "weekly-dreaming-report",
+    description:
+      "Weekly dreaming: merges all lanes into one Markdown report and a JSON record with a summary, decisions, a run-over-run scorecard, applied changes and lane status.",
+    intent: "Build the weekly dreaming report from the lane results.",
+    source: bundleWeeklyDreaming(weeklyDreamingReportSrc),
+  },
+  {
+    name: "weekly-dreaming-rollback",
+    description:
+      "Weekly dreaming manual rollback: restores the memories one run changed or deleted from its KV backup. Shows the plan by default; execute: true writes.",
+    intent: "Undo the memory changes of one weekly dreaming run by hand.",
+    source: bundleWeeklyDreaming(weeklyDreamingRollbackSrc),
+  },
+  {
+    name: "weekly-dreaming-skills-install",
+    description:
+      "Weekly dreaming: installs the skill drafts a person ticked in the approval, and records the outcome. Without an approved response it installs nothing.",
+    intent: "Install approved skill drafts from the weekly dreaming run.",
+    source: bundleWeeklyDreaming(weeklyDreamingSkillsInstallSrc),
+  },
+  {
+    name: "weekly-dreaming-skills-prep",
+    description:
+      "Weekly dreaming: checks this run's skill drafts and prepares the approval questions. Skips with a reason when no approver is set or no draft is left.",
+    intent: "Prepare the skill draft approval for the weekly dreaming run.",
+    source: bundleWeeklyDreaming(weeklyDreamingSkillsPrepSrc),
+  },
+  {
+    name: "weekly-dreaming-spend",
+    description:
+      "Weekly dreaming: model spend in the window against the week before, by origin, agent and task, with failed-task spend and the cache read share. Read-only on swarm data.",
+    intent: "Weekly spend and cost report by schedule, workflow, agent and task.",
+    source: bundleWeeklyDreaming(weeklyDreamingSpendSrc),
+  },
+  {
+    name: "weekly-dreaming-verify",
+    description:
+      "Weekly dreaming: re-reads every memory the apply step says it wrote and compares it with the ledger, then reports verified, partial, mismatch or skipped.",
+    intent: "Verify that the weekly memory writes landed as claimed.",
+    source: bundleWeeklyDreaming(weeklyDreamingVerifySrc),
+  },
+  {
     name: "procmem-mine",
     description:
       "Dreaming procedure miner: clusters the tool-call sequences of completed agent tasks over the last days and ranks repeats by tool calls, with scripted share and sample task ids. Read-only, Postgres only.",
@@ -526,6 +641,11 @@ export const SEEDED_MEMORY_READER_SCRIPTS = [
   "dreaming-trim",
   "dreaming-verify",
   "memory-eval",
+  "weekly-dreaming-apply",
+  "weekly-dreaming-memory-gather",
+  "weekly-dreaming-ops-health",
+  "weekly-dreaming-rollback",
+  "weekly-dreaming-verify",
 ] as const;
 
 const SEED_SCRIPT_CONTENT_HASHES = new Map<string, string>(
