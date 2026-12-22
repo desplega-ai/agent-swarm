@@ -10,6 +10,7 @@ import {
   type ExtensionVersion,
 } from "../../types";
 import { getStorage } from "../storage";
+import { isReservedBuiltinName } from "./install-policy";
 
 const repo = () => getStorage().repos.extensions;
 
@@ -91,6 +92,11 @@ export async function installExtension(
     if (existing?.source === "builtin" && incomingSource !== "builtin") {
       throw new ExtensionSourceConflictError(
         `Extension "${args.manifest.name}" is a built-in extension and cannot be overwritten by a ${incomingSource} install`,
+      );
+    }
+    if (!existing && incomingSource !== "builtin" && isReservedBuiltinName(args.manifest.name)) {
+      throw new ExtensionSourceConflictError(
+        `Extension name "${args.manifest.name}" is reserved for a built-in extension`,
       );
     }
     if (existing && incomingSource === "builtin" && existing.source !== "builtin") {
@@ -297,24 +303,39 @@ export async function updateExtensionMeta(
     ownerOnly?: string;
   },
 ): Promise<Extension | null> {
-  const update = {
-    priority: args.priority,
-    configJson: args.config === undefined ? undefined : JSON.stringify(args.config),
-    description: args.description,
-  };
-  const hasChange = Object.values(update).some((value) => value !== undefined);
-  if (!hasChange && !args.ownerOnly) return getExtensionById(id);
+  return await getStorage().transaction(async () => {
+    const existing = await getExtensionById(id);
+    if (
+      existing &&
+      args.ownerOnly &&
+      (existing.enabled || existing.createdByAgentId !== args.ownerOnly)
+    ) {
+      throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
+    }
+    if (existing?.source === "builtin") {
+      throw new ExtensionSourceConflictError(
+        `Built-in extension "${existing.name}" is managed by the swarm and cannot be modified`,
+      );
+    }
+    const update = {
+      priority: args.priority,
+      configJson: args.config === undefined ? undefined : JSON.stringify(args.config),
+      description: args.description,
+    };
+    const hasChange = Object.values(update).some((value) => value !== undefined);
+    if (!hasChange && !args.ownerOnly) return existing;
 
-  const row = await repo().updateColumns(
-    id,
-    update,
-    { actor: args.updatedBy ?? null, now: new Date().toISOString() },
-    args.ownerOnly,
-  );
-  if (!row && args.ownerOnly) {
-    throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
-  }
-  return row ? rowToExtension(row) : null;
+    const row = await repo().updateColumns(
+      id,
+      update,
+      { actor: args.updatedBy ?? null, now: new Date().toISOString() },
+      args.ownerOnly,
+    );
+    if (!row && args.ownerOnly) {
+      throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
+    }
+    return row ? rowToExtension(row) : null;
+  });
 }
 
 export async function setExtensionState(
@@ -364,6 +385,15 @@ export async function recordExtensionFailure(
 }
 
 export async function deleteExtension(id: string, ownerOnly?: string): Promise<boolean> {
+  const existing = await getExtensionById(id);
+  if (existing && ownerOnly && (existing.enabled || existing.createdByAgentId !== ownerOnly)) {
+    throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
+  }
+  if (existing?.source === "builtin") {
+    throw new ExtensionSourceConflictError(
+      `Built-in extension "${existing.name}" cannot be uninstalled`,
+    );
+  }
   const changes = await repo().delete(id, ownerOnly);
   if (changes === 0 && ownerOnly) {
     throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
