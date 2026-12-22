@@ -86,6 +86,7 @@ import {
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
 import { extensionSetup, pendingExtensionSetup } from "../extensions/setup-task";
+import { trackExtensionChange, trackExtensionInstalled } from "../extensions/telemetry";
 import {
   can,
   decide,
@@ -1379,6 +1380,8 @@ export async function handleExtensions(
         return true;
       }
     }
+    // A repeated install of the same content changes nothing.
+    if (!existing || !result.contentDeduped) trackExtensionInstalled(extension, existing !== null);
     // The version that holds the installed content: the newest one, or the active one when the
     // install repeats its content after a rollback. Not a newer stored version.
     const installedVersion =
@@ -1712,6 +1715,7 @@ export async function handleExtensions(
       respondLifecycleError(res, error);
       return true;
     }
+    trackExtensionChange("uninstalled", extension);
     deleteRoute.respond(res, 200, { deleted: true, assets });
     return true;
   }
@@ -1723,10 +1727,12 @@ export async function handleExtensions(
     if (!principal) return true;
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     try {
+      const before = await getExtensionById(parsed.params.id);
       const extension = await enableExtension(parsed.params.id, {
         by: await auditUserId(req, principal),
         agentId: writerAgentId,
       });
+      if (!before?.enabled) trackExtensionChange("enabled", extension);
       enableRoute.respond(res, 200, { extension: redactExtension(extension) });
     } catch (error) {
       respondLifecycleError(res, error);
@@ -1741,10 +1747,12 @@ export async function handleExtensions(
     if (!principal) return true;
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     try {
+      const before = await getExtensionById(parsed.params.id);
       const extension = await disableExtension(parsed.params.id, {
         by: await auditUserId(req, principal),
         agentId: writerAgentId,
       });
+      if (before?.enabled) trackExtensionChange("disabled", extension);
       disableRoute.respond(res, 200, { extension: redactExtension(extension) });
     } catch (error) {
       respondLifecycleError(res, error);
