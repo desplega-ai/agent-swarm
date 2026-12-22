@@ -9,6 +9,7 @@ import {
   doneClaim,
   renderTaskCitationSources,
   renderTaskCitations,
+  stripInvalidTaskCitations,
   type TaskCitation,
   taskCitationCaptionItems,
   taskCitationIssues,
@@ -39,6 +40,9 @@ describe("done claims and verification claims", () => {
     "Deploy succeeded.",
     "Shipped v2.",
     "Merged #123 at abc123.",
+    "B2 is fixed.",
+    "Demo reset succeeded.",
+    "Typecheck passes.",
   ])("%s is a done claim", (text) => {
     expect(doneClaim(text)).toBe(text);
   });
@@ -57,6 +61,9 @@ describe("done claims and verification claims", () => {
     "It will be deployed.",
     "They won't merge.",
     "Added a PR-merged wake.",
+    "Nothing merged.",
+    "Merged fixes:",
+    "- Other checks passed:",
   ])("%s is not a done claim", (text) => {
     expect(doneClaim(text)).toBeNull();
   });
@@ -343,4 +350,12 @@ describe("done claims and verification claims", () => {
       ]),
     ).toEqual(["https://button.example.com/", "https://spec.example.com/"]);
   });
+});
+
+test.each([
+  "Use `[citation:9]` here",
+  "```\n[citation:9]\n```",
+])("markers in code are not citations: %j", (text) => {
+  expect(taskCitationIssues(text, []).missingEntries).toEqual([]);
+  expect(stripInvalidTaskCitations(text, [])).toBe(text);
 });

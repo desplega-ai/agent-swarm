@@ -16,6 +16,7 @@ import {
   sandboxSpawnEnv,
   snapshotCapped,
 } from "../../utils/sandboxed-process";
+import { EXTENSION_INLINE_SCRIPT_REFUSED, runActsAsExtension } from "../extension-inline-script";
 import { BaseExecutor, type ExecutorResult } from "./base";
 
 /** Matches the inline scripts-runtime cap (src/scripts-runtime/executors/types.ts). */
@@ -151,9 +152,20 @@ export class ScriptExecutor extends BaseExecutor<
   protected async execute(
     config: z.infer<typeof ScriptConfigSchema>,
     _context: Readonly<Record<string, unknown>>,
-    _meta: ExecutorMeta,
+    meta: ExecutorMeta,
   ): Promise<ExecutorResult<z.infer<typeof ScriptOutputSchema>>> {
     const timeoutMs = config.timeout ?? DEFAULT_TIMEOUT;
+
+    // A run that acts as an extension never runs code from its definition as a server process.
+    // Install and activation refuse the node; this covers a version stored before that check.
+    if (await runActsAsExtension(meta.runId)) {
+      return {
+        status: "failed",
+        error: EXTENSION_INLINE_SCRIPT_REFUSED,
+        output: { exitCode: -1, stdout: "", stderr: EXTENSION_INLINE_SCRIPT_REFUSED },
+        retryable: false,
+      };
+    }
 
     // Same deployment ceiling as inline and durable script runs; checked per run because the setting can change after the workflow was saved.
     if (!isExecutorAllowedByDeployment("native")) {

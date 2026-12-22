@@ -561,6 +561,23 @@ function partTaskIds(part: TurnPart): string[] {
 }
 
 /**
+ * Where a task shows: its turn, its part, and the last try of the worker step
+ * that holds it (null for the lead's own tasks). Null for a task in no turn.
+ */
+export function placeOfTask(
+  turns: Turn[],
+  taskId: string,
+): { turn: Turn; part: TurnPart; stepId: string | null } | null {
+  for (const turn of turns) {
+    const part = turn.parts.find((candidate) => partTaskIds(candidate).includes(taskId));
+    if (!part) continue;
+    const step = partSteps(part).find(({ tries }) => tries.some((task) => task.id === taskId));
+    return { turn, part, stepId: step ? step.tries[step.tries.length - 1].id : null };
+  }
+  return null;
+}
+
+/**
  * Pending approvals by the part that asked (the part that holds
  * `sourceTaskId`). An approval whose task is in no part goes under `null`:
  * after the turns.

@@ -43,7 +43,7 @@ import { groupHasMemberOnHarness } from "./model-group-resolution";
 import { resolveLatestAlias } from "./model-tier-resolution";
 
 /** Harnesses whose model ids the catalog does not describe. */
-const FREE_FORM_HARNESSES = new Set(["acp", "devin", "dsh", "cursor"]);
+const FREE_FORM_HARNESSES = new Set(["acp", "devin", "dsh", "cursor", "vibe"]);
 
 /** Claude CLI context-window suffix (`sonnet[1m]`): the CLI reads it, the catalog does not list it. */
 const CONTEXT_SUFFIX_RE = /\[1m\]$/i;
@@ -194,6 +194,8 @@ export async function explicitModelError(check: ExplicitModelCheck): Promise<str
     if (mismatch) return mismatch;
   }
   if (check.allowCustomModel) return null;
+  // Grok Build's own Composer models: only a plan runs them, and no catalog section lists them.
+  if (check.harnessProvider === "grok" && /^composer-[^/]+$/.test(model)) return null;
 
   if (isAlias(model)) {
     if (!parseAlias(model)) {

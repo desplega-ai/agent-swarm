@@ -18,6 +18,8 @@ import { ScriptSourceEditor } from "@/components/scripts/script-source-editor";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { DataGrid } from "@/components/shared/data-grid";
 import { DetailHeader } from "@/components/shared/detail-header";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
+import { ManagedNotice } from "@/components/shared/managed-notice";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isManaged } from "@/lib/managed-assets";
 import { formatSmartTime } from "@/lib/utils";
 
 // Server cap on GET /api/script-runs.
@@ -138,6 +141,9 @@ export default function ScriptDetailPage() {
                 <Badge key="version" variant="outline" size="tag" className="font-mono">
                   v{script.version}
                 </Badge>,
+                isManaged(script.managedBy) ? (
+                  <ManagedByBadge key="owner" managedBy={script.managedBy} />
+                ) : null,
                 durable ? <DurableBadge key="durable" /> : null,
                 script.isScratch ? (
                   <Badge key="scratch" variant="outline" size="tag">
@@ -155,6 +161,7 @@ export default function ScriptDetailPage() {
               <Badge variant="outline" size="tag" className="font-mono">
                 v{script.version}
               </Badge>
+              <ManagedByBadge managedBy={script.managedBy} />
               {durable ? <DurableBadge /> : null}
               <SavingsHeaderAmount
                 target={{ scriptName: script.name }}
@@ -176,6 +183,8 @@ export default function ScriptDetailPage() {
         }
         description={script.description || undefined}
       />
+
+      <ManagedNotice kind="script" id={script.id} name={script.name} managedBy={script.managedBy} />
 
       <Tabs
         value={activeTab}

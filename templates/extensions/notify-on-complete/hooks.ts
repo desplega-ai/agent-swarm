@@ -10,7 +10,7 @@ export const config = z.object({
 const manifest = {
   name: "notify-on-complete",
   description: "Posts a short summary to a Slack channel when a task completes or fails",
-  version: "1.0.0",
+  version: "1.0.1",
   runtime: "api",
   assets: { hooks: "hooks.ts" },
   config,
@@ -39,21 +39,26 @@ function clip(text: string, max: number): string {
 
 const extension: SwarmExtension<typeof manifest> = (api) => {
   api.on("post.task.completed", async (event, ctx) => {
-    const title = event.task.title ?? clip(event.task.task, 80);
+    const title =
+      event.task.title ??
+      (event.task.task ? clip(event.task.task, 80) : `Task ${event.task.id.slice(0, 8)}`);
+    const detail = event.output ? `\n${clip(event.output, ctx.config.maxOutputChars)}` : "";
     await post(
       ctx,
-      `:white_check_mark: *${title}* completed (task \`${event.task.id.slice(0, 8)}\`)\n${clip(event.output, ctx.config.maxOutputChars)}`,
+      `:white_check_mark: *${title}* completed (task \`${event.task.id.slice(0, 8)}\`)${detail}`,
     );
     await ctx.state.incr("notified:completed");
   });
 
   api.on("post.task.failed", async (event, ctx) => {
     if (!ctx.config.includeFailed) return;
-    const title = event.task.title ?? clip(event.task.task, 80);
-    await post(
-      ctx,
-      `:x: *${title}* failed (task \`${event.task.id.slice(0, 8)}\`)\n${clip(event.failureReason, ctx.config.maxOutputChars)}`,
-    );
+    const title =
+      event.task.title ??
+      (event.task.task ? clip(event.task.task, 80) : `Task ${event.task.id.slice(0, 8)}`);
+    const detail = event.failureReason
+      ? `\n${clip(event.failureReason, ctx.config.maxOutputChars)}`
+      : "";
+    await post(ctx, `:x: *${title}* failed (task \`${event.task.id.slice(0, 8)}\`)${detail}`);
     await ctx.state.incr("notified:failed");
   });
 };

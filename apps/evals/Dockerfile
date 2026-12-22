@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.4.4
+FROM oven/bun:1.5.0
 
 WORKDIR /app
 
@@ -12,9 +12,9 @@ ENV EVALS_PORT=4801 \
 #   docker build -f apps/evals/Dockerfile .
 #
 # The eval runner imports root src/e2b helpers, the codex ChatGPT OAuth helpers
-# (src/swarm/codex-auth.ts), the extension bundle-path guard and the models.dev
-# pricing snapshot, so the image
-# needs those repo-root files in addition to evals/.
+# (src/swarm/codex-auth.ts), the models.dev pricing snapshot and the
+# @desplega/extensions bundle-path guard, so the image needs those repo-root
+# files and packages/extensions/ in addition to evals/.
 #
 # evals is a member of the root Bun workspace: its deps are recorded ONLY in the
 # root bun.lock (there is no evals/bun.lock anymore). Install at the workspace
@@ -25,6 +25,7 @@ COPY package.json bun.lock bunfig.toml ./
 COPY apps/ui/package.json ./apps/ui/
 COPY apps/templates-ui/package.json ./apps/templates-ui/
 COPY apps/evals/package.json ./apps/evals/
+COPY packages/extensions/package.json ./packages/extensions/
 COPY packages/model-catalog/package.json ./packages/model-catalog/
 COPY packages/model-routing/package.json ./packages/model-routing/
 COPY packages/storage/package.json ./packages/storage/
@@ -51,7 +52,7 @@ COPY apps/evals /app/apps/evals
 COPY src/e2b /app/src/e2b
 COPY src/utils /app/src/utils
 COPY src/providers/codex-oauth /app/src/providers/codex-oauth
-COPY src/extensions/bundle-path.ts /app/src/extensions/bundle-path.ts
+COPY packages/extensions /app/packages/extensions
 COPY src/be/modelsdev-cache.json /app/src/be/modelsdev-cache.json
 
 ENV NODE_ENV=production

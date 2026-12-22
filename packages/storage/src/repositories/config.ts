@@ -120,6 +120,7 @@ export type ApiKeyStatusRow = {
   authFailureSeq: number;
   providerAccount: string | null;
   spendCap: string | null;
+  expiresAt: string | null;
 };
 
 /** The natural key of one `api_key_status` row. `scopeId` is `''` for global. */
@@ -143,6 +144,7 @@ export type ApiKeyAdmissionRow = Pick<
   | "authFailureSeq"
   | "lastValidationFailedAt"
   | "spendCap"
+  | "expiresAt"
 >;
 
 /** Rows of one key type: by suffix across every scope, or by scope. */
@@ -306,6 +308,7 @@ export interface ConfigRepository {
     },
   ): Promise<void>;
   setKeyName(ref: ApiKeyRef, name: string | null, now: string): Promise<number>;
+  setKeyExpiry(ref: ApiKeyRef, expiresAt: string | null, now: string): Promise<number>;
   /**
    * Clears a rate limit on every scope row of the key. With `liftAuthBench`
    * a bench whose `authFailureSeq <= authFence` is lifted too.
@@ -790,6 +793,13 @@ export abstract class BaseConfigRepository implements ConfigRepository {
   async setKeyName(ref: ApiKeyRef, name: string | null, now: string): Promise<number> {
     const result = await this.db.run(sql`
       UPDATE api_key_status SET name = ${name}, "updatedAt" = ${now}
+      WHERE ${refWhere(ref)}`);
+    return result.changes;
+  }
+
+  async setKeyExpiry(ref: ApiKeyRef, expiresAt: string | null, now: string): Promise<number> {
+    const result = await this.db.run(sql`
+      UPDATE api_key_status SET "expiresAt" = ${expiresAt}, "updatedAt" = ${now}
       WHERE ${refWhere(ref)}`);
     return result.changes;
   }

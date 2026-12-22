@@ -13,8 +13,10 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { ManagedAssetError } from "@/api/client";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
@@ -31,6 +33,7 @@ import { useTasks } from "@/api/hooks/use-tasks";
 import {
   useMultiWorkflowRuns,
   useScheduleBoundWorkflows,
+  useWorkflow,
   useWorkflowRuns,
   useWorkflows,
 } from "@/api/hooks/use-workflows";
@@ -106,6 +109,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { findModelOption, modelGroupsForSchedule } from "@/lib/agent-runtime-models";
@@ -117,6 +121,9 @@ import { cronTimezone, describeCron, formatInterval } from "@/lib/schedule-forma
 import { taskListTitle } from "@/lib/task-title";
 import { cn, formatElapsed, formatRelativeTime, formatSmartTime, formatUTCTime } from "@/lib/utils";
 import { formatCount } from "@/pages/usage/usage-format";
+import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
+import { ManagedNotice } from "../../../components/shared/managed-notice";
+import { canEditField, changedEntries, isManaged } from "../../../lib/managed-assets";
 import { ClampedDescription } from "../../skills/components/phone-detail";
 import { PhoneDetailHeader } from "../../templates/components/phone-detail-header";
 import {
@@ -991,6 +998,8 @@ export default function ScheduleDetailPage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // A write that the managed lock refused: the notice shows it with Detach.
+  const [refusal, setRefusal] = useState<ManagedAssetError | null>(null);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -1171,6 +1180,17 @@ export default function ScheduleDetailPage() {
     schedule.modelGroup
   );
   const consecutiveErrors = schedule.consecutiveErrors ?? 0;
+  // An extension manages it: no Delete, and the package fields are read-only.
+  const managed = isManaged(schedule.managedBy);
+  const onWriteError = (error: Error) => {
+    if (error instanceof ManagedAssetError) setRefusal(error);
+    else toast.error(error.message);
+  };
+  const toggleEnabled = (checked: boolean) =>
+    updateSchedule.mutate(
+      { id: schedule.id, data: { enabled: checked } },
+      { onError: onWriteError },
+    );
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
@@ -1209,23 +1229,23 @@ export default function ScheduleDetailPage() {
               icon: Pencil,
               onSelect: () => setEditOpen(true),
             },
-            {
-              key: "delete",
-              label: "Delete schedule",
-              icon: Trash2,
-              destructive: true,
-              onSelect: () => setDeleteOpen(true),
-            },
+            ...(managed
+              ? []
+              : [
+                  {
+                    key: "delete",
+                    label: "Delete schedule",
+                    icon: Trash2,
+                    destructive: true,
+                    onSelect: () => setDeleteOpen(true),
+                  },
+                ]),
           ]}
           badges={
             <>
+              <ManagedByBadge managedBy={schedule.managedBy} />
               <label className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground">
-                <Switch
-                  checked={schedule.enabled}
-                  onCheckedChange={(checked) =>
-                    updateSchedule.mutate({ id: schedule.id, data: { enabled: checked } })
-                  }
-                />
+                <Switch checked={schedule.enabled} onCheckedChange={toggleEnabled} />
                 {schedule.enabled ? "Enabled" : "Disabled"}
               </label>
               {headerBadges}
@@ -1253,14 +1273,13 @@ export default function ScheduleDetailPage() {
                 <TooltipContent side="bottom">Back to Schedules</TooltipContent>
               </Tooltip>
               <h1 className="min-w-0 text-xl font-semibold break-words">{schedule.name}</h1>
+              <ManagedByBadge managedBy={schedule.managedBy} />
             </div>
             <div className="flex items-center gap-2">
               <Switch
                 checked={schedule.enabled}
                 aria-label={schedule.enabled ? "Disable schedule" : "Enable schedule"}
-                onCheckedChange={(checked) =>
-                  updateSchedule.mutate({ id: schedule.id, data: { enabled: checked } })
-                }
+                onCheckedChange={toggleEnabled}
               />
               <span className="text-xs text-muted-foreground">
                 {schedule.enabled ? "Enabled" : "Disabled"}
@@ -1287,13 +1306,24 @@ export default function ScheduleDetailPage() {
               <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-3 w-3 mr-1" /> Edit
               </Button>
-              <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
-                <Trash2 className="h-3 w-3 mr-1" /> Delete
-              </Button>
+              {!managed && (
+                <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 className="h-3 w-3 mr-1" /> Delete
+                </Button>
+              )}
             </div>
           </div>
         </div>
       )}
+
+      <ManagedNotice
+        kind="schedule"
+        id={schedule.id}
+        name={schedule.name}
+        managedBy={schedule.managedBy}
+        refusal={refusal}
+        onDetached={() => setRefusal(null)}
+      />
 
       {schedule.description &&
         (isMobile ? (
@@ -1797,8 +1827,8 @@ export default function ScheduleDetailPage() {
         />
       )}
 
-      {/* Delete Confirmation */}
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      {/* Delete Confirmation. A managed schedule has no Delete. */}
+      <AlertDialog open={deleteOpen && !managed} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Schedule</AlertDialogTitle>
@@ -1812,7 +1842,10 @@ export default function ScheduleDetailPage() {
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                deleteSchedule.mutate(schedule.id, { onSuccess: () => navigate("/schedules") });
+                deleteSchedule.mutate(schedule.id, {
+                  onSuccess: () => navigate("/schedules"),
+                  onError: onWriteError,
+                });
               }}
             >
               Delete
@@ -1879,14 +1912,18 @@ export function EditScheduleDialog({
   const [params, setParams] = useState<Record<string, unknown>>(schedule.params ?? {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ManagedAssetError | null>(null);
+  // An extension manages it: its package fields show read-only.
+  const locked = (field: string) => !canEditField("schedule", schedule.managedBy, field);
+  const fieldId = useId();
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  /** The full form as the update API takes it. */
+  function formData(): Record<string, unknown> {
     const tagList = tags
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
-    const data = {
+    const data: Record<string, unknown> = {
       name,
       targetType: target.targetType,
       // The update API takes no null template; "" clears it off a workflow or script.
@@ -1909,16 +1946,38 @@ export function EditScheduleDialog({
       timezone,
       model: model || null,
       modelTier: modelTier || null,
-      // Only an agent task uses a pick; another target clears a stored one.
-      ...modelPickPatch(storedPick, target.targetType === "agent-task" ? pick : NO_MODEL_PICK),
       params,
     };
+    return data;
+  }
+  // The form as it opened: a save sends only the fields that differ from it.
+  const initialData = useRef<Record<string, unknown> | null>(null);
+  if (initialData.current === null) initialData.current = formData();
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const changes = {
+      ...changedEntries(initialData.current ?? {}, formData(), [
+        ["cronExpression", "intervalMs"],
+        ["targetType", "taskTemplate", "workflowId", "scriptName", "scriptArgs"],
+      ]),
+      // The pick diffs against the stored one by itself: its clear is an explicit
+      // null, which changedEntries reads as no change. Only an agent task uses a
+      // pick; another target clears a stored one.
+      ...modelPickPatch(storedPick, target.targetType === "agent-task" ? pick : NO_MODEL_PICK),
+    };
+    if (Object.keys(changes).length === 0) {
+      close(false);
+      return;
+    }
     setSaving(true);
     setSaveError(null);
+    setRefusal(null);
     try {
-      await onSubmit(data);
+      await onSubmit(changes);
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error));
+      if (error instanceof ManagedAssetError) setRefusal(error);
+      else setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
@@ -1932,17 +1991,36 @@ export function EditScheduleDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className="max-w-lg max-h-[90vh] overflow-y-auto"
+        // The first field of a managed schedule is its read-only name: focus the dialog instead.
+        onOpenAutoFocus={(event) => {
+          if (!locked("name")) return;
+          event.preventDefault();
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+        }}
+      >
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit Schedule</DialogTitle>
-            <DialogDescription>Update schedule configuration.</DialogDescription>
+            <DialogDescription>
+              {isManaged(schedule.managedBy)
+                ? `Extension ${schedule.managedBy.extensionName} manages this schedule. Its name, description, target and task type come from the extension.`
+                : "Update schedule configuration."}
+            </DialogDescription>
           </DialogHeader>
           {/* inert too: Radix Select, Combobox and Switch ignore a disabled fieldset. */}
           <fieldset disabled={saving} inert={saving} className="min-w-0 space-y-4 py-4">
             <div className="space-y-2">
-              <Label>Name *</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} required />
+              <Label htmlFor={`${fieldId}-name`}>Name *</Label>
+              <Input
+                id={`${fieldId}-name`}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                readOnly={locked("name")}
+                className={cn(locked("name") && "text-muted-foreground")}
+                required
+              />
             </div>
             <div className="space-y-2">
               <Label htmlFor="schedule-key">Key</Label>
@@ -1962,7 +2040,11 @@ export function EditScheduleDialog({
               focusParam={focusParam}
               onChange={setParams}
             />
-            <ScheduleTargetFields value={target} onChange={setTarget} />
+            {locked("targetType") ? (
+              <ReadOnlyScheduleTarget schedule={schedule} />
+            ) : (
+              <ScheduleTargetFields value={target} onChange={setTarget} />
+            )}
             <div className="space-y-2">
               <Label>Schedule Type</Label>
               <div className="flex gap-2">
@@ -1986,8 +2068,9 @@ export function EditScheduleDialog({
             </div>
             {scheduleType === "cron" ? (
               <div className="space-y-2">
-                <Label>Cron Expression *</Label>
+                <Label htmlFor={`${fieldId}-cron`}>Cron Expression *</Label>
                 <Input
+                  id={`${fieldId}-cron`}
                   value={cronExpression}
                   onChange={(e) => setCronExpression(e.target.value)}
                   className="font-mono"
@@ -1996,8 +2079,9 @@ export function EditScheduleDialog({
               </div>
             ) : (
               <div className="space-y-2">
-                <Label>Interval (minutes)</Label>
+                <Label htmlFor={`${fieldId}-interval`}>Interval (minutes)</Label>
                 <Input
+                  id={`${fieldId}-interval`}
                   type="number"
                   min={1}
                   value={intervalMinutes}
@@ -2076,8 +2160,14 @@ export function EditScheduleDialog({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Task Type</Label>
-                <Input value={taskType} onChange={(e) => setTaskType(e.target.value)} />
+                <Label htmlFor={`${fieldId}-task-type`}>Task Type</Label>
+                <Input
+                  id={`${fieldId}-task-type`}
+                  value={taskType}
+                  onChange={(e) => setTaskType(e.target.value)}
+                  readOnly={locked("taskType")}
+                  className={cn(locked("taskType") && "text-muted-foreground")}
+                />
               </div>
               <div className="space-y-2">
                 <Label>Model</Label>
@@ -2106,14 +2196,31 @@ export function EditScheduleDialog({
               </div>
             </div>
             <div className="space-y-2">
-              <Label>Description</Label>
-              <Input value={description} onChange={(e) => setDescription(e.target.value)} />
+              <Label htmlFor={`${fieldId}-description`}>Description</Label>
+              <Input
+                id={`${fieldId}-description`}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                readOnly={locked("description")}
+                className={cn(locked("description") && "text-muted-foreground")}
+              />
             </div>
           </fieldset>
           {saveError && (
             <p role="alert" className="pb-4 text-sm text-destructive">
               {saveError}
             </p>
+          )}
+          {refusal && (
+            <ManagedNotice
+              className="pb-4"
+              kind="schedule"
+              id={schedule.id}
+              name={schedule.name}
+              managedBy={schedule.managedBy}
+              refusal={refusal}
+              onDetached={() => setRefusal(null)}
+            />
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => close(false)}>
@@ -2122,7 +2229,9 @@ export function EditScheduleDialog({
             <Button
               type="submit"
               className="bg-primary hover:bg-primary/90"
-              disabled={saving || !name.trim() || isScheduleTargetInvalid(target)}
+              disabled={
+                saving || !name.trim() || (!locked("targetType") && isScheduleTargetInvalid(target))
+              }
             >
               Update
             </Button>
@@ -2130,5 +2239,69 @@ export function EditScheduleDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The target of a managed schedule. The extension owns it, so the dialog only shows it. */
+function ReadOnlyScheduleTarget({ schedule }: { schedule: ScheduledTask }) {
+  const id = useId();
+  const { data: workflow } = useWorkflow(schedule.workflowId ?? "");
+  const targetType = schedule.targetType ?? "agent-task";
+  const workflowName = workflow?.name ?? schedule.workflowId ?? "";
+  const typeLabel =
+    targetType === "workflow" ? "Workflow" : targetType === "script" ? "Script" : "Agent Task";
+  return (
+    <div className="space-y-4" data-testid="managed-schedule-target">
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-type`}>Execution Type</Label>
+        <Input id={`${id}-type`} value={typeLabel} readOnly className="text-muted-foreground" />
+      </div>
+      {targetType === "agent-task" && (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-template`}>Task Template</Label>
+          <Textarea
+            id={`${id}-template`}
+            value={schedule.taskTemplate ?? ""}
+            readOnly
+            rows={4}
+            className="font-mono text-xs text-muted-foreground"
+          />
+        </div>
+      )}
+      {targetType === "workflow" && (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-workflow`}>Workflow</Label>
+          <Input
+            id={`${id}-workflow`}
+            value={workflowName}
+            readOnly
+            className="text-muted-foreground"
+          />
+        </div>
+      )}
+      {targetType === "script" && (
+        <>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-script`}>Script</Label>
+            <Input
+              id={`${id}-script`}
+              value={schedule.scriptName ?? ""}
+              readOnly
+              className="font-mono text-muted-foreground"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-args`}>Script Args (JSON)</Label>
+            <Textarea
+              id={`${id}-args`}
+              value={schedule.scriptArgs ? JSON.stringify(schedule.scriptArgs, null, 2) : ""}
+              readOnly
+              rows={4}
+              className="font-mono text-xs text-muted-foreground"
+            />
+          </div>
+        </>
+      )}
+    </div>
   );
 }

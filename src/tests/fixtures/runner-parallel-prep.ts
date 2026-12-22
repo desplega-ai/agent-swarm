@@ -19,6 +19,8 @@
  * - claim-flip-503: boots on codex; poll 1 returns A with X-Agent-Harness-Provider:
  *   antigravity while /api/config/resolved returns 503. Asserts codex never starts
  *   A and A runs on antigravity once /api/config/resolved recovers on poll 2.
+ * - limit: A and B are queued, prep takes 300 ms and each session ends at once.
+ *   Records the order of claims, preps and starts under MAX_CONCURRENT_TASKS.
  */
 import { mock } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -48,8 +50,12 @@ const result: Record<string, unknown> = {
   },
 };
 const started = result.started as string[];
+const trace: string[] = [];
+const traceStep = (step: string, taskId: string) =>
+  trace.push(`${step} ${taskId === A ? "A" : "B"}`);
 function finish(reason: string): never {
   result.end = reason;
+  result.trace = trace;
   result.sessions = Object.fromEntries(sessions);
   writeFileSync(join(directory, "result.json"), JSON.stringify(result));
   process.exit(0);
@@ -166,6 +172,7 @@ async function onSessionStart(adapter: string, config: ProviderSessionConfig) {
     });
   }
   started.push(config.taskId);
+  traceStep("start", config.taskId);
   (result.spawns as unknown[]).push({
     taskId: config.taskId,
     adapter,
@@ -189,6 +196,7 @@ function afterSessionStart() {
   if ((scenario === "claim-flip" || scenario === "claim-flip-503") && started.length === 1) {
     finish("done");
   }
+  if (scenario === "limit" && started.length === 2) finish("done");
 }
 
 function checkNudgesDone() {
@@ -217,6 +225,7 @@ mock.module("../../providers/index", () => ({
         await onSessionStart(name, config);
         const done = Promise.withResolvers<{ exitCode: number; isError: boolean }>();
         queueMicrotask(afterSessionStart);
+        if (scenario === "limit") done.resolve({ exitCode: 0, isError: false });
         return {
           sessionId: `session-${config.taskId}`,
           onEvent() {},
@@ -248,8 +257,11 @@ let emittedAtWait = -1;
 let readBacksToFail = 3;
 
 async function memorySearch(taskId: string) {
+  if (!memoryArrived.has(taskId)) traceStep("prep", taskId);
   memoryArrived.add(taskId);
-  if (scenario === "registration") {
+  if (scenario === "limit") {
+    await Bun.sleep(300);
+  } else if (scenario === "registration") {
     // A prepares until the loop polled past B, so B is claimed while A is in prep.
     if (taskId === A && Number(process.env.RUNNER_PREP_CONCURRENCY) > 1) {
       await prepGates.get(A)!.promise;
@@ -318,6 +330,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       }
       return new Promise(() => {});
     }
+    traceStep("claim", taskId);
     return Response.json(
       {
         trigger: {
@@ -416,7 +429,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return Response.json({ enabled: false, recovered: 0, memories: [], configs: [] });
 }) as typeof fetch;
 
-process.env.MAX_CONCURRENT_TASKS = "4";
+process.env.MAX_CONCURRENT_TASKS ??= "4";
 const { runAgent } = await import("../../commands/runner");
 await runAgent(
   { role: "worker", defaultPrompt: "Fixture", metadataType: "worker_metadata" },

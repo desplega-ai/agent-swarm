@@ -1,0 +1,14 @@
+{
+  "kind": "workflow",
+  "name": "weekly-dreaming",
+  "displayName": "Weekly Dreaming",
+  "slug": "weekly-dreaming",
+  "title": "Weekly Dreaming",
+  "description": "Weekly self-improvement report: memory audit with guarded edits, user friction, repeated asks as skill drafts, spend and automation health. Seeds disabled until you set who is tracked and who gets the message.",
+  "version": "1.0.0",
+  "category": "workflows",
+  "placeholders": [],
+  "requires": [],
+  "runAllSeedersCandidate": true,
+  "tags": ["self-improvement", "memory", "skills", "spend"]
+}

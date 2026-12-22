@@ -526,6 +526,13 @@ export interface SessionsRepository {
    * in insert order.
    */
   listChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
+  /**
+   * Fast path of {@link listChainWithCosts} when the caller already verified
+   * `rootTaskId` is a top-level session root (`parentTaskId IS NULL`): reads
+   * the trigger-maintained `session_members` index instead of walking a
+   * recursive CTE.
+   */
+  listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
   /** A task's lines in insert order; with `limit`, only the newest `limit` lines (still oldest first). */
   listLogsByTask(taskId: string, limit?: number): Promise<SessionLogRow[]>;
   /** One iteration's lines in insert order. */
@@ -939,6 +946,7 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   /** Insert order and the join-order hint are engine-specific. */
   abstract listChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
+  abstract listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
 
   /** Insert order needs the engine's insert sequence. */
   abstract listLogsByTask(taskId: string, limit?: number): Promise<SessionLogRow[]>;
@@ -1249,13 +1257,11 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   async insertPricingRows(rows: readonly PricingRowDb[]): Promise<void> {
     for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
-      const values = rows
-        .slice(start, start + PRICING_BATCH_ROWS)
-        .map(
-          (row) =>
-            sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
+      const values = rows.slice(start, start + PRICING_BATCH_ROWS).map(
+        (row) =>
+          sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
               ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`,
-        );
+      );
       await this.db.run(sql`
         INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
     }

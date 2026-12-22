@@ -1,5 +1,5 @@
 import { ChevronDown, Maximize2 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { Streamdown } from "streamdown";
 import { useGitHubWebUrl } from "@/app/status-context";
 import { RelativeTime } from "@/components/shared/relative-time";
@@ -60,7 +60,7 @@ function statusText(step: Step): string {
  * (`ChainOfThought`), its output (`TaskOutcome` with its hover Copy), and a
  * footer with the start time and the details sheet.
  */
-export function WorkerStep({
+export const WorkerStep = memo(function WorkerStep({
   step,
   agentName,
   now,
@@ -92,7 +92,7 @@ export function WorkerStep({
     ? Date.parse(last.finishedAt ?? last.lastUpdatedAt)
     : now;
   return (
-    <div data-slot="worker-step" className="min-w-0">
+    <div data-slot="worker-step" data-shows-task={last.id} className="min-w-0">
       <button
         type="button"
         aria-expanded={open}
@@ -223,4 +223,4 @@ export function WorkerStep({
       />
     </div>
   );
-}
+});

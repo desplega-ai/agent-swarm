@@ -12,14 +12,13 @@
  *
  * The runner appends the operator SYSTEM_PROMPT after this.
  *
- * Nothing here may vary per task, requester, or session: the provider caches
- * the system prompt as a prefix, and one changed byte re-bills everything
- * after it. Per-task context (repository, scripts-only Slack, requester
+ * Keep the system prompt cache-stable except where it must point at the
+ * session's instruction copies. Per-task context (repository, scripts-only Slack, requester
  * profile, cwd warning) goes into the task prompt instead; see
  * `getTaskContextPrompt` and the runner's `buildTaskSessionPrompts`.
  */
 
-import type { ProviderTraits } from "../providers/types";
+import type { ProviderTraits, SessionInstructionFiles } from "../providers/types";
 import { getSlackConfiguration } from "../slack/config";
 import {
   agentsMayMerge,
@@ -34,8 +33,8 @@ import {
   getAppUrl,
   resolveAgentFsLinkBase,
 } from "../utils/constants";
-import { isEnvFlagEnabled } from "../utils/env-flag";
-import { WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
+import { isEnvFlagEnabled, isMarketplaceEnabled } from "../utils/env-flag";
+import { TOOLS_MD_PATH, WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
 import { isSteeringEnabled } from "../utils/steering-enabled";
 import { matchesDefaultClaudeMd, matchesDefaultIdentityMd } from "./defaults";
 import { resolveTemplateAsync } from "./resolver";
@@ -83,6 +82,16 @@ const CLAUDE_MD_INJECT_PROVIDERS: ReadonlySet<string> = new Set([
 /** Where each provider's editable CLAUDE.md lives, for the truncation notice. */
 function claudeMdSourcePath(provider: string): string {
   return provider === "claude" ? "~/.claude/CLAUDE.md" : WORKSPACE_CLAUDE_MD_PATH;
+}
+
+/** Existing templates and notes can contain literal links to the boot mirrors. */
+function pointAtSessionInstructions(text: string, files?: SessionInstructionFiles): string {
+  if (!files) return text;
+  return text
+    .replaceAll(TOOLS_MD_PATH, () => files.toolsMdPath)
+    .replaceAll(WORKSPACE_CLAUDE_MD_PATH, () => files.claudeMdPath)
+    .replaceAll("/workspace/TOOLS.md", () => files.toolsMdPath)
+    .replaceAll("/workspace/CLAUDE.md", () => files.claudeMdPath);
 }
 
 /** Public guide for the per-repo merge policy and the swarm auto-merger. */
@@ -154,8 +163,11 @@ export type BasePromptArgs = {
   soulMd?: string;
   identityMd?: string;
   claudeMd?: string;
+  instructionFiles?: SessionInstructionFiles;
   /** Pre-fetched skill summaries for the tools and skills section */
   skillsSummary?: { name: string; description: string }[];
+  /** The extensions that are on. Lead only. */
+  installedExtensions?: { name: string; description: string }[];
   /** Names of the MCP servers connected for this agent */
   mcpServers?: string[];
   /**
@@ -187,6 +199,8 @@ export type TaskContextPromptArgs = Pick<
   "role" | "traits" | "provider" | "scriptsOnly" | "serverCapabilities"
 > & {
   repoContext?: RepoContext;
+  /** The harness uses worker-owned instructions for this task. */
+  skipRepositoryInstructions?: boolean;
   /** Slack context from the current task, if present */
   slackContext?: SlackTaskContext;
   /** The task's `taskType`; the repository's review guidance prints for review types only. */
@@ -271,7 +285,14 @@ export const getBasePromptWithParts = async (
   } else {
     compositeEventType = "system.session.worker";
   }
-  const compositeResult = await resolveTemplateAsync(compositeEventType, vars);
+  const renderComposite = async (variables: Record<string, string>) => {
+    const result = await resolveTemplateAsync(compositeEventType, variables);
+    return {
+      ...result,
+      text: pointAtSessionInstructions(result.text, args.instructionFiles),
+    };
+  };
+  const compositeResult = await renderComposite(vars);
   let prompt = compositeResult.text;
 
   const parts: RequestCompositionPartInput[] = [];
@@ -290,7 +311,7 @@ export const getBasePromptWithParts = async (
   // override that drops {{persona}} renders none of it, one that moves it
   // elsewhere still counts it. The sections come from the render without it.
   const sectionsResult = persona
-    ? await resolveTemplateAsync(compositeEventType, { ...vars, persona: "" })
+    ? await renderComposite({ ...vars, persona: "" })
     : compositeResult;
   parts.push(...compositeParts(compositeEventType, sectionsResult, grown()));
 
@@ -402,11 +423,40 @@ export const getBasePromptWithParts = async (
     // Lead docs pointer: only when the lead has the `swarm-docs` skill. The
     // skill list is unknown on claude-managed (the cloud sandbox owns skill
     // delivery) and before the first skill load, so render it then.
-    if (role === "lead" && hasSwarmDocsSkill(args.skillsSummary)) {
+    if (role === "lead" && hasSkill(args.skillsSummary, "swarm-docs")) {
       const docsResult = await resolveTemplateAsync("system.agent.lead.docs", {});
       prompt += docsResult.text;
       section("system.agent.lead.docs", grown());
     }
+
+    // Lead extension pointer: `extension-search` registers under the `scripts` capability, and
+    // its links open only while the marketplace is on.
+    if (
+      role === "lead" &&
+      isMarketplaceEnabled() &&
+      serverHasCapability("scripts", false) &&
+      hasSkill(args.skillsSummary, "extension-discovery")
+    ) {
+      const extensionsResult = await resolveTemplateAsync("system.agent.lead.extensions", {});
+      prompt += extensionsResult.text;
+      section("system.agent.lead.extensions", grown());
+    }
+
+    if (role === "lead" && args.installedExtensions?.length) {
+      const installedResult = await resolveTemplateAsync("system.agent.lead.installed_extensions", {
+        extension_list: renderInstalledExtensions(args.installedExtensions),
+      });
+      prompt += installedResult.text;
+      section("system.agent.lead.installed_extensions", grown());
+    }
+  }
+
+  if (args.instructionFiles) {
+    const result = await resolveTemplateAsync("system.agent.session_instruction_files", {
+      ...args.instructionFiles,
+    });
+    prompt += result.text;
+    section("system.agent.session_instruction_files", grown());
   }
 
   // J. Agent notes (CLAUDE.md), only when it differs from the generated
@@ -423,9 +473,9 @@ export const getBasePromptWithParts = async (
       Math.max(0, BOOTSTRAP_TOTAL_MAX_CHARS - prompt.length),
     );
     prompt += truncateSection(
-      args.claudeMd,
+      pointAtSessionInstructions(args.claudeMd, args.instructionFiles),
       "## Your notes (CLAUDE.md)",
-      claudeMdSourcePath(provider),
+      args.instructionFiles?.claudeMdPath ?? claudeMdSourcePath(provider),
       budget,
     );
     const claudeMdChars = grown();
@@ -540,6 +590,7 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
         hasMcp,
         hasLocalEnv,
         provider,
+        skipRepositoryInstructions: args.skipRepositoryInstructions,
         taskType: args.taskType,
       }),
     );
@@ -549,9 +600,32 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
   return prompt.replace(/\n{3,}/g, "\n\n").trim();
 };
 
-/** True when the skill list includes `swarm-docs`, or when the list is unknown. */
-function hasSwarmDocsSkill(skills: { name: string }[] | undefined): boolean {
-  return skills === undefined || skills.some((skill) => skill.name === "swarm-docs");
+const MAX_LISTED_EXTENSIONS = 15;
+const MAX_EXTENSION_TEXT = 90;
+
+/**
+ * One short line for each extension, in the order of the names, so that the prompt changes only when the
+ * set does. The text comes from the publisher: one line of bounded length.
+ */
+function renderInstalledExtensions(extensions: { name: string; description: string }[]): string {
+  const lines = [...extensions]
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .slice(0, MAX_LISTED_EXTENSIONS)
+    .map(({ name, description }) => {
+      const text = description.replace(/\s+/g, " ").trim();
+      const cut = text.slice(0, MAX_EXTENSION_TEXT).replace(/ \S*$/, "");
+      const short = text.length > MAX_EXTENSION_TEXT ? `${cut}...` : text;
+      return `- \`${name}\`${short && `: ${short}`}`;
+    });
+  const hidden = extensions.length - lines.length;
+  return [...lines, ...(hidden > 0 ? [`- ${hidden} more: call \`extension-list\``] : [])].join(
+    "\n",
+  );
+}
+
+/** True when the skill list includes `name`, or when the list is unknown. */
+function hasSkill(skills: { name: string }[] | undefined, name: string): boolean {
+  return skills === undefined || skills.some((skill) => skill.name === name);
 }
 
 /**
@@ -638,7 +712,13 @@ const REVIEW_TASK_TYPES: ReadonlySet<string> = new Set([
  */
 async function renderRepositoryVars(
   repo: RepoContext,
-  ctx: { hasMcp: boolean; hasLocalEnv: boolean; provider: string; taskType?: string },
+  ctx: {
+    hasMcp: boolean;
+    hasLocalEnv: boolean;
+    provider: string;
+    skipRepositoryInstructions?: boolean;
+    taskType?: string;
+  },
 ): Promise<Record<string, string>> {
   const vars: Record<string, string> = {
     clone_note: "",
@@ -650,15 +730,19 @@ async function renderRepositoryVars(
   };
 
   if (ctx.hasLocalEnv) {
-    vars.clone_note =
-      "This task's repository is cloned locally. `get-repos` returns the path. Its `CLAUDE.md` applies inside that directory.\n";
+    vars.clone_note = `This task's repository is cloned locally. \`get-repos\` returns the path.${ctx.skipRepositoryInstructions ? "" : " Its `CLAUDE.md` applies inside that directory."}\n`;
   }
 
   if (repo.warning) {
     vars.warning = `\nWARNING: ${repo.warning}\n`;
   }
 
-  if (ctx.hasLocalEnv && repo.claudeMd && REPO_CLAUDE_MD_INLINE_PROVIDERS.has(ctx.provider)) {
+  if (
+    ctx.hasLocalEnv &&
+    !ctx.skipRepositoryInstructions &&
+    repo.claudeMd &&
+    REPO_CLAUDE_MD_INLINE_PROVIDERS.has(ctx.provider)
+  ) {
     // opencode does not load the repo CLAUDE.md natively (unverified), so it
     // is inlined there, capped so it cannot blow the bootstrap budget on its
     // own (Picateclas argv-E2BIG saga, 2026-05-28).

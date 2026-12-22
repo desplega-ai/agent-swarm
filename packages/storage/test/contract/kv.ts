@@ -115,6 +115,28 @@ export function kvContract(engine: ContractEngine): void {
       expect(await repo.deleteEntry("ns", "k")).toBe(0);
     });
 
+    test("copyNamespace copies live entries with their expiry, skips existing keys, and is idempotent", async () => {
+      await put("from", "a", "1");
+      await put("from", "b", "2", NOW + 60_000);
+      await put("from", "gone", "3", NOW - 1);
+      await put("to", "b", '"kept"');
+      await put("other", "c", "4");
+      expect(await repo.copyNamespace("from", "to", NOW)).toBe(1);
+      const rows = await storage.executor.query<Record<string, unknown>>(
+        sql`SELECT key, value, expires_at, created_at FROM kv_entries WHERE namespace = ${"to"} ORDER BY key`,
+      );
+      expect(rows).toEqual([
+        { key: "a", value: "1", expires_at: null, created_at: NOW },
+        { key: "b", value: '"kept"', expires_at: null, created_at: NOW },
+      ]);
+      // A second copy changes nothing, and the source stays.
+      expect(await repo.copyNamespace("from", "to", NOW)).toBe(0);
+      expect(await repo.getValue("from", "a")).toEqual({ value: "1", value_type: "json" });
+      // The expiry travels with the entry.
+      expect(await repo.copyNamespace("from", "fresh", NOW)).toBe(2);
+      expect((await repo.findEntry("fresh", "b"))?.expires_at).toBe(NOW + 60_000);
+    });
+
     test("compare-and-set: replace and delete only while the value matches, expired or not", async () => {
       await repo.upsertEntry(entry("ns", "cas", { value: '"a"', expires_at: 5 }));
       const next = entry("ns", "cas", { value: '"b"', expires_at: 50, updated_at: 9 });

@@ -1,3 +1,4 @@
+import { EXTENSION_CONCURRENT_SCRIPT_RUNS } from "@desplega/extensions/runtime-operations";
 import type { WorkflowNode } from "../types";
 import type { BaseExecutor, ExecutorInput } from "./executors/base";
 
@@ -58,11 +59,15 @@ export async function runWithNodeDeadline(
   input: ExecutorInput,
 ) {
   const deadline = startStepDeadline(resolveNodeTimeoutMs(node));
+  const meta = { ...input.meta, signal: deadline.signal };
   try {
-    return await Promise.race([
-      executor.run({ ...input, meta: { ...input.meta, signal: deadline.signal } }),
-      deadline.expired,
-    ]);
+    return await Promise.race([executor.run({ ...input, meta }), deadline.expired]);
+  } catch (error) {
+    // A script node of an extension that waited for a run slot spent part of its budget there.
+    if (error === deadline.signal.reason && meta.runSlotWaitMs && error instanceof Error) {
+      error.message += `, ${meta.runSlotWaitMs} ms of it waiting for a free script run slot of the extension (at most ${EXTENSION_CONCURRENT_SCRIPT_RUNS} at once)`;
+    }
+    throw error;
   } finally {
     deadline.clear();
   }

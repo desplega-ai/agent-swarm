@@ -7,6 +7,7 @@ import {
   deleteSwarmConfig,
   getDbClient,
   getInjectableGlobalConfigs,
+  getResolvedConfig,
   getSwarmConfigById,
   getSwarmConfigs,
   initDb,
@@ -158,6 +159,9 @@ describe("swarm-config reserved keys guard", () => {
     "CODEX_OAUTH_DEVICE_BASE_URL",
     "DESPLEGA_TELEMETRY_ENDPOINT",
     "CLOUDFLARE_API_BASE_URL",
+    "CURSOR_API_BASE_URL",
+    "CURSOR_BACKEND_URL",
+    "CURSOR_WEBSITE_URL",
     "GITHUB_APP_INSTALLATION_ID",
     "AGENT_SWARM_API_KEY",
     "agent_swarm_api_key",
@@ -231,11 +235,20 @@ describe("swarm-config reserved keys guard", () => {
   // ─── DB helper: deleteSwarmConfig ─────────────────────────────────────────
   describe("deleteSwarmConfig", () => {
     test("allows deleting a legacy reserved-key row for cleanup", async () => {
-      // Both names getApiKey() reads: a legacy row is never injected into env.
-      for (const key of ["API_KEY", "AGENT_SWARM_API_KEY"]) {
+      // Both names getApiKey() reads, and the Cursor SDK hosts: a legacy row never
+      // reaches the API env or a worker's resolved config.
+      for (const key of [
+        "API_KEY",
+        "AGENT_SWARM_API_KEY",
+        "CURSOR_API_BASE_URL",
+        "CURSOR_BACKEND_URL",
+        "CURSOR_WEBSITE_URL",
+      ]) {
         const id = await insertLegacyReservedRow(key, "legacy-value");
         const injectable = await getInjectableGlobalConfigs();
         expect(injectable.some((config) => config.key === key)).toBe(false);
+        const resolved = await getResolvedConfig();
+        expect(resolved.some((config) => config.key === key)).toBe(false);
 
         expect(await deleteSwarmConfig(id)).toBe(true);
         const remaining = await getSwarmConfigs({ scope: "global", key });

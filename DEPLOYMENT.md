@@ -280,16 +280,16 @@ bun run docker:build:worker
 # Slim variant (CI/E2E)
 bun run docker:build:worker:slim
 
-# Override the pinned Claude Code version (default: 2.1.346)
+# Override the pinned Claude Code version (default: 2.1.355)
 docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent-swarm-worker .
 ```
 
 Current worker-image defaults in `Dockerfile.worker`:
 
-- `CLAUDE_CODE_VERSION=2.1.346`
-- `PI_CODING_AGENT_VERSION=1.9.1`
-- `CODEX_VERSION=0.177.4`
-- `OPENCODE_VERSION=2.5.1` (installs `@opencode/cli` and `@opencode/sdk`)
+- `CLAUDE_CODE_VERSION=2.1.355`
+- `PI_CODING_AGENT_VERSION=1.10.0`
+- `CODEX_VERSION=0.179.0`
+- `OPENCODE_VERSION=2.6.6` (installs `@opencode/cli` and `@opencode/sdk`)
 
 The image also sets `DISABLE_AUTOUPDATER=1` so Claude Code stays on the pinned version instead of self-updating at runtime.
 
@@ -549,7 +549,7 @@ Keep the API's `stop_grace_period` above `API_DRAIN_MAX_MS` plus the time the AP
 
 API retrieval defaults enable hybrid search and graph expansion, with `MEMORY_DEMOTION_FLOOR=0.5` demoting only memories the agents rated wrong (`1.0` disables demotion). On the API and workers, unset `MEMORY_RATERS` enables `implicit-citation,explicit-self`; set it explicitly empty to disable all raters. The `llm` rater remains opt-in. Without embedding credentials, search falls back to full-text search, then recency when full-text search is unavailable.
 
-The bundled agent-fs service uses version 0.18.50. Provisioning seeds agent display names for readable file ownership.
+The bundled agent-fs service uses version 0.18.57. Provisioning seeds agent display names for readable file ownership.
 
 ## Environment Variables
 
@@ -749,10 +749,11 @@ SLACK_ALLOWED_USER_IDS=U12345678,U87654321           # Comma-separated user IDs 
 # Steer an in-progress task from Slack thread replies (default: lead).
 # Values: off | lead | all. Explicit off preserves normal follow-up task routing.
 # SLACK_THREAD_STEERING=lead
-# SLACK_THREAD_STEERING_MODE=queue  # queue (default) | steer
+# SLACK_THREAD_STEERING_MODE=steer  # steer (default) | queue
 
-# Optional: raw Claude queued steering. Unset auto-probes stock Claude >= 2.1.205.
-# 0/false/off/no keeps `-p`; 1/true/on/yes forces stream-json input.
+# Optional: raw Claude queued steering. 0/false/off/no turns it off on either transport.
+# With CLAUDE_TRANSPORT=cli, unset auto-probes stock Claude >= 2.1.205, false values
+# keep `-p` and 1/true/on/yes forces stream-json input.
 # CLAUDE_QUEUE_STEERING=off
 
 # Task steering is enabled by default. Set `false`/`0` (API + worker containers)

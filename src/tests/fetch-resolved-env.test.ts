@@ -71,8 +71,13 @@ beforeAll(() => {
         params.delete("keySuffixes");
         keysAvailableRequests.push(`?${params}`);
         const totalKeys = Number(url.searchParams.get("totalKeys") ?? "1");
-        const availableIndices = Array.from({ length: totalKeys }, (_, i) => i);
-        return Response.json({ success: true, availableIndices, totalKeys });
+        // A key that ends in "-gone" is expired.
+        const suffixes = url.searchParams.get("keySuffixes")?.split(",") ?? [];
+        const expiredIndices = suffixes.flatMap((suffix, i) => (suffix === "-gone" ? [i] : []));
+        const availableIndices = Array.from({ length: totalKeys }, (_, i) => i).filter(
+          (i) => !expiredIndices.includes(i),
+        );
+        return Response.json({ success: true, availableIndices, expiredIndices, totalKeys });
       }
 
       return new Response("Not found", { status: 404 });
@@ -618,6 +623,55 @@ describe("fetchResolvedEnv", () => {
     const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
 
     expect(result.env.MEMORY_RATERS).toBe("");
+  });
+});
+
+describe("the grok plan route", () => {
+  const resolve = async (
+    planKey: string,
+    credentialAllowlist?: Record<string, string[]>,
+  ): Promise<{ plan: string | undefined; flag: string | undefined; keyTypes: string[] }> => {
+    const agentId = crypto.randomUUID();
+    mockResponsesByAgentId.set(agentId, {
+      status: 200,
+      body: {
+        configs: [
+          { key: "GROK_BUILD_API_KEY", value: planKey },
+          { key: "XAI_API_KEY", value: "xai-pinned" },
+        ],
+      },
+    });
+    const { env, credentialSelections } = await fetchResolvedEnv(
+      testUrl,
+      "key",
+      agentId,
+      {},
+      "grok-4.6",
+      { provider: "grok", enforceModelCapacity: true, credentialAllowlist },
+    );
+    return {
+      plan: env.GROK_BUILD_API_KEY,
+      flag: env.GROK_PLAN_CONNECTED,
+      keyTypes: credentialSelections.map((selection) => selection.keyType),
+    };
+  };
+
+  test("a plan key wins over the xAI key", async () => {
+    expect(await resolve("plan-key")).toEqual({
+      plan: "plan-key",
+      flag: "1",
+      keyTypes: ["GROK_BUILD_API_KEY"],
+    });
+  });
+
+  const onXai = { plan: "", flag: undefined, keyTypes: ["XAI_API_KEY"] };
+
+  test("a profile pinned to an xAI key keeps that route", async () => {
+    expect(await resolve("plan-key", { XAI_API_KEY: ["inned"] })).toEqual(onXai);
+  });
+
+  test("an expired plan goes back to the xAI key", async () => {
+    expect(await resolve("plan-gone")).toEqual(onXai);
   });
 });
 

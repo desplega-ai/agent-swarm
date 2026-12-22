@@ -48,7 +48,6 @@ import {
 } from "./auth";
 import {
   authorizeAzureDevOpsActor,
-  detectMention,
   escapeRegExp,
   findLeadAgent,
   renderAzureDevOpsIdentity,
@@ -168,7 +167,7 @@ function inspectMention(
   }
   let text = htmlToText(withoutPicker);
   const plain = plainMentionPatterns(bot);
-  if (plain.some((re) => re.test(text)) || detectMention(text, null)) {
+  if (plain.some((re) => re.test(text))) {
     mentioned = true;
   }
   for (const re of plain) text = text.replace(re, "");

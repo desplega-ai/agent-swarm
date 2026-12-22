@@ -35,7 +35,9 @@ const CREDENTIAL_ENV_KEYS = [
   "DEEPSEEK_API_KEY",
   "AMP_API_KEY",
   "CURSOR_API_KEY",
+  "GROK_BUILD_API_KEY",
   "XAI_API_KEY",
+  "MISTRAL_API_KEY",
   // OpenAI-compatible registry provider keys, canonical and alias.
   ...openAICompatibleKeyVars(),
   "CODEX_OAUTH",

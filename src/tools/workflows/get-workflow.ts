@@ -1,7 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getWorkflow } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionManages, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { generateEdges } from "@/workflows/definition";
 
 export const registerGetWorkflowTool = (server: McpServer) => {
@@ -20,8 +27,12 @@ export const registerGetWorkflowTool = (server: McpServer) => {
         edges: z.array(z.unknown()).optional(),
       }),
     },
-    async ({ id }) => {
+    async ({ id }, requestInfo) => {
       try {
+        const extension = requestExtension(requestInfo);
+        if (extension && !(await extensionManages(extension, "workflow", id))) {
+          return outOfScope("workflow", id);
+        }
         const workflow = await getWorkflow(id);
         if (!workflow) {
           return toolErr(`Workflow not found: ${id}`);

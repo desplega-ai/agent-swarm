@@ -8,10 +8,11 @@
  * Reference: https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/
  *
  * Supported node types: paragraph, heading, bulletList, orderedList, listItem,
- * text, mention, hardBreak, codeBlock, blockquote, inlineCard, blockCard,
- * embedCard. Unknown types descend into `content` if present, else are skipped
- * silently. In non-prod environments a debug line is emitted so unhandled cases
- * surface during dev.
+ * taskList, taskItem, text (with its link mark), mention, emoji, status, date,
+ * hardBreak, codeBlock, blockquote, inlineCard, blockCard, embedCard. Unknown
+ * types descend into `content` if present, else are skipped silently. In
+ * non-prod environments a debug line is emitted so unhandled cases surface
+ * during dev.
  */
 
 import { getNodeEnv } from "../utils/node-env";
@@ -21,6 +22,7 @@ type AdfNode = {
   text?: string;
   content?: unknown[];
   attrs?: Record<string, unknown>;
+  marks?: unknown[];
 };
 
 function isNode(value: unknown): value is AdfNode {
@@ -32,6 +34,12 @@ function asNodeArray(value: unknown): AdfNode[] {
   return value.filter(isNode);
 }
 
+/** The target of a text node's link mark, or "" when it has none. */
+function linkHref(node: AdfNode): string {
+  const href = asNodeArray(node.marks).find((mark) => mark.type === "link")?.attrs?.href;
+  return typeof href === "string" ? href : "";
+}
+
 /**
  * Recursively concatenate text from an ADF tree. Mentions are inlined as
  * `@<displayName>` (or `@<accountId>` if no displayName is present). Card nodes
@@ -40,7 +48,8 @@ function asNodeArray(value: unknown): AdfNode[] {
  *
  * Block-level nodes insert a trailing newline so consecutive paragraphs render
  * as separate lines. Hard breaks and list items also produce newlines. Ordered
- * list items are numbered from `attrs.order` (default 1).
+ * list items are numbered from `attrs.order` (default 1). Task items are marked
+ * `- [ ]` or `- [x]`. A link typed over text is followed by its URL in brackets.
  */
 export function extractText(adf: unknown): string {
   if (!isNode(adf)) return "";
@@ -54,17 +63,40 @@ export function extractText(adf: unknown): string {
 
     switch (type) {
       case "text": {
-        if (typeof node.text === "string") out.push(node.text);
+        if (typeof node.text !== "string") return;
+        const href = linkHref(node);
+        out.push(href && href !== node.text ? `${node.text} (${href})` : node.text);
         return;
       }
       case "mention": {
         const attrs = node.attrs ?? {};
-        const text = typeof attrs.text === "string" ? attrs.text : null;
-        const id = typeof attrs.id === "string" ? attrs.id : null;
-        const display = text ?? id ?? "";
-        // Atlassian mention `text` already starts with "@" sometimes; normalize
-        // to a single leading "@".
-        out.push(display.startsWith("@") ? display : `@${display}`);
+        // Atlassian mention `text` already starts with "@" sometimes, and is
+        // "" when unhydrated. Use it when it names someone, else the accountId,
+        // with a single leading "@". Emit nothing when neither does.
+        const label = (value: unknown): string =>
+          typeof value === "string" ? value.trim().replace(/^@+/, "").trim() : "";
+        const display = label(attrs.text) || label(attrs.id);
+        if (display) out.push(`@${display}`);
+        return;
+      }
+      case "emoji": {
+        // `text` is the character itself and is optional; `shortName` is ":thumbsup:".
+        const { text, shortName } = node.attrs ?? {};
+        if (typeof text === "string" && text) out.push(text);
+        else if (typeof shortName === "string") out.push(shortName);
+        return;
+      }
+      case "status": {
+        const text = node.attrs?.text;
+        if (typeof text === "string") out.push(text);
+        return;
+      }
+      case "date": {
+        // `timestamp` is epoch milliseconds as a string. A blank one would parse
+        // as 0 (1970-01-01), so treat it as invalid.
+        const timestamp = String(node.attrs?.timestamp ?? "").trim();
+        const date = new Date(timestamp ? Number(timestamp) : Number.NaN);
+        if (!Number.isNaN(date.getTime())) out.push(date.toISOString().slice(0, 10));
         return;
       }
       case "hardBreak": {
@@ -94,12 +126,14 @@ export function extractText(adf: unknown): string {
         });
         return;
       }
-      case "listItem": {
-        out.push(marker ?? "- ");
+      case "listItem":
+      case "taskItem": {
+        const checkbox = node.attrs?.state === "DONE" ? "- [x] " : "- [ ] ";
+        out.push(type === "taskItem" ? checkbox : (marker ?? "- "));
         for (const child of asNodeArray(node.content)) visit(child);
         // Block children inside a listItem already trail a newline, so we don't
-        // double-add. But if the listItem only contained inline content, ensure
-        // we end on a newline.
+        // double-add. But if the item only contained inline content, as a
+        // taskItem always does, ensure we end on a newline.
         if (out.length > 0 && !out[out.length - 1]?.endsWith("\n")) {
           out.push("\n");
         }
@@ -115,6 +149,7 @@ export function extractText(adf: unknown): string {
         if (type !== "inlineCard") out.push("\n");
         return;
       }
+      case "taskList":
       case "doc": {
         for (const child of asNodeArray(node.content)) visit(child);
         return;

@@ -69,6 +69,7 @@ mock.module("@/api/hooks/use-agents", () => ({ useAgents: noData }));
 mock.module("@/api/hooks/use-feature-gate", () => ({ useVersionGate: () => () => true }));
 mock.module("@/app/status-context", () => ({ useStatusContext: noData }));
 mock.module("@/lib/runtime-pools", () => ({ useRuntimePoolsGate: () => ({ open: false }) }));
+mock.module("@/lib/feature-flags", () => ({ useFeatureFlag: () => ({ open: false }) }));
 mock.module("@/lib/use-can", () => ({
   ...require("../../lib/use-can"),
   useGrantsState: () => ({

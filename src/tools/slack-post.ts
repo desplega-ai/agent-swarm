@@ -6,6 +6,7 @@ import {
   getTaskById,
   recordSlackMessage,
 } from "@/be/db";
+import { extensionActorId } from "@/extensions/principal";
 import {
   cardIssuesMessage,
   cardSpecInputSchema,
@@ -13,7 +14,7 @@ import {
   renderCard,
   slackFallbackText,
 } from "@/integrations/cards";
-import { can } from "@/rbac";
+import { can, type RbacPrincipal } from "@/rbac";
 import { getSlackApp } from "@/slack/app";
 import { buildMrkdwnSectionBlocks, findReservedActionId, getTaskLink } from "@/slack/blocks";
 import { withAutoJoin } from "@/slack/channel-join";
@@ -21,7 +22,13 @@ import { isSlackReplyFooterEnabled } from "@/slack/config";
 import { resolveSlackConversationId } from "@/slack/dm";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 export const registerSlackPostTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -71,24 +78,51 @@ export const registerSlackPostTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
-        return toolErr("Agent ID not found.");
+      // A principal-mode extension posts as itself with the `slack-post` grant, never as an agent.
+      const extension = requestExtension(requestInfo);
+      let caller: {
+        principal: RbacPrincipal;
+        name: string;
+        username: string;
+        icon: ReturnType<typeof getAgentSlackIcon>;
+        actorId: string;
+      };
+      if (extension) {
+        caller = {
+          principal: extension,
+          name: extension.name,
+          username: extension.name,
+          icon: {},
+          actorId: extensionActorId(extension),
+        };
+      } else {
+        if (!requestInfo.agentId) {
+          return toolErr("Agent ID not found.");
+        }
+        const agent = await getAgentById(requestInfo.agentId);
+        if (!agent) {
+          return toolErr("Agent not found.");
+        }
+        caller = {
+          principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead },
+          name: agent.name,
+          username: getAgentDisplayName(agent),
+          icon: getAgentSlackIcon(agent),
+          actorId: agent.id,
+        };
       }
 
-      const agent = await getAgentById(requestInfo.agentId);
-      if (!agent) {
-        return toolErr("Agent not found.");
-      }
-
-      // Require lead privileges to post directly to channels
+      // Require lead privileges (or, for an extension, the `slack-post` grant) to post to channels
       const decision = can({
-        principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead },
+        principal: caller.principal,
         verb: "integration.slack.post",
         resource: { kind: "none" },
         source: "mcp",
       });
       if (!decision.allow) {
-        return toolErr("Posting to Slack channels requires lead privileges.");
+        return extension
+          ? toolErr(`Forbidden: ${decision.reason}`, { data: { code: "forbidden" } })
+          : toolErr("Posting to Slack channels requires lead privileges.");
       }
       if (blocks && card) return toolErr("Provide either blocks or card, not both.");
       const reservedActionId = findReservedActionId(blocks);
@@ -151,7 +185,7 @@ export const registerSlackPostTool = (server: McpServer) => {
             elements: [
               {
                 type: "mrkdwn",
-                text: `${agent.name} · ${getTaskLink(sourceTask.id)}`,
+                text: `${caller.name} · ${getTaskLink(sourceTask.id)}`,
               },
             ],
           });
@@ -163,8 +197,8 @@ export const registerSlackPostTool = (server: McpServer) => {
             text: slackFallbackText(slackMessage, cardSlack?.text), // Fallback for notifications
             unfurl_links: false,
             unfurl_media: false,
-            username: getAgentDisplayName(agent),
-            ...getAgentSlackIcon(agent),
+            username: caller.username,
+            ...caller.icon,
             ...(threadTs ? { thread_ts: threadTs } : {}),
             // biome-ignore lint/suspicious/noExplicitAny: MCP accepts arbitrary valid Block Kit JSON
             blocks: messageBlocks as any,
@@ -182,7 +216,7 @@ export const registerSlackPostTool = (server: McpServer) => {
             kind: "agent",
             taskId: sourceTask?.id,
             finalized: true,
-            actorId: agent.id,
+            actorId: caller.actorId,
           });
         }
 

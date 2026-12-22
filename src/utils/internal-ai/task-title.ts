@@ -10,6 +10,7 @@
  * in `src/be/task-auto-title-listener.ts`.
  */
 
+import { withoutSenderLine } from "@desplega/extensions/runtime-operations";
 import { Type } from "typebox";
 import { z } from "zod";
 import { scrubSecrets } from "../secret-scrubber.js";
@@ -44,7 +45,7 @@ export interface TaskTitleCandidateGroup {
  *
  * Model prices (input / output, USD per million tokens, models.dev snapshot):
  *   deepseek-v4.1-flash 0.034 / 0.137 · claude-haiku-5.5 0.10 / 0.50 ·
- *   gpt-6-luna 0.10 / 0.50 · gpt-5-nano 0.05 / 0.40 ·
+ *   gpt-6-luna 0.10 / 0.50 ·
  *   fireworks deepseek-v4p1-flash 0.30 / 1.20 ·
  *   bedrock global claude-haiku-5-5 0.10 / 0.50 · nova-micro 0.035 / 0.14
  */
@@ -58,7 +59,7 @@ export const TASK_TITLE_MODEL_CANDIDATES: readonly TaskTitleCandidateGroup[] = [
     ],
   },
   { kind: "anthropic", models: ["anthropic/claude-haiku-5-5"] },
-  { kind: "openai", models: ["openai/gpt-6-luna", "openai/gpt-5-nano"] },
+  { kind: "openai", models: ["openai/gpt-6-luna"] },
   { kind: "openai-codex", models: ["openai-codex/gpt-6-luna"] },
   { kind: "claude-cli", models: ["haiku"] },
   {
@@ -124,7 +125,8 @@ export function prepareTaskTextForTitle(task: string): string {
     const close = text.indexOf(SIBLING_CLOSE);
     if (close !== -1) text = text.slice(close + SIBLING_CLOSE.length);
   }
-  text = text
+  // The title names the work, not the extension that sent it.
+  text = withoutSenderLine(text.trimStart())
     .replace(/\r\n?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

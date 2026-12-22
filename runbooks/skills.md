@@ -68,7 +68,8 @@ templates/skills/<name>/
    They must be static: the API runs from a `bun build --compile` binary and `templates/` only exists in the Dockerfile's builder stage, so nothing can be read from disk at runtime.
 3. Does the directory already have a `SKILL.md`, or does an integrations-catalog entry point at it? Run `bun run build:skill-md` and commit the generated file. Never hand-edit it.
 4. Added anything under `files/`? Run `bun run build:seed-skill-files` and commit `src/be/seed-skills/bundled-files.generated.json`. Never hand-edit that file.
-5. Run `bun run check:skill-sources` and the skill tests.
+5. Assign the skill to one built-in extension group in `src/be/extensions/builtin-groups.ts`.
+6. Run `bun run check:skill-sources`, `bun run check:builtin-extension-groups`, and the skill tests.
 
 ### config.json flags
 
@@ -100,6 +101,7 @@ seeded skills are named by the prompt, five of them with a MUST pointer:
 | `code-quality` | MUST, before push/PR/review (repository block) | gh/glab, PR checks, CI loop, merge policy, review rules, review-reply provenance |
 | `heartbeat-runbook` | MUST, lead heartbeat checklist | cap policy, lift triggers, checklist and boot-triage steps |
 | `swarm-docs` | lead, on demand: a request nothing the lead already has covers, or a where-is-it-documented question (`system.agent.lead.docs`, rendered only when the lead has the skill) | offer rules, page fetch and offline fallback, generated docs index |
+| `extension-discovery` | lead, on demand: a request the swarm cannot serve yet, an integration question, or before a new script, workflow or schedule for a recurring need (`system.agent.lead.extensions`, rendered only when the server has the `scripts` capability and the lead has the skill). `getAgentSkills` hides the skill while `AS_FF_MARKETPLACE` is off | when to search, one offer at most and before a playbook, how to answer a person, never promise an install |
 | `scheduling` | plain pointer | `create-schedule` target types, timing, verify and repair |
 | `pages`, `apps`, `agent-fs` | plain pointers (outputs block) | publishing, apps, the shared drive |
 | `workflow-iterate` | plain pointer (lead) | building workflows |
@@ -183,6 +185,7 @@ bun run build:skill-md             # regenerate catalog-facing SKILL.md files
 bun run check:skill-md             # generated SKILL.md freshness (CI)
 bun run build:seed-skill-files     # regenerate the bundled-file manifest
 bun run check:seed-skill-files     # manifest freshness (CI)
+bun run check:builtin-extension-groups # built-in extension group completeness (CI)
 bun run test:root -- src/tests/seed-skills-bundled-files.test.ts \
                      src/tests/system-default-skills.test.ts \
                      src/tests/skill-fs-writer.test.ts \

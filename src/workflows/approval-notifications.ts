@@ -5,6 +5,7 @@ import {
   claimApprovalCancellationNotification,
   completeApprovalCancellationNotificationClaim,
   createTaskExtended,
+  enqueueChatRelay,
   getAllUsers,
   getApprovalRequestById,
   getTaskById,
@@ -13,6 +14,7 @@ import {
   updateApprovalRequestNotifications,
 } from "../be/db";
 import { approvalCancellationNotificationKey } from "../be/db/approvals";
+import { extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import { getSlackApp } from "../slack/app";
 import { buildApprovalAnswerButtons } from "../slack/approval-buttons";
@@ -22,6 +24,7 @@ import {
   getChannelBlockReason,
   isBlockExternalEnabled,
 } from "../slack/external-channel";
+import { chatThreadOfContextKey } from "../tasks/context-key";
 import { TERMINAL_TASK_STATUSES } from "../types";
 import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -77,6 +80,12 @@ function formatTimeout(seconds: number): string {
 export interface ApprovalNotificationChannel {
   channel: "slack" | "email" | "telegram";
   target: string;
+  /**
+   * Only the source task's requester may answer from this card's chat. Set on
+   * the card an agent's `request-human-input` posts into its task's chat; see
+   * `answerApprovalFromChat`.
+   */
+  answerer?: "requester";
 }
 
 export interface ApprovalNotificationsInput {
@@ -616,11 +625,13 @@ export async function createApprovalFollowUpTask(
           reason: request.resolutionReason ?? "",
         });
 
-  await createTaskExtended(taskText, {
+  const followUp = await createTaskExtended(taskText, {
     agentId: sourceTask.agentId,
     routingReason: sourceTask.agentId ? "continuity" : undefined,
     routingSource: sourceTask.agentId ? "engine_default" : undefined,
     parentTaskId: request.sourceTaskId,
+    // The follow-up continues an extension's task, so it stays the extension's task.
+    creatorAgentId: extensionCreatorOf(sourceTask.creatorAgentId),
     source: "system",
     taskType: "hitl-follow-up",
     tags: ["hitl", "follow-up"],
@@ -636,6 +647,20 @@ export async function createApprovalFollowUpTask(
     slackThreadTs: sourceTask.slackThreadTs ?? undefined,
     slackUserId: sourceTask.slackUserId ?? undefined,
   });
+  // On a Chat SDK thread the relay posts this task's answer once it ends, as Slack posts it in
+  // its thread: the card edit only says who clicked, not what the agent did next. The relay
+  // triggers only cover `follow-up`, and new rules go in code (decision D9), so enqueue here.
+  // shortcut: the relay gives up 24h after this row is created, so a follow-up that stays
+  // queued over a day is not posted; enqueue on the terminal transition if that bites.
+  if (chatThreadOfContextKey(followUp.contextKey)) {
+    try {
+      await enqueueChatRelay(followUp.id);
+    } catch (error) {
+      console.error(
+        `[approvals] Chat relay not enqueued for ${followUp.id}: ${scrubSecrets(String(error))}`,
+      );
+    }
+  }
   return true;
 }
 

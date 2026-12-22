@@ -560,6 +560,13 @@ export class PostgresTasksRepository extends BaseTasksRepository {
       UPDATE agent_tasks SET "agentId" = NULL, status = 'unassigned', "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status = 'pending' AND "agentId" = ${agentId} AND pool_wake_at IS NULL
         AND COALESCE(routing_reason, '') != 'human_pinned'`);
+    if (result.changes > 0) {
+      // A plain run, not RETURNING: the runtime-pool-routing test intercepts `run`.
+      this.onTaskTransition(
+        "pending",
+        await this.db.get<TaskRow>(sql`SELECT * FROM agent_tasks WHERE id = ${taskId}`),
+      );
+    }
     return result.changes;
   }
 

@@ -37,6 +37,11 @@ The channel reads these keys from the environment or from global swarm config:
 | `CHAT_SDK_ADAPTERS` | JSON object. Each key is an adapter name (`telegram`, `slack`, `discord`, `teams`, `rocketchat`), each value is the adapter config. A saved change applies within a few seconds. |
 | `CHAT_SDK_BUFFER_MS` | How long a thread collects messages before it creates one task. Default `10000` (10 s), 1 to 600000. No restart needed. |
 | `CHAT_SDK_OWNER_WINDOW_MIN` | How long after a task ends a Telegram group keeps the same owner. DMs and other adapters' threads keep theirs. Default `15`, 0 to 1440. `0` keeps the owner only while the task is open. No restart needed. |
+| `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` | Start every Telegram answer with the task tag. Default `true`. See [Telegram answer settings](#telegram-answer-settings). |
+| `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED` | Quote the ask in a Telegram DM topic. Default `true`. See [Telegram answer settings](#telegram-answer-settings). |
+| `CHAT_SDK_TELEGRAM_FOLD_CHARS` | Collapse a Telegram answer longer than this many characters. Default `1000`, 0 to 100000. `0` never folds. |
+| `CHAT_SDK_TELEGRAM_REACTION_*` | The Telegram reaction for each lifecycle event. See [Telegram reactions](#telegram-reactions). |
+| `TELEGRAM_NATIVE_STREAMING_ENABLED` | `true` to show a running task's progress as a live Telegram draft in private chats (Bot API `sendMessageDraft`). Default `false`. See [Live drafts](#live-drafts-telegram). No restart needed. |
 | `CHAT_SDK_API_URL_OVERRIDES` | Environment only. JSON of platform API base URLs by adapter name, for example `{"telegram":"http://127.0.0.1:8081"}`. For the hosted platforms this is for development and tests only. For self-hosted [Rocket.Chat](#rocketchat) it is how the instance URL is set in production. |
 
 ### Secrets by reference
@@ -298,7 +303,7 @@ The adapter verifies the `token` field of each webhook payload against `webhookT
 5. **Attachments.** Files are downloaded once per flush and attached to each new task. A file over the inbound cap (20 MB on Telegram, the most a bot can download; 50 MB elsewhere) is skipped: the task text says so, and the bot replies in the thread naming the file. Audio files and voice notes are transcribed into the task text when transcription is configured (see [Voice notes](#voice-notes)), and the audio stays attached.
 6. **Relay.** When a task ends (completed, failed or cancelled), a database trigger records a relay obligation. A watcher posts the task output to the thread and marks the row delivered. Lead follow-up tasks on the same thread are relayed too, so delegated results reach the user. When a Lead task is resumed after a shutdown or a crash, the resume task relays the final answer. A worker task, or its resume, does not relay: its result reaches the thread through the Lead follow-up. A task that calls `defer-task` posts nothing when it defers; its wake-up task keeps the chat thread and relays the real answer. `/status`, `/cancel`, steering and follow-ups treat that wake-up as the thread's chat task. Only the deferring agent's own wake-up keeps the thread: a delegated worker's deferral, or one re-targeted to another agent, wakes up outside the chat, and its result still reaches the thread through the Lead follow-up. Only the deferring agent or a lead can change a deferral's schedule. A failed post retries with backoff, up to 10 minutes between tries. After 24 hours the swarm stops and records the last error. Delivery is at least once: a crash between the post and the record can send a message twice.
 7. **Typing.** The bot shows the typing indicator from the first buffered message until it posts the reply. The indicator stops when the flush creates no task, and it stops after 15 minutes at most.
-8. **Reactions (Telegram).** The ask shows the task state as one reaction that changes: 👀 when the bot takes the message (⚡ for `!now`), then 👍 when the answer posts, or 👎 for a failed or cancelled task. A steering message gets ✍. A bot can set one reaction per message, and only emoji from the Bot API [`ReactionTypeEmoji`](https://core.telegram.org/bots/api#reactiontypeemoji) list, which has no ✅ or ❌. In a batch of buffered messages, only the newest one, which the answer replies to, keeps the reaction. When the flush creates no task, the reactions are removed. A reaction the platform refuses, such as a `400 REACTION_INVALID` in a group whose admins limit reactions, is logged and never blocks the answer or the task.
+8. **Reactions (Telegram).** The ask shows the task state as one reaction that changes: 👀 when the bot takes the message (⚡ for `!now`), then 👍 when the answer posts, or 👎 for a failed or cancelled task. A steering message gets ✍. Each emoji is configurable; see [Telegram reactions](#telegram-reactions). A bot can set one reaction per message, and only emoji from the Bot API [`ReactionTypeEmoji`](https://core.telegram.org/bots/api#reactiontypeemoji) list, which has no ✅ or ❌. In a batch of buffered messages, only the newest one, which the answer replies to, keeps the reaction. When the flush creates no task, the reactions are removed. A reaction the platform refuses, such as a `400 REACTION_INVALID` in a group whose admins limit reactions, is logged and never blocks the answer or the task.
 
    **Rocket.Chat acceptance receipts.** Configured Rocket.Chat bots attempt one 👀 on the newest message of an admitted batch (⚡ for `!now`), after at least one task is created. Accepted steering and successful, non-skipped workflow dispatch also get a receipt. It is persistent evidence of acceptance, not an active-work indicator, proof every broadcast target was admitted, an access check, or a success verdict. No ✍/👍/👎 lifecycle, reaction removal, broadcast aggregation or task metadata is added. Human and existing bot reactions are left alone. Text steering acknowledgements stay enabled as before.
 
@@ -317,13 +322,49 @@ The adapter verifies the `token` field of each webhook payload against `webhookT
    - **Relay post.** An abandoned post keeps its claimed row, which stays pending. After the restart, the row is sent again after the normal backoff (up to 10 minutes), within the 24 hour limit. If the platform did accept the abandoned post, the user can see the message twice.
    - **Buffered messages.** Thread buffers exist only in API memory, not in the Chat SDK tables. The platform already got its webhook acknowledgement, so it does not send those messages again. If the flush runs out of time, the threads not yet turned into tasks are lost, and the log line says so.
 
-Every answer starts with a task tag: the short task id that `/status` shows and the agent name, for example `#a3f2b1c9 · Coder`. On Telegram the answer, `chat-reply` posts, and text steering acknowledgements reply to the message they answer, so the client quotes the ask. A lead follow-up, a resume and a defer wake-up reply to the original ask. If the ask was deleted, the answer still arrives, without the quote. Slack, Discord and Teams post without a reply anchor.
+Every answer starts with a task tag: the short task id that `/status` shows and the agent name, for example `#a3f2b1c9 · Coder`. On Telegram the answer, `chat-reply` posts, and text steering acknowledgements reply to the message they answer, so the client quotes the ask. A lead follow-up, a resume and a defer wake-up reply to the original ask. The agent's reply after an approval card is answered posts in the same thread too. If the ask was deleted, the answer still arrives, without the quote. Slack, Discord and Teams post without a reply anchor.
 
-Long output is split into several messages at the platform limit. On Telegram, an answer longer than 1,000 characters is collapsed: a short first paragraph stays visible, and the rest goes into a `<details>` block the reader expands. This needs Bot API 10.1 rich messages. On an older Bot API server the block markup shows as text. The relay also sends the files an agent attached to the task (with `store-progress` or an upload), after the text. Files the user sent the bot are not echoed back.
+Long output is split into several messages at the platform limit. On Telegram, an answer longer than 1,000 characters (`CHAT_SDK_TELEGRAM_FOLD_CHARS`) is collapsed: a short first paragraph stays visible, and the rest goes into a `<details>` block the reader expands. This needs Bot API 10.1 rich messages. On an older Bot API server the block markup shows as text. The relay also sends the files an agent attached to the task (with `store-progress` or an upload), after the text. Files the user sent the bot are not echoed back.
+
+### Telegram answer settings
+
+Three global config keys shape Telegram answers. Each is read when a message is posted, so a saved change applies to the next answer without a restart. The defaults keep the behavior described above.
+
+| Key | Default | Effect |
+|---|---|---|
+| `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` | `true` | `false` drops the `#a3f2b1c9 · Coder` line from answers and from [live drafts](#live-drafts-telegram). A failed or cancelled task still starts with its status line. `/status` still lists the short task ids. |
+| `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED` | `true` | `false` posts answers and `chat-reply` messages in a topic of a private chat (`telegram:<userId>:<topicId>`) as plain messages, without quoting the ask. A topic is already one conversation, so the quote adds little there. Groups and DMs without topics always quote the ask, because several answers can interleave there. |
+| `CHAT_SDK_TELEGRAM_FOLD_CHARS` | `1000` | An answer body longer than this is collapsed into `<details>` blocks. `0` never folds. 0 to 100000. |
+
+### Telegram reactions
+
+Each reaction has a global config key. An unset key uses the default.
+
+| Key | Event | Default |
+|---|---|---|
+| `CHAT_SDK_TELEGRAM_REACTION_ACCEPTED` | The bot takes a message from a mention, DM or reply. | 👀 |
+| `CHAT_SDK_TELEGRAM_REACTION_BUFFERED` | A message joins a batch that is still waiting. | 👀 |
+| `CHAT_SDK_TELEGRAM_REACTION_NOW` | A `!now` message flushes the buffer. | ⚡ |
+| `CHAT_SDK_TELEGRAM_REACTION_STEERED` | A message is accepted as steering for a running task. | ✍ |
+| `CHAT_SDK_TELEGRAM_REACTION_COMPLETED` | The answer of a completed task posts. | 👍 |
+| `CHAT_SDK_TELEGRAM_REACTION_FAILED` | The answer of a failed or cancelled task posts. | 👎 |
+
+A value must be one emoji from the Bot API [`ReactionTypeEmoji`](https://core.telegram.org/bots/api#reactiontypeemoji) list, such as 🔥, 🎉, 🤔 or 🫡. That list has no ✅ or ❌. A variation selector is dropped, so `❤️` saves as `❤`. The config API rejects any other value. A value set in the deployment environment that is not on the list falls back to the default.
+
+Save an empty value (**No icon** in **Settings → Configuration**) to turn an event's reaction off. An acceptance-stage event (`ACCEPTED`, `BUFFERED`, `NOW`, `STEERED`) then sets nothing. A terminal event (`COMPLETED`, `FAILED`) clears the bot's reaction instead, so the ask does not keep 👀 after its answer posts. A Telegram channel still gets no text steering acknowledgement when `STEERED` is off; opt in with `textAcks` as shown above. Group admins can still limit which reactions a chat allows; a refused reaction is logged and never blocks the answer.
 
 ### Telegram groups
 
 In a Telegram group or supergroup, the bot takes a message only when it is meant for the bot: it mentions the bot, it replies to one of the bot's messages, or its sender asked for the thread's task and the owner window is open. Everything else is side chatter. It neither steers the running task nor creates a task. A `swarm#<agentId>` or `swarm#all` token, or an agent channel mapping, still routes any message. A reply to the bot counts as a mention whatever `TELEGRAM_MENTION_ON_REPLY` says. DMs and other adapters' threads are unchanged.
+
+### Live drafts (Telegram)
+
+With `TELEGRAM_NATIVE_STREAMING_ENABLED=true`, a running task in a private chat shows its latest progress line as a native draft under the task tag, for the Lead and for workers it delegates to in that thread. The draft shows every line the task's progress field gets:
+
+- the agent's own `store-progress` updates;
+- tool activity the worker reports on its own, such as `📖 Reading src/app.ts` or `⚡ Run the tests`, at most every 3 s. This needs no agent action, so a draft usually appears within seconds of the first tool call.
+
+The draft is a status line, not the answer text: it does not stream the model's reply token by token. Updates go out at most every 1.5 s per chat. That limit covers the chat's topics and the next task in the same chat too. The draft is renewed every 20 s because Telegram drops it after 30 s. A draft is never a message: the final answer posts as before and replaces it. Group chats get no draft. A failed draft call stops drafts for that task only and changes nothing else. Drafts stop when the task ends in any way (completed, failed, cancelled, skipped or superseded), leaves the running state, or stores no progress for 15 minutes.
 
 ## Voice notes
 

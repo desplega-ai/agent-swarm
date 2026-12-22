@@ -181,6 +181,16 @@ async function retireUnverifiedRuntime(runtimeId: string, reason: string): Promi
   });
 }
 
+/** A pool saved since the sweep read it that would run its pods as another identity or elsewhere. */
+function poolChangedSince(snapshot: RuntimePool, current: RuntimePool | null): boolean {
+  return (
+    !current ||
+    current.identity !== snapshot.identity ||
+    current.kind !== snapshot.kind ||
+    current.placements[0] !== snapshot.placements[0]
+  );
+}
+
 export async function provisionRuntime(
   pool: RuntimePool,
   agent: Agent,
@@ -218,9 +228,11 @@ export async function provisionRuntime(
     });
     signal?.throwIfAborted();
     registerVolatileSecret(token, `runtime:${runtimeId}`);
-    const templateId = (await getResolvedConfig(agent.id)).find(
-      (c) => c.key === "TEMPLATE_ID",
-    )?.value;
+    // A worker created from an agent profile already holds its copy: a template would fill
+    // the files it leaves empty on purpose (src/http/config.ts withholds it the same way).
+    const templateId = agent.sourceAgentProfileId
+      ? undefined
+      : (await getResolvedConfig(agent.id)).find((c) => c.key === "TEMPLATE_ID")?.value;
     signal?.throwIfAborted();
     const env: Record<string, string> = {
       ...pool.env,
@@ -257,6 +269,12 @@ export async function provisionRuntime(
             ...(pool.workspace.sizeGb ? { sizeGb: pool.workspace.sizeGb } : {}),
           }
         : undefined;
+    // pool is the sweep's copy. Read again before the provider call to skip a needless runtime,
+    // and after it, because an edit can land while the call is in flight.
+    if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
+      await markRuntimeTerminated(runtimeId, "Pool changed during provision");
+      return false;
+    }
     signal?.throwIfAborted();
     const handle = await controller.provision({
       runtimeId,
@@ -269,6 +287,7 @@ export async function provisionRuntime(
       resources: pool.resources ?? undefined,
       ...(cache ? { cache } : {}),
       ...(workspace ? { workspace } : {}),
+      ...(pool.identity ? { identity: pool.identity } : {}),
       labels: {
         [RUNTIME_LABELS.runtimeId]: runtimeId,
         [RUNTIME_LABELS.poolId]: pool.id,
@@ -279,6 +298,18 @@ export async function provisionRuntime(
     if (signal?.aborted) {
       await controller.terminate(handle, "Supervisor stopped during provision");
       await markRuntimeTerminated(runtimeId, "Supervisor stopped during provision");
+      return false;
+    }
+    if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
+      const reason = "Pool changed during provision";
+      // Before the delete: the worker may already have registered and claimed a task, which goes back.
+      await recoverRuntime(runtimeId, reason);
+      try {
+        await controller.terminate(handle, reason);
+      } catch (terminateError) {
+        // The row holds no handle, so the orphan sweep deletes the pod after its grace period.
+        reportSupervisorError(terminateError);
+      }
       return false;
     }
     // Fail closed: an old remote controller drops the field and would start an ephemeral runtime.
@@ -806,7 +837,7 @@ async function reconcilePools(
       const failedAgents = new Set<string>();
       const concurrency = runtimeNumber("RUNTIME_PROVISION_CONCURRENCY", 8);
       try {
-        for (const agent of agents) {
+        poolAgents: for (const agent of agents) {
           const demand = demands.find((d) => d.agentId === agent.id)!;
           const pending = work.get(agent.id)!;
           for (let count = demand.current; count < (desired.get(agent.id) ?? 0); count++) {
@@ -826,6 +857,8 @@ async function reconcilePools(
             if (retrying && demand.provisioning > 0) break;
             const freshPool = await getRuntimePool(pool.id);
             if (!freshPool?.enabled) break;
+            // Saves a token and a runtime row per agent; provisionRuntime checks again later.
+            if (poolChangedSince(pool, freshPool)) break poolAgents;
             if (freshPool.circuitOpenUntil) {
               if (Date.parse(freshPool.circuitOpenUntil) > now.getTime()) break;
               if (

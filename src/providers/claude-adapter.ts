@@ -15,7 +15,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { deriveDefaultRoute, routeCredentialStatus, routeUnsetEnv } from "@desplega/model-routing";
+import { deriveDefaultRoute, routeCredentialStatus } from "@desplega/model-routing";
 import { type Span, trace } from "@opentelemetry/api";
 import {
   contextBoundNoteMarkerPath,
@@ -26,7 +26,11 @@ import {
   type RunStopHookSessionSummaryOpts,
   runStopHookSessionSummarySubprocess,
 } from "../hooks/hook";
-import { isClaudeBridgeEffective, resolveClaudeTransport } from "../utils/claude-transport";
+import {
+  isClaudeBridgeEffective,
+  resolveClaudeTransport,
+  withClaudeRouteEnv,
+} from "../utils/claude-transport";
 import { getContextWindowSize } from "../utils/context-window";
 import { CLAUDE_CREDENTIALS_HINT, validateClaudeCredentials } from "../utils/credentials";
 import { isEnvFlagEnabled } from "../utils/env-flag";
@@ -91,32 +95,6 @@ export function checkClaudeCredentials(env: Record<string, string | undefined>):
   const status = routeCredentialStatus(route, env);
   if (status.ready) return { ready: true, missing: [], satisfiedBy: "env" };
   return { ready: false, missing: status.missing, hint: status.hint };
-}
-
-/**
- * `env` without the credentials its claude default route does not use. On a
- * gateway or cloud route this drops `CLAUDE_CODE_OAUTH_TOKEN`: Claude Code
- * 2.1.286 sends that token as `Authorization: Bearer` to ANTHROPIC_BASE_URL
- * whenever no gateway key outranks it, and claude-bridge authenticates from it.
- *
- * Dropped keys are blanked, not deleted, so the `?? process.env` fallbacks in
- * the binary/transport resolvers cannot bring them back. On routes that leave
- * api.anthropic.com they are blanked even when `env` lacks them. Claude Code
- * treats a blank token as unset (verified on 2.1.286).
- */
-export function withClaudeRouteEnv(
-  env: Record<string, string | undefined>,
-): Record<string, string | undefined> {
-  const route = deriveDefaultRoute("claude", env);
-  if (!route) return env;
-  const firstParty = route.provider === "anthropic";
-  const unset = routeUnsetEnv("claude", route).filter((key) =>
-    firstParty ? env[key] : env[key] !== "",
-  );
-  if (unset.length === 0) return env;
-  const next = { ...env };
-  for (const key of unset) next[key] = "";
-  return next;
 }
 
 /** Task file data written to /tmp for hook to read */
@@ -805,6 +783,34 @@ export function claudeOpenRouterAttributionEnv(env: Record<string, string | unde
   return { ANTHROPIC_CUSTOM_HEADERS: [...kept, ...ours].join("\n") };
 }
 
+/**
+ * Opt-in (`CLAUDE_PROMPT_CACHE_TTL_DYNAMIC`): ask the API which main-thread
+ * prompt cache TTL fits a session that starts now. Claude Code reads the TTL
+ * at session start only. An explicit TTL in the env beats the rule, and a
+ * failed call changes nothing: the session keeps `ENABLE_PROMPT_CACHING_1H`.
+ */
+export async function resolveDynamicPromptCacheTtl(
+  config: Pick<ProviderSessionConfig, "apiUrl" | "apiKey" | "agentId" | "taskId">,
+  env: Record<string, string | undefined>,
+): Promise<"5m" | "1h" | undefined> {
+  if (!isEnvFlagEnabled("CLAUDE_PROMPT_CACHE_TTL_DYNAMIC", false, env)) return undefined;
+  if (env.CLAUDE_CODE_PROMPT_CACHE_TTL || env.FORCE_PROMPT_CACHING_5M) return undefined;
+  try {
+    const response = await fetch(
+      `${config.apiUrl}/api/agents/${encodeURIComponent(config.agentId)}/prompt-cache-ttl?taskId=${encodeURIComponent(config.taskId)}`,
+      {
+        headers: { Authorization: `Bearer ${config.apiKey}`, "X-Agent-ID": config.agentId },
+        signal: AbortSignal.timeout(5_000),
+      },
+    );
+    if (!response.ok) return undefined;
+    const { ttl } = (await response.json()) as { ttl?: unknown };
+    return ttl === "5m" || ttl === "1h" ? ttl : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildClaudeSessionEnvironment(
   config: ProviderSessionConfig,
   model: string,
@@ -817,6 +823,8 @@ export function buildClaudeSessionEnvironment(
   return {
     env: {
       ENABLE_PROMPT_CACHING_1H: "1",
+      // Sub-agent calls run in short bursts, so the cheaper 5m write pays off; env or swarm_config wins.
+      CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: "5m",
       ...sourceEnv,
       ...claudeOpenRouterAttributionEnv(sourceEnv),
       ...buildClaudeCodeRuntimeEnv(sourceEnv),
@@ -1400,16 +1408,28 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     const model = config.model || "opus";
 
+    const cacheTtl = await resolveDynamicPromptCacheTtl(config, config.env || process.env);
+    if (cacheTtl) {
+      console.log(`\x1b[2m[claude]\x1b[0m Prompt cache TTL for this session: ${cacheTtl}`);
+    }
     const sourceEnv = withClaudeRouteEnv(config.env || process.env);
     const sessionConfig: ProviderSessionConfig = {
       ...config,
+      ...(cacheTtl
+        ? {
+            env: {
+              ...(config.env || process.env),
+              CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTtl,
+            } as Record<string, string>,
+          }
+        : {}),
       prompt: await resolveClaudePrompt(
         config.prompt,
         process.env.HOME ?? homedir(),
         config.onPromptSkill,
       ),
     };
-    const transport = resolveClaudeTransport(sourceEnv);
+    const transport = resolveClaudeTransport(sourceEnv, process.env, config.additionalArgs);
     const credType = validateClaudeCredentials(sourceEnv);
     console.log(`\x1b[2m[claude]\x1b[0m Using credential: ${credType}`);
 

@@ -16,14 +16,17 @@ export interface SubscriptionPlan {
   id: string;
   label: string;
   /** Credential pool var the plan applies to. */
-  keyType: "CLAUDE_CODE_OAUTH_TOKEN" | "CODEX_OAUTH" | "ANTIGRAVITY_OAUTH";
+  keyType: "CLAUDE_CODE_OAUTH_TOKEN" | "CODEX_OAUTH" | "ANTIGRAVITY_OAUTH" | "GROK_BUILD_API_KEY";
   /** Monthly list price in USD, billed monthly. */
   monthlyUsd: number;
   /** Model families the plan cannot run. Absent means the plan runs every family. */
   excludedModelFamilies?: readonly ModelFamily[];
 }
 
-/** List prices from claude.com/pricing, chatgpt.com/pricing, and antigravity.google, checked 2026-12-06. */
+/**
+ * List prices from claude.com/pricing, chatgpt.com/pricing, and antigravity.google, checked 2026-12-06.
+ * Grok Build prices from docs.grok.com (X Subscription and legacy Cursor plans), checked 2026-12-22.
+ */
 export const SUBSCRIPTION_PLANS_CHECKED_AT = "2026-12-06";
 
 export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
@@ -102,6 +105,28 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
     keyType: "ANTIGRAVITY_OAUTH",
     monthlyUsd: 60,
   },
+  { id: "x_plus", label: "X Subscription Plus", keyType: "GROK_BUILD_API_KEY", monthlyUsd: 8 },
+  {
+    id: "x_premium",
+    label: "X Subscription Premium",
+    keyType: "GROK_BUILD_API_KEY",
+    monthlyUsd: 30,
+  },
+  { id: "x_super", label: "X Subscription Super", keyType: "GROK_BUILD_API_KEY", monthlyUsd: 100 },
+  { id: "x_ultra", label: "X Subscription Ultra", keyType: "GROK_BUILD_API_KEY", monthlyUsd: 200 },
+  { id: "cursor_pro", label: "Cursor Pro (legacy)", keyType: "GROK_BUILD_API_KEY", monthlyUsd: 20 },
+  {
+    id: "cursor_pro_plus",
+    label: "Cursor Pro+ (legacy)",
+    keyType: "GROK_BUILD_API_KEY",
+    monthlyUsd: 60,
+  },
+  {
+    id: "cursor_ultra",
+    label: "Cursor Ultra (legacy)",
+    keyType: "GROK_BUILD_API_KEY",
+    monthlyUsd: 200,
+  },
 ];
 
 /** Credential types billed as a flat subscription rather than per token. */
@@ -109,6 +134,7 @@ export const SUBSCRIPTION_KEY_TYPES: readonly string[] = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CODEX_OAUTH",
   "ANTIGRAVITY_OAUTH",
+  "GROK_BUILD_API_KEY",
 ];
 
 export function isSubscriptionPlanId(id: string): boolean {

@@ -369,10 +369,11 @@ async function runScript(args: unknown, ctx: ScriptContext) {
         const name = String(m?.name ?? "");
         const content = String(m?.content ?? "");
         if (!/^[a-z0-9-]{3,90}$/.test(name) || !content.trim()) { out.memories.push({ name, status: "refused", reason: "bad name or empty" }); continue; }
-        const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [name]);
+        const notExt = `substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`;
+        const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND ${notExt}`, [name]);
         if (Number(c[0]?.n) > 0) { out.memories.push({ name, status: "exists" }); continue; }
         await ctx.swarm.memory_store({ name, content, scope: m?.scope === "agent" ? "agent" : "swarm", tags: ["dreaming-v2", runId, "trim"], intent: `dreaming-v2 ${runId} trim ${t.slot}` });
-        const c2 = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0`, [name]);
+        const c2 = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND COALESCE("chunkIndex", 0) = 0 AND ${notExt}`, [name]);
         out.memories.push({ name, status: Number(c2[0]?.n) === 1 ? "stored" : "store-unverified", fromSlot: t.slot });
       }
     } catch (e: any) {

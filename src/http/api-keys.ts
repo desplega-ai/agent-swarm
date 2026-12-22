@@ -427,6 +427,8 @@ const getAvailable = route({
         success: z.literal(true),
         availableIndices: z.array(z.number().int()),
         rejectedIndices: z.array(z.number().int()).optional(),
+        /** Rejected indices whose key is past its expiry: a worker never draws one. */
+        expiredIndices: z.array(z.number().int()),
         totalKeys: z.number().int(),
         /** Indices excluded only by an active model-scoped window block. Present only when `model` was passed. */
         modelBlockedIndices: z.array(z.number().int()).optional(),
@@ -513,6 +515,8 @@ const ApiKeyStatusSchema = z.object({
   lastAuthFailureAt: z.string().nullable(),
   lastValidationError: z.string().nullable(),
   lastValidationFailedAt: z.string().nullable(),
+  /** When the provider stops accepting the key; null when no expiry is known. */
+  expiresAt: z.string().nullable(),
   /** Derived, readable view of any rejected model-scoped window (Fable/Opus/Sonnet) on this key. */
   modelLimits: z.array(
     z.object({
@@ -1152,6 +1156,7 @@ export async function handleApiKeys(
         success: true,
         availableIndices: selected.availableIndices,
         rejectedIndices: result.rejectedIndices,
+        expiredIndices: result.expiredIndices,
         spendCappedIndices: result.spendCappedIndices,
         totalKeys,
         authFailureFence: result.authFailureFence,

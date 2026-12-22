@@ -60,6 +60,12 @@ async function resolveAgentPrincipal(
   return { kind: "agent", agentId, isLead: agent?.isLead === true };
 }
 
+/** The principal of an MCP tool call by `agentId`. Its lead flag is read live. */
+export async function agentPrincipal(agentId: string): Promise<RbacPrincipal> {
+  // A non-empty id with no registration requirement always resolves.
+  return (await resolveAgentPrincipal(agentId, null, false))!;
+}
+
 /**
  * Central resolver mapping `HttpRequestAuth` + `X-Agent-ID` to an `RbacPrincipal`
  * via an exhaustive `switch (auth.kind)`. Adding a new variant to `HttpRequestAuth`
@@ -166,8 +172,10 @@ export async function agentFirstPrincipal(
 }
 
 /**
- * The caller for a RESTRICT_WORKER_WRITES check. Call it only when the setting is on.
- * In-process MCP calls without an identity use an anonymous agent.
+ * The caller of a resource write (src/be/resources). Workflow writes resolve it on
+ * every request and pass it to the resource operation, which decides which checks
+ * apply (today only RESTRICT_WORKER_WRITES). In-process MCP calls without an
+ * identity use an anonymous agent.
  * A page session is the agent that owns the page, whoever views it: the page's code is
  * agent-authored, so a viewer's operator or user identity must not widen what it may write.
  */
@@ -193,7 +201,7 @@ export async function refuseRestrictedWrite(
   req: IncomingMessage,
   res: ServerResponse,
   agentId: string | undefined,
-  verb: "workflow.write.any" | "schedule.write.any",
+  verb: "workflow.write.any",
 ): Promise<boolean> {
   if (!workerWritesRestricted()) return false;
   const principal = await writePrincipal(getRequestAuth(req), agentId);

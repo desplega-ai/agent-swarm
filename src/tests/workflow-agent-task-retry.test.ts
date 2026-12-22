@@ -18,6 +18,7 @@ import {
 } from "../be/db";
 import {
   type AgentTask,
+  type ExecutorMeta,
   SUPERSEDED_WORKFLOW_TASK_REASON,
   type WorkflowDefinition,
   type WorkflowRunStep,
@@ -30,9 +31,14 @@ import {
   type ExecutorDependencies,
   type ExecutorResult,
 } from "../workflows/executors/base";
+import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
-import { setupWorkflowResumeListener } from "../workflows/resume";
+import {
+  cancelWorkflowRun,
+  retryFailedRun,
+  setupWorkflowResumeListener,
+} from "../workflows/resume";
 import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
 import { SUPERSEDE_RETRY_POLICY } from "../workflows/task-step-routing";
 import { interpolate } from "../workflows/template";
@@ -56,6 +62,32 @@ class NotifyStubExecutor extends BaseExecutor<
   }
 }
 
+/** Records `meta.noRunSlotWait` of each attempt. The first attempt fails. */
+class SlotProbeExecutor extends BaseExecutor<
+  typeof SlotProbeExecutor.schema,
+  typeof SlotProbeExecutor.outSchema
+> {
+  static readonly schema = z.object({});
+  static readonly outSchema = z.object({ ok: z.boolean() });
+
+  readonly type = "slot-probe";
+  readonly mode = "instant" as const;
+  readonly configSchema = SlotProbeExecutor.schema;
+  readonly outputSchema = SlotProbeExecutor.outSchema;
+  readonly attempts: Array<boolean | undefined> = [];
+
+  protected async execute(
+    _config: z.infer<typeof SlotProbeExecutor.schema>,
+    _context: Readonly<Record<string, unknown>>,
+    meta: ExecutorMeta,
+  ): Promise<ExecutorResult<z.infer<typeof SlotProbeExecutor.outSchema>>> {
+    this.attempts.push(meta.noRunSlotWait);
+    return this.attempts.length === 1
+      ? { status: "failed", error: "the first attempt fails" }
+      : { status: "success", output: { ok: true } };
+  }
+}
+
 const deps: ExecutorDependencies = {
   db: db as typeof import("../be/db"),
   eventBus: workflowEventBus,
@@ -63,6 +95,7 @@ const deps: ExecutorDependencies = {
 };
 
 let registry: ExecutorRegistry;
+let slotProbe: SlotProbeExecutor;
 let teardownResumeListener: (() => void) | undefined;
 
 beforeAll(() => {
@@ -70,6 +103,9 @@ beforeAll(() => {
   registry = new ExecutorRegistry();
   registry.register(new NotifyStubExecutor(deps));
   registry.register(new AgentTaskExecutor(deps));
+  registry.register(new PropertyMatchExecutor(deps));
+  slotProbe = new SlotProbeExecutor(deps);
+  registry.register(slotProbe);
   teardownResumeListener = setupWorkflowResumeListener(workflowEventBus, registry);
 });
 
@@ -92,6 +128,7 @@ let counter = 0;
 /** synthesize (agent-task) → done (notify); `retry` lands on the node itself. */
 async function startRun(opts: {
   retry?: WorkflowDefinition["nodes"][number]["retry"];
+  checks?: Pick<WorkflowDefinition["nodes"][number], "outputSchema" | "validation">;
   onNodeFailure?: "fail" | "continue";
 }): Promise<string> {
   counter++;
@@ -104,6 +141,7 @@ async function startRun(opts: {
           id: "synthesize",
           type: "agent-task",
           config: { template: "Synthesize" },
+          ...opts.checks,
           ...(opts.retry ? { retry: opts.retry } : {}),
           next: "done",
         },
@@ -144,6 +182,135 @@ async function waitForRedrive(stepId: string, previous: AgentTask): Promise<Agen
 }
 
 const RETRY_ONCE = { maxRetries: 1, strategy: "static" as const, baseDelayMs: 0, maxDelayMs: 0 };
+
+describe("agent-task completion checks", () => {
+  const outputSchema = { type: "object", properties: { taskOutput: { type: "object" } } };
+  const validation = {
+    executor: "property-match",
+    config: { conditions: [{ field: "synthesize.taskOutput.ok", op: "eq", value: true }] },
+    mustPass: true,
+  };
+
+  async function finish(runId: string, output: string, recovery = false) {
+    const step = await synthesizeStep(runId);
+    const task = (await getTaskByWorkflowRunStepId(step.id))!;
+    if (recovery) teardownResumeListener?.();
+    try {
+      await completeTask(task.id, output);
+      if (recovery) await recoverIncompleteRuns(registry);
+    } finally {
+      if (recovery)
+        teardownResumeListener = setupWorkflowResumeListener(workflowEventBus, registry);
+    }
+    return waitFor(async () => {
+      const run = await getWorkflowRun(runId);
+      return run?.status === "failed" || run?.status === "completed" ? run : null;
+    }, "settled run");
+  }
+
+  for (const recovery of [false, true]) {
+    test(`${recovery ? "recovery" : "live completion"} rejects an invalid taskOutput before routing`, async () => {
+      const runId = await startRun({ checks: { outputSchema } });
+      const run = await finish(runId, "hello", recovery);
+      expect(run.status).toBe("failed");
+      expect(run.error).toContain("Output schema validation failed");
+      expect(run.context).not.toHaveProperty("synthesize");
+      expect((await getWorkflowRunStepsByRunId(runId)).map((s) => s.status)).toEqual(["failed"]);
+    });
+  }
+
+  test("mandatory validation stops an invalid result", async () => {
+    const runId = await startRun({ checks: { validation } });
+    const run = await finish(runId, '{"ok":false}');
+    expect(run.status).toBe("failed");
+    expect((await synthesizeStep(runId)).error).toContain("Validation failed (mustPass)");
+    expect(await getWorkflowRunStepsByRunId(runId)).toHaveLength(1);
+  });
+
+  test("a validation retry dispatches a fresh task and validates its output", async () => {
+    const runId = await startRun({ checks: { validation: { ...validation, retry: RETRY_ONCE } } });
+    const step = await synthesizeStep(runId);
+    const first = (await getTaskByWorkflowRunStepId(step.id))!;
+    await completeTask(first.id, '{"ok":false}');
+    await waitFor(async () => (await synthesizeStep(runId)).nextRetryAt, "validation retry");
+    startRetryPoller(registry, 10);
+    await waitForRedrive(step.id, first);
+    await waitFor(async () => (await synthesizeStep(runId)).status === "waiting", "new attempt");
+    const run = await finish(runId, '{"ok":true}');
+    expect(run.status).toBe("completed");
+    expect((await synthesizeStep(runId)).retryCount).toBe(1);
+    expect(run.context).toMatchObject({ synthesize: { taskOutput: { ok: true } } });
+  });
+
+  test("an advisory validator selects only its fail port", async () => {
+    const workflow = await createWorkflow({
+      name: `advisory-task-${crypto.randomUUID()}`,
+      definition: {
+        nodes: [
+          {
+            id: "synthesize",
+            type: "agent-task",
+            config: { template: "Synthesize" },
+            validation: { ...validation, mustPass: false },
+            next: { pass: "publish", fail: "revise" },
+          },
+          { id: "publish", type: "notify", config: { channel: "swarm", template: "publish" } },
+          { id: "revise", type: "notify", config: { channel: "swarm", template: "revise" } },
+        ],
+      },
+    });
+    const runId = await startWorkflowExecution(workflow, {}, registry);
+    expect((await finish(runId, '{"ok":false}')).status).toBe("completed");
+    expect((await synthesizeStep(runId)).nextPort).toBe("fail");
+    expect((await getWorkflowRunStepsByRunId(runId)).map((s) => s.nodeId)).toEqual([
+      "synthesize",
+      "revise",
+    ]);
+  });
+
+  test("overlapping sweeps validate once and cancellation wins before settlement", async () => {
+    const runId = await startRun({ checks: { validation } });
+    const step = await synthesizeStep(runId);
+    const task = (await getTaskByWorkflowRunStepId(step.id))!;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const validator = registry.get("property-match");
+    const original = validator.run.bind(validator);
+    const check = spyOn(validator, "run").mockImplementation(async (input) => {
+      entered.resolve();
+      await release.promise;
+      return original(input);
+    });
+    teardownResumeListener?.();
+    let sweep: Promise<number> | undefined;
+    try {
+      await completeTask(task.id, '{"ok":true}');
+      sweep = recoverIncompleteRuns(registry);
+      await entered.promise;
+      await recoverIncompleteRuns(registry);
+      expect(check).toHaveBeenCalledTimes(1);
+      await cancelWorkflowRun(runId);
+    } finally {
+      release.resolve();
+      check.mockRestore();
+      teardownResumeListener = setupWorkflowResumeListener(workflowEventBus, registry);
+      await sweep;
+    }
+    expect((await getWorkflowRun(runId))?.status).toBe("cancelled");
+    expect((await getWorkflowRunStepsByRunId(runId)).map((s) => s.status)).toEqual(["cancelled"]);
+  });
+
+  test("a valid parsed object reaches the successor once", async () => {
+    const runId = await startRun({ checks: { outputSchema, validation } });
+    const run = await finish(runId, '{"ok":true}');
+    expect(run.status).toBe("completed");
+    expect(run.context).toMatchObject({ synthesize: { taskOutput: { ok: true } } });
+    expect((await getWorkflowRunStepsByRunId(runId)).map((s) => s.nodeId)).toEqual([
+      "synthesize",
+      "done",
+    ]);
+  });
+});
 
 describe("agent-task node.retry on task failure", () => {
   test("a superseded task with retry {maxRetries:1} is redriven once and the run continues", async () => {
@@ -318,6 +485,148 @@ async function waitForQueuedRetry(runId: string): Promise<WorkflowRunStep> {
   await updateWorkflowRunStep(queued.id, { nextRetryAt: new Date(Date.now() - 1).toISOString() });
   return queued;
 }
+
+describe("a queued agent-task retry when a sibling fails the run", () => {
+  async function failParallelRun(cause: "review" | "step cap" = "review") {
+    const workflow = await createWorkflow({
+      name: `parallel-retry-${crypto.randomUUID()}`,
+      definition: {
+        onNodeFailure: "fail",
+        nodes: [
+          {
+            id: "start",
+            type: "notify",
+            config: { channel: "swarm", template: "start" },
+            next: ["review", "synthesize", "quick"],
+          },
+          { id: "review", type: "agent-task", config: { template: "Review" }, next: "after" },
+          {
+            id: "synthesize",
+            type: "agent-task",
+            config: { template: "Synthesize" },
+            retry: { ...RETRY_ONCE, baseDelayMs: 60_000, maxDelayMs: 60_000 },
+            next: "after",
+          },
+          {
+            id: "quick",
+            type: "notify",
+            config: { channel: "swarm", template: "quick" },
+            next: "after",
+          },
+          { id: "after", type: "notify", config: { channel: "swarm", template: "after" } },
+        ],
+      },
+    });
+    const runId = await startWorkflowExecution(workflow, {}, registry);
+    const steps = await getWorkflowRunStepsByRunId(runId);
+    const review = steps.find((s) => s.nodeId === "review")!;
+    const synthesize = steps.find((s) => s.nodeId === "synthesize")!;
+
+    await failTask((await getTaskByWorkflowRunStepId(synthesize.id))!.id, "transient failure");
+    await waitFor(async () => (await synthesizeStep(runId)).nextRetryAt, "synthesis retry queued");
+    expect((await getWorkflowRun(runId))?.status).toBe("waiting");
+    const reviewTask = (await getTaskByWorkflowRunStepId(review.id))!;
+    const previous = process.env.WORKFLOW_MAX_STEPS_PER_RUN;
+    try {
+      if (cause === "step cap") {
+        process.env.WORKFLOW_MAX_STEPS_PER_RUN = String(steps.length);
+        await completeTask(reviewTask.id, "reviewed");
+      } else {
+        await failTask(reviewTask.id, "review failed");
+      }
+      const failed = await waitFor(async () => {
+        const run = await getWorkflowRun(runId);
+        return run?.status === "failed" ? run : null;
+      }, "run failed");
+      expect(failed.error).toContain(cause === "step cap" ? "Circuit breaker" : "review failed");
+      return { runId, synthesize, error: failed.error };
+    } finally {
+      if (previous === undefined) delete process.env.WORKFLOW_MAX_STEPS_PER_RUN;
+      else process.env.WORKFLOW_MAX_STEPS_PER_RUN = previous;
+    }
+  }
+
+  test.each(["review", "step cap"] as const)("the poller preserves a %s failure", async (cause) => {
+    const { runId, synthesize, error } = await failParallelRun(cause);
+    await updateWorkflowRunStep(synthesize.id, { nextRetryAt: new Date(0).toISOString() });
+    startRetryPoller(registry, 10);
+    await waitFor(async () => !(await synthesizeStep(runId)).nextRetryAt, "queued retry retired");
+    stopRetryPoller();
+
+    expect(await getWorkflowRun(runId)).toMatchObject({ status: "failed", error });
+    expect(await synthesizeStep(runId)).toMatchObject({
+      status: "failed",
+      error: "transient failure",
+    });
+    expect(await getTaskByWorkflowRunStepId(synthesize.id)).toBeNull();
+  });
+
+  test("an explicit run retry supersedes the queued attempt before the poller ticks", async () => {
+    const { runId, synthesize } = await failParallelRun();
+    await retryFailedRun(runId, registry);
+
+    expect((await db.getWorkflowRunStep(synthesize.id))!.nextRetryAt).toBeFalsy();
+    expect(await getTaskByWorkflowRunStepId(synthesize.id)).toBeNull();
+    const started = await getWorkflowRunStepsByRunId(runId);
+    const waiting = started.filter((s) => s.status === "waiting");
+    expect(waiting.map((s) => s.nodeId).sort()).toEqual(["review", "synthesize"]);
+    for (const step of waiting) {
+      expect((await getWorkflowRunStepsByRunId(runId)).some((s) => s.nodeId === "after")).toBe(
+        false,
+      );
+      await completeTask((await getTaskByWorkflowRunStepId(step.id))!.id, "done");
+      await waitFor(
+        async () => (await db.getWorkflowRunStep(step.id))?.status === "completed",
+        "retried step completed",
+      );
+    }
+    await waitFor(
+      async () => (await getWorkflowRun(runId))?.status === "completed",
+      "run completed",
+    );
+    const final = await getWorkflowRunStepsByRunId(runId);
+    expect(final.filter((s) => s.nodeId === "after").map((s) => s.status)).toEqual(["completed"]);
+    expect((await getWorkflowRun(runId))?.error).toBeUndefined();
+  });
+});
+
+test("a self-loop does not wait on its own unstarted step or pending manual retry", async () => {
+  const workflow = await createWorkflow({
+    name: `retry-loop-${crypto.randomUUID()}`,
+    definition: {
+      nodes: [
+        {
+          id: "start",
+          type: "notify",
+          config: { channel: "swarm", template: "start" },
+          next: "check",
+        },
+        {
+          id: "check",
+          type: "agent-task",
+          config: { template: "Check" },
+          next: { pass: "done", fail: "check" },
+        },
+        { id: "done", type: "notify", config: { channel: "swarm", template: "done" } },
+      ],
+    },
+  });
+  const runId = await startWorkflowExecution(workflow, {}, registry);
+  const waitingCheck = async () =>
+    (await getWorkflowRunStepsByRunId(runId)).find(
+      (step) => step.nodeId === "check" && step.status === "waiting",
+    );
+  const first = await waitingCheck();
+  expect(first).toBeDefined();
+  const firstTask = (await getTaskByWorkflowRunStepId(first!.id))!;
+  await failTask(firstTask.id, "check failed");
+  await waitFor(async () => (await getWorkflowRun(runId))?.status === "failed", "run failed");
+  await retryFailedRun(runId, registry);
+  const retried = await waitingCheck();
+  expect(retried).toBeDefined();
+  expect((await getTaskByWorkflowRunStepId(retried!.id))!.id).not.toBe(firstTask.id);
+  expect((await getWorkflowRun(runId))?.status).toBe("waiting");
+});
 
 describe("implicit retry for a superseded task on a node without retry", () => {
   test("a cut is redriven once after the static delay; a second cut follows onNodeFailure", async () => {
@@ -554,4 +863,24 @@ describe("recovery sweep holding a stale failed-task snapshot", () => {
   test("with retries exhausted, the stale snapshot does not route onNodeFailure", async () => {
     await raceStaleRecovery(1);
   });
+});
+
+// The retry poller is serial: a script node of an extension that it runs must never wait for a
+// run slot of the extension (`ExecutorMeta.noRunSlotWait`), or every other retry waits behind it.
+test("the retry poller runs a step with noRunSlotWait, and the first walk without it", async () => {
+  const workflow = await createWorkflow({
+    name: `slot-probe-${Date.now()}`,
+    definition: { nodes: [{ id: "probe", type: "slot-probe", config: {}, retry: RETRY_ONCE }] },
+  });
+  const runId = await startWorkflowExecution(workflow, {}, registry);
+  await waitFor(async () => {
+    const step = (await getWorkflowRunStepsByRunId(runId)).find((s) => s.nodeId === "probe");
+    return step?.status === "failed" && step.nextRetryAt != null;
+  }, "probe step queued for retry");
+  startRetryPoller(registry, 10);
+  await waitFor(
+    async () => (await getWorkflowRun(runId))?.status === "completed",
+    "run completed after the retry",
+  );
+  expect(slotProbe.attempts).toEqual([undefined, true]);
 });

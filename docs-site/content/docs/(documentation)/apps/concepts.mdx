@@ -13,6 +13,10 @@ An App definition is the versioned contract for its data and interface. The serv
 
 Models define persistent rows. A definition has up to 50 models with up to 200 columns each and up to 100 actions by default (`APPS_MAX_MODELS`, `APPS_MAX_COLUMNS_PER_MODEL`, `APPS_MAX_ACTIONS`). Each model has typed columns: `string`, `number`, `boolean`, `date`, `enum`, or `json` (any JSON value; serialized size capped at 256 KB by default, `APPS_JSON_COLUMN_MAX_BYTES`). Columns can be required, defaulted, or indexed where the kind supports it; a `json` column cannot be indexed, filtered, or sorted. The server adds identity, timestamps, and authorship fields to every row.
 
+A `ref` column links rows: `{"kind": "ref", "to": "customers"}` holds the id of a row of another model of the same app (or the same model), and `"to": "swarm:task"` holds a task id. A write is refused when the target does not exist. `onDelete` decides what deleting a target does: `restrict` (the default) refuses the delete while a row points at it, and `nullify` clears the ref (at most 10,000 rows per delete). A source-bound ref and a `swarm:task` ref take no `nullify`. A hidden ref is not checked on delete, so unhiding it is refused while one of its values names a row that is gone: pass `migration.<column>` with `{coerce: true, else: null}` to clear those. Ref columns are always indexed. Row listing (`app-rows-list`, `GET .../rows?expand=customer&backlinks=invoices.customer:5`), `app-query` and named queries (`expand`, `backlinks` in the query definition) attach the linked rows: `row.$expand.<column>` is the target row (a task expands to `{id, title, status, agentId, updatedAt}` when the caller may read it, else `{id}`), and `row.$backlinks["<model>.<via>"]` is `{rows, hasMore}` with up to `limit` rows per row (default 20, max 100).
+
+A single write can reference up to 2,000 distinct targets across all rows and columns. A read can expand up to 1,000 distinct tasks and attach up to 2,000 rows in total, counting each populated ref and each returned backlink. Backlinks share a limit of 250 index pages per request, including pages that contain stale entries. Each parent and backlink pair needs at least one page. If a request exceeds a limit, split the write or request fewer rows or links. The API returns a validation error and leaves the data unchanged.
+
 Prefer hiding a column when a field is being retired. Hiding preserves existing values and keeps rollback possible. Purging a column is an explicit, irreversible migration and should be reserved for data that really must be removed.
 
 ## Named queries
@@ -28,6 +32,20 @@ An App can declare up to 20 named actions:
 - **`task`** dispatches a prompt to the swarm. Invocation input is appended as context, so a table row can travel with the task.
 - **`script`** runs a saved script with definition defaults plus invocation input.
 - **`sync`** refreshes all or a selected subset of the App's external sources.
+
+Any action may declare typed input. `params` names each input field with a kind (`string`, `number`, `boolean`, `date`, `enum` with `enum` values, or `ref` with `to`, a model of the app or `swarm:task`) and `required`; an input key it does not name is refused, and a `ref` must name a row or task that exists. `validate` is a `wait`-node filter over `{input, caller}`: an object of dot paths compared for equality, or a `(payload) => boolean` source of at most 2 KB. A call that fails either check answers `400 {"error": "invalid action input", "issues": [...]}` and runs nothing. An action without `params` takes free-form input, as before.
+
+```json
+"close_issue": {
+  "kind": "script",
+  "scriptId": "<uuid>",
+  "params": {
+    "issue": { "kind": "ref", "to": "issues", "required": true },
+    "reason": { "kind": "string", "required": true }
+  },
+  "validate": "(payload) => payload.input.reason.length >= 5"
+}
+```
 
 Pages invoke these through `app.action`. A `task` action also accepts an optional `parentTaskId`, which chains the new task under an existing one. The caller needs the same parent access as `POST /api/tasks`, and `script` or `sync` actions reject the field. Built-in interface actions also create, update, or delete rows; refresh queries; and navigate between App pages.
 

@@ -201,6 +201,7 @@ export type WorkflowColumnUpdate = {
   vcsRepo?: string | null;
   updatedBy?: string | null;
   updatedByAgentId?: string | null;
+  createdByAgentId?: string | null;
 };
 
 /** `listWorkflows` filters, values already normalized by the caller. */
@@ -232,6 +233,8 @@ export type NewWorkflowRun = {
   sourceStepId: string | null;
   principal: string | null;
   scheduleId?: string | null;
+  /** JSON array, the ontology origin chain (migration 456). Server-set only. */
+  originChain?: string | null;
 };
 
 /** Columns a run update may set. `undefined` leaves a column unchanged. */
@@ -296,6 +299,7 @@ export type ApprovalRequestRow = {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: string | null;
+  createdByAgentId: string | null;
   created_by: string | null;
   updated_by?: string | null;
   createdAt: string;
@@ -314,6 +318,7 @@ export type ApprovalRequestSummaryRow = {
   resolvedAt: string | null;
   timeoutSeconds: number | null;
   expiresAt: string | null;
+  createdByAgentId: string | null;
   created_by: string | null;
   createdAt: string;
   updatedAt: string;
@@ -334,6 +339,7 @@ export type NewApprovalRequest = {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: string | null;
+  createdByAgentId?: string | null;
   createdBy: string | null;
   now: string;
 };
@@ -438,6 +444,14 @@ export interface WorkflowsRepository {
   getRunPrincipal(
     runId: string,
   ): Promise<{ principal: string | null; triggeredByAgentId: string | null } | null>;
+  /** The run's `originChain` JSON text, or null. */
+  getRunOriginChain(runId: string): Promise<string | null>;
+  /** Event-triggered runs of the workflow started at or after `since`, skipped runs excluded. */
+  countEventRunsSince(workflowId: string, since: string): Promise<number>;
+  /** Runs in progress (running or waiting) whose `triggeredByAgentId` starts with `prefix`. */
+  countActiveRunsStartedBy(prefix: string): Promise<number>;
+  /** Runs in progress (running or waiting) of the workflow named `name`, newest first. */
+  listActiveRunTriggers(name: string): Promise<{ id: string; triggerData: string | null }[]>;
   /** The run without `context`. */
   getRunSummary(id: string): Promise<WorkflowRunRow | null>;
   /** Summary rows of the given runs, ordered by id. */
@@ -760,7 +774,7 @@ export interface WorkflowsRepository {
   listPendingEventWaitNames(): Promise<string[]>;
   /** Pending event waits on `eventName` (of `runId` when given), in insertion order. */
   listPendingWaitsByEvent(eventName: string, runId?: string): Promise<WaitStateRow[]>;
-  /** pending → `status`. Null when the wait was not pending. */
+  /** pending → `status`. Null if already resolved or a live run's timer step is still running. */
   resolveWaitState(
     id: string,
     status: string,
@@ -833,6 +847,37 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<{ principal: string | null; triggeredByAgentId: string | null }>(
       sql`SELECT principal, "triggeredByAgentId" FROM workflow_runs WHERE id = ${runId}`,
     );
+  }
+
+  async getRunOriginChain(runId: string): Promise<string | null> {
+    const row = await this.db.get<{ originChain: string | null }>(
+      sql`SELECT "originChain" FROM workflow_runs WHERE id = ${runId}`,
+    );
+    return row?.originChain ?? null;
+  }
+
+  async countActiveRunsStartedBy(prefix: string): Promise<number> {
+    const row = await this.db.get<{ n: number | string }>(sql`
+      SELECT COUNT(*) AS n FROM workflow_runs
+       WHERE status IN ('running', 'waiting') AND "triggeredByAgentId" LIKE ${`${prefix}%`}`);
+    return Number(row?.n ?? 0);
+  }
+
+  listActiveRunTriggers(name: string): Promise<{ id: string; triggerData: string | null }[]> {
+    return this.db.query<{ id: string; triggerData: string | null }>(sql`
+      SELECT r.id, r."triggerData" FROM workflow_runs r
+        JOIN workflows w ON w.id = r."workflowId"
+       WHERE w.name = ${name} AND r.status IN ('running', 'waiting')
+       ORDER BY r."startedAt" DESC, r.id DESC`);
+  }
+
+  async countEventRunsSince(workflowId: string, since: string): Promise<number> {
+    // idx_workflow_runs_workflow_started (migration 175) serves the range.
+    const row = await this.db.get<{ n: number | string }>(sql`
+      SELECT COUNT(*) AS n FROM workflow_runs
+       WHERE "workflowId" = ${workflowId} AND "startedAt" >= ${since}
+         AND "triggerType" = 'event' AND status != 'skipped'`);
+    return Number(row?.n ?? 0);
   }
 
   getRunSummary(id: string): Promise<WorkflowRunRow | null> {
@@ -1246,6 +1291,8 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     if (u.updatedBy !== undefined) sets.push(sql`updated_by = ${u.updatedBy}`);
     if (u.updatedByAgentId !== undefined)
       sets.push(sql`"updatedByAgentId" = ${u.updatedByAgentId}`);
+    if (u.createdByAgentId !== undefined)
+      sets.push(sql`"createdByAgentId" = ${u.createdByAgentId}`);
     sets.push(sql`"lastUpdatedAt" = ${now}`);
     return this.db.get<WorkflowRow>(
       sql`UPDATE workflows SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id} RETURNING *`,
@@ -1281,10 +1328,11 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<WorkflowRunRow>(sql`
       INSERT INTO workflow_runs (id, "workflowId", "triggerType", "startedAt", "triggerData",
         created_by, "parentStepId", "parentStepAttempt", "triggeredByAgentId", "definitionHash",
-        "sourceStepId", principal, "scheduleId")
+        "sourceStepId", principal, "scheduleId", "originChain")
       VALUES (${r.id}, ${r.workflowId}, ${r.triggerType}, ${r.startedAt}, ${jsonText(r.triggerData)},
         ${r.createdBy}, ${r.parentStepId}, ${r.parentStepAttempt}, ${r.triggeredByAgentId},
-        ${r.definitionHash}, ${r.sourceStepId}, ${r.principal}, ${r.scheduleId ?? null})
+        ${r.definitionHash}, ${r.sourceStepId}, ${r.principal}, ${r.scheduleId ?? null},
+        ${r.originChain ?? null})
       RETURNING *`);
   }
 
@@ -1468,11 +1516,11 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       INSERT INTO approval_requests
         (id, title, questions, "workflowRunId", "workflowRunStepId", "sourceTaskId",
          approvers, status, "resolutionReason", "resolvedAt", "timeoutSeconds", "expiresAt",
-         "notificationChannels", created_by, "createdAt", "updatedAt")
+         "notificationChannels", "createdByAgentId", created_by, "createdAt", "updatedAt")
       VALUES (${a.id}, ${a.title}, ${jsonText(a.questions)}, ${a.workflowRunId}, ${a.workflowRunStepId},
         ${a.sourceTaskId}, ${jsonText(a.approvers)}, ${a.status}, ${a.resolutionReason}, ${a.resolvedAt},
-        ${a.timeoutSeconds}, ${a.expiresAt}, ${jsonText(a.notificationChannels)}, ${a.createdBy}, ${a.now},
-        ${a.now})
+        ${a.timeoutSeconds}, ${a.expiresAt}, ${jsonText(a.notificationChannels)}, ${a.createdByAgentId ?? null},
+        ${a.createdBy}, ${a.now}, ${a.now})
       RETURNING *`);
   }
 
@@ -1758,10 +1806,19 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     firedPayload: string | null,
     now: string,
   ): Promise<WaitStateRow | null> {
+    // Defer a timer only while parkRunningStep can still park its step.
+    // A sibling can fail the run and leave the step running indefinitely.
+    // Event signals cannot be polled again, so always record them.
     return this.db.get<WaitStateRow>(sql`
       UPDATE wait_states
          SET status = ${status}, "firedPayload" = ${jsonText(firedPayload)}, "resolvedAt" = ${now}, "updatedAt" = ${now}
        WHERE id = ${id} AND status = 'pending'
+         AND (mode <> 'time' OR NOT EXISTS (
+           SELECT 1 FROM workflow_run_steps s
+           JOIN workflow_runs r ON r.id = s."runId"
+            WHERE s.id = wait_states."workflowRunStepId" AND s.status = 'running'
+              AND r.id = wait_states."workflowRunId" AND r.status IN ('running', 'waiting')
+         ))
        RETURNING *`);
   }
 

@@ -2,7 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getWorkflowRun, getWorkflowRunStepsByRunId } from "@/be/db";
 import { getWorkflowRunStepsSlimByRunId, getWorkflowRunSummary } from "@/be/db/workflow-runs";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionOwnsRun, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 const STEP_VALUE_CAP = 400;
 
@@ -59,8 +66,12 @@ export const registerGetWorkflowRunTool = (server: McpServer) => {
         steps: z.array(z.unknown()).optional(),
       }),
     },
-    async ({ id, fields }) => {
+    async ({ id, fields }, requestInfo) => {
       try {
+        const extension = requestExtension(requestInfo);
+        if (extension && !(await extensionOwnsRun(extension, id))) {
+          return outOfScope("workflow run", id);
+        }
         // Display view: the scrubbed context and step outputs, never replay state.
         const slim = fields === "slim";
         const run = slim ? await getWorkflowRunSummary(id) : await getWorkflowRun(id, "display");

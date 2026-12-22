@@ -17,7 +17,7 @@
  */
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { type LucideIcon, Pin, Plus, X } from "lucide-react";
+import { CopyX, type LucideIcon, Pin, Plus, SquareX, X } from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -138,9 +138,12 @@ function TabItem({
   paneActive,
   draggable,
   move,
+  canCloseOthers,
   onFocusTab,
   onCloseTab,
   onCloseKey,
+  onCloseOthersKey,
+  onCloseAllKey,
 }: {
   tab: string;
   view: string | null;
@@ -154,10 +157,14 @@ function TabItem({
   draggable: boolean;
   /** The move to the other pane, when this strip offers one. */
   move?: TabMove;
+  /** Whether the strip has at least one other closable tab. */
+  canCloseOthers: boolean;
   onFocusTab: (tab: string) => void;
   onCloseTab: (tab: string) => void;
   /** Delete or Backspace on the tab: closes it and keeps the focus in the strip. */
   onCloseKey: (tab: string) => void;
+  onCloseOthersKey: (tab: string) => void;
+  onCloseAllKey: () => void;
 }) {
   // The focused tab's pane polls the session already: the tab adds no timer of its own.
   const info = useTabInfo(tab, view, selected ? "off" : "background");
@@ -212,6 +219,14 @@ function TabItem({
             data-pane-active={paneActive ? "" : undefined}
             onClick={() => onFocusTab(tab)}
             onKeyDown={onKeyDown}
+            onMouseDown={(event) => {
+              // Prevent browser autoscroll and drag sensor activation on middle-click.
+              if (event.button === 1) {
+                event.preventDefault();
+                return;
+              }
+              listeners?.onMouseDown?.(event);
+            }}
             onAuxClick={(event) => {
               if (event.button !== 1 || pinned) return;
               event.preventDefault();
@@ -320,7 +335,26 @@ function TabItem({
           }}
         >
           <X />
-          Close tab
+          Close
+        </ContextMenuItem>
+        <ContextMenuItem
+          disabled={!canCloseOthers}
+          onSelect={() => {
+            picked.current = true;
+            onCloseOthersKey(tab);
+          }}
+        >
+          <CopyX />
+          Close others
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            picked.current = true;
+            onCloseAllKey();
+          }}
+        >
+          <SquareX />
+          Close all
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -357,6 +391,8 @@ export function TabStrip({
   draggable,
   onFocusTab,
   onCloseTab,
+  onCloseOtherTabs,
+  onCloseAllTabs,
   onNewSession,
   actions,
   move,
@@ -379,6 +415,8 @@ export function TabStrip({
   draggable: boolean;
   onFocusTab: (tab: string) => void;
   onCloseTab: (tab: string) => void;
+  onCloseOtherTabs: (tab: string) => void;
+  onCloseAllTabs: () => void;
   /** "+": a New session tab in this pane. */
   onNewSession?: () => void;
   /** Pane buttons on the right of the strip. */
@@ -403,6 +441,17 @@ export function TabStrip({
     },
     [onCloseTab],
   );
+  const closeOthersFromKeys = useCallback(
+    (tab: string) => {
+      refocus.current = true;
+      onCloseOtherTabs(tab);
+    },
+    [onCloseOtherTabs],
+  );
+  const closeAllFromKeys = useCallback(() => {
+    refocus.current = true;
+    onCloseAllTabs();
+  }, [onCloseAllTabs]);
   const measure = useCallback(() => {
     const list = listRef.current;
     if (!list) return;
@@ -509,9 +558,12 @@ export function TabStrip({
               paneActive={paneActive}
               draggable={draggable && tab !== OVERVIEW_TAB}
               move={move}
+              canCloseOthers={tabs.some((other) => other !== tab && other !== OVERVIEW_TAB)}
               onFocusTab={onFocusTab}
               onCloseTab={onCloseTab}
               onCloseKey={closeFromKeys}
+              onCloseOthersKey={closeOthersFromKeys}
+              onCloseAllKey={closeAllFromKeys}
             />
           ))}
           {tail.isOver ? (

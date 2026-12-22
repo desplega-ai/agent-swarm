@@ -76,6 +76,21 @@ describe("Bitbucket Cloud URL helpers", () => {
     expect(bitbucketFullName("https://gitlab.com/group/project")).toBeNull();
   });
 
+  test("returns null for malformed percent-encoding", () => {
+    expect(parseBitbucketRepoUrl("https://bitbucket.org/ws%/my-repo")).toBeNull();
+    expect(parseBitbucketRepoUrl("https://bitbucket.org/my-ws/repo%zz")).toBeNull();
+    expect(parseBitbucketRepoUrl("https://bitbucket.org/%E0%A4%A/my-repo")).toBeNull();
+    expect(bitbucketFullName("https://bitbucket.org/ws%/my-repo")).toBeNull();
+  });
+
+  test("still decodes valid percent-encoding", () => {
+    expect(parseBitbucketRepoUrl("https://bitbucket.org/ws%20x/my%2Drepo")).toEqual({
+      workspace: "ws x",
+      repoSlug: "my-repo",
+    });
+    expect(bitbucketFullName("https://bitbucket.org/ws%20x/my%2Drepo")).toBe("ws x/my-repo");
+  });
+
   test("detectVcsProvider checks Bitbucket before the GitHub owner/repo fallback", () => {
     expect(detectVcsProvider("https://bitbucket.org/ws/repo")).toBe("bitbucket");
     expect(detectVcsProvider("bitbucket.org/acme/widgets")).toBe("bitbucket");

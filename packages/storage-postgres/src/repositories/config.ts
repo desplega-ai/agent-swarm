@@ -76,7 +76,7 @@ export class PostgresConfigRepository extends BaseConfigRepository {
   listAdmissionRows(filter: ApiKeyRowFilter): Promise<ApiKeyAdmissionRow[]> {
     return this.db.query<ApiKeyAdmissionRow>(sql`
       SELECT "keyIndex", "keySuffix", scope, "scopeId", status, "rateLimitWindows", plan,
-        "authFailureSeq", "lastValidationFailedAt", "spendCap"
+        "authFailureSeq", "lastValidationFailedAt", "spendCap", "expiresAt"
       FROM api_key_status
       WHERE ${apiKeyRowFilter(filter)}
       ORDER BY ${"suffixes" in filter ? sql`"keySuffix", scope, "scopeId"` : sql`status, "_rowid"`}`);

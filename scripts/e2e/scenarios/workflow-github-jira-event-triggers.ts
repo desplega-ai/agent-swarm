@@ -282,6 +282,74 @@ export const workflowGithubJiraEventTriggers: Scenario = {
           author: { accountId: "acc-bob", displayName: "Bob Roe" },
         },
       };
+      // Jira sends rich comments as ADF; emoji, status and date carry their value in `attrs`.
+      const commentedAdf = {
+        ...commented,
+        comment: {
+          ...commented.comment,
+          id: "c2",
+          body: {
+            type: "doc",
+            version: 1,
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "Looks good " },
+                  { type: "emoji", attrs: { shortName: ":thumbsup:", id: "1f44d", text: "👍" } },
+                  { type: "emoji", attrs: { shortName: ":shipit:" } },
+                  { type: "text", text: " moving to " },
+                  { type: "status", attrs: { text: "IN REVIEW", color: "blue" } },
+                  { type: "text", text: ", ship by " },
+                  { type: "date", attrs: { timestamp: "1767225600000" } },
+                  { type: "date", attrs: { timestamp: "" } },
+                ],
+              },
+            ],
+          },
+        },
+      };
+      const href = "https://example.com/repro";
+      const commentedAdfLinks = {
+        ...commented,
+        comment: {
+          ...commented.comment,
+          id: "c3",
+          body: {
+            type: "doc",
+            version: 1,
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "Repro steps are in " },
+                  { type: "text", text: "this doc", marks: [{ type: "link", attrs: { href } }] },
+                  { type: "text", text: ", also " },
+                  { type: "text", text: href, marks: [{ type: "link", attrs: { href } }] },
+                  { type: "text", text: " " },
+                  { type: "text", text: "(no url)", marks: [{ type: "link" }] },
+                ],
+              },
+              {
+                type: "taskList",
+                attrs: { localId: "l1" },
+                content: [
+                  {
+                    type: "taskItem",
+                    attrs: { localId: "t1", state: "TODO" },
+                    content: [{ type: "text", text: "Fix login" }],
+                  },
+                  {
+                    type: "taskItem",
+                    attrs: { localId: "t2", state: "DONE" },
+                    content: [{ type: "text", text: "Add test" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
       const jiraHits: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
         [d("jira-assigned"), assigned("acc-alice", "Alice Doe"), { assigned_to: "Alice Doe" }],
         [
@@ -290,6 +358,18 @@ export const workflowGithubJiraEventTriggers: Scenario = {
           { status: "Done", previous_status: "To Do" },
         ],
         [d("jira-commented"), commented, { comment: "Ship it", user_login: "Bob Roe" }],
+        [
+          d("jira-commented-adf"),
+          commentedAdf,
+          { comment: "Looks good 👍:shipit: moving to IN REVIEW, ship by 2026-01-01" },
+        ],
+        [
+          d("jira-commented-adf-links"),
+          commentedAdfLinks,
+          {
+            comment: `Repro steps are in this doc (${href}), also ${href} (no url)\n- [ ] Fix login\n- [x] Add test`,
+          },
+        ],
       ];
       const jiraMisses: Array<[string, Record<string, unknown>]> = [
         [d("jira-assigned-bob"), assigned("acc-bob", "Bob Roe")],

@@ -1,3 +1,5 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
+
 const SCHEDULE_TAG_PREFIX = "schedule:";
 const AUTOMATIC_TASK_TYPES = new Set([
   "boot-triage",
@@ -14,6 +16,7 @@ export interface MemoryGateTask {
   taskType?: string | null;
   tags?: string[] | null;
   requestedByUserId?: string | null;
+  creatorAgentId?: string | null;
   slackParticipants?: {
     people: { trust: string; newest?: boolean; asked?: boolean }[];
   } | null;
@@ -54,6 +57,8 @@ export function isAutomaticOrRecurringTaskCompletion(task: MemoryGateTask): bool
  * thread context are not senders of this task.
  */
 export function isUntrustedSenderTask(task: MemoryGateTask): boolean {
+  // An extension wrote the task text (src/tools/send-task.ts): it is never swarm knowledge.
+  if (claimsExtensionActor(task.creatorAgentId)) return true;
   const untrustedSlackSender = task.slackParticipants?.people.some(
     (person) => (person.newest || person.asked) && person.trust !== "internal",
   );

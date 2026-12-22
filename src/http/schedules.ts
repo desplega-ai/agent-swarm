@@ -1,13 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
-import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import { parseScheduleInstant } from "../be/date-utils";
 import {
-  createScheduledTask,
-  deleteScheduledTask,
   extensionAgentAssignmentError,
   getAgentById,
   getScheduledTaskById,
@@ -15,7 +13,6 @@ import {
   getScheduledTasks,
   getWorkflow,
   isExtensionAgent,
-  updateScheduledTask,
   withFavoriteFlags,
 } from "../be/db";
 import {
@@ -24,20 +21,30 @@ import {
   scheduleProfileUpdate,
   taskProfileError,
 } from "../be/db/model-profiles";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import {
-  changesScheduleTarget,
-  mergeScheduleTiming,
-  validateRecurringTiming,
-} from "../be/schedules/validate";
+  assertCanCreateSchedule,
+  assertCanUpdateSchedule,
+  createSchedule as createScheduleFor,
+  deleteSchedule as deleteScheduleFor,
+  updateSchedule as updateScheduleFor,
+} from "../be/resources/schedules";
+import { mergeScheduleTiming, validateRecurringTiming } from "../be/schedules/validate";
 import { getScript } from "../be/scripts/db";
-import { can } from "../rbac";
-import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
+import { can, type RbacPrincipal } from "../rbac";
+import {
+  calculateNextRun,
+  dispatchManualSchedule,
+  ScheduleFireBlockedError,
+} from "../scheduler/scheduler";
 import {
   AgentTaskSchema,
   AssetKeySchema,
   AutomationIntegrationIdSchema,
+  ManagedBySchema,
   ModelTierSchema,
+  type ScheduledTask,
   ScheduledTaskSchema,
   ScheduledTaskTargetTypeSchema,
   splitLegacyModelAlias,
@@ -45,9 +52,23 @@ import {
 import { getRequestAuth } from "../utils/request-auth-context";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
-import { agentFirstPrincipal, refuseRestrictedWrite, writePrincipal } from "./request-principal";
+import { agentFirstPrincipal, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { jsonError } from "./utils";
+import { jsonError, MANAGED_ASSET_CONFLICT, respondResourceError } from "./utils";
+
+/**
+ * The caller of a schedule write, as each check resolved it before the checks moved to
+ * src/be/resources/schedules.ts: with RESTRICT_WORKER_WRITES on, the write principal of
+ * the restricted-write gate. Off, the agent-first principal of the deferral and target checks.
+ */
+async function scheduleWriter(
+  req: IncomingMessage,
+  myAgentId: string | undefined,
+): Promise<RbacPrincipal> {
+  return workerWritesRestricted()
+    ? writePrincipal(getRequestAuth(req), myAgentId)
+    : agentFirstPrincipal(req, myAgentId);
+}
 
 // ─── Route Definitions ───────────────────────────────────────────────────────
 
@@ -89,7 +110,10 @@ const scheduleUpdateBodySchema = z.object({
 // and build the taskTemplate-dropping summary shape from `.shape` directly.
 
 /** Full schedule row decorated with the caller's favorite flag (full-mode `listSchedules`). */
-const scheduleWithFavoriteSchema = ScheduledTaskSchema.safeExtend({ favorite: z.boolean() });
+const scheduleWithFavoriteSchema = ScheduledTaskSchema.safeExtend({
+  favorite: z.boolean(),
+  managedBy: ManagedBySchema.optional(),
+});
 
 /**
  * `getSchedule` response: `favorite` is optional because the handler falls
@@ -99,6 +123,12 @@ const scheduleWithFavoriteSchema = ScheduledTaskSchema.safeExtend({ favorite: z.
  */
 const scheduleWithOptionalFavoriteSchema = ScheduledTaskSchema.safeExtend({
   favorite: z.boolean().optional(),
+  managedBy: ManagedBySchema.optional(),
+});
+
+/** A saved schedule (PUT, PATCH), with the extension that owns it. */
+const scheduleWithManagedBySchema = ScheduledTaskSchema.safeExtend({
+  managedBy: ManagedBySchema.optional(),
 });
 
 /** Slim list row — `taskTemplate` swapped for a bounded preview (see `ScheduledTaskSummary`). */
@@ -108,6 +138,7 @@ export const scheduleSummaryWithFavoriteSchema = z.object({
   ...scheduleShapeWithoutTemplate,
   taskTemplatePreview: z.string(),
   favorite: z.boolean(),
+  managedBy: ManagedBySchema.optional(),
 });
 
 const createSchedule = route({
@@ -151,7 +182,7 @@ const createSchedule = route({
   responses: {
     201: { description: "Schedule created", schema: ScheduledTaskSchema },
     400: { description: "Validation error" },
-    409: { description: "Duplicate name" },
+    409: { description: `Duplicate name. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: {
     ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
@@ -176,6 +207,7 @@ const runScheduleNow = route({
     },
     400: { description: "Schedule is disabled" },
     404: { description: "Schedule not found" },
+    409: { description: "An extension's pre.schedule.fire hook blocked the run" },
   },
   rbac: { permission: "schedule.run.any" },
 });
@@ -245,11 +277,11 @@ const updateSchedule = route({
   params: z.object({ id: z.string() }),
   body: scheduleUpdateBodySchema,
   responses: {
-    200: { description: "Schedule updated", schema: ScheduledTaskSchema.nullable() },
+    200: { description: "Schedule updated", schema: scheduleWithManagedBySchema.nullable() },
     400: { description: "Validation error" },
     403: { description: "Deferral or target owned by another agent" },
     404: { description: "Schedule not found" },
-    409: { description: "Duplicate name" },
+    409: { description: `Duplicate name. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: {
     ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
@@ -267,11 +299,11 @@ const patchSchedule = route({
   params: z.object({ id: z.string() }),
   body: scheduleUpdateBodySchema,
   responses: {
-    200: { description: "Schedule patched", schema: ScheduledTaskSchema.nullable() },
+    200: { description: "Schedule patched", schema: scheduleWithManagedBySchema.nullable() },
     400: { description: "Validation error" },
     403: { description: "Deferral or target owned by another agent" },
     404: { description: "Schedule not found" },
-    409: { description: "Duplicate name" },
+    409: { description: `Duplicate name. ${MANAGED_ASSET_CONFLICT}` },
   },
   rbac: {
     ungated:
@@ -289,6 +321,7 @@ const deleteSchedule = route({
   responses: {
     200: { description: "Schedule deleted", schema: z.object({ success: z.literal(true) }) },
     404: { description: "Schedule not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
@@ -326,10 +359,10 @@ export async function handleSchedules(
         ? await getScheduledTasks(filters)
         : await getScheduledTasks(filters, { slim: true });
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
-    const decoratedSchedules = await withFavoriteFlags(schedules, {
-      favoriteScope,
-      itemType: "schedule",
-    });
+    const decoratedSchedules = await withManagedBy(
+      "schedule",
+      await withFavoriteFlags(schedules, { favoriteScope, itemType: "schedule" }),
+    );
     listSchedules.respond(res, 200, {
       schedules: decoratedSchedules,
       count: decoratedSchedules.length,
@@ -340,7 +373,13 @@ export async function handleSchedules(
   if (createSchedule.match(req.method, pathSegments)) {
     const parsed = await createSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseRestrictedWrite(req, res, myAgentId, "schedule.write.any")) return true;
+    const writer = await scheduleWriter(req, myAgentId);
+    try {
+      assertCanCreateSchedule(writer, "http");
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
+    }
     const body = parsed.body;
 
     const isOneTime = body.scheduleType === "one_time";
@@ -492,38 +531,43 @@ export async function handleSchedules(
         }
       }
 
-      const schedule = await createScheduledTask({
-        key,
-        name: body.name,
-        description: body.description,
-        cronExpression: body.cronExpression,
-        intervalMs: body.intervalMs,
-        taskTemplate: body.taskTemplate,
-        taskType: body.taskType,
-        tags: body.tags,
-        priority: body.priority,
-        targetAgentId: body.targetAgentId,
-        enabled: body.enabled,
-        nextRunAt,
-        timezone: body.timezone,
-        ...splitLegacyModelAlias({ model: body.model, modelTier: body.modelTier }),
-        profile: body.profile?.trim() || undefined,
-        modelGroup: body.modelGroup?.trim() || undefined,
-        scheduleType: body.scheduleType,
-        targetType: body.targetType,
-        workflowId: body.workflowId,
-        scriptName: body.scriptName,
-        scriptArgs: body.scriptArgs,
-        params: body.params,
-        requiredParams: body.requiredParams,
-        requires: body.requires,
-        createdByAgentId: myAgentId,
-        // Not the audit header: a schedule fires its tasks as requested by created_by.
-        createdBy: trustedUserId ?? undefined,
-      });
+      const schedule = await createScheduleFor(
+        writer,
+        {
+          key,
+          name: body.name,
+          description: body.description,
+          cronExpression: body.cronExpression,
+          intervalMs: body.intervalMs,
+          taskTemplate: body.taskTemplate,
+          taskType: body.taskType,
+          tags: body.tags,
+          priority: body.priority,
+          targetAgentId: body.targetAgentId,
+          enabled: body.enabled,
+          nextRunAt,
+          timezone: body.timezone,
+          ...splitLegacyModelAlias({ model: body.model, modelTier: body.modelTier }),
+          profile: body.profile?.trim() || undefined,
+          modelGroup: body.modelGroup?.trim() || undefined,
+          scheduleType: body.scheduleType,
+          targetType: body.targetType,
+          workflowId: body.workflowId,
+          scriptName: body.scriptName,
+          scriptArgs: body.scriptArgs,
+          params: body.params,
+          requiredParams: body.requiredParams,
+          requires: body.requires,
+          createdByAgentId: myAgentId,
+          // Not the audit header: a schedule fires its tasks as requested by created_by.
+          createdBy: trustedUserId ?? undefined,
+        },
+        { source: "http" },
+      );
 
       createSchedule.respond(res, 201, schedule);
     } catch (error) {
+      if (respondResourceError(res, error)) return true;
       // The profile or group was deleted between taskProfileError and the insert.
       if (modelGroupRefError(error)) {
         jsonError(res, `Unknown model group "${body.modelGroup}".`, 400);
@@ -582,6 +626,10 @@ export async function handleSchedules(
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
       runScheduleNow.respond(res, 200, { schedule: updatedSchedule, workflowRunIds, task });
     } catch (error) {
+      if (error instanceof ScheduleFireBlockedError) {
+        jsonError(res, error.message, 409);
+        return true;
+      }
       jsonError(res, error instanceof Error ? error.message : "Failed to run schedule", 500);
     }
     return true;
@@ -602,7 +650,7 @@ export async function handleSchedules(
       favoriteScope,
       itemType: "schedule",
     });
-    getSchedule.respond(res, 200, decorated ?? schedule);
+    getSchedule.respond(res, 200, await oneWithManagedBy("schedule", decorated ?? schedule));
     return true;
   }
 
@@ -636,58 +684,12 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    if (workerWritesRestricted()) {
-      const writer = await writePrincipal(getRequestAuth(req), myAgentId);
-      if (!canWriteSchedule(writer, existing, "http", parsed.body)) {
-        jsonError(
-          res,
-          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          403,
-        );
-        return true;
-      }
-    } else if (existing.taskType === "deferred") {
-      // A deferral continues its owner's task, in that task's chat thread when
-      // it has one (src/scheduler/schedule-task.ts). An agent may change it only
-      // as its owner or a lead, as in the patch-schedule and update-schedule tools.
-      const principal = await agentFirstPrincipal(req, myAgentId);
-      if (
-        principal.kind === "agent" &&
-        !can({
-          principal,
-          verb: "schedule.deferral.update.any",
-          resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
-          source: "http",
-        }).allow
-      ) {
-        jsonError(
-          res,
-          `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`,
-          403,
-        );
-        return true;
-      }
-    }
-    // A schedule fires as its creator. An agent may change what it runs only
-    // as its creator or a lead, as in the patch-schedule and update-schedule tools.
-    if (changesScheduleTarget(existing, parsed.body)) {
-      const principal = await agentFirstPrincipal(req, myAgentId);
-      if (
-        principal.kind === "agent" &&
-        !can({
-          principal,
-          verb: "schedule.target.update.any",
-          resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
-          source: "http",
-        }).allow
-      ) {
-        jsonError(
-          res,
-          `Schedule "${existing.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName, scriptArgs or params.`,
-          403,
-        );
-        return true;
-      }
+    const writer = await scheduleWriter(req, myAgentId);
+    try {
+      assertCanUpdateSchedule(writer, existing, parsed.body, "http");
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
     }
     // A move to another agent re-judges the stored model against the new harness.
     const agentChanged =
@@ -746,18 +748,14 @@ export async function handleSchedules(
 
     // Validate merged timing state — catches cases where one side is null in the DB
     // and the patch nulls the other, which the schema-level check cannot see.
-    if (existing.scheduleType !== "one_time") {
-      const timing = mergeScheduleTiming(
-        {
-          cronExpression: existing.cronExpression ?? null,
-          intervalMs: existing.intervalMs ?? null,
-        },
-        { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-      );
-      if (validateRecurringTiming(timing)) {
-        jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
-        return true;
-      }
+    const previousTiming = {
+      cronExpression: existing.cronExpression ?? null,
+      intervalMs: existing.intervalMs ?? null,
+    };
+    const timing = mergeScheduleTiming(previousTiming, parsed.body);
+    if (existing.scheduleType !== "one_time" && validateRecurringTiming(timing)) {
+      jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
+      return true;
     }
 
     if (parsed.body.cronExpression) {
@@ -848,18 +846,12 @@ export async function handleSchedules(
         // paused snapshot could otherwise clear a concurrent resume's next run.
         body.nextRunAt = parsed.body.enabled === false ? null : undefined;
       } else if (
-        parsed.body.cronExpression !== undefined ||
-        parsed.body.intervalMs !== undefined ||
+        // The dashboard restates both fields even when only the description changed.
+        timing.mergedCron !== previousTiming.cronExpression ||
+        timing.mergedInterval !== previousTiming.intervalMs ||
         cronTimezoneChanged ||
         (parsed.body.enabled === true && !existing.enabled)
       ) {
-        const timing = mergeScheduleTiming(
-          {
-            cronExpression: existing.cronExpression ?? null,
-            intervalMs: existing.intervalMs ?? null,
-          },
-          { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-        );
         if (timing.mergedCron || timing.mergedInterval) {
           try {
             body.nextRunAt = calculateNextRun({
@@ -884,10 +876,11 @@ export async function handleSchedules(
     // never left over from an earlier writer.
     body.updatedBy = await resolveHttpAuditUserId(req, myAgentId);
     body.updatedByAgentId = myAgentId ?? null;
-    let schedule: Awaited<ReturnType<typeof updateScheduledTask>>;
+    let schedule: ScheduledTask;
     try {
-      schedule = await updateScheduledTask(parsed.params.id, body);
+      schedule = await updateScheduleFor(writer, parsed.params.id, body, { source: "http" });
     } catch (error) {
+      if (respondResourceError(res, error)) return true;
       // The profile or group was deleted between scheduleProfileUpdate and the write.
       if (modelGroupRefError(error)) {
         jsonError(res, `Unknown model group "${body.modelGroup}".`, 400);
@@ -897,36 +890,21 @@ export async function handleSchedules(
       jsonError(res, `Unknown model profile "${body.profile}".`, 400);
       return true;
     }
-    routeHandle.respond(res, 200, schedule);
+    routeHandle.respond(res, 200, await oneWithManagedBy("schedule", schedule));
     return true;
   }
 
   if (deleteSchedule.match(req.method, pathSegments)) {
     const parsed = await deleteSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (workerWritesRestricted()) {
-      const principal = await writePrincipal(getRequestAuth(req), myAgentId);
-      const existing = await getScheduledTaskById(parsed.params.id);
-      if (!existing) {
-        jsonError(res, "Schedule not found", 404);
-        return true;
-      }
-      if (!canWriteSchedule(principal, existing, "http")) {
-        jsonError(
-          res,
-          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          403,
-        );
-        return true;
-      }
+    try {
+      await deleteScheduleFor(await scheduleWriter(req, myAgentId), parsed.params.id, {
+        source: "http",
+      });
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
     }
-    const deleted = await deleteScheduledTask(parsed.params.id);
-
-    if (!deleted) {
-      jsonError(res, "Schedule not found", 404);
-      return true;
-    }
-
     deleteSchedule.respond(res, 200, { success: true });
     return true;
   }

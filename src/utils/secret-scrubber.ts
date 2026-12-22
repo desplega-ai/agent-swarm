@@ -63,8 +63,9 @@ import { GITLEAKS_RULES } from "./secret-rules.generated";
  * v17 = pass 1 takes the longest known value at every start and merges
  * overlapping hits into one marker, so a value that overlaps another one no
  * longer leaves the other's tail behind.
+ * v18 = pass 2 redacts extension run credentials (`aseext_` and 64 hex).
  */
-export const SCRUBBER_RULES_VERSION = 17;
+export const SCRUBBER_RULES_VERSION = 18;
 
 /** Env-var names that are always considered secrets, even without suffix hints. */
 const SENSITIVE_KEY_EXACT = new Set<string>([
@@ -578,6 +579,12 @@ const TOKEN_REGEXES: ReadonlyArray<{ name: string; lits: string[]; re: RegExp }>
     name: "acp_session_token",
     lits: ["aseph_"],
     re: new RegExp(String.raw`${TB}aseph_[A-Za-z0-9]{20,}\b`, "g"),
+  },
+  // Extension run credentials (`aseext_` and 32 random bytes in hex, src/extensions/principal.ts)
+  {
+    name: "extension_run_credential",
+    lits: ["aseext_"],
+    re: new RegExp(String.raw`${TB}aseext_[0-9a-f]{64}\b`, "g"),
   },
   // GitLab personal access tokens
   {
@@ -1644,6 +1651,12 @@ export function findSecretsIn(text: string): SecretFindings {
   }
 
   return { knownValues: [...knownValues].sort(), gitleaksRules: [...gitleaksRules].sort() };
+}
+
+/** Reuse one matcher for a synchronous walk over plain data. Resolve it
+ * again on the next call so newly registered secrets take effect. */
+export function scrubObjectWithSweep<T>(value: T): T {
+  return scrubObject(value, undefined, undefined, createSweepScrubber());
 }
 
 export function scrubObject<T>(

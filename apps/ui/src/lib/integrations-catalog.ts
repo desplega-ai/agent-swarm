@@ -139,6 +139,7 @@ export type IntegrationSpecialFlow =
   | "codex-cli"
   | "claude-managed-cli"
   | "memory-embeddings"
+  | "signoz"
   | "chat-sdk"
   | "transcription";
 
@@ -936,6 +937,19 @@ export const INTEGRATIONS: IntegrationDef[] = [
     ],
   },
 
+  // --------------------------------------------------------------- SigNoz
+  {
+    id: "signoz",
+    name: "SigNoz",
+    description: "Investigate errors and slow requests with traces, logs, and metrics from SigNoz.",
+    category: "observability",
+    iconKey: "activity",
+    logoImg: "/integration-logos/signoz.svg",
+    docsUrl: "https://docs.agent-swarm.dev/docs/integrations/signoz",
+    specialFlow: "signoz",
+    fields: [],
+  },
+
   // ------------------------------------------------------------ AgentMail
   {
     id: "agentmail",
@@ -1549,8 +1563,8 @@ export const INTEGRATIONS: IntegrationDef[] = [
         key: "MANAGED_AGENT_MODEL",
         label: "Default model",
         type: "text",
-        placeholder: "claude-sonnet-5",
-        helpText: "Optional override. Defaults to claude-sonnet-5.",
+        placeholder: "claude-sonnet-5-6",
+        helpText: "Optional override. Defaults to claude-sonnet-5-6.",
       },
     ],
   },

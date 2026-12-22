@@ -23,6 +23,7 @@ import {
 } from "@/be/memory/task-learning";
 import { getStorage } from "@/be/storage";
 import {
+  buildCitationUrl,
   CitationInputSchema,
   getTaskCitations,
   hasTaskCitationCheckRefusal,
@@ -85,6 +86,24 @@ const BLOCKED_WAITING_PATTERN =
 // Below this, two check-ins are close enough together that "blocked" reads as
 // noise and calling defer-task buys nothing over checking in again shortly.
 const BLOCKED_WAITING_MIN_ELAPSED_MS = 3 * 60 * 1000;
+
+const AGENT_FS_UPLOAD_HINT =
+  "Upload the file with `agent-fs write <path> --file <local>` and attach or cite that drive path as kind agent-fs.";
+// A citation can point at a file that lives on another drive. Copying it into
+// this drive would fork the document, so name the link form instead.
+const AGENT_FS_OTHER_DRIVE_HINT =
+  'To cite a file that lives on another drive, use kind "url" with its full link.';
+
+type AgentFsPointer = {
+  name: string;
+  path: string;
+  orgId?: string;
+  driveId?: string;
+  source: object;
+  what: string;
+  /** Extra guidance appended to a failed lookup's refusal. */
+  hint?: string;
+};
 
 /**
  * Only the assigned agent may write a task's progress, status, or artifacts
@@ -240,7 +259,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .max(20)
           .optional()
           .describe(
-            "Pointers to artifacts (no inline data: upload to agent-fs first). Accumulates across calls; de-duped by sha256 or (kind, pointer, name). agent-fs pointers are verified before the task changes.",
+            "Pointers to artifacts (no inline data: upload to agent-fs first). Accumulates across calls; de-duped by sha256 or (kind, pointer, name). agent-fs pointers must exist in the drive or the call is refused. shared-fs is a worker-volume path people cannot open: upload it with `agent-fs write <path> --file <local>` and attach kind agent-fs.",
           ),
         citations: z
           .array(CitationInputSchema)
@@ -249,7 +268,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .catch([])
           .optional()
           .describe(
-            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). A refused completion lists the problems.",
+            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). An agent-fs ref is a drive path that must exist (never a worker-disk path) or the call is refused. A refused completion lists the problems.",
           ),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
           "Optional rich card next to output. See the ui-spec skill.",
@@ -394,9 +413,28 @@ export const registerStoreProgressTool = (server: McpServer) => {
       // exact org/drive; never let the provider fall back to a personal drive.
       // Keeping the resolved scope per input also guarantees the verified pair
       // is the pair persisted below.
+      // An agent-fs citation that renders a link gets the same check: a link
+      // to a path that is not in the drive opens "File not found".
       const agentFsScopes = new Map<object, { orgId: string; driveId: string }>();
-      const agentFsAttachments = attachments?.filter((a) => a.kind === "agent-fs") ?? [];
-      if (agentFsAttachments.length > 0) {
+      const agentFsPointers: AgentFsPointer[] = [
+        ...(attachments ?? []).flatMap((a) =>
+          a.kind === "agent-fs" ? [{ ...a, source: a, what: `attachment "${a.name}"` }] : [],
+        ),
+        ...(citations ?? []).flatMap((c) =>
+          c.kind === "agent-fs" && buildCitationUrl(c)
+            ? [
+                {
+                  name: c.label ?? c.ref,
+                  path: c.ref,
+                  source: c,
+                  what: `citation ${c.index}`,
+                  hint: AGENT_FS_OTHER_DRIVE_HINT,
+                },
+              ]
+            : [],
+        ),
+      ];
+      if (agentFsPointers.length > 0) {
         // Validate the caller and target before an agent-fs lookup. Otherwise a
         // forged X-Agent-ID or unknown task could use this tool as a file-existence
         // oracle through the API-owned agent-fs credential fallback.
@@ -439,44 +477,44 @@ export const registerStoreProgressTool = (server: McpServer) => {
         });
         const apiKey = ownKey?.value?.trim();
 
-        for (const attachment of agentFsAttachments) {
-          const hasExplicitScope = Boolean(attachment.orgId || attachment.driveId);
-          const orgId = (hasExplicitScope ? attachment.orgId : defaultOrgId)?.trim();
-          const driveId = (hasExplicitScope ? attachment.driveId : defaultDriveId)?.trim();
+        for (const pointer of agentFsPointers) {
+          const hasExplicitScope = Boolean(pointer.orgId || pointer.driveId);
+          const orgId = (hasExplicitScope ? pointer.orgId : defaultOrgId)?.trim();
+          const driveId = (hasExplicitScope ? pointer.driveId : defaultDriveId)?.trim();
           if (!orgId || !driveId) {
             return toolErr(
-              `Agent-fs attachment "${attachment.name}" cannot be verified: both orgId and driveId must resolve from the attachment or the registering agent's config. No attachment was registered and task state was unchanged.`,
+              `Agent-fs ${pointer.what} cannot be verified: both orgId and driveId must resolve from the attachment or the registering agent's config. No attachment was registered and task state was unchanged.`,
             );
           }
-          agentFsScopes.set(attachment, { orgId, driveId });
+          agentFsScopes.set(pointer.source, { orgId, driveId });
         }
 
         if (!apiUrl || !apiKey) {
           return toolErr(
-            "Agent-fs attachments cannot be verified because the registering agent has no agent-fs API URL or no AGENT_FS_API_KEY of its own (agent scope). No attachment was registered and task state was unchanged.",
+            "Agent-fs attachments and citations cannot be verified because the registering agent has no agent-fs API URL or no AGENT_FS_API_KEY of its own (agent scope). No attachment was registered and task state was unchanged.",
           );
         }
 
-        const firstScope = agentFsScopes.get(agentFsAttachments[0]!);
+        const firstScope = agentFsScopes.get(agentFsPointers[0]!.source);
         if (!firstScope) {
           return toolErr("Agent-fs attachment scope resolution failed.");
         }
         const provider = new AgentFsProvider({ apiUrl, apiKey, ...firstScope });
         const verificationErrors = await Promise.all(
-          agentFsAttachments.map(async (attachment) => {
-            const scope = agentFsScopes.get(attachment);
+          agentFsPointers.map(async (pointer) => {
+            const scope = agentFsScopes.get(pointer.source);
             if (!scope) return "Agent-fs attachment scope resolution failed.";
             try {
               await provider.head({
                 taskId,
-                name: attachment.name,
-                key: attachment.path,
+                name: pointer.name,
+                key: pointer.path,
                 ...scope,
               });
               return undefined;
             } catch (error) {
               const detail = scrubSecrets(error instanceof Error ? error.message : String(error));
-              return `Agent-fs attachment "${attachment.name}" does not resolve at orgId=${scope.orgId}, driveId=${scope.driveId}, path=${attachment.path}: ${detail}.`;
+              return `Agent-fs ${pointer.what} does not resolve at orgId=${scope.orgId}, driveId=${scope.driveId}, path=${pointer.path}: ${detail}. ${AGENT_FS_UPLOAD_HINT}${pointer.hint ? ` ${pointer.hint}` : ""}`;
             }
           }),
         );
@@ -978,6 +1016,14 @@ export const registerStoreProgressTool = (server: McpServer) => {
           : []),
         ...(success && output
           ? await vcsLinkMismatchWarnings(output, `agent:${requestInfo.agentId}`)
+          : []),
+        ...(success
+          ? (attachments ?? [])
+              .filter((a) => a.kind === "shared-fs" && a.providerId !== "local-fs")
+              .map(
+                (a) =>
+                  `Attachment "${a.name}" is a shared-fs path on the worker volume: people cannot open it from Slack or the dashboard. ${AGENT_FS_UPLOAD_HINT}`,
+              )
           : []),
       ];
       return success

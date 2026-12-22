@@ -211,6 +211,11 @@ function MarkdownLink({ children, href }: { children?: ReactNode; href?: string 
   );
 }
 
+const noHtmlPluginsCache = new WeakMap<
+  ReturnType<typeof useSwarmLinkPlugins>,
+  ReturnType<typeof useSwarmLinkPlugins>
+>();
+
 /**
  * Markdown renderer used across the app. Wraps Streamdown with:
  *   - Auto JSON detection (raw JSON input is reflowed into a fenced ```json block).
@@ -253,13 +258,17 @@ export function MarkdownView({
         ? normalizeNewlines(text)
         : text;
   const linkPlugins = useSwarmLinkPlugins();
-  const rehypePlugins = useMemo(
-    () =>
-      html ? linkPlugins : linkPlugins.filter((plugin) => plugin !== defaultRehypePlugins.raw),
-    [html, linkPlugins],
-  );
+  const rehypePlugins = useMemo(() => {
+    if (html) return linkPlugins;
+    let cached = noHtmlPluginsCache.get(linkPlugins);
+    if (!cached) {
+      cached = linkPlugins.filter((plugin) => plugin !== defaultRehypePlugins.raw);
+      noHtmlPluginsCache.set(linkPlugins, cached);
+    }
+    return cached;
+  }, [html, linkPlugins]);
   const markdown = (
-    <Streamdown components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
+    <Streamdown mode="static" components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
       {body}
     </Streamdown>
   );

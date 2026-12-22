@@ -5,6 +5,7 @@ import type { SqlExecutor } from "./executor";
 import type { MemorySearchIndexes } from "./memory-indexes";
 import type { QueryReader } from "./query-reader";
 import type { AgentFsWebhooksRepository } from "./repositories/agent-fs-webhooks";
+import type { AgentProfilesRepository } from "./repositories/agent-profiles";
 import type { AgentsRepository } from "./repositories/agents";
 import type { AssetsRepository } from "./repositories/assets";
 import type { ChatRepository } from "./repositories/chat";
@@ -67,6 +68,7 @@ export type Repositories = {
   retention: RetentionRepository;
   messaging: MessagingRepository;
   promptTemplates: PromptTemplatesRepository;
+  agentProfiles: AgentProfilesRepository;
 };
 
 /**
@@ -100,6 +102,8 @@ export interface Storage {
    */
   transaction<T>(fn: () => Promise<T>, opts?: TransactionOptions): Promise<T>;
   afterCommit(fn: () => void | Promise<void>): void;
+  /** `DbClient.onCommit`: synchronous, before `transaction()` resolves. In-process state only, never I/O. */
+  onCommit(fn: () => void): void;
   afterRollback(fn: () => void): void;
   onAttemptRollback(fn: () => void): void;
   inTransaction(): boolean;

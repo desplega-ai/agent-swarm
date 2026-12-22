@@ -88,16 +88,33 @@ const LEAD_READABLE_FAMILIES = new Map([
 ]);
 
 /**
- * Families only the Lead may write. `usecase:<key>` holds the Slack or chat
- * thread a use case reports to; the Lead posts run summaries there, so a
- * worker must not be able to point it at another thread. `workflow-suggest`
- * is the Lead's suggestion ledger; a worker write could fake a decline.
+ * Families only the Lead may write (and, for `extension:<id>`, that extension).
+ * `usecase:<key>` holds the Slack or chat thread a use case reports to; the
+ * Lead posts run summaries there, so a worker must not be able to point it at
+ * another thread. `workflow-suggest` is the Lead's suggestion ledger; a worker
+ * write could fake a decline.
  */
-const LEAD_ONLY_FAMILIES = new Set(["usecase", "workflow-suggest"]);
+const LEAD_ONLY_FAMILIES = new Set([
+  "usecase",
+  "workflow-suggest",
+  // The private state of one extension installation (`extension:<id>`): the extension writes it
+  // through ctx.state (src/tools/kv/kv-write-auth.ts), and from outside only the Lead does, as
+  // for an agent's own namespace. No other worker can forge it.
+  "extension",
+]);
 
-/** True when writes to `namespace` need a Lead agent (`kv.write.any`). */
-export function requiresLeadToWrite(namespace: string): boolean {
-  return LEAD_ONLY_FAMILIES.has(namespace.split(":", 1)[0] ?? "");
+/**
+ * Key prefixes only the Lead may write inside a namespace every agent can write. `weekly/` in
+ * `dreaming-v2` holds the weekly-dreaming memory backup, apply ledger and skill install state.
+ * The Lead's rollback and install act on those rows, so a worker must not be able to forge one.
+ */
+const LEAD_ONLY_KEY_PREFIXES = new Map([["dreaming-v2", "weekly/"]]);
+
+/** True when a write to `key` in `namespace` needs a Lead agent (`kv.write.any`). */
+export function requiresLeadToWrite(namespace: string, key: string): boolean {
+  if (LEAD_ONLY_FAMILIES.has(namespace.split(":", 1)[0] ?? "")) return true;
+  const prefix = LEAD_ONLY_KEY_PREFIXES.get(namespace);
+  return prefix !== undefined && key.startsWith(prefix);
 }
 
 export function isReservedNamespace(namespace: string): boolean {

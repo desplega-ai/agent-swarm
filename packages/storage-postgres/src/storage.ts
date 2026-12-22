@@ -1,4 +1,5 @@
 import {
+  AgentProfilesRepository,
   type Capabilities,
   type DbClient,
   type QueryReader,
@@ -94,10 +95,12 @@ export function createPostgresStorage(client: DbClient, options: PostgresStorage
       retention: new PostgresRetentionRepository(executor),
       messaging: new PostgresMessagingRepository(executor),
       promptTemplates: new PostgresPromptTemplatesRepository(executor),
+      agentProfiles: new AgentProfilesRepository(executor),
     },
     transaction: <T>(fn: () => Promise<T>, opts?: TransactionOptions) =>
       client.transaction(() => fn(), opts),
     afterCommit: (fn) => client.afterCommit(fn),
+    onCommit: (fn) => client.onCommit(fn),
     afterRollback: (fn) => client.afterRollback(fn),
     onAttemptRollback: (fn) => client.onAttemptRollback(fn),
     inTransaction: () => client.inTransaction(),

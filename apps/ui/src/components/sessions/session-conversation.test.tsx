@@ -23,11 +23,17 @@ mock.module("@/api/hooks/use-sessions", () => ({
     isLoading: false,
     error: null,
   }),
+  useSessionExtras: () => {},
   sessionErrorStatus: () => null,
 }));
 mock.module("@/api/hooks/use-stats", () => ({ useSteeringEnabled: () => ({ data: true }) }));
 mock.module("@/hooks/use-auto-scroll", () => ({
-  useAutoScroll: () => ({ isFollowing: true, scrollToBottom: () => {}, recheck: () => {} }),
+  useAutoScroll: () => ({
+    isFollowing: true,
+    scrollToBottom: () => {},
+    recheck: () => {},
+    unfollow: () => {},
+  }),
 }));
 // The composer and the timeline have their own tests: the stubs record what
 // the conversation hands them.

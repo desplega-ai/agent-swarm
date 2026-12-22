@@ -28,6 +28,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import {
+  autoGrantedSentence,
+  installedVersion,
+  installGrantsNotice,
+} from "@/lib/runtime-operations";
 import { useSheetFocus } from "./extension-detail";
 
 /** Display order for known asset kinds; unknown kinds follow alphabetically. */
@@ -323,15 +328,32 @@ export default function ExtensionCatalogPage() {
       { template: item.name },
       {
         onSuccess: (result) => {
+          // Install is consent: catalog content gets what its code uses in the same step.
+          const granted = autoGrantedSentence(result.autoGranted);
+          // After a rollback, a reinstall can match the active version, not the newest one.
+          const version = installedVersion(result);
           if (result.contentDeduped) {
             toast.success("Already up to date", {
-              description: `${item.name} v${result.extension.version} matches the catalog.`,
+              description: [`${item.name} v${version} matches the catalog.`, granted]
+                .filter(Boolean)
+                .join(" "),
             });
           } else {
             const assets = formatInstallAssets(result);
-            toast.success(`Installed ${item.name} v${result.extension.version}`, {
-              description: assets || undefined,
+            toast.success(`Installed ${item.name} v${version}`, {
+              description:
+                [assets ? `${assets}.` : null, granted].filter(Boolean).join(" ") || undefined,
             });
+          }
+          // Why the new version stays staged, or which calls of the active version are denied.
+          const notice = installGrantsNotice(result);
+          if (notice) {
+            toast.warning(
+              notice.staged
+                ? `v${notice.version} is staged, not active yet`
+                : `${item.name} needs runtime grants`,
+              { description: notice.reason },
+            );
           }
           void navigate(`/settings/extensions/${result.extension.id}`);
         },
@@ -350,7 +372,7 @@ export default function ExtensionCatalogPage() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Install extension"
-        description="Predefined bundles shipped with this server. Installing adds the extension disabled; enable it from its details. Reinstalling stages a new version only when the bundle changed."
+        description="Predefined extensions shipped with this server. Installing adds the extension disabled; enable it from its details. Reinstalling adds a new version only when the extension changed."
         action={
           <Button type="button" size="sm" variant="ghost" asChild>
             <Link ref={backLink} to="/settings/extensions">

@@ -8,6 +8,7 @@ import {
   type WorkflowRunStepStatus,
   type WorkflowRunSummary,
 } from "../../types";
+import { parseOriginChain } from "../../utils/origin-chain";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { normalizeDate, normalizeDateRequired } from "../date-utils";
 import { scrubJsonValue } from "../scrub-json";
@@ -103,6 +104,46 @@ export async function getWorkflowRunPrincipalRow(
   runId: string,
 ): Promise<{ principal: string | null; triggeredByAgentId: string | null } | null> {
   return workflowsRepo().getRunPrincipal(runId);
+}
+
+/** Runs of the installation (any version) that it started or retried, still in progress. */
+export async function countActiveExtensionStartedRuns(extensionId: string): Promise<number> {
+  return workflowsRepo().countActiveRunsStartedBy(`extension:${extensionId}@`);
+}
+
+/**
+ * Id of a `pr-review` workflow run in progress that will post a review on this
+ * PR head, or null. The pipeline's claim starts that run, with
+ * `{repo, pr, sha, sideEffects: true}`, seconds before the run creates its
+ * review task. Runs without `sideEffects` and dry runs post nothing, so they
+ * never match.
+ */
+export async function findActivePrReviewRun(
+  repo: string,
+  pr: number,
+  headSha: string,
+): Promise<string | null> {
+  if (!headSha) return null;
+  // shortcut: matched by workflow name. A renamed workflow stops matching, and the request
+  // opens a lead task as it did before this guard.
+  for (const run of await workflowsRepo().listActiveRunTriggers("pr-review")) {
+    const t = run.triggerData ? JSON.parse(run.triggerData) : null;
+    if (
+      t?.sideEffects === true &&
+      t.dryRun !== true &&
+      Number(t.pr) === pr &&
+      String(t.repo).toLowerCase() === repo.toLowerCase() &&
+      String(t.sha).toLowerCase() === headSha.toLowerCase()
+    ) {
+      return run.id;
+    }
+  }
+  return null;
+}
+
+/** The run's ontology origin chain (migration 456); empty outside row and task event chains. */
+export async function getWorkflowRunOriginChain(runId: string): Promise<string[]> {
+  return parseOriginChain(await workflowsRepo().getRunOriginChain(runId));
 }
 
 export async function getWorkflowRunSummary(id: string): Promise<WorkflowRunSummary | null> {
@@ -457,6 +498,17 @@ export async function getWorkflowRunParent(
  */
 export async function getWorkflowRunLineage(runId: string, maxDepth: number): Promise<string[]> {
   return workflowsRepo().listRunLineageWorkflowIds(runId, maxDepth);
+}
+
+/**
+ * The parentless run at the top of a run's parent links (the run itself when
+ * it has no parent), or null when the run is missing or its ancestry is
+ * incomplete: a parent step or run was deleted, or the chain is over-deep.
+ */
+export async function getWorkflowRunRootId(runId: string): Promise<string | null> {
+  const rows = await workflowsRepo().listRunLineage(runId, WORKFLOW_RUN_TREE_MAX_DEPTH);
+  const top = rows.at(-1);
+  return top && top.parentStepId == null ? top.id : null;
 }
 
 /** Waiting `sub-workflow` steps whose current attempt's child run is terminal or deleted. */

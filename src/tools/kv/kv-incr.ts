@@ -1,7 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { incrKv, KvTypeCollisionError } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { KvKeySchema, KvNamespaceSchema, KvValueTypeSchema } from "@/types";
 import { kvWriteAuthError } from "./kv-write-auth";
 import { resolveNamespace } from "./resolve-namespace";
@@ -48,12 +54,16 @@ export const registerKvIncrTool = (server: McpServer) => {
       }
       const authErr = await kvWriteAuthError(
         resolved.namespace,
-        { agentId: requestInfo.agentId },
+        { agentId: requestInfo.agentId, extension: requestExtension(requestInfo) },
         key,
       );
       if (authErr) {
         return toolErr(authErr, {
-          data: { yourAgentId: requestInfo.agentId, namespace: resolved.namespace },
+          data: {
+            yourAgentId: requestInfo.agentId,
+            namespace: resolved.namespace,
+            code: "forbidden",
+          },
         });
       }
       try {

@@ -153,12 +153,12 @@ export async function getTaskCitations(
 }
 
 /**
- * Verifications switch (`CITATION_VERIFIES_ENABLED`, off by default while it is
- * trialled). Off: store-progress skips the done-claim refusal and reads for
+ * Verifications switch (`CITATION_VERIFIES_ENABLED`, on by default; set it to
+ * `false` to turn it off). Off: store-progress skips the done-claim refusal and reads for
  * display drop `verifies`, so no surface shows a check. Stored claims return when on.
  */
 export function isCitationVerifiesEnabled(): boolean {
-  return isEnvFlagEnabled("CITATION_VERIFIES_ENABLED", false);
+  return isEnvFlagEnabled("CITATION_VERIFIES_ENABLED", true);
 }
 
 function fromRow(

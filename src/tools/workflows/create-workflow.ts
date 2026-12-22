@@ -2,16 +2,17 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { createWorkflow } from "@/be/db";
+import { assertCanWriteWorkflow, createWorkflowFor } from "@/be/resources/workflows";
 import { workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
+  resourceErrorToToolErr,
   swarmToolOutputSchema,
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
   AutomationIntegrationIdSchema,
@@ -20,6 +21,7 @@ import {
   TriggerConfigSchema,
   WorkflowDefinitionSchema,
 } from "@/types";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import { getExecutorRegistry } from "@/workflows";
 import { validateDefinition } from "@/workflows/definition";
 import {
@@ -29,6 +31,7 @@ import {
 } from "@/workflows/input";
 import { workflowModelErrors } from "@/workflows/model-validation";
 import { withSaveWarnings, workflowSaveWarnings } from "@/workflows/readiness";
+import { ontologyTriggerSaveErrors } from "../../workflows/ontology-access";
 
 export const registerCreateWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -159,12 +162,18 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
       if (!workerWritesRestricted() && !requestInfo.agentId) {
         return toolErr("Agent ID required.");
       }
-      const denied = await denyUnless(
-        requestInfo,
-        "workflow.write.any",
-        "Changing workflows requires a lead agent, operator, or user.",
+      const principal = await writePrincipal(
+        getCurrentRequestAuth(),
+        requestInfo.agentId,
+        "anonymous-agent",
       );
-      if (denied) return denied;
+      try {
+        assertCanWriteWorkflow(principal, "mcp");
+      } catch (err) {
+        const refused = resourceErrorToToolErr(err, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
+        throw err;
+      }
       try {
         // Validate definition structure
         const validation = validateDefinition(definition, getExecutorRegistry());
@@ -187,6 +196,13 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
         const createdBy =
           (await resolveTaskAuditUserId(requestInfo.auditSourceTaskId, requestInfo.agentId)) ??
           undefined;
+        const triggerErrors = await ontologyTriggerSaveErrors(
+          { createdByAgentId: requestInfo.agentId || undefined, createdBy },
+          triggers,
+        );
+        if (triggerErrors.length > 0) {
+          return toolErr(`Invalid triggers: ${triggerErrors.join("; ")}`);
+        }
         const assetKey = key
           ? await authorizeAssetKeyWrite(
               key,
@@ -194,7 +210,8 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
             )
           : undefined;
 
-        const workflow = await createWorkflow(
+        const workflow = await createWorkflowFor(
+          principal,
           {
             key: assetKey,
             name,
@@ -211,7 +228,7 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
             createdByAgentId: requestInfo.agentId || undefined,
             createdBy,
           },
-          "mcp",
+          { source: "mcp" },
         );
         const longScriptTimeoutHint = findLongScriptTimeoutHint(definition.nodes);
         const warnings = await workflowSaveWarnings(workflow.definition, getExecutorRegistry());
@@ -228,6 +245,8 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
           },
         });
       } catch (err) {
+        const refused = resourceErrorToToolErr(err, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
         return toolErr(String(err));
       }
     },

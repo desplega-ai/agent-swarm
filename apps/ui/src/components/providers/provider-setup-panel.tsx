@@ -29,7 +29,8 @@ import {
 import { useAntigravityAuthFlow } from "@/hooks/use-antigravity-auth-flow";
 import { useCodexDeviceFlow } from "@/hooks/use-codex-device-flow";
 import { useConfig } from "@/hooks/use-config";
-import type { AiProvider, AiProviderField } from "@/lib/ai-providers";
+import { useGrokBuildAuthFlow } from "@/hooks/use-grok-build-auth-flow";
+import { type AiProvider, type AiProviderField, keyExpiry } from "@/lib/ai-providers";
 import { DeviceCodePanel } from "./codex-device-code";
 import { ProviderLogo } from "./provider-logo";
 
@@ -457,8 +458,70 @@ function AntigravitySignIn() {
   );
 }
 
+/** The Grok Build browser sign-in. The API server waits for the approval and saves the key. */
+function GrokBuildSignIn() {
+  const { flow, start, cancel } = useGrokBuildAuthFlow();
+  const signInButton = (label: string) => (
+    <Button type="button" onClick={() => void start()}>
+      <LogIn />
+      {label}
+    </Button>
+  );
+
+  return (
+    <Section title="Sign in">
+      {flow.phase === "idle" ? signInButton("Sign in with Grok") : null}
+      {flow.phase === "starting" ? (
+        <Button type="button" disabled>
+          <Spinner className="size-4" />
+          Starting the sign-in
+        </Button>
+      ) : null}
+      {flow.phase === "pending" ? (
+        <div className="space-y-3 rounded-md border border-border bg-muted/40 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild size="sm">
+              <a href={flow.flow.authorizationUrl} target="_blank" rel="noopener noreferrer">
+                Open the sign-in page
+                <ExternalLink aria-hidden className="size-3.5" />
+              </a>
+            </Button>
+            <CopyIconButton value={flow.flow.authorizationUrl} label="Copy sign-in URL" />
+            <Button type="button" size="sm" variant="ghost" onClick={() => void cancel()}>
+              Cancel
+            </Button>
+          </div>
+          <output className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            Waiting for your approval. The link works for 10 minutes.
+          </output>
+        </div>
+      ) : null}
+      {flow.phase === "complete" ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <StatusLine tone="success">
+            {flow.email ? `Signed in as ${flow.email}.` : "Signed in."} The key joined the pool.
+            {flow.keyExpiresAt ? ` ${keyExpiry(flow.keyExpiresAt).text}.` : ""}
+          </StatusLine>
+          {signInButton("Sign in another account")}
+        </div>
+      ) : null}
+      {flow.phase === "error" ? (
+        <>
+          <AlertCallout tone="error" icon={AlertCircle}>
+            {flow.error}
+          </AlertCallout>
+          {signInButton("Try again")}
+        </>
+      ) : null}
+    </Section>
+  );
+}
+
+const SIGN_IN_PROVIDERS = ["codex", "antigravity", "grok-build"];
+
 function stepsTitle(provider: AiProvider): string {
-  if (provider.id === "codex" || provider.id === "antigravity") return "How to sign in";
+  if (SIGN_IN_PROVIDERS.includes(provider.id)) return "How to sign in";
   if (provider.type === "System One") return `Get a ${provider.noun}`;
   if (!provider.poolVar) return "Before you start";
   return `Get a ${provider.noun}`;
@@ -483,7 +546,7 @@ function liveCheckLine(provider: AiProvider): string {
  * button on commands), then the fields. Pool fields add one key at a time
  * through `/api/config/pool-keys`: the API checks the key first and a
  * rejected key saves nothing (the reason shows under the field). Other
- * fields save with Save. Codex signs in through the device flow.
+ * fields save with Save. Codex, Antigravity and Grok also sign in from here.
  */
 export function ProviderSetupPanel({
   provider,
@@ -572,6 +635,7 @@ function PanelBody({ provider }: { provider: AiProvider }) {
           ) : null}
         </Section>
 
+        {provider.id === "grok-build" ? <GrokBuildSignIn /> : null}
         {provider.id === "codex" ? (
           <CodexSignIn />
         ) : provider.id === "antigravity" ? (
@@ -579,11 +643,13 @@ function PanelBody({ provider }: { provider: AiProvider }) {
         ) : (
           <Section
             title={
-              provider.poolVar
-                ? `Add the ${provider.noun}`
-                : provider.type === "System One"
-                  ? "Credentials"
-                  : "Settings"
+              provider.id === "grok-build"
+                ? "Keys"
+                : provider.poolVar
+                  ? `Add the ${provider.noun}`
+                  : provider.type === "System One"
+                    ? "Credentials"
+                    : "Settings"
             }
           >
             {provider.fields.map((field) => {

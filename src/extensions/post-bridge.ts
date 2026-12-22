@@ -8,6 +8,7 @@ import type {
   JiraIssueEvent,
   KapsoMessageEvent,
   MemoryChangedEvent,
+  MemoryRatedEvent,
   ScheduleFiredEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
@@ -17,7 +18,13 @@ import type {
   VcsProvider,
   WorkflowRunFinishedEvent,
 } from "./contract";
-import { dispatchPost, extensionIdForAgent } from "./dispatcher";
+import {
+  dispatchPost,
+  extensionIdForAgent,
+  extensionIdForCreator,
+  hasHandlers,
+  scheduleOwnerExtensionId,
+} from "./dispatcher";
 
 let subscribed = false;
 
@@ -41,14 +48,16 @@ async function taskFrom(data: unknown) {
   return await getTaskById(taskId);
 }
 
+// The creating extension does not hear its own task: its actor ID or its legacy `ext:` agent is
+// the stored creator (src/extensions/extension-task.ts).
 const onTaskCreated = observed("task.created", async (data) => {
   const task = await taskFrom(data);
-  if (task)
-    await dispatchPost(
-      "post.task.created",
-      { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
-    );
+  if (!task) return;
+  await dispatchPost(
+    "post.task.created",
+    { task },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
+  );
 });
 
 const onTaskBlocked = observed("task.create_blocked", async (data) => {
@@ -66,7 +75,7 @@ const onTaskCompleted = observed("task.completed", async (data) => {
       task,
       output: typeof output === "string" ? output : (task.output ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -80,7 +89,7 @@ const onTaskFailed = observed("task.failed", async (data) => {
       task,
       failureReason: typeof failureReason === "string" ? failureReason : (task.failureReason ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -90,7 +99,7 @@ const onTaskCancelled = observed("task.cancelled", async (data) => {
     await dispatchPost(
       "post.task.cancelled",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
     );
 });
 
@@ -107,7 +116,7 @@ const onTaskSuperseded = observed("task.superseded", async (data) => {
   await dispatchPost(
     "post.task.superseded",
     { task, supersededBy },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -121,7 +130,7 @@ const onTaskProgress = observed("task.progress", async (data) => {
       task,
       progress: typeof progress === "string" ? progress : (task.progress ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -132,7 +141,7 @@ const onTaskSkipped = observed("task.skipped", async (data) => {
   await dispatchPost(
     "post.task.skipped",
     { task, reason: typeof reason === "string" ? reason : (task.failureReason ?? "") },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -142,7 +151,7 @@ const onTaskUnassigned = observed("task.unassigned", async (data) => {
     await dispatchPost(
       "post.task.unassigned",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
     );
 });
 
@@ -160,8 +169,9 @@ const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => 
 const onScheduleFired = observed("schedule.fired", async (data) => {
   const event = data as ScheduleFiredEvent;
   if (!event?.schedule?.id || !event.fireId) return;
+  if (!hasHandlers("post.schedule.fired")) return;
   await dispatchPost("post.schedule.fired", event, {
-    skipExtensionId: extensionIdForAgent(event.schedule.createdByAgentId),
+    skipExtensionId: await scheduleOwnerExtensionId(event.schedule),
   });
 });
 
@@ -231,7 +241,7 @@ const onTaskReopened = observed("task.reopened", async (data) => {
       previousFailureReason: text(source.previousFailureReason),
       reason: text(source.reason),
     }),
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -279,7 +289,7 @@ const onTaskBudgetRefused = observed("task.budget_refused", async (data) => {
       userBudgetUsd: count(source.userBudgetUsd),
       resetAt,
     }),
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: extensionIdForCreator(task.creatorAgentId) },
   );
 });
 
@@ -358,6 +368,7 @@ function chatMessageBridge(eventName: string, direction: ChatMessageEvent["direc
         taskId: text(source.taskId),
         messageId: text(source.messageId),
       }),
+      { skipExtensionId: extensionIdForCreator(text(source.actorId)) },
     );
   });
 }
@@ -406,10 +417,22 @@ const onJiraIssue = observed("jira.issue", async (data) => {
 });
 
 // The memory store builds the payload; an extension's own ctx.swarm writes do not loop back to it.
+// A purge is the server's own cleanup: it names ids only, and no actor.
 const onMemoryChanged = observed("memory.changed", async (data) => {
   const event = data as MemoryChangedEvent;
-  if (!event?.memory?.id || !event.changeId) return;
+  if (!event?.changeId || !Array.isArray(event.memoryIds) || event.memoryIds.length === 0) return;
+  if (event.action !== "purged" && !event.memory?.id) return;
   await dispatchPost("post.memory.changed", event, {
+    skipExtensionId:
+      event.action === "purged" ? undefined : extensionIdForCreator(event.actorAgentId),
+  });
+});
+
+// One event per rating call; an extension's own ratings do not loop back to it.
+const onMemoryRated = observed("memory.rated", async (data) => {
+  const event = data as MemoryRatedEvent;
+  if (!event?.changeId || !Array.isArray(event.ratings) || event.ratings.length === 0) return;
+  await dispatchPost("post.memory.rated", event, {
     skipExtensionId: extensionIdForAgent(event.actorAgentId),
   });
 });
@@ -516,6 +539,8 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["memory.edited", onMemoryChanged],
   ["memory.moved", onMemoryChanged],
   ["memory.deleted", onMemoryChanged],
+  ["memory.purged", onMemoryChanged],
+  ["memory.rated", onMemoryRated],
 ];
 const BRIDGED_EVENT_NAMES: ReadonlySet<string> = new Set(BRIDGED_EVENTS.map(([name]) => name));
 

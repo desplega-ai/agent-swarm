@@ -16,7 +16,6 @@ mock.module("../client", () => ({
     },
   },
 }));
-mock.module("@/api/client", () => ({ api: {} }));
 mock.module("@/api/hooks/use-config-api", () => ({
   useConfigs: () => ({ data: configs }),
 }));

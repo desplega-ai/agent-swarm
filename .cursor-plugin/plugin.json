@@ -1,8 +1,8 @@
 {
   "name": "agent-swarm",
   "displayName": "Agent Swarm",
-  "description": "Install, deploy, and operate agent-swarm: Docker Compose, Kubernetes with Helm, HTTPS, agent-fs, integrations, and the API for coding agents",
-  "version": "2.19.2",
+  "description": "Send tasks to your self-hosted Agent Swarm, then track, steer or cancel them. Includes a skill to install, deploy and operate Agent Swarm with Docker Compose or Kubernetes.",
+  "version": "2.22.0",
   "author": {
     "name": "desplega.sh",
     "email": "contact@desplega.sh",
@@ -22,5 +22,14 @@
     "mcp",
     "operations"
   ],
-  "skills": "./skills/"
+  "skills": "./skills/",
+  "logo": "assets/cursor-logo.png",
+  "mcpServers": {
+    "agent-swarm": {
+      "url": "https://mcp.agent-swarm.dev/mcp?auth=required",
+      "auth": {
+        "CLIENT_ID": "https://cursor.com/oauth/mcp-client.json"
+      }
+    }
+  }
 }

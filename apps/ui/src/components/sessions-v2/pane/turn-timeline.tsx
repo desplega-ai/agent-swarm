@@ -1,8 +1,13 @@
 import { ChevronUp, MessageSquarePlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Component,
   Fragment,
+  memo,
   type ReactNode,
+  type RefObject,
+  startTransition,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -17,6 +22,7 @@ import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { EmptyState } from "@/components/shared/empty-state";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { Button } from "@/components/ui/button";
+import { useTaskSheetTarget } from "@/hooks/use-task-sheet-param";
 import { agentName } from "@/lib/agent-name";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import type { SessionViewer } from "@/lib/session-presence";
@@ -29,13 +35,14 @@ import {
   type LeadStep,
   onlyWaits,
   partSteps,
+  placeOfTask,
   shownTry,
   type TurnPart,
-  type WorkerSummary,
   workerSummary,
 } from "@/lib/session-turns";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 import { cn } from "@/lib/utils";
+import { useSessionPaneActive } from "../../sessions/session-pane-active";
 import { ApprovalLine } from "./approval-line";
 import { DeferralGroup, DeferralLine, ResumedWaits } from "./deferral-line";
 import { InternalLine } from "./internal-line";
@@ -44,6 +51,9 @@ import { SwarmReply } from "./swarm-reply";
 import { useStepBlocks } from "./use-step-blocks";
 import { WorkerStep } from "./worker-step";
 import { WorkerSummaryLine } from "./worker-summary";
+
+const EMPTY_TASKS: AgentTask[] = [];
+const EMPTY_APPROVALS: SessionApproval[] = [];
 
 /** Re-renders every 30 s while `ticking`, so a running time keeps counting between polls. */
 function useClock(ticking: boolean): number {
@@ -54,18 +64,18 @@ function useClock(ticking: boolean): number {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, [ticking]);
-  return ticking ? now : Date.now();
+  return now;
 }
 
 /** A step block opens and closes in 150/120 ms (`AnimatedReveal` fast). */
 const REVEAL_MS = 200;
 
 /**
- * Tasks rendered at first, and added per "Show earlier" click. A long-running
+ * Tasks rendered at first, and added per load of older turns. A long-running
  * case holds hundreds of tasks; the newest turns are what a person opens it
  * for. A turn always renders whole, and at least `MIN_TURNS` show.
  */
-export const TASK_BUDGET = 60;
+export const TASK_BUDGET = 12;
 export const MIN_TURNS = 3;
 
 /** The nearest ancestor that scrolls vertically. */
@@ -92,59 +102,78 @@ export function windowStart<T>(turns: T[], weight: (turn: T) => number, budget: 
 /**
  * The first turn to render. A session opens on the newest turns that fit the
  * task budget. After that the start only moves up, never down: a poll that
- * adds turns at the tail never unmounts a turn the person can see. A turn
- * with open work or a pending approval always renders, however old.
+ * adds turns at the tail never unmounts a turn the person can see.
  */
 export function turnWindowStart<T extends { id: string }>(
   turns: T[],
   weight: (turn: T) => number,
-  isOpen: (turn: T) => boolean,
   pinnedId: string | null,
 ): number {
   const pinned = pinnedId ? turns.findIndex((turn) => turn.id === pinnedId) : -1;
-  const start = pinned >= 0 ? pinned : windowStart(turns, weight, TASK_BUDGET);
-  const firstOpen = turns.findIndex(isOpen);
-  return firstOpen >= 0 && firstOpen < start ? firstOpen : start;
+  return pinned >= 0 ? pinned : windowStart(turns, weight, TASK_BUDGET);
 }
 
 /**
- * The visible turns, plus a `showEarlier` that adds a budget above and keeps
- * the turn the person was looking at in place. Resets per session.
+ * The visible turns, plus a `loadOlder` that adds a budget above. A turn with
+ * open work and the turn of a link render however old, but after the newest
+ * turns: the link's turn in one step, open work load by load. Resets per session.
  */
 function useTurnWindow<T extends { id: string }>(
   rootTaskId: string,
   turns: T[],
   weight: (turn: T) => number,
   isOpen: (turn: T) => boolean,
+  linkedId: string | undefined,
 ) {
-  const pin = useRef<{ rootTaskId: string; firstId: string | null }>({
-    rootTaskId,
-    firstId: null,
-  });
-  const [reveals, setReveals] = useState(0);
-  const pinnedId = pin.current.rootTaskId === rootTaskId ? pin.current.firstId : null;
-  const hidden = turnWindowStart(turns, weight, isOpen, pinnedId);
-  // Idempotent: the same turns and pin give the same start on a second render.
-  if (turns.length > 0) pin.current = { rootTaskId, firstId: turns[hidden]?.id ?? null };
-  const anchor = useRef<{ el: Element; top: number } | null>(null);
+  const [pin, setPin] = useState<{ rootTaskId: string; firstId: string } | null>(null);
+  const pinnedId = pin?.rootTaskId === rootTaskId ? pin.firstId : null;
+  const hidden = turnWindowStart(turns, weight, pinnedId);
+  const firstId = turns[hidden]?.id;
+  // Settles at once: the same turns and pin give the same start.
+  if (firstId && firstId !== pinnedId) setPin({ rootTaskId, firstId });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after the earlier turns render.
-  useLayoutEffect(() => {
-    const kept = anchor.current;
-    if (!kept) return;
-    anchor.current = null;
-    const scroller = scrollParent(kept.el);
-    if (scroller) scroller.scrollTop += kept.el.getBoundingClientRect().top - kept.top;
-  }, [reveals]);
-
-  const showEarlier = (firstShown: Element | null) => {
-    if (firstShown)
-      anchor.current = { el: firstShown, top: firstShown.getBoundingClientRect().top };
+  const loadOlder = () => {
     const next = windowStart(turns.slice(0, hidden), weight, TASK_BUDGET);
-    pin.current = { rootTaskId, firstId: turns[next]?.id ?? null };
-    setReveals((count) => count + 1);
+    setPin({ rootTaskId, firstId: turns[next].id });
   };
-  return { visible: hidden > 0 ? turns.slice(hidden) : turns, hidden, showEarlier };
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+  const above = turns.slice(0, hidden);
+  const owesLink = above.some((turn) => turn.id === linkedId);
+  const owesOpen = above.some(isOpen);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again after each window change.
+  useEffect(() => {
+    startTransition(() => {
+      if (owesLink && linkedId) setPin({ rootTaskId, firstId: linkedId });
+      else if (owesOpen) loadOlderRef.current();
+    });
+  }, [rootTaskId, owesLink, linkedId, owesOpen, firstId]);
+  return { visible: hidden > 0 ? turns.slice(hidden) : turns, hidden, firstId, loadOlderRef };
+}
+
+/**
+ * Keeps the turn below the "Load older" row in place when turns are added
+ * above it. A class, because only `getSnapshotBeforeUpdate` reads the position
+ * right before the commit: the person can scroll while older turns render.
+ */
+class KeepPlace extends Component<{
+  firstId: string | undefined;
+  row: RefObject<HTMLElement | null>;
+}> {
+  getSnapshotBeforeUpdate(before: { firstId: string | undefined }) {
+    const el = this.props.row.current?.nextElementSibling;
+    if (!el || before.firstId === this.props.firstId) return null;
+    return { el, top: el.getBoundingClientRect().top };
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, kept: { el: Element; top: number } | null) {
+    const scroller = kept?.el.isConnected ? scrollParent(kept.el) : null;
+    if (kept && scroller) scroller.scrollTop += kept.el.getBoundingClientRect().top - kept.top;
+  }
+
+  render() {
+    return null;
+  }
 }
 
 /** Tasks a turn renders: its person message, and each part's reply and steps. */
@@ -171,13 +200,14 @@ function fileReviewRequest(task: AgentTask): string | null {
  * render as plain task cards at the end. A typing person shows as a bubble
  * row in the flow, so it never covers a message.
  */
-export function TurnTimeline({
+export const TurnTimeline = memo(function TurnTimeline({
   rootTaskId,
   chain,
   approvals,
   showHandoffs,
   typing,
   onLayoutChange,
+  onJump,
   requestText = fileReviewRequest,
   requestFiles,
 }: {
@@ -190,6 +220,8 @@ export function TurnTimeline({
   typing: SessionViewer[];
   /** Called after a person opens or closes a step block: the bottom edge moved. */
   onLayoutChange?: () => void;
+  /** Called before the timeline scrolls to the task a link opens. */
+  onJump?: () => void;
   /**
    * The person's words in a task whose prompt wraps them (a json-render app
    * page's action prompt), or null for any other task. A task it names opens
@@ -215,6 +247,12 @@ export function TurnTimeline({
     return approvalsByPart(turns, shown);
   }, [rootTaskId, turns, approvals]);
   const pendingIds = useMemo(() => new Set(approvals.map((approval) => approval.id)), [approvals]);
+  const paneActive = useSessionPaneActive();
+  const linkedTask = useTaskSheetTarget();
+  const linked = useMemo(
+    () => (paneActive && linkedTask ? placeOfTask(turns, linkedTask) : null),
+    [paneActive, linkedTask, turns],
+  );
   // A turn with work still running stays on screen, however old.
   const turnIsOpen = (turn: (typeof turns)[number]) =>
     turn.parts.some(
@@ -225,15 +263,44 @@ export function TurnTimeline({
           (step) => !TERMINAL_STATUSES.has(step.tries[step.tries.length - 1].status),
         ),
     );
-  const { visible, hidden, showEarlier } = useTurnWindow(rootTaskId, turns, turnWeight, turnIsOpen);
+  const { visible, hidden, firstId, loadOlderRef } = useTurnWindow(
+    rootTaskId,
+    turns,
+    turnWeight,
+    turnIsOpen,
+    linked?.turn.id,
+  );
   // Pending approvals of hidden turns still wait on someone: they show above the window.
   const hiddenApprovals = turns
     .slice(0, hidden)
     .flatMap((turn) => turn.parts.flatMap((part) => placed.get(part.id) ?? []))
     .filter((approval) => pendingIds.has(approval.id));
-  const earlierRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const olderRef = useRef<HTMLDivElement>(null);
+  // Turns shorter than the screen: add older ones before the first paint.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measures again after each window change.
+  useLayoutEffect(() => {
+    const scroller = paneActive && olderRef.current ? scrollParent(olderRef.current) : null;
+    if (!scroller?.clientHeight || scroller.scrollHeight > scroller.clientHeight) return;
+    loadOlderRef.current();
+  }, [paneActive, firstId, loadOlderRef]);
+  // One screen before the top of the shown turns: add older ones, without blocking input.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new observer reports again after each window change.
+  useEffect(() => {
+    const row = olderRef.current;
+    if (!paneActive || !row) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting))
+          startTransition(() => loadOlderRef.current());
+      },
+      { root: scrollParent(row), rootMargin: "100% 0px 0px 0px" },
+    );
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [paneActive, firstId, loadOlderRef]);
   const { data: agents } = useAgents();
-  const nameOf = (agentId: string | null) => agentName(agents, agentId);
+  const nameOf = useCallback((agentId: string | null) => agentName(agents, agentId), [agents]);
   const blocks = useStepBlocks(rootTaskId, showHandoffs);
   const idPrefix = useId();
   // Open work ("is working · 3m") and live waits ("~12m left") tick between polls.
@@ -246,15 +313,42 @@ export function TurnTimeline({
         ),
     ),
   );
-  const now = useClock(openWork);
+  const now = useClock(paneActive && openWork);
   const rootSource = turns[0]?.parts[0]?.reply.source ?? "ui";
-  const relayout = () => {
+  const relayout = useCallback(() => {
     if (onLayoutChange) window.setTimeout(onLayoutChange, REVEAL_MS);
-  };
-  const toggle = (partId: string) => {
-    blocks.toggle(partId);
-    relayout();
-  };
+  }, [onLayoutChange]);
+  const toggle = useCallback(
+    (partId: string) => {
+      blocks.toggle(partId);
+      relayout();
+    },
+    [blocks, relayout],
+  );
+
+  // A link to a task (`?task=`): unfold its steps, then scroll to it, once per link.
+  const linkedShown = !!linked && visible.includes(linked.turn);
+  const jumpedTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkedTask) jumpedTo.current = null;
+    if (!linked || !linkedShown || jumpedTo.current === linkedTask) return;
+    const { part, stepId } = linked;
+    if (stepId && partSteps(part).length > 1 && !blocks.isOpen(part.id)) {
+      // The render that shows the steps runs this effect again.
+      blocks.toggle(part.id);
+      return;
+    }
+    jumpedTo.current = linkedTask;
+    const el = listRef.current?.querySelector(
+      `[data-shows-task="${CSS.escape(stepId ?? part.id)}"]`,
+    );
+    const view = el && scrollParent(el)?.getBoundingClientRect();
+    if (!el || !view) return;
+    const { top, bottom } = el.getBoundingClientRect();
+    if (top < view.bottom && bottom > view.top) return;
+    onJump?.();
+    el.scrollIntoView({ block: "center" });
+  }, [linkedTask, linked, linkedShown, blocks, onJump]);
 
   if (turns.length === 0 && rest.length === 0) {
     return (
@@ -267,21 +361,22 @@ export function TurnTimeline({
   }
 
   return (
-    <div className={cn("@container/turns flex min-w-0 flex-col gap-6", CHAT_COLUMN)}>
+    <div ref={listRef} className={cn("@container/turns flex min-w-0 flex-col gap-6", CHAT_COLUMN)}>
+      <KeepPlace firstId={firstId} row={olderRef} />
       {hiddenApprovals.map((approval) => (
         <ApprovalLine key={approval.id} approval={approval} pending />
       ))}
       {hidden > 0 ? (
-        <div ref={earlierRef} className="flex justify-center">
+        <div ref={olderRef} className="flex justify-center">
           <Button
             type="button"
             size="sm"
             variant="ghost"
             className="text-xs text-muted-foreground"
-            onClick={() => showEarlier(earlierRef.current?.nextElementSibling ?? null)}
+            onClick={() => startTransition(() => loadOlderRef.current())}
           >
             <ChevronUp className="h-3.5 w-3.5" />
-            Show earlier messages ({hidden})
+            Load older ({hidden})
           </Button>
         </div>
       ) : null}
@@ -324,15 +419,15 @@ export function TurnTimeline({
             ) : (
               <PartView
                 key={run.part.id}
+                partId={run.part.id}
                 part={run.part}
                 // A root no person wrote (a schedule, a workflow) keeps the task card, so its prompt shows.
                 card={run.part === turn.parts[0] && !turn.person}
-                summary={workerSummary(run.part, now)}
-                approvals={placed.get(run.part.id) ?? []}
+                approvals={placed.get(run.part.id) ?? EMPTY_APPROVALS}
                 pendingIds={pendingIds}
                 showHandoffs={showHandoffs}
                 open={blocks.isOpen(run.part.id)}
-                onToggle={() => toggle(run.part.id)}
+                onTogglePart={toggle}
                 onStepToggle={relayout}
                 stepsId={`${idPrefix}-steps-${run.part.id}`}
                 nameOf={nameOf}
@@ -355,38 +450,40 @@ export function TurnTimeline({
       <TypingRow typing={typing} />
     </div>
   );
-}
+});
 
-function PartView({
+const PartView = memo(function PartView({
+  partId,
   part,
   card,
-  summary,
   approvals,
   pendingIds,
   showHandoffs,
   open,
-  onToggle,
+  onTogglePart,
   onStepToggle,
   stepsId,
   nameOf,
   now,
 }: {
+  partId: string;
   part: TurnPart;
   card: boolean;
-  summary: WorkerSummary | null;
   approvals: SessionApproval[];
   /** Approval ids still in the session detail's pending list. */
   pendingIds: Set<string>;
   showHandoffs: boolean;
   open: boolean;
-  onToggle: () => void;
+  onTogglePart: (partId: string) => void;
   /** Called after a person opens or closes one step row. */
   onStepToggle: () => void;
   stepsId: string;
   nameOf: (agentId: string | null) => string;
   now: number;
 }) {
-  const internal = showHandoffs ? part.internal : [];
+  const summary = useMemo(() => workerSummary(part, now), [part, now]);
+  const handleToggle = useCallback(() => onTogglePart(partId), [onTogglePart, partId]);
+  const internal = showHandoffs ? part.internal : EMPTY_TASKS;
   const steps = partSteps(part);
   // Steps and handoffs in one column, oldest first.
   const rows = [
@@ -412,7 +509,7 @@ function PartView({
     <ResumedWaits waits={part.waits} onToggle={onStepToggle} />
   ) : undefined;
   return (
-    <div data-slot="swarm-turn" className="flex min-w-0 flex-col gap-2">
+    <div data-slot="swarm-turn" data-shows-task={partId} className="flex min-w-0 flex-col gap-2">
       {card ? (
         <TaskCard task={part.reply} className="pb-0" />
       ) : part.resumed ? null : (
@@ -425,7 +522,7 @@ function PartView({
             steps={steps}
             nameOf={nameOf}
             open={open}
-            onToggle={onToggle}
+            onToggle={handleToggle}
             controls={stepsId}
           />
           <div id={stepsId}>
@@ -447,7 +544,7 @@ function PartView({
       {part.live ? <SwarmReply task={part.live} /> : null}
     </div>
   );
-}
+});
 
 /** A swarm reply, or one live pulsing line when the reply only says the swarm waits. */
 function Reply({
@@ -462,7 +559,7 @@ function Reply({
   onToggle: () => void;
 }) {
   const task = shownTry(step);
-  const earlier = step.tries.slice(0, -1);
+  const earlier = step.tries.length > 1 ? step.tries.slice(0, -1) : EMPTY_TASKS;
   return isDeferral(task) ? (
     <DeferralLine task={task} earlier={earlier} waits={waits} now={now} onToggle={onToggle} />
   ) : (

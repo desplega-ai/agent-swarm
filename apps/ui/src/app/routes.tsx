@@ -77,19 +77,21 @@ function withModelsSnapshot<T>(load: () => Promise<T>): () => Promise<T> {
 }
 
 const UnifiedHome = lazyRoute(() => import("@/pages/home/unified-home"));
-const AgentsPage = lazyRoute(withModelsSnapshot(() => import("@/pages/agents/page")));
+// List pages without a picker that picks on mount skip the wait: their model labels fill in late.
+const AgentsPage = lazyRoute(() => import("@/pages/agents/page"));
 const AgentDetailPage = lazyRoute(withModelsSnapshot(() => import("@/pages/agents/[id]/page")));
+// `?new=true` opens the create dialog, with its effort picker, on first render.
 const TasksPage = lazyRoute(withModelsSnapshot(() => import("@/pages/tasks/page")));
 const TaskDetailPage = lazyRoute(withModelsSnapshot(() => import("@/pages/tasks/[id]/page")));
 const TaskLineagePage = lazyRoute(() => import("@/pages/tasks/[id]/lineage/page"));
-const SchedulesPage = lazyRoute(withModelsSnapshot(() => import("@/pages/schedules/page")));
+const SchedulesPage = lazyRoute(() => import("@/pages/schedules/page"));
 const ScheduleDetailPage = lazyRoute(
   withModelsSnapshot(() => import("@/pages/schedules/[id]/page")),
 );
 const UsageContent = lazyRoute(() =>
   import("@/pages/usage/usage-content").then((m) => ({ default: m.UsageContent })),
 );
-const BudgetsPage = lazyRoute(withModelsSnapshot(() => import("@/pages/budgets/page")));
+const BudgetsPage = lazyRoute(() => import("@/pages/budgets/page"));
 const SavingsPage = lazyRoute(() =>
   import("@/pages/usage/savings-page").then((m) => ({ default: m.SavingsPage })),
 );
@@ -101,6 +103,8 @@ const ModelsSettingsPage = lazyRoute(
   withModelsSnapshot(() => import("@/pages/settings/models-page")),
 );
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
+const MarketplacePage = lazyRoute(() => import("@/pages/marketplace/marketplace-page"));
+const MarketplacePackagePage = lazyRoute(() => import("@/pages/marketplace/package-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
 const RolesPage = lazyRoute(() => import("@/pages/settings/roles-page"));
 const RoleDetailPage = lazyRoute(() => import("@/pages/settings/role-detail-page"));
@@ -849,6 +853,24 @@ export const appRoutes: RouteObject[] = [
         path: "apps",
         element: guard("apps", <AppsListingPage />),
         handle: nav({ title: "Apps", icon: LayoutGrid, section: "apps" }, { search: ["apps"] }),
+      },
+      {
+        path: "marketplace",
+        element: guard("extensions", <MarketplacePage />),
+        handle: nav(
+          {
+            title: "Marketplace",
+            icon: Store,
+            keywords: ["packages", "extensions", "install", "store"],
+            requires: "marketplace",
+            section: "extensions",
+          },
+          { searchOptOut: "extensions are few and the page has its own search" },
+        ),
+      },
+      {
+        path: "marketplace/:name",
+        element: guard("extensions", <MarketplacePackagePage />),
       },
       { path: "apps/:id", element: guard("apps", <AppDetailPage />) },
       // A named page of a multi-page app. Same component as `apps/:id` (which

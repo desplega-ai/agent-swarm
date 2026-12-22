@@ -1,3 +1,4 @@
+import { readDeploymentEnv, setDeploymentEnvReader } from "../deployment-env";
 import type { EmbeddingProvider, MemoryStore } from "./types";
 
 let embeddingProvider: EmbeddingProvider | null = null;
@@ -33,16 +34,14 @@ export function getMemoryStore(): MemoryStore {
   return memoryStore;
 }
 
-/**
- * Reads a key's deployment environment value, without stored config. Set by
- * each server entry (HTTP and stdio) at boot (http/core owns the env injection). Unset, no URL
- * counts as operator config, so every one gets the SSRF check.
- */
-let readDeploymentEnv: (key: string) => string | undefined = () => undefined;
-
-export function setDeploymentEnvReader(read: (key: string) => string | undefined): void {
-  readDeploymentEnv = read;
+/** Drop cached search health when the store is already instantiated, without booting it. */
+export function invalidateMemorySearchHealth(): void {
+  memoryStore?.invalidateSearchHealth?.();
 }
+
+// The deployment env reader (see ../deployment-env). Unset, no URL counts as
+// operator config, so every one gets the SSRF check.
+export { setDeploymentEnvReader };
 
 /**
  * The base URL the embedding client sends to, in the SDK's precedence order,

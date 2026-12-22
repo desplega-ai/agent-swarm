@@ -3,14 +3,16 @@ import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { getWorkflow } from "@/be/db";
+import { assertCanWriteWorkflow, updateWorkflowFor } from "@/be/resources/workflows";
+import { writePrincipal } from "@/http/request-principal";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
+  resourceErrorToToolErr,
   swarmToolOutputSchema,
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
   CooldownConfigSchema,
@@ -18,6 +20,7 @@ import {
   TriggerConfigSchema,
   WorkflowDefinitionSchema,
 } from "@/types";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import { getExecutorRegistry } from "@/workflows";
 import { definitionNodeIds, validateDefinition } from "@/workflows/definition";
 import {
@@ -27,7 +30,7 @@ import {
 } from "@/workflows/input";
 import { workflowModelErrors } from "@/workflows/model-validation";
 import { withSaveWarnings, workflowSaveWarnings } from "@/workflows/readiness";
-import { snapshotAndUpdateWorkflow } from "@/workflows/version";
+import { ontologyTriggerSaveErrors } from "../../workflows/ontology-access";
 
 export const registerUpdateWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -119,12 +122,18 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
       },
       requestInfo,
     ) => {
-      const denied = await denyUnless(
-        requestInfo,
-        "workflow.write.any",
-        "Changing workflows requires a lead agent, operator, or user.",
+      const principal = await writePrincipal(
+        getCurrentRequestAuth(),
+        requestInfo.agentId,
+        "anonymous-agent",
       );
-      if (denied) return denied;
+      try {
+        assertCanWriteWorkflow(principal, "mcp");
+      } catch (err) {
+        const refused = resourceErrorToToolErr(err, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
+        throw err;
+      }
       try {
         // Check workflow exists
         const existing = await getWorkflow(id);
@@ -155,6 +164,12 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
           }
         }
 
+        // Row and task event triggers: judged against the stored creator, whom the runs act as.
+        const triggerErrors = await ontologyTriggerSaveErrors(existing, triggers);
+        if (triggerErrors.length > 0) {
+          return toolErr(`Invalid triggers: ${triggerErrors.join("; ")}`);
+        }
+
         // New ref input, or a new definition over stored ref input, decides
         // where server-resolved values go: both need config.read.secrets.
         const refKeys =
@@ -181,7 +196,8 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
         // Snapshot + update in one transaction: concurrent full updates would
         // otherwise allocate the same version number, and the loser would
         // fail (or worse, commit with no history row).
-        const { workflow, version } = await snapshotAndUpdateWorkflow(
+        const { workflow, version } = await updateWorkflowFor(
+          principal,
           id,
           {
             key: assetKey,
@@ -197,11 +213,8 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
             triggerSchema: triggerSchema === null ? null : triggerSchema,
             updatedBy,
           },
-          { changedByAgentId: requestInfo.agentId },
+          { source: "mcp", changedByAgentId: requestInfo.agentId },
         );
-        if (!workflow) {
-          return toolErr(`Workflow not found: ${id}`);
-        }
         const longScriptTimeoutHint = definition
           ? findLongScriptTimeoutHint(definition.nodes)
           : undefined;
@@ -219,6 +232,8 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
           },
         });
       } catch (err) {
+        const refused = resourceErrorToToolErr(err, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
         return toolErr(String(err));
       }
     },

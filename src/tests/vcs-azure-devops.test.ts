@@ -84,6 +84,14 @@ describe("Azure Repos URL helpers", () => {
     });
     expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/org/project")).toBeNull();
     expect(parseAzureDevOpsRepoUrl("gitlab.com/acme/dev.azure.com/_git/widgets")).toBeNull();
+    expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/o/p/_git/r%")).toBeNull();
+    expect(parseAzureDevOpsRepoUrl("dev.azure.com/o/p/_git/%E0%A4%A")).toBeNull();
+    expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/o/p%/_git/repo")).toBeNull();
+    expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/o/p/_git/my%20repo")).toEqual({
+      orgUrl: "https://dev.azure.com/o",
+      project: "p",
+      repository: "my repo",
+    });
   });
 
   test("context key round-trips", () => {

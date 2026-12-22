@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 import type { ProviderName } from "../types";
+import { withClaudeRouteEnv } from "../utils/claude-transport";
+import { grokRoute } from "../utils/credentials";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ProviderSessionConfig } from "./types";
 
@@ -74,7 +76,7 @@ export async function validateProviderDependencies(
 
   switch (provider) {
     case "claude": {
-      const { resolveClaudeBinaryArgv, withClaudeRouteEnv } = await import("./claude-adapter");
+      const { resolveClaudeBinaryArgv } = await import("./claude-adapter");
       const sourceEnv = withClaudeRouteEnv(env);
       const { argv, useClaudeBridge } = resolveClaudeBinaryArgv(sourceEnv);
       requireExecutable(
@@ -97,7 +99,7 @@ export async function validateProviderDependencies(
     case "dsh":
       requireExecutable(
         env.DSH_BINARY || "dsh",
-        "Use worker-full, install @deepseek-ai/dsh@0.3.0-rc.1, or set DSH_BINARY to a trusted executable.",
+        "Use worker-full, install @deepseek-ai/dsh@0.3.0-rc.4, or set DSH_BINARY to a trusted executable.",
       );
       return;
     case "amp":
@@ -114,22 +116,30 @@ export async function validateProviderDependencies(
       return;
     case "grok":
     case "fx":
+    case "vibe":
     case "acp": {
-      const { resolveAcpTarget, grokTargetProfile, fxTargetProfile } = await import(
-        "./acp-targets"
-      );
+      // A Grok Build plan runs on the bundled @cursor/sdk, not on the CLI.
+      if (provider === "grok" && grokRoute(config.model, env).keyVar === "GROK_BUILD_API_KEY") {
+        return;
+      }
+      const { resolveAcpTarget, grokTargetProfile, fxTargetProfile, vibeTargetProfile } =
+        await import("./acp-targets");
       const target =
         provider === "grok"
           ? grokTargetProfile
           : provider === "fx"
             ? fxTargetProfile
-            : resolveAcpTarget(config);
+            : provider === "vibe"
+              ? vibeTargetProfile
+              : resolveAcpTarget(config);
       const hint =
         provider === "grok"
-          ? "Use worker-full, install @xai-official/grok@1.0.112, or set GROK_BINARY to a trusted executable."
+          ? "Use worker-full, install @xai-official/grok@1.0.116, or set GROK_BINARY to a trusted executable."
           : provider === "fx"
             ? "Use worker-full, install the pinned fx release (Dockerfile.worker FX_VERSION), or set FX_BINARY."
-            : `ACP_TARGET='${target.target}'. ${acpInstallHints[target.target]}`;
+            : provider === "vibe"
+              ? "Use worker-full, install the pinned vibe-acp release (Dockerfile.worker VIBE_VERSION), or set VIBE_BINARY."
+              : `ACP_TARGET='${target.target}'. ${acpInstallHints[target.target]}`;
       requireExecutable(target.command(config)[0]!, hint, target.env(config));
       return;
     }

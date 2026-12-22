@@ -75,6 +75,8 @@ let runtimeMetadata:
   | undefined;
 let runtimeError = false;
 let envPresence: Record<string, boolean> = {};
+/** True while the credential lookup is still in flight. */
+let envPresencePending = false;
 mock.module("@/api/hooks/use-config-api", () => ({
   ...require("../../api/hooks/use-config-api"),
   useResolvedConfigs: () => ({ data: resolvedConfigs }),
@@ -103,7 +105,7 @@ mock.module("@/api/hooks/use-feature-gate", () => ({
 }));
 mock.module("@/api/hooks/use-integrations-meta", () => ({
   useEnvPresence: () => {
-    return { data: envPresence };
+    return { data: envPresence, isPending: envPresencePending };
   },
 }));
 // The real hook's contract with no live catalog: once the snapshot lands, a new
@@ -368,6 +370,21 @@ describe("AgentRuntimeSettings on a cold load of the models.dev snapshot", () =>
       await loadModelsSnapshot();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+
+  test("a default picked before the credentials landed is picked again", async () => {
+    envPresence = {};
+    envPresencePending = true;
+    const view = await mountSettings("grok");
+    await snapshotLands();
+    expect(view.container.textContent).toContain("requires a missing provider key");
+    envPresence = { GROK_BUILD_API_KEY: true };
+    envPresencePending = false;
+    await view.rerender();
+    expect(view.container.textContent).not.toContain("requires a missing provider key");
+    await save(view.container);
+    expect(saves.at(-1)?.model).toBe("grok-4.5");
+    await view.unmount();
+  });
 
   test("an edit made before the snapshot landed stays, and the default model is picked again", async () => {
     const view = await mountSettings("claude");

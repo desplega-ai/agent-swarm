@@ -1,6 +1,6 @@
 import { type AdmissionGrant, can, type PermissionVerb } from "@/rbac";
 import type { AgentTask, User } from "@/types";
-import { type RequestInfo, type SwarmToolResult, toolErr } from "./utils";
+import { type RequestInfo, requestExtension, type SwarmToolResult, toolErr } from "./utils";
 
 export type ToolCtx =
   | {
@@ -34,20 +34,31 @@ export function userCtx(user: User, sessionId?: string, grant?: AdmissionGrant):
   };
 }
 
+/** `runStarterUserId`: see `RbacResource`. Only a read passes it. */
 export function assertOwnsTask(
   ctx: ToolCtx,
   task: AgentTask,
   verb: PermissionVerb = "task.read.own",
+  runStarterUserId?: string | null,
 ): SwarmToolResult | null {
+  // A principal-mode extension has no agent: it is never the operator (src/rbac/can.ts).
+  const extension = ctx.kind === "owner" && ctx.requestInfo && requestExtension(ctx.requestInfo);
   const decision = can({
     principal:
       ctx.kind === "owner"
-        ? ctx.agentId
-          ? { kind: "agent", agentId: ctx.agentId, isLead: false }
-          : { kind: "operator" }
+        ? extension ||
+          (ctx.agentId
+            ? { kind: "agent", agentId: ctx.agentId, isLead: false }
+            : { kind: "operator" })
         : { kind: "user", userId: ctx.userId, grant: ctx.grant },
     verb,
-    resource: { kind: "task", taskId: task.id, requestedByUserId: task.requestedByUserId },
+    resource: {
+      kind: "task",
+      taskId: task.id,
+      requestedByUserId: task.requestedByUserId,
+      creatorAgentId: task.creatorAgentId,
+      runStarterUserId,
+    },
     source: "mcp",
   });
   if (decision.allow) {

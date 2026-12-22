@@ -1,4 +1,4 @@
-import { jsonText, likeAsciiCi } from "../dialect";
+import { forUpdate, jsonText, likeAsciiCi } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import { EMPTY, type SqlQuery, sql, sqlJoin, sqlWhere } from "../sql";
 
@@ -165,6 +165,15 @@ export interface PagesRepository {
   deleteAppFavorites(appId: string): Promise<void>;
   deleteApp(id: string): Promise<number>;
   appExists(id: string): Promise<boolean>;
+  /** The oldest app with exactly this name (names are not unique), or null. */
+  findOldestAppIdByName(name: string): Promise<string | null>;
+  /** A person keeps state on the app: a saved user config (any scope) or a favorite. */
+  appHasUserState(appId: string): Promise<boolean>;
+  /**
+   * Lock the app row until the transaction ends (Postgres `FOR UPDATE`; SQLite holds its write
+   * lock already). A concurrent user-config insert waits on its foreign key. False: no such app.
+   */
+  lockApp(appId: string): Promise<boolean>;
   getAppDefinition(id: string): Promise<string | null>;
   /** The columns a recovery snapshot copies, read raw. */
   getStoredApp(
@@ -359,6 +368,25 @@ export abstract class BasePagesRepository implements PagesRepository {
 
   async appExists(id: string): Promise<boolean> {
     return (await this.db.get(sql`SELECT 1 AS present FROM apps WHERE id = ${id}`)) !== null;
+  }
+
+  async findOldestAppIdByName(name: string): Promise<string | null> {
+    const row = await this.db.get<{ id: string }>(
+      sql`SELECT id FROM apps WHERE name = ${name} ORDER BY created_at ASC, id ASC LIMIT 1`,
+    );
+    return row?.id ?? null;
+  }
+
+  async lockApp(appId: string): Promise<boolean> {
+    return (await this.db.get(sql`SELECT id FROM apps WHERE id = ${appId}${forUpdate}`)) !== null;
+  }
+
+  async appHasUserState(appId: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS present WHERE
+        EXISTS (SELECT 1 FROM app_user_config WHERE "appId" = ${appId})
+        OR EXISTS (SELECT 1 FROM user_favorites WHERE "itemType" = 'app' AND "itemId" = ${appId})`);
+    return row !== null;
   }
 
   async getAppDefinition(id: string): Promise<string | null> {

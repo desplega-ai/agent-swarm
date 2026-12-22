@@ -284,6 +284,21 @@ export function rbacContract(engine: ContractEngine): void {
       );
       expect(stored).toMatchObject(row);
       expect(String(stored?.ts)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+      // An extension principal names the installation and version that ran (migration 463).
+      const extensionRow = {
+        ...row,
+        principalType: "extension" as const,
+        principalId: "e1@2",
+        verb: "extension.runtime",
+        resourceType: "extension-operation",
+        resourceId: "t3",
+      };
+      await repo.insertPermissionAudit(extensionRow);
+      expect(
+        await storage.executor.get<Record<string, unknown>>(
+          sql`SELECT * FROM permission_audit WHERE "resourceId" = 't3'`,
+        ),
+      ).toMatchObject(extensionRow);
       expect(await repo.purgeAuditOlderThanDays(30)).toBe(1);
       expect(await repo.purgeAuditOlderThanDays(30)).toBe(0);
     });

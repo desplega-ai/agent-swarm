@@ -1,4 +1,5 @@
 import type { AgentMemory, AgentMemoryScope, AgentMemorySource } from "@/types";
+import type { JudgedMemoryRow } from "./write-conflict";
 
 // ============================================================================
 // EmbeddingProvider — text to vector, swappable
@@ -58,6 +59,12 @@ export interface MemoryStore {
   ): Promise<AgentMemory[]>;
   get(id: string): Promise<AgentMemory | null>;
   peek(id: string): Promise<AgentMemory | null>;
+  /** The first chunk of a keyed document, read the way `edit` resolves key+scope; no access bump. */
+  peekByKey(
+    key: string,
+    scope: AgentMemoryScope,
+    agentId: string | null,
+  ): Promise<AgentMemory | null>;
   search(
     embedding: Float32Array,
     agentId: string,
@@ -73,7 +80,8 @@ export interface MemoryStore {
   ): Promise<{ id: string; source: string; name: string; createdAt: string }[]>;
   listForReembedding(options?: { agentId?: string }): Promise<{ id: string; content: string }[]>;
   /** `actorAgentId` is the agent deleting it, announced on `memory.deleted`. */
-  delete(id: string, actorAgentId?: string | null): Promise<boolean>;
+  /** `judged`: refuse with MemoryWriteConflictError when the row moved past the judged version. */
+  delete(id: string, actorAgentId?: string | null, judged?: JudgedMemoryRow): Promise<boolean>;
   deleteBySourcePath(sourcePath: string, agentId: string): Promise<number>;
   purgeExpired(): Promise<number>;
   updateEmbedding(id: string, embedding: Float32Array, model: string): Promise<void>;
@@ -92,6 +100,8 @@ export interface MemoryStore {
   ): Promise<boolean>;
   getStats(agentId: string): Promise<MemoryStats>;
   getHealth(): Promise<MemoryHealth>;
+  /** Drop any cached search health entry after an out-of-band index mutation. */
+  invalidateSearchHealth?(): void;
 }
 
 // ============================================================================
@@ -116,6 +126,8 @@ export interface MemoryInput {
   contextKey?: string | null;
   intent?: string | null;
   key?: string | null;
+  /** Actor recorded on the initial agent_memory_version row. Defaults to `agentId`. */
+  changedByAgentId?: string | null;
 }
 
 /** The rows of one keyed document: every chunk shares these four fields. */
@@ -231,6 +243,11 @@ export interface MemoryEditInput {
   newString?: string;
   intent: string;
   expectedVersion?: number;
+  /**
+   * The row a `pre.memory.write` handler approved. The edit refuses with
+   * MemoryWriteConflictError when the row it resolves has another id or version.
+   */
+  judged?: JudgedMemoryRow;
   changedByAgentId?: string | null;
   /**
    * The agent making the edit, announced on `memory.edited`/`memory.moved`.
@@ -244,6 +261,8 @@ export interface MemoryEditInput {
    * and author are untouched.
    */
   newKey?: string;
+  /** Optional UTF-8 byte ceiling on the resulting content (used for extension callers). */
+  maxContentBytes?: number;
 }
 
 export interface MemoryEditResult {

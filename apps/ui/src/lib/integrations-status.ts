@@ -41,6 +41,8 @@ export const TRUTHY_VALUES: ReadonlySet<string> = new Set(["true", "1", "yes"]);
  */
 export interface LiveIntegrationState {
   chatSdkEnabled?: boolean;
+  /** SigNoz uses the MCP server's OAuth connection instead of config keys. */
+  signoz?: IntegrationStatus;
 }
 
 function isReservedKey(key: string): boolean {
@@ -127,6 +129,7 @@ export function deriveIntegrationStatus(
   }
 
   if (def.id === "chat-sdk") return deriveChatSdkStatus(configs, envPresence, live);
+  if (def.id === "signoz") return live.signoz ?? "none";
 
   // Configured by an explicit key or by a provider key the swarm already has.
   if (def.id === "transcription") {

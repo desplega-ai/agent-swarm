@@ -11,9 +11,10 @@ import {
   withFavoriteFlags,
 } from "../be/db";
 import { getDbRetentionStats } from "../be/db-retention";
+import { withManagedBy } from "../be/extensions/ownership";
 import { isSteeringEnabled } from "../be/steering";
 import type { AgentLog } from "../types";
-import { AgentLogSchema, ScheduledTaskSchema } from "../types";
+import { AgentLogSchema, ManagedBySchema, ScheduledTaskSchema } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
@@ -193,7 +194,7 @@ const listScheduledTasks = route({
       description: "Scheduled tasks list",
       schema: z.object({
         scheduledTasks: z.union([
-          z.array(ScheduledTaskSchema),
+          z.array(ScheduledTaskSchema.safeExtend({ managedBy: ManagedBySchema.optional() })),
           z.array(scheduleSummaryWithFavoriteSchema),
         ]),
       }),
@@ -301,12 +302,22 @@ export async function handleStats(
     };
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const favoriteOpts = { favoriteScope, itemType: "schedule" as const };
-    // Opt-in: API, MCP and script callers that don't ask keep the full rows.
+    // Opt-in: API, MCP and script callers that don't ask keep the full rows. Each row names
+    // the extension that owns it (`managedBy`), as on `GET /api/schedules`.
     listScheduledTasks.respond(res, 200, {
       scheduledTasks:
         parsed.query.fields === "slim"
-          ? await withFavoriteFlags(await getScheduledTasks(filters, { slim: true }), favoriteOpts)
-          : await withFavoriteFlags(await getScheduledTasks(filters), favoriteOpts),
+          ? await withManagedBy(
+              "schedule",
+              await withFavoriteFlags(
+                await getScheduledTasks(filters, { slim: true }),
+                favoriteOpts,
+              ),
+            )
+          : await withManagedBy(
+              "schedule",
+              await withFavoriteFlags(await getScheduledTasks(filters), favoriteOpts),
+            ),
     });
     return true;
   }

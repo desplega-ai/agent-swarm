@@ -2,6 +2,8 @@ import { useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import {
+  closeAllPaneTabs,
+  closeOtherPaneTabs,
   closePaneTab,
   closeSplitPane,
   focusedTab,
@@ -56,6 +58,10 @@ export interface SessionsUrlState {
   focusTab: (tab: string) => PaneIndex;
   /** Close a tab of either pane. It replaces the history entry, also when the focus moves. */
   closeTab: (tab: string) => void;
+  /** Close every other tab in `tab`'s pane. It replaces the history entry. */
+  closeOtherTabs: (tab: string) => void;
+  /** Close every tab in `pane`. It replaces the history entry. */
+  closeAllTabs: (pane: PaneIndex) => void;
   /** Open (or focus) the group tab on a list ("View all N"). */
   openView: (view: string) => void;
   /** Focus the group tab on its Overview or its list (`?tab=`). */
@@ -106,6 +112,7 @@ export function useSessionsUrlState(): SessionsUrlState {
         pane?: GroupPane | null;
       },
       replace = false,
+      flushSync = false,
     ) => {
       const params = new URLSearchParams(searchParams);
       const value = serializeTabs(next.tabs, next.focused);
@@ -125,6 +132,7 @@ export function useSessionsUrlState(): SessionsUrlState {
       const qs = params.toString();
       void navigate(`${tabPath(next.focused, nextView !== null)}${qs ? `?${qs}` : ""}`, {
         replace,
+        flushSync,
       });
     },
     [navigate, searchParams, view, groupPane],
@@ -139,7 +147,7 @@ export function useSessionsUrlState(): SessionsUrlState {
         return paneOf(panes, id) ?? 0;
       }
       const next = openInPane(panes, options?.pane ?? 0, id);
-      go(next);
+      go(next, false, true);
       return paneOf(next, id) ?? 0;
     },
     [go, panes, focused],
@@ -151,7 +159,7 @@ export function useSessionsUrlState(): SessionsUrlState {
   const focusTab = useCallback(
     (tab: string) => {
       const next = openInPane(panes, 0, tab);
-      go(next);
+      go(next, false, true);
       return paneOf(next, tab) ?? 0;
     },
     [go, panes],
@@ -159,6 +167,20 @@ export function useSessionsUrlState(): SessionsUrlState {
   const closeTab = useCallback(
     (tab: string) =>
       go({ ...closePaneTab(panes, tab), view: tab === GROUP_TAB ? null : view }, true),
+    [go, panes, view],
+  );
+  const closeOtherTabs = useCallback(
+    (tab: string) => {
+      const next = closeOtherPaneTabs(panes, tab);
+      go({ ...next, view: next.tabs.includes(GROUP_TAB) ? view : null }, true);
+    },
+    [go, panes, view],
+  );
+  const closeAllTabs = useCallback(
+    (pane: PaneIndex) => {
+      const next = closeAllPaneTabs(panes, pane);
+      go({ ...next, view: next.tabs.includes(GROUP_TAB) ? view : null }, true);
+    },
     [go, panes, view],
   );
   // One group tab: a second "View all" shows its list in the same tab. A new
@@ -207,6 +229,8 @@ export function useSessionsUrlState(): SessionsUrlState {
     replaceNewTab,
     focusTab,
     closeTab,
+    closeOtherTabs,
+    closeAllTabs,
     openView,
     focusGroupPane,
     moveTab,

@@ -4,8 +4,6 @@ import { z } from "zod";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import {
-  createWorkflow,
-  deleteWorkflow,
   getWorkflow,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
@@ -17,7 +15,6 @@ import {
   withFavoriteFlags,
 } from "../be/db";
 import {
-  assertWorkflowIdempotencyKeyUnused,
   IdempotencyKeyTakenError,
   recordAcceptedWorkflowOperation,
   type WorkflowIdempotencyClaim,
@@ -31,13 +28,24 @@ import {
   WORKFLOW_RUN_TREE_MAX_DEPTH,
   WorkflowRunTreeError,
 } from "../be/db/workflow-runs";
-import { getStorage } from "../be/storage";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
+import { ResourceNotFoundError } from "../be/resources/errors";
+import {
+  assertCanWriteWorkflow,
+  type CreateWorkflowData,
+  createWorkflowFor,
+  deleteWorkflowFor,
+  patchWorkflowFor,
+  updateWorkflowFor,
+} from "../be/resources/workflows";
 import {
   AssetKeySchema,
   AutomationIntegrationIdSchema,
   CooldownConfigSchema,
   InputValueSchema,
+  ManagedBySchema,
   TriggerConfigSchema,
+  type Workflow,
   type WorkflowDefinition,
   WorkflowDefinitionSchema,
   WorkflowEdgeSchema,
@@ -52,17 +60,21 @@ import {
   WorkflowSchema,
   WorkflowVersionSchema,
 } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { getExecutorRegistry, startWorkflowExecution } from "../workflows";
 import { definitionNodeIds, generateEdges, validateDefinition } from "../workflows/definition";
 import { TriggerSchemaError } from "../workflows/engine";
 import { serverRefInputDeniedMessage, serverRefInputKeys } from "../workflows/input";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
 import { workflowModelErrors } from "../workflows/model-validation";
-import { patchWorkflowDefinition } from "../workflows/patch-definition";
+import {
+  ontologyRunReadError,
+  ontologyTriggerSaveErrors,
+  redactOntologyRun,
+} from "../workflows/ontology-access";
 import { workflowSaveWarnings } from "../workflows/readiness";
 import { cancelWorkflowRun, retryFailedRun } from "../workflows/resume";
 import { handleWebhookTrigger, WebhookError } from "../workflows/triggers";
-import { snapshotAndUpdateWorkflow } from "../workflows/version";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { requestSecretReadScope } from "./config";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
@@ -71,14 +83,24 @@ import {
   readIdempotencyKey,
   replayAcceptedOperation,
 } from "./idempotency-key";
-import { refuseRestrictedWrite } from "./request-principal";
+import { requestPrincipal, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { jsonError, parseBody, readWebhookBody, triggerSchemaErrorResponse } from "./utils";
+import {
+  jsonError,
+  MANAGED_ASSET_CONFLICT,
+  parseBody,
+  readWebhookBody,
+  respondResourceError,
+  triggerSchemaErrorResponse,
+} from "./utils";
 
 // ─── Response Schemas ────────────────────────────────────────────────────────
 
 /** `Workflow` decorated with the caller-scoped favorite flag (always set once `withFavoriteFlags` runs). */
-const WorkflowWithFavoriteSchema = WorkflowSchema.extend({ favorite: z.boolean() });
+const WorkflowWithFavoriteSchema = WorkflowSchema.extend({
+  favorite: z.boolean(),
+  managedBy: ManagedBySchema.optional(),
+});
 
 /**
  * `Workflow` returned by a save (create / update / patch). `warnings` is present only when the
@@ -86,6 +108,7 @@ const WorkflowWithFavoriteSchema = WorkflowSchema.extend({ favorite: z.boolean()
  */
 const WorkflowSaveResponseSchema = WorkflowSchema.extend({
   warnings: z.array(z.string()).optional(),
+  managedBy: ManagedBySchema.optional(),
 });
 
 /** `/api/workflows` slim list item — mirrors `WorkflowSummary` in src/types.ts (no exported schema there). */
@@ -97,7 +120,7 @@ const WorkflowSummarySchema = WorkflowSchema.omit({
   triggerSchema: true,
 })
   .extend({ nodeCount: z.number().int() })
-  .extend({ favorite: z.boolean() });
+  .extend({ favorite: z.boolean(), managedBy: ManagedBySchema.optional() });
 
 /** Mirrors `ExecutorTypeInfo` in src/workflows/executors/registry.ts. */
 const ExecutorTypeInfoSchema = z.object({
@@ -137,6 +160,16 @@ async function withSaveWarnings<T extends { definition: WorkflowDefinition }>(
 ): Promise<T & { warnings?: string[] }> {
   const warnings = await workflowSaveWarnings(workflow.definition, getExecutorRegistry());
   return warnings.length > 0 ? { ...workflow, warnings } : workflow;
+}
+
+function respondWorkflowError(res: ServerResponse, error: unknown): boolean {
+  // Workflows historically answer 404 with an empty body.
+  if (error instanceof ResourceNotFoundError) {
+    res.writeHead(404);
+    res.end();
+    return true;
+  }
+  return respondResourceError(res, error);
 }
 
 // ─── Route Definitions ───────────────────────────────────────────────────────
@@ -225,6 +258,7 @@ const getWorkflowRoute = route({
       // `withFavoriteFlags` ever returns an empty array for a truthy input.
       schema: WorkflowSchema.extend({
         favorite: z.boolean().optional(),
+        managedBy: ManagedBySchema.optional(),
         edges: z.array(WorkflowEdgeSchema),
       }),
     },
@@ -263,6 +297,7 @@ const updateWorkflowRoute = route({
     400: { description: "Invalid definition" },
     403: { description: "Env var or secret input requires config.read.secrets" },
     404: { description: "Workflow not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -286,6 +321,7 @@ const patchWorkflowRoute = route({
     400: { description: "Invalid patch or resulting definition" },
     403: { description: "Stored env var or secret input requires config.read.secrets" },
     404: { description: "Workflow not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -309,6 +345,7 @@ const patchWorkflowNodeRoute = route({
     400: { description: "Invalid patch or resulting definition" },
     403: { description: "Stored env var or secret input requires config.read.secrets" },
     404: { description: "Workflow or node not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -326,6 +363,7 @@ const deleteWorkflowRoute = route({
   responses: {
     204: { description: "Workflow deleted" },
     404: { description: "Workflow not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: {
     ungated:
@@ -440,6 +478,7 @@ const getWorkflowRunRoute = route({
         }),
       ]),
     },
+    403: { description: "A row or task event run whose record the caller may not read" },
     404: { description: "Run not found" },
   },
 });
@@ -722,19 +761,25 @@ export async function handleWorkflows(
       listWorkflowsRoute.respond(
         res,
         200,
-        await withFavoriteFlags(await listWorkflows(filters), {
-          favoriteScope,
-          itemType: "workflow",
-        }),
+        await withManagedBy(
+          "workflow",
+          await withFavoriteFlags(await listWorkflows(filters), {
+            favoriteScope,
+            itemType: "workflow",
+          }),
+        ),
       );
     } else {
       listWorkflowsRoute.respond(
         res,
         200,
-        await withFavoriteFlags(await listWorkflows(filters, { slim: true }), {
-          favoriteScope,
-          itemType: "workflow",
-        }),
+        await withManagedBy(
+          "workflow",
+          await withFavoriteFlags(await listWorkflows(filters, { slim: true }), {
+            favoriteScope,
+            itemType: "workflow",
+          }),
+        ),
       );
     }
     return true;
@@ -745,7 +790,13 @@ export async function handleWorkflows(
     if (idempotency === null) return true;
     const parsed = await createWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
+    const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+    try {
+      assertCanWriteWorkflow(writer, "http");
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
+    }
     const claim: WorkflowIdempotencyClaim | undefined = idempotency && {
       ...idempotency,
       operation: "workflow.create",
@@ -772,6 +823,16 @@ export async function handleWorkflows(
       return true;
     }
 
+    const creator = {
+      createdByAgentId: myAgentId ?? undefined,
+      createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
+    };
+    const triggerErrors = await ontologyTriggerSaveErrors(creator, parsed.body.triggers);
+    if (triggerErrors.length > 0) {
+      jsonError(res, `Invalid triggers: ${triggerErrors.join("; ")}`, 400);
+      return true;
+    }
+
     const refKeys = serverRefInputKeys(parsed.body.input, parsed.body.params);
     if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
       jsonError(res, serverRefInputDeniedMessage(refKeys), 403);
@@ -792,7 +853,7 @@ export async function handleWorkflows(
       throw error;
     }
 
-    const data: Parameters<typeof createWorkflow>[0] = {
+    const data: CreateWorkflowData = {
       key,
       name: parsed.body.name,
       description: parsed.body.description,
@@ -807,11 +868,16 @@ export async function handleWorkflows(
       dir: parsed.body.dir,
       vcsRepo: parsed.body.vcsRepo,
       enabled: parsed.body.enabled,
-      createdByAgentId: myAgentId ?? undefined,
-      createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
+      ...creator,
     };
     if (!claim) {
-      const workflow = await createWorkflow(data, "api");
+      let workflow: Workflow;
+      try {
+        workflow = await createWorkflowFor(writer, data, { source: "http" });
+      } catch (error) {
+        if (respondWorkflowError(res, error)) return true;
+        throw error;
+      }
       createWorkflowRoute.respond(res, 201, await withSaveWarnings(workflow));
       return true;
     }
@@ -822,19 +888,13 @@ export async function handleWorkflows(
     const warnings = await workflowSaveWarnings(parsed.body.definition, getExecutorRegistry());
     let saved: z.input<typeof WorkflowSaveResponseSchema>;
     try {
-      saved = await getStorage().transaction(async () => {
-        // Before the insert: a concurrent winner's workflow holds the same name.
-        await assertWorkflowIdempotencyKeyUnused(claim);
-        const workflow = await createWorkflow(data, "api");
-        const body = warnings.length > 0 ? { ...workflow, warnings } : workflow;
-        await recordAcceptedWorkflowOperation(claim, {
-          workflowId: workflow.id,
-          status: 201,
-          body,
-        });
-        return body;
+      // The body the key stored, so this response and a replay are byte-identical.
+      saved = await createWorkflowFor(writer, data, {
+        source: "http",
+        idempotency: { claim, warnings },
       });
     } catch (err) {
+      if (respondWorkflowError(res, err)) return true;
       // A concurrent request with this key committed first; nothing of this one did.
       // On an engine with concurrent writers the loser can also fail on the
       // winner's workflow name (a unique violation) before it sees the key.
@@ -863,7 +923,10 @@ export async function handleWorkflows(
       favoriteScope,
       itemType: "workflow",
     });
-    getWorkflowRoute.respond(res, 200, { ...(decorated ?? workflow), edges });
+    getWorkflowRoute.respond(res, 200, {
+      ...(await oneWithManagedBy("workflow", decorated ?? workflow)),
+      edges,
+    });
     return true;
   }
 
@@ -871,26 +934,37 @@ export async function handleWorkflows(
   if (patchWorkflowNodeRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowNodeRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
+    const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+    try {
+      assertCanWriteWorkflow(writer, "http");
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
+    }
     const { id, nodeId } = parsed.params;
 
     const updatedBy0 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
     // Convert single-node patch to bulk patch format
-    const result = await patchWorkflowDefinition({
-      id,
-      patch: { update: [{ nodeId, node: parsed.body }] },
-      registry: getExecutorRegistry(),
-      snapshotAgentId: myAgentId,
-      snapshotOptional: true,
-      serverRefInputAllowed: (await requestSecretReadScope(req)) === "all",
-      updates: { updatedBy: updatedBy0 },
-    });
+    let result: Awaited<ReturnType<typeof patchWorkflowFor>>;
+    try {
+      result = await patchWorkflowFor(
+        writer,
+        {
+          id,
+          patch: { update: [{ nodeId, node: parsed.body }] },
+          registry: getExecutorRegistry(),
+          snapshotAgentId: myAgentId,
+          snapshotOptional: true,
+          serverRefInputAllowed: (await requestSecretReadScope(req)) === "all",
+          updates: { updatedBy: updatedBy0 },
+        },
+        { source: "http" },
+      );
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
+    }
     if (!result.ok) {
-      if (result.reason === "not_found") {
-        res.writeHead(404);
-        res.end();
-        return true;
-      }
       if (result.reason === "forbidden") {
         jsonError(res, result.errors.join("; "), 403);
         return true;
@@ -903,14 +977,24 @@ export async function handleWorkflows(
       jsonError(res, `Invalid definition: ${result.errors.join("; ")}`, 400);
       return true;
     }
-    patchWorkflowNodeRoute.respond(res, 200, await withSaveWarnings(result.workflow));
+    patchWorkflowNodeRoute.respond(
+      res,
+      200,
+      await withSaveWarnings(await oneWithManagedBy("workflow", result.workflow)),
+    );
     return true;
   }
 
   if (patchWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
+    const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+    try {
+      assertCanWriteWorkflow(writer, "http");
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
+    }
     const { id } = parsed.params;
 
     const updatedBy1 = await resolveHttpAuditUserId(req, myAgentId);
@@ -938,21 +1022,26 @@ export async function handleWorkflows(
       updateArgs.updatedBy = updatedBy1;
     }
 
-    const result = await patchWorkflowDefinition({
-      id,
-      patch: parsed.body,
-      registry: getExecutorRegistry(),
-      snapshotAgentId: myAgentId,
-      snapshotOptional: true,
-      serverRefInputAllowed: (await requestSecretReadScope(req)) === "all",
-      updates: updateArgs,
-    });
+    let result: Awaited<ReturnType<typeof patchWorkflowFor>>;
+    try {
+      result = await patchWorkflowFor(
+        writer,
+        {
+          id,
+          patch: parsed.body,
+          registry: getExecutorRegistry(),
+          snapshotAgentId: myAgentId,
+          snapshotOptional: true,
+          serverRefInputAllowed: (await requestSecretReadScope(req)) === "all",
+          updates: updateArgs,
+        },
+        { source: "http" },
+      );
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
+    }
     if (!result.ok) {
-      if (result.reason === "not_found") {
-        res.writeHead(404);
-        res.end();
-        return true;
-      }
       if (result.reason === "forbidden") {
         jsonError(res, result.errors.join("; "), 403);
         return true;
@@ -966,14 +1055,24 @@ export async function handleWorkflows(
       );
       return true;
     }
-    patchWorkflowRoute.respond(res, 200, await withSaveWarnings(result.workflow));
+    patchWorkflowRoute.respond(
+      res,
+      200,
+      await withSaveWarnings(await oneWithManagedBy("workflow", result.workflow)),
+    );
     return true;
   }
 
   if (updateWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await updateWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
+    const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+    try {
+      assertCanWriteWorkflow(writer, "http");
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
+    }
     const { id } = parsed.params;
     const body = parsed.body;
 
@@ -1010,6 +1109,13 @@ export async function handleWorkflows(
       }
     }
 
+    // Row and task event triggers: judged against the stored creator, whom the runs act as.
+    const triggerErrors = await ontologyTriggerSaveErrors(existing, body.triggers);
+    if (triggerErrors.length > 0) {
+      jsonError(res, `Invalid triggers: ${triggerErrors.join("; ")}`, 400);
+      return true;
+    }
+
     // New ref input or params, or a new definition over stored ref input,
     // decides where server-resolved values go: all need config.read.secrets.
     const refKeys =
@@ -1040,44 +1146,51 @@ export async function handleWorkflows(
     // Snapshot + update in one transaction: concurrent full updates would
     // otherwise allocate the same version, and the loser's edit would commit
     // with no history row. Snapshot failure still does not block the update.
-    const { workflow } = await snapshotAndUpdateWorkflow(
-      id,
-      {
-        key,
-        name: body.name,
-        description: body.description,
-        definition: body.definition,
-        triggers: body.triggers,
-        cooldown: body.cooldown === null ? null : body.cooldown,
-        input: body.input === null ? null : body.input,
-        triggerSchema: body.triggerSchema === null ? null : body.triggerSchema,
-        params: body.params,
-        requiredParams: body.requiredParams,
-        requires: body.requires,
-        dir: body.dir === null ? null : body.dir,
-        vcsRepo: body.vcsRepo === null ? null : body.vcsRepo,
-        enabled: body.enabled,
-        updatedBy: updatedBy2,
-      },
-      { changedByAgentId: myAgentId, snapshotOptional: true },
-    );
-    if (!workflow) {
-      res.writeHead(404);
-      res.end();
-      return true;
+    let workflow: Workflow;
+    try {
+      ({ workflow } = await updateWorkflowFor(
+        writer,
+        id,
+        {
+          key,
+          name: body.name,
+          description: body.description,
+          definition: body.definition,
+          triggers: body.triggers,
+          cooldown: body.cooldown === null ? null : body.cooldown,
+          input: body.input === null ? null : body.input,
+          triggerSchema: body.triggerSchema === null ? null : body.triggerSchema,
+          params: body.params,
+          requiredParams: body.requiredParams,
+          requires: body.requires,
+          dir: body.dir === null ? null : body.dir,
+          vcsRepo: body.vcsRepo === null ? null : body.vcsRepo,
+          enabled: body.enabled,
+          updatedBy: updatedBy2,
+        },
+        { source: "http", changedByAgentId: myAgentId, snapshotOptional: true },
+      ));
+    } catch (error) {
+      if (respondWorkflowError(res, error)) return true;
+      throw error;
     }
-    updateWorkflowRoute.respond(res, 200, await withSaveWarnings(workflow));
+    updateWorkflowRoute.respond(
+      res,
+      200,
+      await withSaveWarnings(await oneWithManagedBy("workflow", workflow)),
+    );
     return true;
   }
 
   if (deleteWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await deleteWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
+    const writer = await writePrincipal(getRequestAuth(req), myAgentId);
     try {
-      const deleted = await deleteWorkflow(parsed.params.id, "api");
-      res.writeHead(deleted ? 204 : 404);
+      await deleteWorkflowFor(writer, parsed.params.id, { source: "http" });
+      res.writeHead(204);
     } catch (err) {
+      if (respondWorkflowError(res, err)) return true;
       jsonError(res, String(err), 500);
       return true;
     }
@@ -1203,7 +1316,11 @@ export async function handleWorkflows(
       limit: parsed.query?.limit ?? DEFAULT_WORKFLOW_RUNS_LIMIT,
       offset: parsed.query?.offset ?? 0,
     });
-    listWorkflowRunsRoute.respond(res, 200, page);
+    const principal = await requestPrincipal(req, myAgentId, {
+      unauthenticatedFallback: "operator",
+    });
+    const runs = await Promise.all(page.runs.map((run) => redactOntologyRun(principal, run)));
+    listWorkflowRunsRoute.respond(res, 200, { ...page, runs });
     return true;
   }
 
@@ -1219,6 +1336,15 @@ export async function handleWorkflows(
     if (!run) {
       res.writeHead(404);
       res.end();
+      return true;
+    }
+    // Context, steps and outputs all carry the record, so the whole run is gated.
+    const principal = await requestPrincipal(req, myAgentId, {
+      unauthenticatedFallback: "operator",
+    });
+    const denied = await ontologyRunReadError(principal, run);
+    if (denied) {
+      jsonError(res, `Forbidden: ${denied}`, 403);
       return true;
     }
     const steps = slim
@@ -1245,7 +1371,11 @@ export async function handleWorkflows(
       res.end();
       return true;
     }
-    getWorkflowRunTreeRoute.respond(res, 200, tree);
+    const principal = await requestPrincipal(req, myAgentId, {
+      unauthenticatedFallback: "operator",
+    });
+    const runs = await Promise.all(tree.runs.map((run) => redactOntologyRun(principal, run)));
+    getWorkflowRunTreeRoute.respond(res, 200, { ...tree, runs });
     return true;
   }
 

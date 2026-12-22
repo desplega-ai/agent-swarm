@@ -4,11 +4,12 @@ import {
   getTaskByWorkflowRunStepId,
   getWorkflowRun,
   getWorkflowRunStep,
+  getWorkflowRunStepsByRunId,
   markWorkflowStepTaskSuperseded,
   updateWorkflowRun,
   updateWorkflowRunStep,
 } from "../be/db";
-import { getRunLineageBlock } from "../be/db/workflow-runs";
+import { getRunLineageBlock, getWorkflowRunStatus } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import {
   type RetryPolicy,
@@ -19,13 +20,24 @@ import {
   type WorkflowRunStep,
 } from "../types";
 import { checkpointStep, checkpointStepFailure } from "./checkpoint";
-import { getSuccessors } from "./definition";
+import { getSuccessors, resolveValidationPort } from "./definition";
+import { buildNodeInterpolationCtx, findDeferredJoins } from "./engine";
 import type { ExecutorRegistry } from "./executors/registry";
 import { resolveStepNode } from "./foreach-body";
 import { type ForeachSettleResult, resolveForeachParent, settleForeachChild } from "./foreach-join";
 import { claimAndOweWalk, type SuccessorWalkDebt } from "./successor-routing";
+import {
+  runStepValidation,
+  type ValidationRunResult,
+  validateOutputSchema,
+  validationHaltError,
+} from "./validation";
 
 export interface TaskStepRoutingResult {
+  /** A validation retry owns the next attempt. */
+  retryScheduled?: boolean;
+  /** A mandatory check ended this branch. Let the graph classify the remaining branches. */
+  validationHalted?: boolean;
   /**
    * False when another handler already moved the step out of `waiting` — the
    * caller must not route successors again. The same task terminal event can
@@ -177,10 +189,26 @@ export async function checkpointPortStepAndResolveSuccessors(
       claimed: true,
       foreachChild: false,
       joined: true,
-      successors: getSuccessors(def, nodeId, nextPort),
+      successors: await getResumeSuccessors(def, runId, nodeId, nextPort),
       runFailed: false,
     };
   });
+}
+
+/**
+ * Resolve routes inside the claim that checkpoints a resume or retry.
+ * An unmapped port may release a sibling's join. Include it in the claim
+ * so a concurrent finalizer cannot drop it before the walk starts.
+ */
+export async function getResumeSuccessors(
+  def: WorkflowDefinition,
+  runId: string,
+  nodeId: string,
+  nextPort?: string,
+): Promise<WorkflowNode[]> {
+  const successors = getSuccessors(def, nodeId, nextPort);
+  if (successors.length || !def.nodes.find((node) => node.id === nodeId)?.next) return successors;
+  return findDeferredJoins(def, await getWorkflowRunStepsByRunId(runId));
 }
 
 /**
@@ -285,6 +313,61 @@ async function isSupersedeCut(taskId: string, reason: string): Promise<boolean> 
   return task?.failureReason === SUPERSEDED_WORKFLOW_TASK_REASON;
 }
 
+// The live event and recovery can see the same completed task. Run its validator
+// once in this process, outside the write transaction (it may call a model).
+const validatingTasks = new Set<string>();
+
+interface TaskCompletion {
+  def: WorkflowDefinition;
+  runId: string;
+  step: WorkflowRunStep;
+  node?: WorkflowNode;
+  output: unknown;
+  ctx: Record<string, unknown>;
+  failureReason?: string;
+  ownerTaskId?: string;
+  registry?: ExecutorRegistry;
+}
+
+type TaskCheck = ValidationRunResult | { outcome: "error"; error: string };
+
+async function checkTaskResult(
+  { runId, step, output, ctx }: TaskCompletion,
+  node: WorkflowNode,
+  taskId: string,
+  registry: ExecutorRegistry,
+): Promise<TaskCheck | null> {
+  const run = await getWorkflowRun(runId);
+  if (!run || (run.status !== "running" && run.status !== "waiting")) return null;
+  if ((await getWorkflowRunStep(step.id))?.status !== "waiting") return null;
+  const task = await getTaskById(taskId);
+  if (task?.workflowRunStepId !== step.id || task.status !== "completed") return null;
+  if (await getRunLineageBlock(runId)) return null;
+
+  try {
+    const error = validateOutputSchema(node, { status: "success", output });
+    if (error) return { outcome: "error", error };
+    const inputCtx = buildNodeInterpolationCtx(node, ctx);
+    return await runStepValidation(
+      registry,
+      node,
+      output,
+      { ...ctx, ...inputCtx },
+      {
+        runId,
+        stepId: step.id,
+        nodeId: node.id,
+        workflowId: run.workflowId,
+        requestedByUserId: run.createdBy,
+        dryRun: false,
+        inputCtx,
+      },
+    );
+  } catch (err) {
+    return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /**
  * Persist an agent-task result and resolve its next nodes. Synthetic foreach
  * children never checkpoint into workflow context; only their parent join does.
@@ -301,6 +384,34 @@ export async function completeTaskStepAndResolveSuccessors(
   ownerTaskId?: string,
   registry?: ExecutorRegistry,
 ): Promise<TaskStepRoutingResult> {
+  const node = def.nodes.find((n) => n.id === step.nodeId);
+  const completion = { def, runId, step, output, ctx, failureReason, ownerTaskId, registry, node };
+  // Only ordinary successful tasks have node-level checks. A foreach child
+  // belongs to its join, and an absorbed task failure keeps its own policy.
+  if (
+    failureReason === undefined &&
+    node?.type === "agent-task" &&
+    (node.outputSchema || node.validation)
+  ) {
+    if (!ownerTaskId || !registry) {
+      throw new Error("Task validation requires the bound task and registry");
+    }
+    if (validatingTasks.has(ownerTaskId)) return UNCLAIMED;
+    validatingTasks.add(ownerTaskId);
+    try {
+      const check = await checkTaskResult(completion, node, ownerTaskId, registry);
+      return check === null ? UNCLAIMED : await settleTaskStep(completion, check);
+    } finally {
+      validatingTasks.delete(ownerTaskId);
+    }
+  }
+  return settleTaskStep(completion);
+}
+
+async function settleTaskStep(
+  { def, runId, step, output, ctx, failureReason, ownerTaskId, registry, node }: TaskCompletion,
+  check?: TaskCheck,
+): Promise<TaskStepRoutingResult> {
   // The task step, optional foreach join checkpoint, workflow context, and
   // running status must commit together. A crash after this transaction is
   // recoverable through the running-run graph re-walk.
@@ -310,9 +421,58 @@ export async function completeTaskStepAndResolveSuccessors(
     const current = await getWorkflowRunStep(step.id);
     if (!current || current.status !== "waiting") return UNCLAIMED;
     // A stale snapshot of a step since redriven to a fresh task must not route it.
-    if (ownerTaskId && !(await isTaskBoundToStep(ownerTaskId, step.id))) return UNCLAIMED;
+    if (ownerTaskId) {
+      const task = await getTaskById(ownerTaskId);
+      if (task?.workflowRunStepId !== step.id || (check && task.status !== "completed"))
+        return UNCLAIMED;
+    }
     // A late result inside a cancelled tree routes nothing and revives nothing.
     if (await getRunLineageBlock(runId)) return UNCLAIMED;
+
+    if (check !== undefined) {
+      // A sibling may have failed the run while the validator was in flight.
+      const status = await getWorkflowRunStatus(runId);
+      if (status !== "running" && status !== "waiting") return UNCLAIMED;
+      if (check.outcome === "error") {
+        await checkpointStepFailure(runId, step.id, check.error, current.retryCount);
+        return { ...UNCLAIMED, claimed: true, runFailed: true };
+      }
+      if (check.outcome === "retry") {
+        const policy = node?.validation?.retry;
+        const { shouldRetry } = await checkpointStepFailure(
+          runId,
+          step.id,
+          "Validation failed, retrying",
+          current.retryCount,
+          policy,
+        );
+        // A new attempt needs a fresh task. Keep the final task attached on exhaustion.
+        if (shouldRetry && ownerTaskId) await detachTaskFromWorkflowRunStep(ownerTaskId);
+        return {
+          ...UNCLAIMED,
+          claimed: true,
+          runFailed: !shouldRetry,
+          retryScheduled: shouldRetry,
+        };
+      }
+      if (check.outcome === "halt") {
+        await checkpointStepFailure(
+          runId,
+          step.id,
+          validationHaltError(check),
+          current.retryCount,
+          undefined,
+          { markRunFailed: false },
+        );
+        await updateWorkflowRun(runId, { status: "running" });
+        return {
+          ...UNCLAIMED,
+          claimed: true,
+          validationHalted: true,
+          successors: findDeferredJoins(def, await getWorkflowRunStepsByRunId(runId)),
+        };
+      }
+    }
 
     // Read before the step settles: the task stays bound, so the step's task
     // is the one whose failure this call absorbs.
@@ -341,13 +501,14 @@ export async function completeTaskStepAndResolveSuccessors(
         ),
       );
     } else {
-      await checkpointStep(runId, step.id, step.nodeId, { output }, ctx);
+      const nextPort = resolveValidationPort(node?.next, undefined, check?.passed);
+      await checkpointStep(runId, step.id, step.nodeId, { output, nextPort }, ctx);
       await updateWorkflowRun(runId, { status: "running" });
       result = {
         claimed: true,
         foreachChild: false,
         joined: true,
-        successors: getSuccessors(def, step.nodeId),
+        successors: await getResumeSuccessors(def, runId, step.nodeId, nextPort),
         runFailed: false,
       };
     }

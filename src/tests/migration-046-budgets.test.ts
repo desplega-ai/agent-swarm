@@ -104,7 +104,7 @@ describe("migration 046 — budgets and pricing", () => {
     }
   });
 
-  test("pricing seed retains Mythos 5 and advances Fable/Mythos shortnames to 5.1 rates", async () => {
+  test("pricing seed retains Mythos 5 and advances the Fable (5.2) and Mythos (5.1) shortnames", async () => {
     const client = getDbClient();
     const result = await seedPricingFromModelsDev({ quiet: true });
     expect(result.modelsdevFound).toBe(true);
@@ -120,10 +120,8 @@ describe("migration 046 — budgets and pricing", () => {
       ["claude-managed", "claude-mythos-5"],
     ] as const;
     const currentShortnamePrices = {
-      input: 10,
-      cached_input: 0.25,
-      cache_write: 12.5,
-      output: 50,
+      fable: { input: 8, cached_input: 0.2, cache_write: 10, output: 40 },
+      mythos: { input: 10, cached_input: 0.25, cache_write: 12.5, output: 50 },
     } as const;
     const currentShortnameKeys = [
       ["claude", "fable"],
@@ -146,7 +144,7 @@ describe("migration 046 — budgets and pricing", () => {
     }
 
     for (const [provider, model] of currentShortnameKeys) {
-      for (const [tokenClass, price] of Object.entries(currentShortnamePrices)) {
+      for (const [tokenClass, price] of Object.entries(currentShortnamePrices[model])) {
         const row = await client.get<PricingRow>(
           `SELECT * FROM pricing
              WHERE provider = ? AND model = ? AND token_class = ? AND effective_from = 0`,
@@ -165,13 +163,13 @@ describe("migration 046 — budgets and pricing", () => {
     // Derive expected rates from the vendored snapshot instead of literals —
     // Anthropic reprices (sonnet-5 intro rate through 2026-08-31), and this
     // test pins faithful PROJECTION of the snapshot, not a rate freeze.
-    // The `sonnet` shortname follows the current default, Sonnet 5.5.
+    // The `sonnet` shortname follows the current default, Sonnet 5.6.
     const seededKeys = [
       ["claude", "claude-sonnet-5", "claude-sonnet-5"],
       ["claude-managed", "claude-sonnet-5", "claude-sonnet-5"],
-      ["claude", "sonnet", "claude-sonnet-5-5"],
-      ["claude-managed", "sonnet", "claude-sonnet-5-5"],
-      ["pi", "sonnet", "claude-sonnet-5-5"],
+      ["claude", "sonnet", "claude-sonnet-5-6"],
+      ["claude-managed", "sonnet", "claude-sonnet-5-6"],
+      ["pi", "sonnet", "claude-sonnet-5-6"],
     ] as const;
 
     for (const [provider, model, sourceId] of seededKeys) {

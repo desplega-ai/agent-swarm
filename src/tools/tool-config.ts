@@ -274,7 +274,7 @@ export const DEFERRED_TOOLS = new Set([
   "board-update-elements",
   "board-remove-elements",
 
-  // Reusable scripts and extensions (13)
+  // Reusable scripts and extensions (15)
   "script-upsert",
   "script-delete",
   "script-apis",
@@ -285,9 +285,11 @@ export const DEFERRED_TOOLS = new Set([
   "extension-enable",
   "extension-disable",
   "extension-activate-version",
+  "extension-asset-detach",
   "extension-catalog",
   "extension-install",
   "extension-list",
+  "extension-search",
   "runtime-pool-list",
   "runtime-pool-upsert",
   "runtime-pool-delete",
@@ -298,9 +300,10 @@ export const DEFERRED_TOOLS = new Set([
   // External command routes (1)
   "swarm_x",
 
-  // Other (4)
+  // Other (5)
   "create-task-plan",
   "cancel-task",
+  "task-action-run",
   "inject-learning",
   "get-metrics",
 ]);

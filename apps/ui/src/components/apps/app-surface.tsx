@@ -521,6 +521,8 @@ export interface AppSurfaceProps {
    * paths).
    */
   navigate?: NavigateFunction;
+  /** Extra icon buttons for the default view's header row, before the app's own. */
+  hostActions?: React.ReactNode;
 }
 
 /**
@@ -536,6 +538,7 @@ export function AppSurface({
   mode = "default",
   pageName,
   navigate: navigateProp,
+  hostActions,
 }: AppSurfaceProps) {
   const [autoReload] = useLocalToggle("entity-auto-reload", false);
   const appRevision = useMemo(
@@ -1422,6 +1425,7 @@ export function AppSurface({
           >
             <FocusRegistryProvider value={focusRegistryRef.current}>
               <AppShell
+                appId={app.id}
                 items={shellItems}
                 activePage={activePageName}
                 onNavigate={(href) => navigate(href)}
@@ -1436,6 +1440,7 @@ export function AppSurface({
                       appIds={[...definitionsByApp.keys()]}
                       settingsApp={app}
                       sheetHeader={phoneSheetHeader}
+                      extra={hostActions}
                     />
                   ) : phoneSheetHeader ? (
                     <PageActions title={activePage.title ?? activePageName} more={phoneSheetHeader}>
@@ -1555,6 +1560,7 @@ export function AppSurface({
               title={app.name}
               appIds={[...definitionsByApp.keys()]}
               settingsApp={app}
+              extra={hostActions}
             />
           }
         />
@@ -1599,9 +1605,12 @@ function AppHeaderActions({
   appIds,
   settingsApp,
   sheetHeader,
+  extra,
 }: {
   /** The app's name: names the phone action sheet. */
   title: string;
+  /** Icon buttons of the host page. A phone shows them beside the "more" button. */
+  extra?: React.ReactNode;
   /** Phone only: content above the sheet's rows (the page description and actions). */
   sheetHeader?: React.ReactNode;
   appIds: string[];
@@ -1632,6 +1641,7 @@ function AppHeaderActions({
     <>
       <PageActions
         title={title}
+        primary={extra}
         more={
           <>
             {sheetHeader}
@@ -1677,6 +1687,7 @@ function AppHeaderActions({
         {/* Icon-only: these are app chrome, not the app's own actions, so they stay
             quiet next to the page's buttons. The dashboard breadcrumb links All apps. */}
         <div className="flex items-center gap-0.5">
+          {extra}
           <HeaderIconButton asChild label="Open full" tooltip="Full screen">
             <Link to={fullUrl}>
               <Maximize2 className="size-3.5" />

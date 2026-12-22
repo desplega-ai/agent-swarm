@@ -8,8 +8,11 @@
  *   - no row with that name: create, else
  *   - a same-named row this source does not own: a conflict under `noop`, and
  *     adopted under `overwrite`. A row another source owns is always a conflict.
+ *   - A row that an extension manages is always a conflict, also when this source
+ *     owns it: only the extension writes its package content.
  */
 
+import { hashOf, scriptHash, skillHash } from "@desplega/extensions/hashes";
 import { matchesDefaultIdentityMd } from "../../prompts/defaults";
 import type { Agent } from "../../types";
 import { snapshotAndUpdateWorkflow } from "../../workflows/version";
@@ -27,13 +30,12 @@ import {
   upsertSkillFiles,
 } from "../db";
 import {
-  hashOf,
+  liveAssetById,
   liveScriptSpec,
   liveSkillSpec,
   liveWorkflowSpec,
-  scriptHash,
-  skillHash,
 } from "../extensions/assets";
+import { managedOwner } from "../extensions/ownership";
 import { getScript, getScriptById, upsertScriptByName } from "../scripts/db";
 import { getSeedState } from "../seed/state-db";
 import type { Seeder, SeedItem } from "../seed/types";
@@ -81,7 +83,23 @@ export async function recordOwnership(
   });
 }
 
-type Target = { id: string | null } | "conflict";
+/** The row to write, or why the item is skipped. */
+type Target = { id: string | null } | { conflict: string };
+
+const notOwned = (kind: ImportKind): Target => ({
+  conflict: `a same-named ${kind} exists that this source does not own`,
+});
+
+/** A conflict when an extension manages the row `id` (see src/be/resources/gates.ts). */
+async function managedConflict(kind: ImportKind, id: string): Promise<Target | null> {
+  if (kind === "agent") return null;
+  const live = await liveAssetById(kind, id);
+  const owner = live ? await managedOwner(kind, live) : null;
+  if (!live || !owner) return null;
+  return {
+    conflict: `extension "${owner.extensionName}" manages the ${kind} "${live.name}", so the import skips it. Detach it from the extension (POST /api/assets/${kind}/${id}/detach) to let the import write it.`,
+  };
+}
 
 /** Pick the row an item writes to. Adoption under `overwrite` is recorded right away. */
 async function resolveTarget(
@@ -93,13 +111,15 @@ async function resolveTarget(
   findByName: (name: string) => Promise<string | null>,
 ): Promise<Target> {
   const owned = await getOwnedId(source.id, kind, key);
-  if (owned && (await exists(owned))) return { id: owned };
+  if (owned && (await exists(owned))) return (await managedConflict(kind, owned)) ?? { id: owned };
   const named = await findByName(name);
   if (!named) return { id: null };
-  if (await isOwned(kind, named)) return "conflict";
+  if (await isOwned(kind, named)) return notOwned(kind);
   // A built-in seeded row: adopting it would leave two seeders fighting over it.
-  if (await getSeedState(kind, name)) return "conflict";
-  if (source.onConflict !== "overwrite") return "conflict";
+  if (await getSeedState(kind, name)) return notOwned(kind);
+  const managed = await managedConflict(kind, named);
+  if (managed) return managed;
+  if (source.onConflict !== "overwrite") return notOwned(kind);
   await recordOwnership(source.id, kind, key, named);
   return { id: named };
 }
@@ -191,10 +211,8 @@ async function partition<T extends { key: string; hash: string }>(
   const resolved: Resolved<T>[] = [];
   for (const item of items) {
     const target = await resolveTarget(source, kind, item.key, nameOf(item), exists, findByName);
-    if (target === "conflict") {
-      conflicts.push(
-        `${kind} ${item.key}: a same-named ${kind} exists that this source does not own`,
-      );
+    if ("conflict" in target) {
+      conflicts.push(`${kind} ${item.key}: ${target.conflict}`);
       continue;
     }
     resolved.push({ ...item, contentHash: item.hash, targetId: target.id });

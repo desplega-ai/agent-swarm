@@ -1,3 +1,4 @@
+import type { SdkNamespaceRegistry } from "@desplega/extensions/script-sdk";
 import { createApiRegistryClient } from "./api-client";
 import type {
   ScriptApiConnectionDescriptor,
@@ -19,7 +20,6 @@ import {
   type ScriptShOptions,
   type ScriptShResult,
 } from "./script-fs";
-import type { SdkNamespaceRegistry } from "./sdk-allowlist";
 import { stdlib } from "./stdlib";
 import type { SwarmConfig } from "./swarm-config";
 import { createNamespaceClients, createSwarmSdk } from "./swarm-sdk";

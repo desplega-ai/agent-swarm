@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { SerializationFailureError } from "@desplega/storage";
 import { z } from "zod";
 import { getStorage } from "@/be/storage";
@@ -39,6 +40,12 @@ import {
   resetBitbucket,
   resetBitbucketBotCache,
 } from "../bitbucket";
+import {
+  extensionCredentialBinding,
+  isExtensionBearer,
+  resolveExtensionPrincipal,
+  setExtensionRequestPrincipal,
+} from "../extensions/principal";
 import { initGitHub, resetGitHub } from "../github";
 import { initGitLab, isGitLabEnabled, resetGitLab } from "../gitlab";
 import { restartChatSdkIfConfigChanged } from "../integrations/chat-sdk/runtime";
@@ -57,7 +64,7 @@ import {
   setRequestAuth,
 } from "../utils/request-auth-context";
 import { refreshSecretScrubberCache, registerSensitiveKeyName } from "../utils/secret-scrubber";
-import { resolveHttpRequestAuth } from "./auth";
+import { extractBearer, resolveHttpRequestAuth } from "./auth";
 import { generateOpenApiSpec, SCALAR_HTML } from "./openapi";
 import { findRoute, isPublicRoute, route, runtimeInstanceHeader } from "./route-def";
 import {
@@ -497,6 +504,36 @@ export async function handleCore(
     return true;
   }
 
+  // An extension credential (src/extensions/principal.ts) reaches only the MCP bridge, which
+  // checks each call against the extension's runtime grants. No agent identity rides along.
+  if (!auth) {
+    const bearer = extractBearer(req);
+    if (isExtensionBearer(bearer)) {
+      setRequestAuth(req, null);
+      const binding = await extensionCredentialBinding(bearer);
+      if (!binding) {
+        jsonError(res, "Unauthorized", 401);
+        return true;
+      }
+      if (req.method !== "POST" || getPathSegments(req.url || "").join("/") !== "api/mcp-bridge") {
+        jsonError(res, "Extension credentials can only call POST /api/mcp-bridge", 403);
+        return true;
+      }
+      const principal = await resolveExtensionPrincipal(binding);
+      if (!principal) {
+        jsonError(
+          res,
+          "Forbidden: the extension version this credential belongs to is not the enabled, active version",
+          403,
+        );
+        return true;
+      }
+      setExtensionRequestPrincipal(req, principal, binding.provenance);
+      delete req.headers["x-agent-id"];
+      return false;
+    }
+  }
+
   // Handle preflight
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -624,6 +661,13 @@ export async function handleCore(
         return true;
       }
     }
+  }
+
+  // `extension:` is an extension's actor ID (extensionActorId), which its scope rules trust. Only
+  // the extension principal writes it, so no other caller may present it as an agent ID.
+  if ([req.headers["x-agent-id"] ?? []].flat().some(claimsExtensionActor)) {
+    jsonError(res, "X-Agent-ID cannot name an extension", 403);
+    return true;
   }
 
   const userId = authUserId(auth);

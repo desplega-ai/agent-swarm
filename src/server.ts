@@ -56,12 +56,14 @@ import { registerDeleteChannelTool } from "./tools/delete-channel";
 import { registerDeletePageTool } from "./tools/delete-page";
 import { registerDesignSystemTools } from "./tools/design-system";
 import { registerExtensionActivateVersionTool } from "./tools/extension-activate-version";
+import { registerExtensionAssetDetachTool } from "./tools/extension-asset-detach";
 import { registerExtensionCatalogTool } from "./tools/extension-catalog";
 import { registerExtensionDeleteTool } from "./tools/extension-delete";
 import { registerExtensionDisableTool } from "./tools/extension-disable";
 import { registerExtensionEnableTool } from "./tools/extension-enable";
 import { registerExtensionInstallTool } from "./tools/extension-install";
 import { registerExtensionListTool } from "./tools/extension-list";
+import { registerExtensionSearchTool } from "./tools/extension-search";
 import { registerGetMetricsTool } from "./tools/get-metrics";
 import { registerGetSwarmTool } from "./tools/get-swarm";
 import { registerGetTaskDetailsTool } from "./tools/get-task-details";
@@ -220,6 +222,7 @@ import { registerSwarmXTool } from "./tools/swarm-x";
 // Task pool capability
 import { registerSystemOneDecideTool } from "./tools/system-one-decide";
 import { registerTaskActionTool } from "./tools/task-action";
+import { registerTaskActionRunTool } from "./tools/task-action-run";
 import { CORE_TOOLS, PRELOADED_CORE_TOOLS } from "./tools/tool-config";
 // Tracker capability
 import {
@@ -518,9 +521,11 @@ export async function createServer(
     registerExtensionEnableTool(server);
     registerExtensionDisableTool(server);
     registerExtensionActivateVersionTool(server);
+    registerExtensionAssetDetachTool(server);
     registerExtensionCatalogTool(server);
     registerExtensionInstallTool(server);
     registerExtensionListTool(server);
+    registerExtensionSearchTool(server);
     registerScriptDeleteTool(server);
     registerScriptQueryTypesTool(server);
     registerScriptRunsTools(server);
@@ -545,6 +550,7 @@ export async function createServer(
     registerStoreProgressTool(server);
     registerMyAgentInfoTool(server);
     registerCancelTaskTool(server);
+    registerTaskActionRunTool(server);
     registerSubmitImprovementTool(server);
 
     // User identity tools
@@ -600,9 +606,11 @@ export async function createServer(
     registerExtensionEnableTool(server);
     registerExtensionDisableTool(server);
     registerExtensionActivateVersionTool(server);
+    registerExtensionAssetDetachTool(server);
     registerExtensionCatalogTool(server);
     registerExtensionInstallTool(server);
     registerExtensionListTool(server);
+    registerExtensionSearchTool(server);
     registerRuntimePoolListTool(server);
     registerRuntimePoolUpsertTool(server);
     registerRuntimePoolDeleteTool(server);

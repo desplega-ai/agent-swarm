@@ -8,6 +8,7 @@ export type {
   ProviderSession,
   ProviderSessionConfig,
   ProviderTraits,
+  TaskMetadataResolution,
 } from "./types";
 
 import type { ProviderAdapter } from "./types";
@@ -45,7 +46,13 @@ export async function createProviderAdapter(provider: string): Promise<ProviderA
     }
     case "opencode": {
       const { OpencodeAdapter } = await import("./opencode-adapter");
-      return new OpencodeAdapter();
+      // Capture the worker's own settings. The runner's task-resolved env never
+      // selects an SDK configuration directory or changes its nesting limit.
+      return new OpencodeAdapter({
+        directory: process.env.OPENCODE_NATIVE_CONFIG_DIR,
+        skills: process.env.OPENCODE_NATIVE_SKILLS_DIR,
+        depth: process.env.OPENCODE_NATIVE_SUBAGENT_DEPTH,
+      });
     }
     case "dsh": {
       const { DshAdapter } = await import("./dsh-adapter");
@@ -67,6 +74,10 @@ export async function createProviderAdapter(provider: string): Promise<ProviderA
       const { FxAdapter } = await import("./fx-adapter");
       return new FxAdapter();
     }
+    case "vibe": {
+      const { VibeAdapter } = await import("./vibe-adapter");
+      return new VibeAdapter();
+    }
     case "antigravity": {
       const { AntigravityAdapter } = await import("./antigravity-adapter");
       return new AntigravityAdapter();
@@ -77,7 +88,7 @@ export async function createProviderAdapter(provider: string): Promise<ProviderA
     }
     default:
       throw new Error(
-        `Unknown HARNESS_PROVIDER: "${provider}". Supported: claude, pi, codex, devin, claude-managed, opencode, acp, dsh, cursor, amp, grok, fx, antigravity`,
+        `Unknown HARNESS_PROVIDER: "${provider}". Supported: claude, pi, codex, devin, claude-managed, opencode, acp, dsh, cursor, amp, grok, fx, antigravity, vibe`,
       );
   }
 }

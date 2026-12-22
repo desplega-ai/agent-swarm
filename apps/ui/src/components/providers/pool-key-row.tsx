@@ -44,6 +44,7 @@ import {
   type AiProvider,
   backAt,
   type KeyHealth,
+  keyExpiry,
   type ProviderKey,
   resetLabel,
 } from "@/lib/ai-providers";
@@ -211,8 +212,18 @@ function KeySubLine({ k }: { k: ProviderKey }) {
   if (k.health === "unchecked") {
     return <span className="text-xs text-muted-foreground">Not checked yet</span>;
   }
+  const expiry = k.expiresAt ? keyExpiry(k.expiresAt) : null;
+  if (expiry?.soon) {
+    return (
+      <span className="flex items-center gap-1 text-xs text-status-warning-strong">
+        <Timer aria-hidden className="size-3 shrink-0" />
+        {expiry.text}
+      </span>
+    );
+  }
   return (
     <span className="hidden text-xs text-muted-foreground md:inline">
+      {expiry ? `${expiry.text}. ` : null}
       {k.lastUsedAt ? `Used ${formatRelativeTime(k.lastUsedAt)}` : "Not used yet"}
     </span>
   );

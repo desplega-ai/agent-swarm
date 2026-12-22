@@ -1,7 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { listWorkflows } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { managedWorkflowIds } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { AssetKeySchema, WorkflowRunStatusSchema } from "@/types";
 
 export const registerListWorkflowsTool = (server: McpServer) => {
@@ -38,12 +45,19 @@ export const registerListWorkflowsTool = (server: McpServer) => {
         workflows: z.array(z.unknown()).optional(),
       }),
     },
-    async ({ enabled, key, keyPrefix, consecutiveErrorsMin, lastRunStatus, includeFull }) => {
+    async (
+      { enabled, key, keyPrefix, consecutiveErrorsMin, lastRunStatus, includeFull },
+      requestInfo,
+    ) => {
       try {
         const filters = { enabled, key, keyPrefix, consecutiveErrorsMin, lastRunStatus };
-        const workflows = includeFull
+        const all = includeFull
           ? await listWorkflows(filters)
           : await listWorkflows(filters, { slim: true });
+        // An extension sees only the workflows that its own package manages.
+        const extension = requestExtension(requestInfo);
+        const own = extension && (await managedWorkflowIds(extension));
+        const workflows = own ? all.filter((workflow) => own.has(workflow.id)) : all;
         return toolOk(`Found ${workflows.length} workflow(s).`, { data: { workflows } });
       } catch (err) {
         return toolErr(String(err), { data: { workflows: [] } });

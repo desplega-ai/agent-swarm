@@ -295,7 +295,20 @@ export const linearEmulateFlows: Scenario = {
       const waitMs = syncedAt + LOOP_PREVENTION_WINDOW_MS + 250 - Date.now();
       if (waitMs > 0) await Bun.sleep(waitMs);
       // ── Workbench: progress becomes the plan's current step; a PR URL becomes a session link ──
-      const step = "Opened https://github.com/e2e/repo/pull/7";
+      // A sub-page or comment URL links the PR itself; a GitLab project can sit in subgroups.
+      const step =
+        "PRs https://github.com/e2e/repo/pull/7, https://github.com/e2e/repo/pull/8/files, " +
+        "https://github.com/e2e/repo/pull/9#issuecomment-1, " +
+        "https://gitlab.com/e2e/sub/api/-/merge_requests/3/diffs";
+      const prLinks = [
+        { label: "e2e/repo#7", url: "https://github.com/e2e/repo/pull/7" },
+        { label: "e2e/repo#8", url: "https://github.com/e2e/repo/pull/8" },
+        { label: "e2e/repo#9", url: "https://github.com/e2e/repo/pull/9" },
+        {
+          label: "e2e/sub/api#3",
+          url: "https://gitlab.com/e2e/sub/api/-/merge_requests/3",
+        },
+      ];
       await withMcp(ctx, leadId, (lead) =>
         expectToolOk(lead, "store-progress", { taskId, progress: step }),
       );
@@ -304,7 +317,12 @@ export const linearEmulateFlows: Scenario = {
         return (
           (await planFor(issueIds.todo)).some(
             (s) => s.content === step && s.status === "inProgress",
-          ) && !!session?.externalLinks.some((link) => link.label === "e2e/repo#7")
+          ) &&
+          prLinks.every((want) =>
+            session?.externalLinks.some(
+              (link) => link.label === want.label && link.url === want.url,
+            ),
+          )
         );
       }, 10_000);
       expect(

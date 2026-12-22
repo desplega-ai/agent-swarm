@@ -97,8 +97,12 @@ elif [ "$HARNESS_PROVIDER" = "amp" ]; then
         echo "Warning: amp provider has no credentials yet (AMP_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 elif [ "$HARNESS_PROVIDER" = "grok" ]; then
-    if [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
-        echo "Warning: grok provider has no credentials yet (XAI_API_KEY or OPENROUTER_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
+    if [ -z "${GROK_BUILD_API_KEY:-}" ] && [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
+        echo "Warning: grok provider has no credentials yet (GROK_BUILD_API_KEY, XAI_API_KEY or OPENROUTER_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
+    fi
+elif [ "$HARNESS_PROVIDER" = "vibe" ]; then
+    if [ -z "${MISTRAL_API_KEY:-}" ]; then
+        echo "Warning: vibe provider has no credentials yet (MISTRAL_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 elif [ "$HARNESS_PROVIDER" = "fx" ]; then
     # fx reaches models through OpenRouter (openrouter/<vendor>/<id>), OpenAI
@@ -1059,6 +1063,11 @@ echo ""
 # This entrypoint runs as root with HOME=/home/worker, so anything root wrote
 # into .local would otherwise block worker-side mkdir into .local/share.
 chown -R worker:worker /home/worker/.local 2>/dev/null || true
+
+# Reclaim the glab config for worker. `glab auth login` above runs as root and
+# creates this directory root-owned (0750, files 0600), so every glab call by
+# worker, even `glab --version`, fails with "permission denied".
+chown -R worker:worker /home/worker/.config/glab-cli 2>/dev/null || true
 
 # Reclaim /home/worker/.claude for worker before dropping privileges.
 # The harness runs `mkdir /home/worker/.claude/session-env/<session-id>` as the

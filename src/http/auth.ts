@@ -11,7 +11,7 @@ import { verifyPageSession } from "../utils/page-session";
 import type { HttpRequestAuth } from "../utils/request-auth-context";
 import { verifyTokenEquality } from "../workflows/triggers";
 
-function extractBearer(req: IncomingMessage): string | null {
+export function extractBearer(req: IncomingMessage): string | null {
   const raw = req.headers.authorization;
   const header = Array.isArray(raw) ? raw[0] : raw;
   return header?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? null;

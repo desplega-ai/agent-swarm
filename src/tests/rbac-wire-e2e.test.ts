@@ -462,6 +462,19 @@ describe("HTTP gates", () => {
     expect(upsertLead.status).toBe(200);
     expectRow({ type: "agent", id: LEAD }, "script.global.write", "allow", null, "http");
 
+    // A lead's global upsert that fails the typecheck writes nothing, so it
+    // audits nothing: the allow is audited only after the write commits.
+    const upsertLeadTypeError = await api(base, "POST", "/api/scripts/upsert", {
+      agentId: LEAD,
+      body: {
+        name: "e2e-script-bad-types",
+        source: `const x: number = "nope"; export default async () => x;`,
+        scope: "global",
+      },
+    });
+    expect(upsertLeadTypeError.status).toBe(400);
+    expect(upsertLeadTypeError.body.error).toBe("typecheck_failed");
+
     // agent scope never reaches can() — no audit row.
     const upsertAgentScope = await api(base, "POST", "/api/scripts/upsert", {
       agentId: WORKER_A,

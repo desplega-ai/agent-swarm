@@ -54,6 +54,7 @@ import {
 } from "@/components/shared/task-citation-sources";
 import { TaskCitationsSection } from "@/components/shared/task-citations-section";
 import { TaskComposer } from "@/components/shared/task-composer";
+import { useExtensionCreator } from "@/components/shared/task-creator";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { TaskTranscript } from "@/components/shared/transcript/task-transcript";
@@ -598,6 +599,7 @@ export default function TaskDetailPage() {
     [agents],
   );
   const agentName = task?.agentId ? (agentNames.get(task.agentId) ?? null) : null;
+  const extensionCreator = useExtensionCreator(task?.creatorAgentId);
   // Phase 3: read-only "Requested by" lookup. `useUsers()` is shared cache,
   // the identity boot modal already populated it.
   const requestedByUserName = useMemo(() => {
@@ -899,7 +901,7 @@ export default function TaskDetailPage() {
   const displayEffort = taskDisplayEffort(task);
   const creatorName =
     task.creatorAgentId && task.creatorAgentId !== task.agentId
-      ? (agentNames.get(task.creatorAgentId) ?? null)
+      ? (extensionCreator?.label ?? agentNames.get(task.creatorAgentId) ?? null)
       : null;
 
   // HERO CHIPS: status, model (with the effort icon when the task records one)

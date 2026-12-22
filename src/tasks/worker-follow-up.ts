@@ -28,7 +28,7 @@ import { isAgentReachable } from "../be/runtime-pools/reachability";
 import { hasPoolWorkerFor } from "../be/runtime-pools/routing";
 import { getSessionRoot } from "../be/session-shares";
 import { carryUnhandledSteering } from "../be/steering";
-import { dispatchPre } from "../extensions/dispatcher";
+import { dispatchPre, extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import {
   DEFERRED_WAIT_WOKE_EVENT,
@@ -69,6 +69,7 @@ const TaskFollowUpModifySchema = CreateTaskOptionsSchema.pick({
   agentId: true,
   priority: true,
   followUpConfig: true,
+  metadata: true,
 })
   .partial()
   .extend({ description: z.string().trim().min(1).optional() })
@@ -1014,6 +1015,8 @@ export async function createWorkerTaskFollowUp(args: {
         agentId: followUpAgentId,
         routingReason: followUpAgentId ? "skill" : undefined,
         routingSource: followUpAgentId ? "engine_default" : undefined,
+        // It quotes an extension's task, so it stays the extension's task.
+        creatorAgentId: extensionCreatorOf(task.creatorAgentId),
         source: "system",
         taskType: "follow-up",
         priority: changes.priority,
@@ -1023,6 +1026,7 @@ export async function createWorkerTaskFollowUp(args: {
         slackThreadTs: task.slackThreadTs,
         slackUserId: task.slackUserId,
         followUpConfig: changes.followUpConfig,
+        metadata: changes.metadata,
         // The Lead reviews the worker's result here; it is not producing the
         // worker's structured output, so it must not inherit that contract.
         inheritParentOutputSchema: false,
@@ -1392,6 +1396,7 @@ export async function createResumeFollowUp(args: {
     // Same work, new session: the creator's onCompleted/onFailed must still
     // fire when this resume finishes.
     inheritParentFollowUpConfig: true,
+    inheritParentMetadata: true,
     routingAffinity,
     ...resumeModelSelection(parent, args.fallback),
   });

@@ -144,6 +144,22 @@
         "evidence": "sqlite-store.ts:567 / :1393 INSERT version number"
       }
     },
+    "agent_profiles": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/agent-profiles.ts insert binds now from src/be/extensions/assets.ts new Date().toISOString(); no DEFAULT"
+      },
+      "revision": {
+        "class": "bigint",
+        "evidence": "packages/storage/src/repositories/agent-profiles.ts insert binds 1; update sets revision + 1"
+      },
+      "updatedAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/agent-profiles.ts insert and update bind now from src/be/extensions/assets.ts new Date().toISOString()"
+      }
+    },
     "agent_skills": {
       "installedAt": {
         "class": "timestamptz",
@@ -235,6 +251,10 @@
       "outputSchema": {
         "class": "jsonb",
         "evidence": "db.ts:3003 INSERT options.outputSchema ? JSON.stringify(...) : null; no other writer"
+      },
+      "metadata": {
+        "class": "jsonb",
+        "evidence": "src/be/db.ts INSERT options.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null; only writer"
       },
       "peakContextTokens": {
         "class": "bigint",
@@ -347,6 +367,10 @@
         "class": "timestamptz",
         "format": "iso-ms-z",
         "evidence": "runtime-pools.ts:794 SET = retryAt from src/be/runtime-pools/supervisor.ts:140 new Date(...).toISOString(); :800/:806, src/be/multi-runtime.ts:242 set NULL"
+      },
+      "sourceAgentProfileRevision": {
+        "class": "bigint",
+        "evidence": "packages/storage/src/repositories/agents.ts setWorkerSource binds the copied agent_profiles.revision (src/be/runtime-pools/db.ts createPoolAgent)"
       }
     },
     "api_key_status": {
@@ -362,6 +386,11 @@
         "class": "timestamptz",
         "format": "iso-ms-z",
         "evidence": "No INSERT sets it; DEFAULT strftime('%Y-%m-%dT%H:%M:%fZ','now') (migration 028:24) is the only writer"
+      },
+      "expiresAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/config.ts setKeyExpiry binds new Date(apiKeyExpiresAtMs).toISOString() (src/http/grok-build-auth.ts)"
       },
       "keyIndex": {
         "class": "bigint",
@@ -877,6 +906,33 @@
         "class": "timestamptz",
         "format": "iso-ms-z",
         "evidence": "src/be/extensions/assets.ts:731/740 toISOString -> extensions.ts:412-422 upsert and :432 UPDATE; DEFAULT datetime('now') never used"
+      }
+    },
+    "extension_permissions": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/extensions.ts replacePermissions binds now from src/extensions/runtime-grants.ts new Date().toISOString(); no DEFAULT"
+      },
+      "version": {
+        "class": "bigint",
+        "evidence": "packages/storage/src/repositories/extensions.ts replacePermissions binds the active extension version number (src/extensions/runtime-grants.ts)"
+      }
+    },
+    "extension_run_credentials": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/extensions.ts insertRunCredential binds createdAt from src/extensions/principal.ts new Date().toISOString(); no DEFAULT"
+      },
+      "expiresAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/extensions.ts insertRunCredential binds expiresAt from src/extensions/principal.ts new Date(...).toISOString(); never updated"
+      },
+      "version": {
+        "class": "bigint",
+        "evidence": "packages/storage/src/repositories/extensions.ts insertRunCredential binds the extension version number (src/extensions/principal.ts)"
       }
     },
     "extension_runs": {

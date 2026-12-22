@@ -62,6 +62,7 @@ const MANAGED_BY: Record<string, string> = {
   devin: "Managed by Devin",
   "claude-managed": "Managed by Anthropic",
   acp: "Managed by the ACP server",
+  vibe: "Managed by Mistral Vibe",
 };
 
 /** Every agent defaults to it (Taras, 2026-09-24). */

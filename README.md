@@ -47,7 +47,7 @@ flowchart TB
 ## What you get
 
 - **Lead and worker orchestration**: Priority queues, atomic [task DAGs](https://docs.agent-swarm.dev/docs/concepts/task-lifecycle), event-driven [deferrals](https://docs.agent-swarm.dev/docs/concepts/scheduling), in-place reopen, schema-validated outputs, and [task steering](https://docs.agent-swarm.dev/docs/guides/task-steering).
-- **Any harness, any model**: Mix labs in one swarm across [13+ harnesses](https://docs.agent-swarm.dev/docs/guides/harness-configuration) (Claude Code, Claude Managed, Codex, Pi, OpenCode, Cursor, Amp, Grok, DeepSeek `dsh`, `fx`, Antigravity, Devin, and [ACP agents](https://docs.agent-swarm.dev/docs/guides/harness-providers) including Gemini CLI, Copilot CLI, Qwen, Kiro, and Goose), with model profiles and cross-harness fallback groups.
+- **Any harness, any model**: Mix labs in one swarm across [13+ harnesses](https://docs.agent-swarm.dev/docs/guides/harness-configuration) (Claude Code, Claude Managed, Codex, Pi, OpenCode, Cursor, Amp, Grok, DeepSeek `dsh`, `fx`, Antigravity, Mistral Vibe, Devin, and [ACP agents](https://docs.agent-swarm.dev/docs/guides/harness-providers) including Gemini CLI, Copilot CLI, Qwen, Kiro, and Goose), with model profiles and cross-harness fallback groups.
 - **Compounding memory and shared files**: Persistent identity, hybrid vector and graph [memory](https://docs.agent-swarm.dev/docs/architecture/memory), nightly [dreaming](https://docs.agent-swarm.dev/docs/guides/dreaming), reusable skills, and [Comb files, sheets, and boards](https://docs.agent-swarm.dev/docs/ui/comb) backed by `agent-fs`.
 - **Workflows, scripts, apps, and extensions**: Durable [workflows](https://docs.agent-swarm.dev/docs/concepts/workflows) with `foreach` fan-out and human gates, [schedules](https://docs.agent-swarm.dev/docs/concepts/scheduling), a sandboxed [scripts runtime](https://docs.agent-swarm.dev/docs/guides/scripts-runtime), versioned [Swarm Apps](https://docs.agent-swarm.dev/docs/apps), and TypeScript [extensions](https://docs.agent-swarm.dev/docs/guides/extensions) with native tool hooks.
 - **Team governance and security**: Custom RBAC roles, role-scoped [approval requests](https://docs.agent-swarm.dev/docs/features/team-collaboration) (dashboard, Slack, Telegram), [self-hosted SSO](https://docs.agent-swarm.dev/docs/guides/self-hosted-sso), encrypted secrets, and [OpenTelemetry](https://docs.agent-swarm.dev/docs/guides/observability-opentelemetry) metrics.
@@ -70,9 +70,11 @@ npx skills add desplega-ai/agent-swarm
 |---|---|
 | Claude Code | `/plugin marketplace add desplega-ai/agent-swarm` then `/plugin install agent-swarm@agent-swarm` |
 | Codex | `codex plugin marketplace add desplega-ai/agent-swarm && codex plugin add agent-swarm@agent-swarm` |
-| Cursor | `/add-plugin desplega-ai/agent-swarm` |
+| Cursor (now Grok Build) | `/add-plugin desplega-ai/agent-swarm` |
 | Gemini CLI | `gemini extensions install https://github.com/desplega-ai/agent-swarm` |
 | Antigravity / Factory Droid | `droid plugin marketplace add https://github.com/desplega-ai/agent-swarm` then `droid plugin install agent-swarm@agent-swarm` |
+
+The Cursor plugin also connects Cursor to your running swarm, so you can send, track, steer and cancel tasks from the editor. After you install it, sign in to agent-swarm.dev when Cursor asks, then link your swarm at [mcp.agent-swarm.dev/connections](https://mcp.agent-swarm.dev/connections?client=cursor). Your swarm needs a public `https://` URL. See [Cursor setup](https://docs.agent-swarm.dev/docs/guides/user-mcp#cursor-and-vs-code).
 
 The plugin's [privacy](https://www.agent-swarm.dev/privacy) and [terms](https://www.agent-swarm.dev/terms) links describe the Agent Swarm website and Cloud service. Self-hosted software stays under the [MIT License](./LICENSE).
 

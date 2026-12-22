@@ -1,8 +1,9 @@
 /**
  * Generate the predefined extension catalog.
  *
- * Source of truth: `templates/extensions/<name>/` (one `manifest.{yaml,yml,json}`
- *                  plus every file it references and an optional README.md)
+ * Source of truth: `templates/extensions/<name>/` (one `manifest.{yaml,yml,json}`,
+ *                  one `listing.{json,yaml,yml}`, every file the manifest references,
+ *                  and an optional README.md)
  * Output:          `src/extensions/catalog.generated.json`
  *
  * The API runs from a compiled binary without `templates/`, so the catalog is

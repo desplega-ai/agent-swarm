@@ -439,6 +439,17 @@ export const slackSessionMirror: Scenario = {
       await finish(ctx, leadId, offId, { status: "completed", output: offOutput });
       await waitForOutcomeAbsence(ctx, threadTs, "mirror off prompt");
       await waitForOutcomeAbsence(ctx, threadTs, offOutput);
+
+      // The next Slack ask reads the mirrored prompt as a person's and the reply as the agent's.
+      const { ts: askTs } = await ask(ctx, `mirror context ask ${ctx.nonce}`, threadTs);
+      const contextTask = await findSlackTask(ctx, askTs);
+      const contextText = String(contextTask.task);
+      expect(
+        contextText.includes("\n[Person via dashboard]: mirror both prompt") &&
+          contextText.includes(`\n[Agent]: ${bothOutput}`),
+        `The thread context mislabels the mirrored messages: ${contextText}`,
+      );
+      await cancelTask(ctx, String(contextTask.id), "Thread context checked");
     } finally {
       await setMirrorMode(ctx, "both");
     }

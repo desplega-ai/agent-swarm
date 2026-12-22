@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { AppDefinition } from "../apps/definition";
+import { createApp } from "../apps/store";
+import { runAppSync } from "../apps/sync";
 import {
   closeDb,
   createAgent,
@@ -15,10 +18,20 @@ import {
   updateSkill,
   updateWorkflow,
 } from "../be/db";
-import { ExtensionAssetConflictError } from "../be/extensions/assets";
+import {
+  type AssetPlan,
+  assertAppLocksCover,
+  ExtensionAppLocksChangedError,
+  ExtensionAssetConflictError,
+  isPristine,
+  listAssetRows,
+  trackedAssetLive,
+} from "../be/extensions/assets";
 import { getExtensionById, getExtensionByName } from "../be/extensions/db";
 import { deleteScript, getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import * as runSaved from "../be/scripts/run-saved";
+import { getStorage } from "../be/storage";
 import { dispatchPre, listRegistered } from "../extensions/dispatcher";
 import {
   activateVersion,
@@ -28,9 +41,11 @@ import {
   stopExtensionRuntime,
   uninstallExtension,
 } from "../extensions/lifecycle";
+import { extensionCredentialBinding } from "../extensions/principal";
 import { dispatchScheduleTarget } from "../scheduler/scheduler";
 import * as scriptLoader from "../scripts-runtime/loader";
-import type { ExtensionManifest } from "../types";
+import type { ExtensionManifest, ScheduledTask } from "../types";
+import * as triggers from "../workflows/triggers";
 
 const TEST_DB_PATH = "./test-extensions-assets.sqlite";
 
@@ -75,12 +90,15 @@ function bundle(
     workflow?: string | false;
     skill?: string | false;
     scheduleDescription?: string;
+    /** An agent-task schedule `digest-ask`. */
+    taskSchedule?: boolean;
   } = {},
 ): Bundle {
   const files: Record<string, string> = {
     "hooks.ts": opts.hooks ?? HOOKS,
     "scripts/collect.ts": opts.script ?? SCRIPT,
   };
+  if (opts.taskSchedule) files["prompts/ask.md"] = "Summarize the digest.\n";
   if (opts.workflow) files["workflows/report.yaml"] = opts.workflow;
   if (opts.skill) {
     files["skills/digest-guide/SKILL.md"] = opts.skill;
@@ -106,6 +124,9 @@ function bundle(
                   cronExpression: "0 9 * * *",
                   args: { hours: 24 },
                 },
+                ...(opts.taskSchedule
+                  ? [{ name: "digest-ask", task: "prompts/ask.md", cronExpression: "0 9 * * *" }]
+                  : []),
                 ...(opts.weekly
                   ? [
                       {
@@ -183,26 +204,34 @@ describe("extension assets", () => {
     await client.run("DELETE FROM agents WHERE name LIKE 'ext:%'");
   });
 
-  test("install creates the script and a disabled schedule owned by the extension agent", async () => {
+  test("install creates the script and a disabled schedule, and no extension agent", async () => {
     const result = await install();
     expect(result.assets?.created).toEqual([
       { kind: "script", name: "digest-collect" },
       { kind: "schedule", name: "digest-daily" },
     ]);
-    const agentId = await extAgentId();
-    expect(agentId).toBeDefined();
+    // A new install runs as the extension itself: no `ext:` agent, and its assets name none.
+    expect(result.extension.identityMode).toBe("principal");
+    expect(await extAgentId()).toBeUndefined();
+    // Its version row records the same mode.
+    expect(
+      await getDbClient().get<{ identityMode: string }>(
+        'SELECT "identityMode" FROM extension_versions WHERE "extensionId" = ? AND version = 1',
+        [result.extension.id],
+      ),
+    ).toEqual({ identityMode: "principal" });
 
     const script = await getScript({ name: "digest-collect", scope: "global" });
-    expect(script).toMatchObject({ createdByAgentId: agentId, typeChecked: true });
+    expect(script).toMatchObject({ createdByAgentId: null, typeChecked: true });
     const schedule = await getScheduledTaskByName("digest-daily");
     expect(schedule).toMatchObject({
       enabled: false,
       targetType: "script",
       scriptName: "digest-collect",
       scriptArgs: { hours: 24 },
-      createdByAgentId: agentId,
       timezone: "UTC",
     });
+    expect(schedule?.createdByAgentId).toBeUndefined();
     expect(schedule?.nextRunAt).toBeUndefined();
     expect(await assetRows()).toEqual([
       { kind: "schedule", name: "digest-daily", enabledBefore: 1 },
@@ -267,22 +296,64 @@ describe("extension assets", () => {
     expect((await getScheduledTaskByName("digest-daily"))?.enabled).toBe(true);
   });
 
-  test("the scheduled script runs as the extension agent", async () => {
+  test("the scheduled script runs as the extension itself", async () => {
     const { extension } = await install();
     await enableExtension(extension.id);
-    const runScript = spyOn(scriptLoader, "runScript").mockResolvedValue({
-      exitCode: 0,
-      stdout: "",
-      stderr: "",
-    } as Awaited<ReturnType<typeof scriptLoader.runScript>>);
+    // The credential is stored (as a hash), so any API replica resolves it while the run lasts.
+    let duringRun: unknown;
+    const runScript = spyOn(scriptLoader, "runScript").mockImplementation(async (input) => {
+      duringRun = await extensionCredentialBinding(input.apiKey ?? null);
+      return { exitCode: 0, stdout: "", stderr: "" } as Awaited<
+        ReturnType<typeof scriptLoader.runScript>
+      >;
+    });
     try {
       await dispatchScheduleTarget((await getScheduledTaskByName("digest-daily"))!);
       expect(runScript).toHaveBeenCalledTimes(1);
-      expect(runScript.mock.calls[0]?.[0]).toMatchObject({
-        agentId: await extAgentId(),
+      const scheduleRun = await getDbClient().get<{ id: string }>(
+        "SELECT id FROM script_runs WHERE scheduleId = ?",
+        [(await getScheduledTaskByName("digest-daily"))!.id],
+      );
+      // Rows that its calls create point back at the schedule's script run.
+      expect(duringRun).toMatchObject({
+        extensionId: extension.id,
+        version: 1,
+        provenance: { sourceScriptRunId: scheduleRun?.id },
+      });
+      const input = runScript.mock.calls[0]?.[0];
+      // No agent, no operator key and no deployment credentials: an extension credential.
+      expect(input).toMatchObject({
+        agentId: "",
         args: { hours: 24 },
         source: SCRIPT,
+        egressSecrets: [],
+        apiConnections: [],
+        mcpConnections: [],
       });
+      expect(input?.apiKey).toStartWith("aseext_");
+      // Released when the run ends.
+      expect(await extensionCredentialBinding(input?.apiKey ?? null)).toBeNull();
+      expect(
+        await getDbClient().get<{ agentId: string }>(
+          "SELECT agentId FROM script_runs WHERE scheduleId = ?",
+          [(await getScheduledTaskByName("digest-daily"))!.id],
+        ),
+      ).toEqual({ agentId: `extension:${extension.id}@1` });
+
+      // A script that differs from the package never runs with the extension identity.
+      await upsertScriptByName({
+        name: "digest-collect",
+        scope: "global",
+        source: EDITED_SCRIPT,
+        description: "Collect",
+        intent: "Collect",
+        signatureJson: "{}",
+        embeddingMode: "skip",
+      });
+      await expect(
+        dispatchScheduleTarget((await getScheduledTaskByName("digest-daily"))!),
+      ).rejects.toThrow('the script "digest-collect" differs from the installed package');
+      expect(runScript).toHaveBeenCalledTimes(1);
     } finally {
       runScript.mockRestore();
     }
@@ -309,8 +380,8 @@ describe("extension assets", () => {
       EDITED_SCRIPT,
     );
     expect(await assetRows()).toEqual([]);
-    // The extension agent stays as a tombstone.
-    expect(await extAgentId()).toBeDefined();
+    // A principal-mode install never had an extension agent.
+    expect(await extAgentId()).toBeUndefined();
   });
 
   test("upgrades update pristine assets and keep edited ones", async () => {
@@ -453,16 +524,16 @@ describe("extension assets", () => {
 
   test("workflows and skills are created disabled and follow the extension's enabled state", async () => {
     const { extension, assets } = await install(bundle({ workflow: WORKFLOW, skill: SKILL }));
+    // Workflows before schedules: a schedule can target a workflow of the same package.
     expect(assets?.created).toEqual([
       { kind: "script", name: "digest-collect" },
-      { kind: "schedule", name: "digest-daily" },
       { kind: "workflow", name: "digest-report" },
+      { kind: "schedule", name: "digest-daily" },
       { kind: "skill", name: "digest-guide" },
     ]);
-    const agentId = await extAgentId();
-
     const workflow = (await listWorkflows()).find((w) => w.name === "digest-report");
-    expect(workflow).toMatchObject({ enabled: false, createdByAgentId: agentId });
+    expect(workflow).toMatchObject({ enabled: false });
+    expect(workflow?.createdByAgentId).toBeUndefined();
     expect((await listWorkflows({ enabled: true })).map((w) => w.name)).not.toContain(
       "digest-report",
     );
@@ -470,7 +541,7 @@ describe("extension assets", () => {
     const skill = await getDbClient().get<{
       id: string;
       scope: string;
-      ownerAgentId: string;
+      ownerAgentId: string | null;
       isEnabled: number;
       systemDefault: number;
       isComplex: number;
@@ -481,7 +552,7 @@ describe("extension assets", () => {
     // Complex, or a worker refresh skips its bundled files.
     expect(skill).toMatchObject({
       scope: "global",
-      ownerAgentId: agentId,
+      ownerAgentId: null,
       isEnabled: 0,
       systemDefault: 0,
       isComplex: 1,
@@ -523,10 +594,11 @@ describe("extension assets", () => {
     expect(again.assets).toMatchObject({ created: [], updated: [], skipped: [] });
 
     expect(await uninstallExtension(extension.id)).toEqual({
+      // Dependents first: a schedule goes before the workflow it can target.
       deleted: [
         { kind: "skill", name: "digest-guide" },
-        { kind: "workflow", name: "digest-report" },
         { kind: "schedule", name: "digest-daily" },
+        { kind: "workflow", name: "digest-report" },
         { kind: "script", name: "digest-collect" },
       ],
       detached: [],
@@ -598,13 +670,19 @@ describe("extension assets", () => {
   });
 
   async function extensionAssetState() {
-    const agentId = await extAgentId();
-    const workflow = (await listWorkflows()).find(
-      (w) => w.name === "digest-report" && w.createdByAgentId === agentId,
-    );
+    // The extension's own rows: a foreign one with the same name is not tracked.
+    const tracked = async (kind: string) =>
+      (
+        await getDbClient().get<{ assetId: string }>(
+          "SELECT assetId FROM extension_assets WHERE kind = ?",
+          [kind],
+        )
+      )?.assetId ?? "";
+    const workflowId = await tracked("workflow");
+    const workflow = (await listWorkflows()).find((w) => w.id === workflowId);
     const skill = await getDbClient().get<{ isEnabled: number }>(
-      "SELECT isEnabled FROM skills WHERE name = 'digest-guide' AND ownerAgentId = ?",
-      [agentId ?? ""],
+      "SELECT isEnabled FROM skills WHERE id = ?",
+      [await tracked("skill")],
     );
     const schedule = await getScheduledTaskByName("digest-daily");
     return {
@@ -723,5 +801,254 @@ describe("extension assets", () => {
       if (saved === undefined) delete process.env.EXTENSION_MAX_CONSECUTIVE_FAILURES;
       else process.env.EXTENSION_MAX_CONSECUTIVE_FAILURES = saved;
     }
+  });
+  test("a script-target schedule with a task type from before the managed lock stays pristine", async () => {
+    await install();
+    const schedule = (await getScheduledTaskByName("digest-daily"))!;
+    // The managed lock refuses this write (taskType is a package field), so only a row written
+    // before the lock holds it. A script target never hashes a task type.
+    await updateScheduledTask(schedule.id, { taskType: "ops-review" });
+
+    const upgraded = await install(
+      bundle({ script: SCRIPT.replace("ok: true", "ok: 2"), version: "2.0.0" }),
+      true,
+    );
+    expect(upgraded.assets).toMatchObject({ skipped: [] });
+    expect((await getScheduledTaskByName("digest-daily"))?.taskType).toBe("ops-review");
+    expect(
+      await getDbClient().get<{ state: string }>(
+        "SELECT state FROM extension_assets WHERE kind = 'schedule'",
+      ),
+    ).toEqual({ state: "managed" });
+  });
+
+  test("a workflow bound to an agent-task schedule never runs as a legacy ext: agent", async () => {
+    const { extension } = await install(bundle({ taskSchedule: true }));
+    await enableExtension(extension.id);
+    const schedule = (await getScheduledTaskByName("digest-ask"))!;
+    // A schedule that a legacy installation wrote keeps its `ext:` agent after the switch to
+    // principal mode. Legacy versions declare script targets only, so only a planted row is an
+    // agent-task schedule with that creator.
+    const extAgent = await createAgent({ name: "ext:digest", isLead: false, status: "idle" });
+    await getDbClient().run("UPDATE scheduled_tasks SET createdByAgentId = ? WHERE id = ?", [
+      extAgent.id,
+      schedule.id,
+    ]);
+    let bound: ScheduledTask | undefined;
+    const trigger = spyOn(triggers, "handleScheduleTrigger").mockImplementation(
+      async (_id, binding) => {
+        bound = binding;
+        return [];
+      },
+    );
+    try {
+      const fired = await dispatchScheduleTarget((await getScheduledTaskByName("digest-ask"))!);
+      expect(trigger).toHaveBeenCalledTimes(1);
+      expect(bound?.createdByAgentId).toBeUndefined();
+      // No bound workflow: the extension creates the task as itself, not as the `ext:` agent.
+      expect(fired.task?.creatorAgentId).toBe(`extension:${extension.id}@1`);
+    } finally {
+      trigger.mockRestore();
+    }
+  });
+  // The lock set of a lifecycle call is read before its locks and its transaction. Another
+  // install, upgrade or uninstall can commit in between; e2e cannot order two such calls, so
+  // this calls the in-transaction check with stale sets.
+  test("the app lock re-check refuses a lock set that misses an app or a model", async () => {
+    const definition = {
+      models: { notes: { columns: { text: { kind: "string" } } } },
+      queries: {},
+      actions: {},
+      pages: {
+        main: { root: "root", elements: { root: { type: "Stack", props: {}, children: [] } } },
+      },
+      defaultPage: "main",
+    };
+    const app = JSON.stringify({
+      format: "swarm-app-bundle/v1",
+      app: { id: crypto.randomUUID(), name: "applock-board", definition },
+      rows: {},
+      scripts: [],
+    });
+    const { extension } = await install({
+      manifest: {
+        name: "applock",
+        description: "App lock probe",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: { "apps/board.json": app },
+    });
+    const appId = (
+      await getDbClient().get<{ assetId: string }>(
+        "SELECT assetId FROM extension_assets WHERE extensionId = ? AND kind = 'app'",
+        [extension.id],
+      )
+    )?.assetId;
+    expect(appId).toBeString();
+    const full = new Map([[appId!, new Set(["notes"])]]);
+    await assertAppLocksCover(extension.id, null, full);
+    await expect(assertAppLocksCover(extension.id, null, new Map())).rejects.toBeInstanceOf(
+      ExtensionAppLocksChangedError,
+    );
+    await expect(
+      assertAppLocksCover(extension.id, null, new Map([[appId!, new Set<string>()]])),
+    ).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+    // A plan model the locks miss: an upgrade that adds a model must lock it too.
+    const plan = { apps: [{ name: "applock-board", definition: { models: { tags: {} } } }] };
+    await expect(
+      assertAppLocksCover(extension.id, plan as unknown as AssetPlan, full),
+    ).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+  });
+
+  // The e2e sees the 400 of each door; only a spy sees that the engine runs no package code under
+  // any identity (the Lead is the fallback run-as identity of an owner-less script).
+  test("a sync of a principal package script source refuses before any run", async () => {
+    const { extension } = await install();
+    expect(extension.identityMode).toBe("principal");
+    await createAgent({ name: "sync-lead", isLead: true, status: "idle" });
+    const script = (await getScript({ name: "digest-collect", scope: "global" }))!;
+    const app = await createApp({
+      name: "user-feed",
+      definition: {
+        models: {
+          feed: {
+            columns: { key: { kind: "string" } },
+            sources: { pull: { connector: "script", scriptId: script.id, joinKey: "key" } },
+          },
+        },
+        queries: {},
+        actions: {},
+        pages: {
+          main: { root: "root", elements: { root: { type: "Stack", props: {}, children: [] } } },
+        },
+        defaultPage: "main",
+      } as unknown as AppDefinition,
+    });
+    const run = spyOn(runSaved, "runSavedScriptAsAgent");
+    try {
+      // The engine itself, below the doors that answer 400: the pass fails before any run.
+      const result = await runAppSync({ appId: app.id });
+      expect(result.ok).toBe(false);
+      expect(result.passes[0]?.error).toContain("extension_script_not_runnable");
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+  });
+  // PostgreSQL stores apps.definition as jsonb, which reorders object keys (shorter first, then
+  // bytewise). SQLite keeps them, so this rewrites the stored row the way jsonb would.
+  test("an app read back in jsonb key order stays pristine, unchanged and deletable", async () => {
+    const jsonbOrder = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(jsonbOrder);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, nested]) => [key, jsonbOrder(nested)]),
+      );
+    };
+    const page = (title: string) => ({
+      title,
+      root: "root",
+      elements: { root: { type: "Stack", props: {}, children: [] } },
+    });
+    const definition = {
+      models: { notes: { columns: { title: { kind: "string" }, id2: { kind: "string" } } } },
+      queries: {},
+      actions: {},
+      pages: { overview: page("Overview"), a: page("A") },
+      defaultPage: "overview",
+    };
+    const app = JSON.stringify({
+      format: "swarm-app-bundle/v1",
+      app: { id: crypto.randomUUID(), name: "jsonb-board", definition },
+      rows: {},
+      scripts: [],
+    });
+    const packaged: Bundle = {
+      manifest: {
+        name: "jsonb",
+        description: "jsonb probe",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { apps: [{ file: "apps/board.json" }] },
+      },
+      files: { "apps/board.json": app },
+    };
+    const { extension } = await install(packaged);
+    const client = getDbClient();
+    const stored = (await client.get<{ id: string; definition: string }>(
+      "SELECT a.id, a.definition FROM apps a JOIN extension_assets e ON e.assetId = a.id WHERE e.extensionId = ?",
+      [extension.id],
+    ))!;
+    const reordered = JSON.stringify(jsonbOrder(JSON.parse(stored.definition)));
+    expect(reordered).not.toBe(stored.definition);
+    await client.run("UPDATE apps SET definition = ? WHERE id = ?", [reordered, stored.id]);
+
+    const row = (await listAssetRows(extension.id)).find((asset) => asset.kind === "app")!;
+    const live = await trackedAssetLive(row);
+    expect(live && isPristine(row, live)).toBe(true);
+    const again = await install(packaged);
+    expect(again.assets?.updated ?? []).toEqual([]);
+    const removed = await uninstallExtension(extension.id);
+    expect(removed.deleted).toContainEqual({ kind: "app", name: "jsonb-board" });
+  });
+
+  // The re-check runs only if each lifecycle call wires it into its transaction: a managed app
+  // row committed after the lock set was read must refuse install, activation and uninstall.
+  test("install, activation and uninstall re-check the app locks in their transaction", async () => {
+    const { extension } = await install();
+    const storage = getStorage();
+    const extensions = storage.repos.extensions;
+    const transaction = storage.transaction.bind(storage);
+    const listAssets = extensions.listAssets.bind(extensions);
+    let listed = false;
+    let inject = false;
+    const injected: string[] = [];
+    const listSpy = spyOn(extensions, "listAssets").mockImplementation(async (id) => {
+      listed = true;
+      return listAssets(id);
+    });
+    const txSpy = spyOn(storage, "transaction").mockImplementation(async (fn, opts) => {
+      if (inject && listed && !storage.inTransaction()) {
+        inject = false;
+        const id = crypto.randomUUID();
+        injected.push(id);
+        await transaction(() =>
+          extensions.upsertAsset({
+            id,
+            extensionId: extension.id,
+            kind: "app",
+            assetId: crypto.randomUUID(),
+            name: `digest-race-${injected.length}`,
+            seededHash: "x",
+            state: "managed",
+            enabledBefore: null,
+            actor: null,
+            now: new Date().toISOString(),
+          }),
+        );
+      }
+      return transaction(fn, opts);
+    });
+    const race = async (call: () => Promise<unknown>) => {
+      listed = false;
+      inject = true;
+      await expect(call()).rejects.toBeInstanceOf(ExtensionAppLocksChangedError);
+      await getDbClient().run("DELETE FROM extension_assets WHERE id = ?", [injected.at(-1)!]);
+    };
+    try {
+      await race(() =>
+        installExtensionWithAssets({ ...bundle({ version: "1.1.0" }), activate: true }),
+      );
+      await race(() => activateVersion(extension.id, 1));
+      await race(() => uninstallExtension(extension.id));
+    } finally {
+      txSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+    expect(injected).toHaveLength(3);
   });
 });

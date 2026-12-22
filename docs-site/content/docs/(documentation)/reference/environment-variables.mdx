@@ -17,6 +17,7 @@ Complete reference for all environment variables used by Agent Swarm.
 | `RESTRICT_WORKER_WRITES` | `false` | Stops non-lead workers from creating, changing or deleting workflows and schedules, indexing memory for another agent, or changing skills they do not own. Workers can still trigger workflows, run schedules and manage their own deferrals. Only a user (an admin with RBAC on) can change it through config; a saved global value overrides the deployment env. See [Restrict worker writes](/docs/ui/configuration#restrict-worker-writes) |
 | `EXTENSION_ALLOW_LEAD_ACTIVATION` | `true` | Allows trusted leads to enable, disable, and activate extension versions. Set `false` or `0` in the API deployment environment and restart every replica to reserve these operations for operators/dashboard users. Cannot be changed through swarm configuration APIs. Existing enabled extensions continue to run. See [extension trust and activation](/docs/guides/extensions#lead-activation-and-trust). |
 | `EXTENSION_ALLOW_INLINE_INSTALL` | `false` | Reloadable boolean. Lets lead agents, the operator, and dashboard users install an extension from an inline `manifest` plus `files` instead of only from the catalog. Off keeps installs catalog-only (`inline_install_disabled`). Workers are denied either way. Installs land disabled. See [inline install](/docs/guides/extensions#inline-install) |
+| `EXTENSION_REGISTRY_URL` | `https://registry.agent-swarm.dev` | Remote registry that admins install extensions from. An empty value turns it off. Only a user (an admin with RBAC on) can change it through config. A private or `http://` address needs `ALLOW_PRIVATE_NETWORK_URLS=true`. See [remote registry](/docs/guides/extensions#remote-registry) |
 | `SCRIPTS_ONLY_MCP` | `false` (unset/off) | Experimental code-mode. Set to `true` on the API server and agent containers to expose only the eight script tools over MCP while keeping the full swarm SDK available through `script-run`. It can also be configured per agent/repository/global scope through `swarm_config`; see [Scripts-only mode](/docs/guides/scripts-only-mode). |
 | `MCP_BASE_URL` | `https://api.example-swarm.dev` | Internal/worker-facing API base — the URL workers, the UI, and the setup command use to reach the API server. In split deploys this may be an internal/cluster address. |
 | `PUBLIC_MCP_BASE_URL` | Falls back to `MCP_BASE_URL` | Public, browser/externally-reachable API origin used for OAuth redirect URIs and webhook URLs. Defaults to `MCP_BASE_URL` when unset; set it in split deploys where `MCP_BASE_URL` is an internal/cluster address that external providers (Linear, Jira, GitHub) can't reach. |
@@ -77,7 +78,7 @@ Complete reference for all environment variables used by Agent Swarm.
 | `SCRIPT_RUN_CONCURRENCY_CAP` | `10` | Maximum number of concurrently active script runs the API server allows. New run requests are rejected with HTTP 429 once the cap is reached. |
 | `SCRIPT_RUN_SUPERVISOR_DISABLE` | `false` | When `true`, disables the background script-run supervisor (subprocess spawn, periodic reconcile, and abort-on-limit) — durable script runs will never be started or reconciled. |
 | `SCRIPT_WORKFLOW_DEBUG` | `false` | When `true`, logs verbose debug output (auth override flag, resolved API key length) each time the script-run supervisor spawns a durable script-workflow subprocess. |
-| `AGENT_SWARM_TEST_MODE` | `false` | Disposable e2e stacks only. Set `true` or `1` on the API and workers at boot to use 50 ms worker polling and workflow wait/retry ticks. Requested workflow durations, retry backoffs and timeouts stay unchanged; the worker budget-refusal backoff follows the accelerated worker poll interval. Deployment env only; do not enable in production. |
+| `AGENT_SWARM_TEST_MODE` | `false` | Disposable e2e stacks only. Set `true` or `1` on the API and workers at boot to use 50 ms worker polling and workflow wait/retry ticks. New time waits cap `durationMs` at 50 ms. Event timeouts and retry backoffs stay unchanged; the worker budget-refusal backoff follows the accelerated worker poll interval. Deployment env only; do not enable in production. |
 | `WORKFLOW_MAX_ITERATIONS` | `100` | Max times a single workflow node may execute within one run before the engine aborts with an infinite-loop circuit-breaker error. |
 | `WORKFLOW_MAX_STEPS_PER_RUN` | `500` | Max total steps (across all nodes) allowed in a single workflow run before the engine's circuit breaker aborts it. |
 | `WORKFLOW_INPUT_ENV_ALLOWLIST` | unset (no restriction) | Comma-separated env var names that a workflow `${NAME}` reference may read. Unset allows any name; an explicitly empty value allows none. Read on every call, so a config reload applies at once. Agents cannot change it through the configuration APIs. See [Workflow env allowlist](/docs/ui/configuration#workflow-env-allowlist). |
@@ -177,8 +178,9 @@ Which credentials you need depends on your selected harness provider:
 | `CLAUDE_BINARY` | No | `claude` | Low-level argv prefix for the Claude CLI. Accepts a single binary name (`claude`), an absolute path, or a whitespace-separated command string. Legacy bridge commands remain supported only as a deprecated compatibility path; prefer `SWARM_USE_CLAUDE_BRIDGE=true`. Reloadable via `swarm_config` (precedence: repo > agent > global > env > `claude`) so you can flip a worker via `set-config CLAUDE_BINARY=...` without a container restart. The API server's own `claude -p` calls (task auto-titles and other internal completions) read only its deployment env; a stored row does not change them. |
 | `ENABLE_PROMPT_CACHING_1H` | No | `1` | Enables Anthropic's 1-hour prompt cache for every Claude Code session spawned by the worker. Default-on since `v1.69.1`; set to `0` (env or `swarm_config`) to opt out. Injected by `ClaudeAdapter` into the spawned `claude` process env. |
 | `CLAUDE_CODE_PROMPT_CACHE_TTL` | No | `1h` (via `ENABLE_PROMPT_CACHING_1H=1`) | Prompt cache TTL for the main Claude Code session (`5m` or `1h`). Read directly by the `claude` CLI; set via `swarm_config` (global or agent-scoped) or worker env. Takes precedence over `ENABLE_PROMPT_CACHING_1H`. See [Prompt cache TTL and compaction](/docs/guides/harness-configuration#prompt-cache-ttl-and-compaction). |
-| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | No | `1h` (via `ENABLE_PROMPT_CACHING_1H=1`) | Prompt cache TTL for Claude Code sub-agent, workflow, background, and helper calls (`5m` or `1h`). Read directly by the `claude` CLI; set via `swarm_config` (global or agent-scoped) or worker env. Takes precedence over `ENABLE_PROMPT_CACHING_1H`. See [Prompt cache TTL and compaction](/docs/guides/harness-configuration#prompt-cache-ttl-and-compaction). |
+| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | No | `5m` | Prompt cache TTL for Claude Code sub-agent, workflow, background, and helper calls (`5m` or `1h`). Injected by `ClaudeAdapter` as `5m` and read directly by the `claude` CLI; set `1h` via `swarm_config` (global or agent-scoped) or worker env to revert. Takes precedence over `ENABLE_PROMPT_CACHING_1H`. See [Prompt cache TTL and compaction](/docs/guides/harness-configuration#prompt-cache-ttl-and-compaction). |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | No | Model default | Token count (minimum `100000`, e.g. `283000`) at which the Claude Code session auto-compacts. Read directly by the `claude` CLI; set via `swarm_config` (agent-scoped) or worker env to compact earlier and reduce tokens re-read per turn. See [Prompt cache TTL and compaction](/docs/guides/harness-configuration#prompt-cache-ttl-and-compaction). |
+| `CLAUDE_PROMPT_CACHE_TTL_DYNAMIC` | No | `false` | `swarm_config` key (global or agent scope). When on, the worker asks the API for the main-thread prompt cache TTL at each Claude session start and sets `CLAUDE_CODE_PROMPT_CACHE_TTL`: `5m` when the same agent was active in the last 4 minutes, `1h` otherwise. An explicit `CLAUDE_CODE_PROMPT_CACHE_TTL` or `FORCE_PROMPT_CACHING_5M` beats it. See [Configuration](/docs/ui/configuration) |
 
 \* One of `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is required.
 
@@ -232,12 +234,22 @@ See [Provider Auth: Amp](/docs/guides/provider-auth/amp) for the token, modes an
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `XAI_API_KEY` | One of the two | — | xAI API key from console.x.ai, for xAI models. SuperGrok subscription logins are not supported |
-| `OPENROUTER_API_KEY` | One of the two | — | OpenRouter key, for `openrouter/<id>` models |
+| `GROK_BUILD_API_KEY` | One of the three | — | Grok Build key, billed to a paid Grok Build plan. The dashboard's Grok sign-in creates it. Wins over `XAI_API_KEY`. SuperGrok logins are not supported |
+| `XAI_API_KEY` | One of the three | — | xAI API key from console.x.ai, for xAI models |
+| `OPENROUTER_API_KEY` | One of the three | — | OpenRouter key, for `openrouter/<id>` models |
 | `GROK_BINARY` | No | `grok` on `PATH` | Path to another trusted Grok CLI executable |
 | `GROK_MODELS_BASE_URL`, `GROK_MODELS_LIST_URL`, `GROK_XAI_API_BASE_URL` | No | — | The Grok CLI's endpoint overrides, passed through on the xAI route |
 
 See [Provider Auth: Grok](/docs/guides/provider-auth/grok) for models, isolation and cost tracking.
+
+**Mistral Vibe** (`HARNESS_PROVIDER=vibe`):
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `MISTRAL_API_KEY` | Yes | — | Vibe CLI key from chat.mistral.ai/code/extensions, or a Mistral Studio API key. Pooled: agents rotate across several keys |
+| `VIBE_BINARY` | No | `vibe-acp` on `PATH` | Path to another trusted `vibe-acp` executable |
+
+See [Provider Auth: Mistral Vibe](/docs/guides/provider-auth/vibe) for keys, limits and sessions.
 
 **fx** (`HARNESS_PROVIDER=fx`):
 
@@ -262,6 +274,10 @@ The adapter sets `FX_PROVIDER`, `FX_PERMISSION_MODE=full-access`, `FX_AUTO_UPGRA
 | `HELMCODE_API_KEY` | One of* | — | Helmcode API key for `helmcode/<id>` models (pi and opencode only). Supports comma-separated values for [multi-credential load balancing](#multi-credential-support). See [NaN and Helmcode](/docs/guides/harness-configuration#nan-and-helmcode) |
 | `NAN_BASE_URL` | No | `https://api.nan.builders/v1` | Overrides the NaN API root for pi, opencode and the key check. Not a secret. Every [registry provider](/docs/guides/harness-configuration#adding-a-provider) reads `<ID>_BASE_URL` the same way |
 | `HELMCODE_BASE_URL` | No | `https://api.helmcode.com/v1` | Overrides the Helmcode API root for pi, opencode and the key check. Not a secret |
+| `OPENCODE_ALLOWED_AGENTS` | No | - | Comma-separated allowlist of OpenCode native agent IDs a task may select with `metadata.nativeAgent`. Unset allows any well-formed ID except the reserved `swarm` |
+| `OPENCODE_NATIVE_CONFIG_DIR` | No | - | Absolute path to a trusted, read-only OpenCode config directory used for a task's native agent and its subagents. Set in the worker's startup environment; invalid settings fail native task startup. See [Harness providers](/docs/guides/harness-providers) |
+| `OPENCODE_NATIVE_SKILLS_DIR` | No | - | Optional additional trusted, read-only absolute skills directory for native OpenCode tasks. Skills under the config directory's `skills/` are discovered automatically |
+| `OPENCODE_NATIVE_SUBAGENT_DEPTH` | No | `2` | Maximum native OpenCode subagent nesting below the root, `1`–`8` |
 | `OPENCODE_SDK_PATH` | No | Global npm root | Absolute path to `@opencode/sdk/dist/index.js`, when it is not under `/usr/lib/node_modules` or `/usr/local/lib/node_modules` |
 | `OPENCODE_SKILLS_DIR` | No | `~/.opencode/skills` | Directory used by the OpenCode inline resolver for `/<skill>` prompts |
 | `MODEL_OVERRIDE` | No | `openrouter/qwen/qwen3-coder-flash` | Model string passed to opencode. Use `provider/model-id` format (e.g. `anthropic/claude-sonnet-4-6`, `openai/gpt-4o`) |
@@ -292,7 +308,7 @@ Starter env file: `.env.docker-devin.example` at the repo root.
 | `MANAGED_AGENT_ID` | Yes | — | Anthropic Agent ID. Written by `claude-managed-setup` |
 | `MANAGED_ENVIRONMENT_ID` | Yes | — | Anthropic Environment ID. Written by `claude-managed-setup` |
 | `MCP_BASE_URL` | Yes | — | **Must be HTTPS-public** so Anthropic's sandbox can reach `/mcp`. Worker fails fast at boot otherwise |
-| `MANAGED_AGENT_MODEL` | No | `claude-sonnet-5-5` | Default model on `sessions.create`; per-task `task.model` overrides |
+| `MANAGED_AGENT_MODEL` | No | `claude-sonnet-5-6` | Default model on `sessions.create`; per-task `task.model` overrides |
 | `MANAGED_GITHUB_VAULT_ID` | No | — | Anthropic vault ID holding a GitHub PAT, for repo-bound tasks (recommended for prod) |
 | `MANAGED_GITHUB_TOKEN` | No | — | Literal GitHub PAT injected as `authorization_token` on `github_repository` resources (dev-only fallback) |
 | `MANAGED_MCP_VAULT_ID` | No | — | Anthropic vault ID holding the static-bearer credential for the swarm's `/mcp` endpoint, passed via `vault_ids` on `sessions.create` alongside `MANAGED_GITHUB_VAULT_ID`. Written by `claude-managed-setup` and auto-restored from `swarm_config` at worker boot |
@@ -324,7 +340,7 @@ Run the one-time `bunx @desplega.ai/agent-swarm claude-managed-setup` from your 
 | `SHUTDOWN_TIMEOUT` | No | `30000` | Grace period (ms) before pausing tasks |
 | `RUNNER_TERMINAL_TASK_GRACE_MS` | No | `45000` | When a task turns terminal server-side while its session is still running, the runner closes the session's input and waits this long (ms) for the turn to end and report its cost before aborting. `0` aborts at once; a negative or non-numeric value uses the default. Cancels always abort at once |
 | `MAX_CONCURRENT_TASKS` | No | `1` | Maximum parallel tasks per worker |
-| `RUNNER_PREP_CONCURRENCY` | No | `1` | Claimed tasks a worker prepares at once (memories, parent context, repo refresh, skills, prompt) before their sessions start. `1` keeps prep sequential. Above `1`, prep runs in the background while the worker claims the next task; tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time. Reloaded live from `swarm_config`: set it in Settings → Configuration, or per agent with `set-config` (start with the lead, e.g. `4`). Sizing: [Sizing prep slots](/docs/ui/configuration#sizing-prep-slots) |
+| `RUNNER_PREP_CONCURRENCY` | No | `4` | Claimed tasks a worker prepares at once (memories, parent context, repo refresh, skills, prompt) before their sessions start. `1` or an invalid value keeps prep sequential, and so does a worker with one task slot. Above `1`, prep runs in the background while the worker claims the next task; tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time. Reloaded live from `swarm_config`: set it in Settings → Configuration, or per agent with `set-config`. Sizing: [Sizing prep slots](/docs/ui/configuration#sizing-prep-slots) |
 | `SWARM_WORKSPACE_DIR` | No | `/workspace` | Directory of the worker's profile mirrors (`SOUL.md`, `IDENTITY.md`, `TOOLS.md`, `HEARTBEAT.md`, `CLAUDE.md`, `start-up.sh`), pre-boot backups and `identity-baselines.json` with its lock. Unset, the baseline file stays in `/tmp`. Set it for a test worker that shares the host filesystem, so it cannot overwrite the container's mirrors |
 | `SWARM_DELIVERY_MODE` | No | Pool setting | `poll` or `push`. Overrides the delivery mode a runtime pool worker gets at registration. Pool supervisors set it on the workers they start. See [Runtime pools](/docs/guides/runtime-pools#push-and-poll-delivery) |
 | `SWARM_URL` | No | `localhost` | Base domain for service URLs |
@@ -373,7 +389,7 @@ Run the one-time `bunx @desplega.ai/agent-swarm claude-managed-setup` from your 
 | `SLACK_RENDER_V2_DELEGATION` | Set to `true` to defer an ask's conclusion card until its whole closure (delegated tasks, children, follow-ups) settles, post child result cards, and gate the checkmark reaction on the closure instead of the ask alone. Requires `SLACK_RENDER_V2=true` (default: `false`) |
 | `SLACK_RENDER_V2_QUIET_LEAD_THREADS` | Set to `true` so Lead threads show only the Lead's replies: a successful Lead follow-up that ends without `slack-reply` posts no card; failed or cancelled follow-ups and resumed asks still post their cards. The task tree still shows both. Requires `SLACK_RENDER_V2=true` (default: `false`). See [Quiet Lead threads](/docs/ui/configuration#quiet-lead-threads-in-slack) |
 | `UI_SPEC_ENABLED` | Lets agents attach a json-render card (`uiSpec` on `store-progress`) to a task result; Slack outcome cards and Chat SDK channels render it, and the agent prompt gains a "Rich cards" section (default: `true`; set `false` to turn it off). When off, a `uiSpec` is ignored |
-| `CITATION_VERIFIES_ENABLED` | Set to `true` to turn on verifications for task citations (default: `false`). On, a completion claiming done, fixed or live work is refused once until a citation sets `verifies`, and the verified check (✓) shows in Sessions and Slack. Off, there is no refusal and no check; stored claims show again when it is turned on. |
+| `CITATION_VERIFIES_ENABLED` | Verifications for task citations (default: `true`); set to `false` to turn them off. On, a completion claiming done, fixed or live work is refused once until a citation sets `verifies`, and the verified check (✓) shows in Sessions and Slack. Off, there is no refusal and no check; stored claims show again when it is turned on. |
 | `UI_SPEC_ACTIONS_ENABLED` | Makes card `Button` actions runnable: the task requester can run each action once per task (default: `true`; set `false` to turn it off, and the HTTP action endpoint returns 409 while off) |
 | `UI_SPEC_SCRIPT_ACTIONS` | Comma-separated `name@<contentHash prefix>` pins (12 to 64 hex characters of the script's `contentHash`) naming the global scripts a card `Button` may run as a `script` action. Unset means no script action is accepted. Only a human admin can set it as swarm config, and an edited script stays refused until it is re-pinned. Needs `UI_SPEC_ACTIONS_ENABLED` on (the default) |
 | `SLACK_TASK_WATCHER_INTERVAL_MS` | Milliseconds between Slack task watcher ticks (default: `10000`). Under `SLACK_RENDER_V2` every third tick is the full reconcile; a task status change or progress update renders its own thread within about a second. Inbound mentions do not wait on it. Read at startup |
@@ -491,6 +507,11 @@ Bitbucket Cloud only. See [Bitbucket Integration](/docs/integrations/bitbucket).
 | `CHAT_SDK_ENABLED` | Set to `true` to start the Chat SDK channel and enable the `chat-sdk` capability (default: `false`). A saved change applies within a few seconds |
 | `CHAT_SDK_ADAPTERS` | JSON object keyed by adapter name (`telegram`, `slack`, `discord`, `teams`, `rocketchat`). Values may reference secret config rows as `{"$config": "KEY"}` |
 | `CHAT_SDK_BUFFER_MS` | How long a thread collects messages before it creates one task (default: `10000`, range 1 to 600000) |
+| `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` | Start every Telegram answer with the `#<id> · <Agent>` task tag (default: `true`) |
+| `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED` | Quote the ask when answering in a Telegram DM topic (default: `true`). `false` posts a plain message there |
+| `CHAT_SDK_TELEGRAM_FOLD_CHARS` | Collapse a Telegram answer body longer than this many characters (default: `1000`, range 0 to 100000, `0` never folds) |
+| `CHAT_SDK_TELEGRAM_REACTION_ACCEPTED`, `_BUFFERED`, `_NOW`, `_STEERED`, `_COMPLETED`, `_FAILED` | Telegram reaction per lifecycle event (defaults 👀 👀 ⚡ ✍ 👍 👎). One emoji from the Bot API `ReactionTypeEmoji` list, or empty to disable. See [Chat SDK: Telegram reactions](/docs/integrations/chat-sdk#telegram-reactions) |
+| `TELEGRAM_NATIVE_STREAMING_ENABLED` | Set to `true` to show a running task's progress as a live draft in Telegram private chats (default: `false`). The final answer posts as before |
 | `CHAT_SDK_API_URL_OVERRIDES` | Environment only. JSON of platform API base URLs by adapter name. For hosted platforms, use it only in development and tests. For self-hosted Rocket.Chat, it sets the instance URL in production, for example `{"rocketchat":"https://chat.example.com"}` |
 
 A `slack` adapter requires `SLACK_DISABLE=true`. See [Chat SDK](/docs/integrations/chat-sdk) for setup.

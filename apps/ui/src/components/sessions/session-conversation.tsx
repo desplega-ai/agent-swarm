@@ -8,8 +8,10 @@
 
 import { ChevronDown, Lock } from "lucide-react";
 import {
+  memo,
   type ReactNode,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -17,9 +19,9 @@ import {
   useState,
 } from "react";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
-import { sessionErrorStatus, useSession } from "@/api/hooks/use-sessions";
+import { sessionErrorStatus, useSession, useSessionExtras } from "@/api/hooks/use-sessions";
 import { useSteeringEnabled } from "@/api/hooks/use-stats";
-import type { AgentTask } from "@/api/types";
+import type { AgentTask, SessionApproval, SessionDetailResponse } from "@/api/types";
 import { TurnTimeline } from "@/components/sessions-v2/pane/turn-timeline";
 import { EmptyState } from "@/components/shared/empty-state";
 import { TaskComposer, type TaskComposerProps } from "@/components/shared/task-composer";
@@ -28,7 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAutoScroll } from "@/hooks/use-auto-scroll";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import { useComposerCitations } from "@/lib/composer-citations";
-import { typingLabel } from "@/lib/session-presence";
+import { type SessionViewer, typingLabel } from "@/lib/session-presence";
 import { isReadOnlyAccess } from "@/lib/session-sharing";
 import {
   anyAgentComposerTarget,
@@ -40,6 +42,7 @@ import { cn } from "@/lib/utils";
 import { CiteOutcomeSelection } from "./cite-outcome-selection";
 import { ComposerReadOnlyNotice } from "./composer-dock";
 import { PendingFollowUps, usePendingFollowUps } from "./pending-follow-ups";
+import { SessionPaneActiveProvider } from "./session-pane-active";
 import { useSessionPresenceContext } from "./session-presence";
 import { SessionTimeline } from "./session-timeline";
 
@@ -83,13 +86,18 @@ export interface SessionConversationProps {
   routeLabel?: string;
   /** Shown right above the composer, while the viewer can type. */
   composerNotice?: ReactNode;
+  /** False when this pane stays mounted in the background: pauses polling, scroll pins, and cite listeners. */
+  active?: boolean;
 }
 
 const SCROLLED_UP_FADE = {
   maskImage: "linear-gradient(to bottom, black calc(100% - 1rem), transparent)",
 } as const;
 
-export function SessionConversation({
+const EMPTY_VIEWERS: SessionViewer[] = [];
+const EMPTY_APPROVALS: SessionApproval[] = [];
+
+export const SessionConversation = memo(function SessionConversation({
   rootTaskId,
   showInternalHandoffs = false,
   scrollClassName,
@@ -107,19 +115,35 @@ export function SessionConversation({
   placeholder,
   routeLabel,
   composerNotice,
+  active = true,
 }: SessionConversationProps) {
   // Steering (≥1.122.1). Older servers 404 `/api/tasks/:id/steer`, so the
   // composer falls back to its pre-steering chained-task behaviour.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
-  const { data: detail, isLoading, error } = useSession(rootTaskId);
+  const {
+    data: detail,
+    isLoading,
+    error,
+  } = useSession(rootTaskId, {
+    poll: active ? "pane" : "off",
+  });
+  // The timeline renders after the frame that shows the click (the row, the
+  // header, a skeleton) and never blocks input: React renders a deferred value
+  // in slices. Each poll and the late extras reach it the same way.
+  const deferred = useDeferredValue<SessionDetailResponse | null | undefined>(detail, null);
+  const shown = deferred?.root.id === rootTaskId ? deferred : undefined;
   // A 403 wins over cached data, so a viewer whose share was revoked loses
   // the conversation on the next poll instead of keeping a stale copy.
   const noAccess = sessionErrorStatus(error) === 403;
   const { viewers, setTyping } = useSessionPresenceContext();
   const typing = typingLabel(viewers);
   const turns = timeline === "turns";
-  const typingViewers = useMemo(() => viewers.filter((viewer) => viewer.typing), [viewers]);
+  const typingViewers = useMemo(() => {
+    const filtered = viewers.filter((viewer) => viewer.typing);
+    return filtered.length > 0 ? filtered : EMPTY_VIEWERS;
+  }, [viewers]);
+  const approvals = shown?.approvals?.length ? shown.approvals : EMPTY_APPROVALS;
 
   // Typing = the composer has focus and holds text. The steer box and the
   // follow-up dock swap under a typing user, so track both on a wrapper.
@@ -153,8 +177,8 @@ export function SessionConversation({
   // existing task's status/output updates. Stable when polling returns the
   // same data, so auto-scroll doesn't fire on no-op refetches.
   const chainSignature = useMemo(
-    () => detail?.chain.map((t) => `${t.id}:${t.status}:${t.lastUpdatedAt}`).join(",") ?? "",
-    [detail?.chain],
+    () => shown?.chain.map((t) => `${t.id}:${t.status}:${t.lastUpdatedAt}`).join(",") ?? "",
+    [shown?.chain],
   );
 
   // Sessions steers only the latest *lead* task (decision 6). The `any` rule
@@ -165,7 +189,7 @@ export function SessionConversation({
     (anyAgent ? canSteerAnyAgentTask(latestLeafTask) : canSteerSessionTask(latestLeafTask));
 
   // Optimistic follow-ups (text only, never with `onFollowUp`): sending or failed.
-  const pendingFollowUps = usePendingFollowUps(rootTaskId, detail?.chain);
+  const pendingFollowUps = usePendingFollowUps(rootTaskId, shown?.chain);
   const pendingSignature = pendingFollowUps
     .map((item) => `${item.mutationId}:${item.status}`)
     .join(",");
@@ -175,39 +199,76 @@ export function SessionConversation({
 
   // The turn timeline also grows with a typing bubble and an approval line.
   const flowSignature = turns
-    ? `${typingViewers.map((viewer) => viewer.id).join(",")}|${(detail?.approvals ?? []).map((approval) => approval.id).join(",")}|${pendingSignature}`
+    ? `${typingViewers.map((viewer) => viewer.id).join(",")}|${approvals.map((approval) => approval.id).join(",")}|${pendingSignature}`
     : pendingSignature;
 
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const { isFollowing, scrollToBottom, recheck } = useAutoScroll(scrollEl, [
+  const { isFollowing, scrollToBottom, recheck, unfollow } = useAutoScroll(scrollEl, [
     chainSignature,
     flowSignature,
   ]);
 
   // Turns: open each session at its newest line at once. A smooth scroll from
   // the top passes the follow threshold, so the Latest strip would flash.
+  // While hidden in the LRU pane cache (`display: none`), browsers reset
+  // `scrollTop` to 0: save it on scroll and restore it when switching back.
   const openedAt = useRef<string | null>(null);
+  const wasActive = useRef(active);
+  const userScrolled = useRef(false);
+  const pinned = useRef(false);
+  const savedScroll = useRef<{ top: number; following: boolean }>({ top: 0, following: true });
+
+  useEffect(() => {
+    if (!scrollEl) return;
+    const onScroll = () => {
+      if (!active || scrollEl.clientHeight === 0) return;
+      const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 100;
+      if (!nearBottom) userScrolled.current = true;
+      savedScroll.current = { top: scrollEl.scrollTop, following: nearBottom };
+    };
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
+    return () => scrollEl.removeEventListener("scroll", onScroll);
+  }, [scrollEl, active]);
+
   useLayoutEffect(() => {
-    if (!turns || !scrollEl || detail?.root.id !== rootTaskId) return;
-    if (openedAt.current === rootTaskId) return;
-    openedAt.current = rootTaskId;
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-  }, [turns, scrollEl, detail, rootTaskId]);
+    if (!active || !scrollEl) return;
+    const returning = !wasActive.current;
+    wasActive.current = true;
+    if (turns && shown && openedAt.current !== rootTaskId) {
+      openedAt.current = rootTaskId;
+      userScrolled.current = false;
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      savedScroll.current = { top: scrollEl.scrollTop, following: true };
+    } else if (returning && openedAt.current === rootTaskId && scrollEl.scrollTop === 0) {
+      // Only restore if an ancestor `display: none` (e.g. New session / Group
+      // tab) reset `scrollTop` to 0; normal `visibility: hidden` tab switches
+      // keep `scrollTop` intact and avoid any layout read here.
+      if (savedScroll.current.following) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      } else if (savedScroll.current.top > 0) {
+        scrollEl.scrollTop = savedScroll.current.top;
+      }
+    }
+    return () => {
+      wasActive.current = false;
+    };
+  }, [active, turns, scrollEl, shown, rootTaskId]);
 
   // Markdown, attachments, and logs keep growing the timeline after that
   // first jump, which left it short of the end. Hold the bottom while the
   // content settles, until the person scrolls, clicks, or types in it.
-  const pinFor = turns && detail ? rootTaskId : null;
+  const pinFor = active && turns && shown && !userScrolled.current ? rootTaskId : null;
   useEffect(() => {
     if (!pinFor || !scrollEl?.firstElementChild) return;
-    let pinned = true;
+    pinned.current = true;
     const release = () => {
-      pinned = false;
+      pinned.current = false;
+      userScrolled.current = true;
     };
     const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const name of events) scrollEl.addEventListener(name, release, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (pinned) scrollEl.scrollTop = scrollEl.scrollHeight;
+      if (pinned.current && scrollEl.clientHeight > 0) scrollEl.scrollTop = scrollEl.scrollHeight;
     });
     observer.observe(scrollEl.firstElementChild);
     return () => {
@@ -216,8 +277,24 @@ export function SessionConversation({
     };
   }, [pinFor, scrollEl]);
 
+  // A link to an older task scrolls to it: nothing may pull the view back to the end.
+  const leaveBottom = useCallback(() => {
+    pinned.current = false;
+    userScrolled.current = true;
+    unfollow();
+  }, [unfollow]);
+
+  const handleComposerValueChange = useCallback(
+    (next: string) => {
+      composer.current.hasText = next.trim().length > 0;
+      reportTyping();
+      onValueChange?.(next);
+    },
+    [reportTyping, onValueChange],
+  );
+
   return (
-    <>
+    <SessionPaneActiveProvider active={active}>
       {/* Timeline (scrollable), wrapped in a relative container so the
           "Jump to latest" button can sit on its bottom edge, where the
           composer starts, when the user has scrolled away from the tail. */}
@@ -235,7 +312,7 @@ export function SessionConversation({
           // The cut above the strip fades instead of slicing a message.
           style={turns && !isFollowing ? SCROLLED_UP_FADE : undefined}
         >
-          {isLoading ? (
+          {isLoading || (detail && !shown && !noAccess) ? (
             <div className={cn("flex flex-col gap-3", CHAT_COLUMN)}>
               <Skeleton className="h-20 w-full" />
               <Skeleton className="h-16 w-full" />
@@ -243,22 +320,23 @@ export function SessionConversation({
             </div>
           ) : noAccess ? (
             <SessionNoAccess />
-          ) : detail ? (
+          ) : shown ? (
             turns ? (
               <TurnTimeline
                 rootTaskId={rootTaskId}
-                chain={detail.chain}
-                approvals={detail.approvals ?? []}
+                chain={shown.chain}
+                approvals={approvals}
                 showHandoffs={showInternalHandoffs}
                 typing={typingViewers}
                 onLayoutChange={recheck}
+                onJump={leaveBottom}
                 requestText={requestText}
                 requestFiles={requestFiles}
               />
             ) : (
               <SessionTimeline
                 rootTaskId={rootTaskId}
-                chain={detail.chain}
+                chain={shown.chain}
                 showInternalHandoffs={showInternalHandoffs}
               />
             )
@@ -267,6 +345,8 @@ export function SessionConversation({
               Couldn't load this session. It may have been deleted, or the API server is offline.
             </p>
           )}
+          {/* After the timeline: its effects run first, so a transcript is asked for before these. */}
+          {shown?.extrasOmitted ? <SessionExtras rootTaskId={rootTaskId} /> : null}
           {noAccess ? null : (
             <PendingFollowUps
               rootTaskId={rootTaskId}
@@ -275,7 +355,7 @@ export function SessionConversation({
             />
           )}
         </div>
-        {canCite && scrollEl ? (
+        {active && canCite && scrollEl ? (
           <CiteOutcomeSelection
             key={rootTaskId}
             timeline={scrollEl}
@@ -361,16 +441,18 @@ export function SessionConversation({
             // Uncontrolled: the draft persists per session (`lib/composer-drafts.ts`).
             // `PendingFollowUps` writes Edit's text back under the same key.
             draftKey={`session:${rootTaskId}`}
-            onValueChange={(next) => {
-              composer.current.hasText = next.trim().length > 0;
-              reportTyping();
-              onValueChange?.(next);
-            }}
+            onValueChange={handleComposerValueChange}
           />
         </div>
       )}
-    </>
+    </SessionPaneActiveProvider>
   );
+});
+
+/** Fills the session's files, citations, UI specs and steering messages in, after its text shows. */
+function SessionExtras({ rootTaskId }: { rootTaskId: string }) {
+  useSessionExtras(rootTaskId);
+  return null;
 }
 
 /** A session that exists but was not shared with this viewer (HTTP 403). */

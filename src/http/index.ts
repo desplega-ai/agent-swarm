@@ -20,6 +20,7 @@ import {
 import { startTaskSearchBackfill, stopTaskSearchBackfill } from "../be/db/tasks/search-index";
 import { startDbRetention, stopDbRetention } from "../be/db-retention";
 import { seedDbRetentionDefaults } from "../be/db-retention-defaults";
+import { startupEnvValue } from "../be/deployment-env";
 import { startEventLoopLagProbe, stopEventLoopLagProbe, withLoopPath } from "../be/event-loop-lag";
 import { startHumanFreeDrain, stopHumanFreeDrain } from "../be/human-free-drain";
 import { initMcpEventsDispatcher } from "../be/mcp-events/dispatcher";
@@ -95,6 +96,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { initWorkflows } from "../workflows";
 import { handleActiveSessions } from "./active-sessions";
 import { handleAgentLifecycle } from "./agent-lifecycle";
+import { handleAgentProfiles } from "./agent-profiles";
 import { handleAgentFsProxy } from "./agentfs-proxy";
 import { handleAgentRegister, handleAgentsRest } from "./agents";
 import { handleAntigravityOAuthAccounts } from "./antigravity-oauth-accounts";
@@ -112,7 +114,7 @@ import { handleCodexOAuthSlots } from "./codex-oauth-slots";
 import { handleComb } from "./comb";
 import { handleConfig } from "./config";
 import { handleContext } from "./context";
-import { getDeploymentEnvValue, handleCore, loadGlobalConfigsIntoEnv } from "./core";
+import { handleCore, loadGlobalConfigsIntoEnv } from "./core";
 import { handleDbQuery } from "./db-query";
 import { handleDesignSystem } from "./design-system";
 import { handleEvents } from "./events";
@@ -121,6 +123,7 @@ import { handleFavorites } from "./favorites";
 import { handleFleetBenchmark } from "./fleet-benchmark";
 import { handleFs } from "./fs";
 import { handleGitHubToken } from "./github-token";
+import { handleGrokBuildAuth } from "./grok-build-auth";
 import { handleHeartbeat } from "./heartbeat";
 import { handleImprovements } from "./improvements";
 import { handleInboxState } from "./inbox-state";
@@ -428,6 +431,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAuth(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAccounts(req, res, pathSegments, queryParams),
+        () => handleGrokBuildAuth(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),
         () => handlePricing(req, res, pathSegments, queryParams, myAgentId),
         () => handleSchedules(req, res, pathSegments, queryParams, myAgentId),
@@ -479,6 +483,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleHeartbeat(req, res, pathSegments),
         () => handleEvents(req, res, pathSegments, queryParams, myAgentId),
         () => handleRuntimePools(req, res, pathSegments, queryParams, myAgentId),
+        () => handleAgentProfiles(req, res, pathSegments, queryParams, myAgentId),
         () => handleExtensions(req, res, pathSegments, queryParams, myAgentId),
         () => handleToolHooks(req, res, pathSegments, queryParams, myAgentId),
         () => handleChecklist(req, res, pathSegments, queryParams, myAgentId),
@@ -756,7 +761,8 @@ try {
 warnIfCorsAllowsAnyOrigin();
 // Before any embed: the provider exempts only the deployment env's base URL
 // from the SSRF check, and it fixes that choice when it builds its client.
-setDeploymentEnvReader(getDeploymentEnvValue);
+// The startup copy, not the live env: stored config and seeders write the live env.
+setDeploymentEnvReader(startupEnvValue);
 
 // Register every stored secret (config secrets of all scopes, OAuth and MCP
 // OAuth credentials, script API tokens) with the scrubber before listen, so
@@ -825,15 +831,33 @@ try {
   if (isRbacEnabled()) throw err;
 }
 
+// Classify every extension asset once (managed or replaced) on package-content hashes,
+// before seeders, imports, extension loading and the first request. A failure is logged
+// and changes nothing; upgrades still read the old format and the next boot tries again.
+{
+  const { upgradeExtensionAssetHashes } = await import("../be/extensions/asset-hash-upgrade");
+  await upgradeExtensionAssetHashes();
+}
+
+// Grant `task-content-read` once to every principal-mode extension version that existed
+// before deploy, before seeders, imports and extension loading.
+{
+  const { upgradeExtensionTaskContentGrants } = await import(
+    "../be/extensions/task-content-grant-upgrade"
+  );
+  await upgradeExtensionTaskContentGrants();
+}
+
 // Seed the built-in entity catalog (scripts today; more kinds later) so
 // `script-search` & co. return useful hits from a fresh DB. Idempotent and
 // version-aware: a pristine entity updates when its source changes, a
 // user-modified one is preserved. Script embeddings are deferred to a
 // post-listen backfill so boot doesn't block on embedding provider calls.
-// See src/be/seed for the framework.
+// See src/be/seed for the framework. With BUILTIN_EXTENSIONS_INSTALL on (experimental), a fresh
+// database gets the same content as built-in extensions instead.
 try {
-  const { runAllSeeders } = await import("../be/seed");
-  await runAllSeeders({ scriptEmbeddingMode: "skip" });
+  const { seedBuiltInContent } = await import("../be/extensions/builtin-install");
+  await seedBuiltInContent();
 } catch (err) {
   console.error("[startup] Failed to seed built-in entities:", err);
 }

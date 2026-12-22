@@ -1,7 +1,9 @@
 import { createLogEntry, getLatestActiveTaskInThread, getLatestLeadTaskInThread } from "../be/db";
+import { autoShareSlackSession } from "../be/session-shares";
 import { requestSteering } from "../be/steering";
 import type { AgentTask, SteerResult } from "../types";
 import { isSteeringEnabled } from "../utils/steering-enabled";
+import type { SlackParticipantResolution } from "./enrich";
 
 export interface SlackThreadSteeringRequest {
   channelId: string;
@@ -44,7 +46,8 @@ export async function requestSlackThreadSteering(
   const task = await configuredSteeringTarget(args.channelId, args.threadTs);
   if (!task || task.status !== "in_progress") return null;
 
-  const mode = process.env.SLACK_THREAD_STEERING_MODE === "steer" ? "steer" : "queue";
+  const mode =
+    process.env.SLACK_THREAD_STEERING_MODE?.trim().toLowerCase() === "queue" ? "queue" : "steer";
   const result = await requestSteering({
     taskId: task.id,
     message: args.message,
@@ -68,6 +71,30 @@ export async function requestSlackThreadSteering(
   return { task, result };
 }
 
+/**
+ * A steered message creates no task, so task creation's auto-share never sees
+ * its sender. Share the steered session with them here, under the same rules
+ * (`autoShareSlackSession`: registered internal users only). `resolveSender`
+ * runs only after a successful steer. Best effort: a failure never fails the
+ * steer.
+ */
+export async function autoShareSteeredSession(
+  taskId: string,
+  slackUserId: string,
+  resolveSender: () => Promise<SlackParticipantResolution | undefined>,
+): Promise<void> {
+  try {
+    const sender = await resolveSender();
+    if (!sender?.userId) return;
+    await autoShareSlackSession(taskId, {
+      people: [{ slackUserId, userId: sender.userId, trust: sender.trust }],
+      more: 0,
+    });
+  } catch (error) {
+    console.error("[Slack] Steered session auto-share failed:", error);
+  }
+}
+
 /** Thread acknowledgement for buffered messages added to a task Lead has not started. */
 export function formatSlackFoldAck(count: number): string {
   return `:speech_balloon: _${count === 1 ? "Your message was" : `${count} messages were`} added to the queued task._`;
@@ -78,7 +105,8 @@ export function formatSlackSteeringAck(result: SteerResult): string {
   if (result.outcome === "promoted") {
     return ":speech_balloon: _Your message was queued as a follow-up task._";
   }
-  if (result.degradedFrom) {
+  // Only an operator who chose `steer` expects an interrupt; the default queues quietly.
+  if (result.degradedFrom && process.env.SLACK_THREAD_STEERING_MODE?.trim()) {
     return ":speech_balloon: _Interrupt steering is unavailable for this task, so your message was queued._";
   }
   return result.outcome === "steered"

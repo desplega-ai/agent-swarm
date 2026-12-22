@@ -90,6 +90,8 @@ function makeConfig(overrides: Partial<ProviderSessionConfig> = {}): ProviderSes
     cwd: "/tmp",
     logFile: "/tmp/test-claude-adapter-otel.jsonl",
     ...overrides,
+    // `cli` is pinned: the SDK session spawns only when a `claude` binary is on PATH.
+    env: { CLAUDE_TRANSPORT: "cli", ...overrides.env },
   };
 }
 

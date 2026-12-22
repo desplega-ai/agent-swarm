@@ -1,7 +1,9 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
 import { getEmbeddingProvider, getMemoryStore } from "@/be/memory";
+import { gateMemoryWrite, memoryWriteBlockedMessage, toolWriter } from "@/be/memory/write-gate";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
@@ -35,15 +37,19 @@ export const registerInjectLearningTool = (server: McpServer) => {
       if (!requestInfo.agentId) {
         return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.');
       }
+      if (claimsExtensionActor(targetAgentId)) {
+        return toolErr('Forbidden: target agentId cannot use the reserved "extension:" prefix.');
+      }
 
       // Validate caller is the lead agent
       const callerAgent = await getAgentById(requestInfo.agentId);
+      const principal = {
+        kind: "agent" as const,
+        agentId: requestInfo.agentId,
+        isLead: callerAgent?.isLead ?? false,
+      };
       const decision = can({
-        principal: {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: callerAgent?.isLead ?? false,
-        },
+        principal,
         verb: "memory.learning.inject",
         resource: { kind: "agent", agentId: targetAgentId },
         source: "mcp",
@@ -60,6 +66,20 @@ export const registerInjectLearningTool = (server: McpServer) => {
 
       // Create swarm-scoped memory — lead learnings are organizational knowledge visible to all workers
       const content = `[Lead Feedback — ${category}]\n\n${learning}`;
+      const name = `Lead feedback: ${category} — ${learning.slice(0, 60)}`;
+      const veto = await gateMemoryWrite({
+        operation: "store",
+        writer: toolWriter(requestInfo, principal),
+        target: {
+          scope: "swarm",
+          source: "manual",
+          ownerAgentId: targetAgentId,
+          name,
+          tags: [category],
+        },
+        content,
+      });
+      if (veto) return toolErr(memoryWriteBlockedMessage("store", veto));
       const store = getMemoryStore();
       // storeBatch, not store: only the batch announces memory.stored.
       const memory = (
@@ -68,7 +88,7 @@ export const registerInjectLearningTool = (server: McpServer) => {
             {
               agentId: targetAgentId,
               scope: "swarm",
-              name: `Lead feedback: ${category} — ${learning.slice(0, 60)}`,
+              name,
               content,
               source: "manual",
               tags: [category],

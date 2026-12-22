@@ -26,15 +26,15 @@ Bun auto-loads `.env`. Don't use `dotenv`.
 | `SLACK_DISABLE` / `GITHUB_DISABLE` / `JIRA_DISABLE` / `LINEAR_DISABLE` | unset | Set `=true` to disable each integration |
 | `SLACK_ALLOW_DEV_SOCKET_MODE` | unset (off) | Explicitly allow a `NODE_ENV=development` API process to open Slack Socket Mode. `start:http` is blocked by default even when ambient Slack tokens exist. |
 | `SLACK_THREAD_STEERING` | `lead` | Slack thread steering: `lead` targets the latest in-progress lead task; `all` targets the latest active task. Other values preserve follow-up task routing. |
-| `SLACK_THREAD_STEERING_MODE` | `queue` | `steer` requests interrupt semantics; every other value queues and unsupported interrupts degrade. |
-| `CLAUDE_QUEUE_STEERING` | unset (probe) | Raw Claude queue steering gate. Unset probes for stock Claude Code `>=2.1.205`; `0\|false\|off\|no` forces the legacy `-p` path; `1\|true\|on\|yes` forces stream-json input. |
+| `SLACK_THREAD_STEERING_MODE` | `steer` | `queue` waits for a turn boundary; every other value requests interrupt semantics, and unsupported interrupts degrade to queue. |
+| `CLAUDE_QUEUE_STEERING` | unset (probe) | Raw Claude queue steering gate. `0\|false\|off\|no` turns it off on either transport. With `CLAUDE_TRANSPORT=cli`, unset probes for stock Claude Code `>=2.1.205`, false values force the legacy `-p` path and `1\|true\|on\|yes` forces stream-json input. |
 | `STEERING_ENABLED` | `true` | Task steering is enabled globally; set `false` or `0` on the API **and** worker containers to opt out — its MCP/UI surfaces and worker delivery polling only exist when this is on. Read-only message history, worker delivery callbacks already in flight, and terminal-status promotion work regardless so existing rows remain auditable and drain safely. Can also be set as a global `swarm_config` entry. |
 | `HEARTBEAT_STEERING_GRACE_MIN` | `5` | Minutes a fresh pending steering message defers heartbeat stall remediation before normal crash recovery resumes. |
 | `SCRIPTS_ONLY_MCP` | unset (full surface) | Set `=true` on the API **and** agent containers as a global override to trim the external MCP surface to the 8 script tools ("code-mode") — all other swarm ops go through `script-run` + the scripts SDK. Per-agent `swarm_config` rows can enable the mode without setting this environment variable. See [docs-site guide "Scripts-only mode"](../docs-site/content/docs/(documentation)/guides/scripts-only-mode.mdx). |
 | `TRUST_BODY_REQUESTED_BY_USER_ID` | unset (ON) | When on (default), `POST /api/tasks` may attribute a task to a body-supplied `requestedByUserId` (validated against a real user row) when no authenticated/owned-task identity is available — this is what lets the UI attribute tasks under a shared operator key. **Set `=false` in deployments where holders of the shared/operator API key are not all equally trusted** — with it on, any such caller can attribute a task to any user by choosing that body value (PR #939's anti-spoofing behavior). |
 | `CONTEXT_MODE_DISABLED` | unset | Deprecated and ignored: context-mode is removed. Safe to leave set. The Claude and Codex adapters always disable a context-mode plugin left over from an older image (`enabledPlugins` / `plugins` override). |
 | `HARNESS_PROVIDER` | `claude` | `claude`, `pi`, `codex`, `devin`, or `claude-managed` |
-| `AGENT_SWARM_TEST_MODE` | `false` | Disposable e2e stacks only. Set `true` or `1` on both API and worker containers at boot: worker polling and workflow wait/retry ticks use 50 ms instead of 2000/5000 ms, and a full worker slot waits at most 50 ms. Requested workflow durations, retry backoffs and timeouts do not change; the worker budget-refusal backoff follows the accelerated worker poll interval. Deployment env only, never a `swarm_config` row. |
+| `AGENT_SWARM_TEST_MODE` | `false` | Disposable e2e stacks only. Set `true` or `1` on both API and worker containers at boot: worker polling and workflow wait/retry ticks use 50 ms instead of 2000/5000 ms, and a full worker slot waits at most 50 ms. New time waits cap `durationMs` at 50 ms. Event timeouts and retry backoffs do not change; the worker budget-refusal backoff follows the accelerated worker poll interval. Deployment env only, never a `swarm_config` row. |
 | `TEMPLATE_ID` | unset | e.g. `official/coder` |
 | `TEMPLATE_REGISTRY_URL` | `https://templates.agent-swarm.dev` | |
 | `DESPLEGA_TELEMETRY_ENDPOINT` | `https://proxy.desplega.sh/v1/events` | Telemetry sink. A test knob, read once at boot and honoured only for https origins or http on loopback; reserved from `swarm_config` writes. The black-box suite points it at a mock so `telemetry.enabled` never leaves the machine. |
@@ -116,7 +116,7 @@ MANAGED_AGENT_ID=agent_...                    # from claude-managed-setup
 MANAGED_ENVIRONMENT_ID=env_...                # from claude-managed-setup
 MCP_BASE_URL=https://api.swarm.example.com    # MUST be HTTPS-public — Anthropic's
                                               # sandbox calls /mcp from the cloud
-MANAGED_AGENT_MODEL=claude-sonnet-4-6         # optional, default in setup CLI
+MANAGED_AGENT_MODEL=claude-sonnet-5-6         # optional, default in setup CLI
 ```
 
 `MCP_BASE_URL` must be HTTPS-public so Anthropic's managed sandbox can reach `/mcp` — same constraint already documented above for Jira webhook setup. Use ngrok / Cloudflare Tunnel in dev. The adapter and the docker-entrypoint both fail-fast if `MCP_BASE_URL` is unset or doesn't start with `https://`.

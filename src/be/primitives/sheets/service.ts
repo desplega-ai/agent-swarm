@@ -1,5 +1,5 @@
 import { FilesError } from "@/fs/provider";
-import { buildAgentFsLiveUrl } from "@/utils/constants";
+import { buildAgentFsFileLink } from "@/utils/constants";
 import { agentFsClientFor } from "../../agent-fs-identity";
 import { getStorage } from "../../storage";
 import {
@@ -540,5 +540,5 @@ export async function exportSheetXlsx(
     }
     throw error;
   }
-  return { path, link: buildAgentFsLiveUrl({ orgId, driveId, path }), dropped };
+  return { path, link: buildAgentFsFileLink({ orgId, driveId, path }), dropped };
 }

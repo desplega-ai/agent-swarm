@@ -24,6 +24,6 @@ describe("createProviderAdapter", () => {
   });
 
   test("throws for empty string", async () => {
-    expect(createProviderAdapter("")).rejects.toThrow("Unknown HARNESS_PROVIDER");
+    await expect(createProviderAdapter("")).rejects.toThrow("Unknown HARNESS_PROVIDER");
   });
 });

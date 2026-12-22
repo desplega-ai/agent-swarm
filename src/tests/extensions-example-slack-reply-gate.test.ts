@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, tes
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import * as contractRuntime from "../extensions/contract-runtime";
+import { DASHBOARD_PERSON_LABEL } from "../slack/thread-participants";
 import { registerSystemOneDecideTool } from "../tools/system-one-decide";
 
 // Unit tests for templates/extensions/slack-reply-gate/hooks.ts. Decisions go to a
@@ -200,10 +201,15 @@ describe("parseFollowUp", () => {
     const quoted =
       "[Agent]: it reads the `</thread_context>` block plus the new message, never their `[Thread follow-up … buffered]` header [2].\n" +
       "[Agent]: also [Thread follow-up — 2 message(s) buffered]\n<@UBOT> (that's you) old ask\n" +
+      `${DASHBOARD_PERSON_LABEL}: nice, does it work?\n` +
       "<@U2> (unknown user): damn this is nice";
     const parsed = mod.parseFollowUp(followUp(["lol, you did it before us, fml"], quoted));
     expect(parsed.messages).toEqual(["lol, you did it before us, fml"]);
-    expect(parsed.context.at(-1)).toBe("<@U2> (unknown user): damn this is nice");
+    // A message mirrored from the dashboard is its own entry, not the tail of Lead's.
+    expect(parsed.context.slice(-2)).toEqual([
+      `${DASHBOARD_PERSON_LABEL}: nice, does it work?`,
+      "<@U2> (unknown user): damn this is nice",
+    ]);
   });
 
   test("a direct task whose context merely quotes the header is not a follow-up", () => {
@@ -286,16 +292,16 @@ describe("decide", () => {
   });
 
   test("a skip label skips when the summed skip mass reaches minConfidence", () => {
-    const d = mod.decide(
-      verdict("reaction_only", 0.3, {
-        reaction_only: 0.3,
-        banter_between_others: 0.25,
-        other: 0.45,
-      }),
-      0.55,
-    );
+    const split = verdict("reaction_only", 0.3, {
+      reaction_only: 0.3,
+      banter_between_others: 0.25,
+      other: 0.45,
+    });
+    const d = mod.decide(split, 0.55);
     expect(d.reply).toBe(false);
     expect(d.skipP).toBeCloseTo(0.55);
+    // In a 1:1 DM only the reaction mass counts.
+    expect(mod.decide(split, 0.55, true)).toMatchObject({ reply: true, skipP: 0.3 });
   });
 });
 
@@ -417,19 +423,50 @@ describe("shadow mode", () => {
 });
 
 describe("enforce mode", () => {
-  test("blocks a confident skip verdict", async () => {
-    jevChoice("banter_between_others", 0.8);
-    const { ctx, counters } = makeCtx({ mode: "enforce" });
-    const result = await handler(slackEvent(["yeah, I figured hahaha"]), ctx);
-    expect(result).toEqual({
-      action: "block",
-      reason: expect.stringContaining("banter_between_others"),
+  // The first four DM rows are real asks the gate dropped. minConfidence is below every
+  // probability here, so the conversation kind decides and not the threshold.
+  for (const [slackChannelId, text, label, p, dropped] of [
+    ["D123", "what is that?", "not_addressed_to_lead", 0.56, false],
+    [
+      "D123",
+      "give me updated values for the submission and link where to submit it pls",
+      "not_addressed_to_lead",
+      0.64,
+      false,
+    ],
+    ["D123", "shared exty tab, can you do it yourself pls?", "not_addressed_to_lead", 0.76, false],
+    [
+      "D123",
+      "nice should we pr w the switch of the defaults for all swarms?",
+      "not_addressed_to_lead",
+      0.56,
+      false,
+    ],
+    ["D123", "haha did you check with Ana?", "banter_between_others", 0.94, false],
+    ["D123", "lol", "reaction_only", 0.98, true],
+    ["D123", "ok", "reaction_only", 0.85, true],
+    ["C123", "yeah, I figured hahaha", "banter_between_others", 0.8, true],
+    ["G123", "haha you always pick ramen, see you there Ana", "banter_between_others", 0.95, true],
+  ] as const) {
+    test(`${dropped ? "drops" : "passes"} in ${slackChannelId}: ${text.slice(0, 40)}`, async () => {
+      jevChoice(label, p);
+      const { ctx, kv, counters } = makeCtx({ mode: "enforce", minConfidence: 0.5 });
+      const result = await handler(slackEvent([text], { slackChannelId }), ctx);
+      if (dropped) {
+        expect(result).toEqual({ action: "block", reason: expect.stringContaining(label) });
+        expect(counters.skipped).toBe(1);
+      } else {
+        expect(result).toBeUndefined();
+        expect(kv.last).toMatchObject({ action: "pass", reply: true, reason: label });
+      }
+      expect(jevCalls[0].body.state.conversation_kind).toStartWith(
+        slackChannelId === "D123" ? "1:1 direct message" : "channel or group DM",
+      );
     });
-    expect(counters.skipped).toBe(1);
-  });
+  }
 
   test("a low-confidence skip verdict replies", async () => {
-    jevChoice("not_addressed_to_lead", 0.4);
+    jevChoice("not_addressed_to_lead", 0.79);
     const { ctx, kv } = makeCtx({ mode: "enforce" });
     expect(await handler(slackEvent(["hmm"]), ctx)).toBeUndefined();
     expect((kv.last as any).lowConfidence).toBe(true);

@@ -88,9 +88,11 @@ export function citationVerifies(citation: Pick<TaskCitation, "verifies">): stri
   return citation.verifies?.replace(/\s+/g, " ").trim() || null;
 }
 
-/** Indices referenced by `[citation:N]` markers in `text`. */
+/** Indices referenced by `[citation:N]` markers in `text` outside code. */
 export function citedIndices(text: string): Set<number> {
-  return new Set([...text.matchAll(CITATION_MARKER)].map((match) => Number(match[1])));
+  return new Set(
+    [...setAsideCodeMarkers(text).matchAll(CITATION_MARKER)].map((match) => Number(match[1])),
+  );
 }
 
 export function citationHttpUrl(value: string): string | null {
@@ -126,9 +128,13 @@ export function citationDropReason(citation: TaskCitation): string | null {
       : `${citation.kind} "${citation.ref}" was not found`;
   }
   if (citation.resolvedUrl === null) {
-    return ["memory", "script-run", "slack"].includes(citation.kind)
-      ? null
-      : `ref does not resolve to a link; expected ${EXPECTED_REF[citation.kind]}`;
+    if (["memory", "script-run", "slack"].includes(citation.kind)) return null;
+    // A web link under a typed kind: name the fix, so the retry is not a guessed identifier.
+    const hint =
+      citation.kind !== "url" && citationHttpUrl(citation.ref)
+        ? '; to cite a web link as written, use kind "url"'
+        : "";
+    return `ref does not resolve to a link; expected ${EXPECTED_REF[citation.kind]}${hint}`;
   }
   return citationHttpUrl(citation.resolvedUrl) === null ? "resolved URL is not http(s)" : null;
 }
@@ -175,7 +181,9 @@ export function stripInvalidTaskCitations(
   citations: readonly TaskCitation[],
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  return stripCitationMarkers(text, (index) => valid.some((entry) => entry.index === index));
+  return stripCitationMarkers(setAsideCodeMarkers(text), (index) =>
+    valid.some((entry) => entry.index === index),
+  ).replaceAll(CODE_MARKER, "[citation:");
 }
 
 /**
@@ -493,19 +501,23 @@ const DONE_CLAIM =
   /\b(?:done|fixed|deployed|passing|passes|passed(?!\s+(?:it|them|along|to)\b)|succeeded|green|works|shipped|released|(?<![-/])merged(?![-/])(?!\s+(?:PRs?|pull requests?|SHA|commits?|checkouts?|heads?|branch(?:es)?|code|state)\b)|(?:is|are|now|went) live)\b/i;
 // Straight and curly apostrophes. Future/conditional sentences are plans, not claims.
 const NEGATION =
-  /\b(?:not|no|never|cannot|unverified|without|until|will|would|should|could|might|if|unless)\b|\b(?:once|when)\s+(?:done|green|merged|it|its|they|that|this|the|each|every|both|all|CI)\b|n['’]t\b|['’]ll\b/i;
+  /\b(?:not|no|nothing|none|neither|nor|never|cannot|unverified|without|until|will|would|should|could|might|if|unless)\b|\b(?:once|when)\s+(?:done|green|merged|it|its|they|that|this|the|each|every|both|all|CI)\b|n['’]t\b|['’]ll\b/i;
 
 /**
  * The first sentence of `text` that claims finished work (done, fixed, live,
  * deployed, passed, succeeded, shipped, released, merged, green), or null. A
  * sentence with a negation or a plan ("not yet verified", "aren’t passing",
- * "once CI is green", "it will be deployed") is not a claim.
+ * "once CI is green", "it will be deployed") is not a claim, nor is a list
+ * header ending in a colon ("Merged fixes:"): the items below it carry the claim.
  */
 export function doneClaim(text: string): string | null {
   return (
     text
       .split(/(?<=[.!?])\s+|\n+/)
       .map((sentence) => sentence.trim())
-      .find((sentence) => DONE_CLAIM.test(sentence) && !NEGATION.test(sentence)) ?? null
+      .find(
+        (sentence) =>
+          !sentence.endsWith(":") && DONE_CLAIM.test(sentence) && !NEGATION.test(sentence),
+      ) ?? null
   );
 }

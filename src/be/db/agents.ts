@@ -1,3 +1,4 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { AgentRow as StorageAgentRow } from "@desplega/storage";
 import type {
   Agent,
@@ -86,6 +87,8 @@ export function rowToAgent(row: AgentRow, slim = false): Agent {
     runtimePoolId: row.runtime_pool_id ?? null,
     runtimeProvisionAttempts: row.runtime_provision_attempts ?? 0,
     runtimeProvisionRetryAt: row.runtime_provision_retry_at ?? null,
+    sourceAgentProfileId: row.sourceAgentProfileId ?? null,
+    sourceAgentProfileRevision: row.sourceAgentProfileRevision ?? null,
     description: row.description ?? undefined,
     role: row.role ?? undefined,
     capabilities: row.capabilities ? JSON.parse(row.capabilities) : [],
@@ -176,6 +179,8 @@ export async function createAgent(
   agent: Omit<Agent, "id" | "createdAt" | "lastUpdatedAt"> & { id?: string },
 ): Promise<Agent> {
   const id = agent.id ?? crypto.randomUUID();
+  // `extension:` is an extension's actor ID, which its scope rules trust: no agent may hold it.
+  if (claimsExtensionActor(id)) throw new Error(`Agent ID "${id}" cannot start with "extension:"`);
   const maxTasks = agent.maxTasks ?? 1;
   // Check and insert share one write transaction (a savepoint inside the caller's), so an
   // operator delete cannot commit between them. Every agents insert but restore comes here.

@@ -207,7 +207,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
           let tags: string[] = [];
           try { tags = Array.isArray(m.tags) ? m.tags : JSON.parse(m.tags ?? "[]"); } catch {}
           await ctx.swarm.memory_store({ name: String(m.name), content: preBody(m), scope: m.scope === "agent" ? "agent" : "swarm", tags: [...tags, "dreaming-v2-restored"], intent: `dreaming-rollback ${runId} ${id}` });
-          const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1`, [m.name]);
+          const c = await q(`SELECT COUNT(*) n FROM agent_memory WHERE name = $1 AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`, [m.name]);
           if (Number(c[0]?.n) >= 1) restored.push({ actionId: id, kind: "memory-delete", how: `re-stored ${m.name}` });
           else failed.push({ actionId: id, reason: `re-store of ${m.name} not visible` });
         }

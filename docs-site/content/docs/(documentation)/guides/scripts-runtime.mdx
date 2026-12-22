@@ -187,7 +187,7 @@ The `ScriptContext` passed to your `default` export carries:
 
 - `ctx.swarm` — typed SDK for in-swarm operations (memory, kv, tasks, scripts,
   repos, schedules). Method allowlist: see
-  `src/scripts-runtime/sdk-allowlist.ts`.
+  `packages/extensions/src/script-sdk.ts`.
 - `ctx.swarm.config` — `apiKey`, `agentId`, `mcpBaseUrl` (all wrapped in
   `Redacted<string>`), plus `ctx.swarm.config.get("KEY")` for swarm config
   resolved for the invoking agent (agent scope over global). An unset key
@@ -801,4 +801,4 @@ Writes record `agent:<agentId>` as the writer. Source projections and join keys 
 Row inputs must fit within 1 MiB. Bulk creation accepts 1 to 500 value objects and at most 10 MiB total.
 Listing accepts typed equality filters for declared and system columns, sorting, and a limit from 1 to 1000 (default 200).
 Bulk deletion requires a non-empty `equals` filter and defaults to a limit of 1000.
-App actions remain REST/MCP-only. Scripts and extensions cannot invoke `app-action-run`, and the SDK excludes it to prevent recursion.
+Scripts run declared app actions with `ctx.swarm.app_actionRun({ appId, action, input })` and the built-in task actions with `ctx.swarm.task_actionRun({ action: "swarm:task.cancel" | "swarm:task.reopen", input })`, as the script's owner. An action already in the run's origin chain is refused (`origin guard: already in chain`), so an action cannot call itself. Extensions cannot run either.

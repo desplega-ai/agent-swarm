@@ -4,27 +4,38 @@ import {
   afterEach,
   beforeAll,
   beforeEach,
+  describe,
   expect,
   setSystemTime,
   spyOn,
   test,
 } from "bun:test";
 import { rm } from "node:fs/promises";
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import * as db from "../be/db";
+import {
+  type InstallExtensionArgs,
+  installExtension,
+  listExtensionRuns,
+} from "../be/extensions/db";
+import { validateBundle } from "../be/extensions/validate";
 import { upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import type { ScheduleFiredEvent } from "../extensions/contract";
+import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import * as scheduleTask from "../scheduler/schedule-task";
 import {
   dispatchManualSchedule,
   executeSchedule,
   runScheduleNow,
+  ScheduleFireBlockedError,
   startScheduler,
   stopScheduler,
 } from "../scheduler/scheduler";
 import * as scripts from "../scripts-runtime/loader";
 import { workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
+import { markLegacyInstallation } from "./fixtures/extensions/load";
 
 const dbPath = `./test-scheduler-occurrence-${crypto.randomUUID()}.sqlite`;
 const createTask = scheduleTask.createStandaloneScheduleTask;
@@ -274,6 +285,37 @@ test("successful recovery clears errors and repeated failures still auto-disable
   expect(succeeded.consecutiveErrors).toBe(0);
   expect(succeeded.lastErrorAt).toBeUndefined();
   expect(succeeded.lastErrorMessage).toBeUndefined();
+});
+
+test("a fire that an extension's run limit refuses never counts toward auto-disable", async () => {
+  const schedule = await dueSchedule();
+  const failing = (await db.updateScheduledTask(schedule.id, {
+    consecutiveErrors: 4,
+    lastErrorAt: new Date().toISOString(),
+    lastErrorMessage: "prior error",
+  }))!;
+  dispatch.mockRejectedValueOnce(
+    new TooManyScriptRunsError("Too many runs: an extension may have at most 8 script runs"),
+  );
+  await executeSchedule(failing);
+  const after = (await db.getScheduledTaskById(schedule.id))!;
+  expect(after.enabled).toBe(true);
+  expect(after.consecutiveErrors).toBe(4);
+  // The cause of the real failures stays: the refusal is in the fire's script_runs row.
+  expect(after.lastErrorMessage).toBe("prior error");
+
+  // With no real failure, the operator sees why the fire did nothing.
+  const clean = (await db.updateScheduledTask(schedule.id, {
+    consecutiveErrors: 0,
+    nextRunAt: failing.nextRunAt,
+  }))!;
+  dispatch.mockRejectedValueOnce(
+    new TooManyScriptRunsError("Too many runs: an extension may have at most 8 script runs"),
+  );
+  await executeSchedule(clean);
+  const refused = (await db.getScheduledTaskById(schedule.id))!;
+  expect(refused.consecutiveErrors).toBe(0);
+  expect(refused.lastErrorMessage).toContain("at most 8 script runs");
 });
 
 test("a slow failed dispatch cannot overwrite a newer occurrence", async () => {
@@ -558,4 +600,299 @@ test.each([
   ]);
   expect(JSON.stringify(fired)).not.toContain("param-value");
   expect((await db.getScheduledTaskById(schedule.id))?.lastErrorMessage).toBe(detail.message);
+});
+
+describe("pre.schedule.fire with a real extension", () => {
+  // Modes by schedule tag, so every test drives one installed and enabled extension.
+  const VETO_HOOKS = `
+import { block, type SwarmExtension } from "swarm-extension";
+
+const extension: SwarmExtension = (api) => {
+  api.on("pre.schedule.fire", async (event) => {
+    const tags = event.schedule.tags;
+    if (tags.includes("pause")) await new Promise((resolve) => setTimeout(resolve, 300));
+    if (tags.includes("veto")) return block(\`no fires today: \${event.trigger} \${event.fireId}\`);
+    if (tags.includes("throw")) throw new Error("veto probe throws");
+    if (tags.includes("slow")) await new Promise((resolve) => setTimeout(resolve, 3_000));
+    if (tags.includes("modify")) return { action: "modify", data: {} as never };
+  });
+};
+
+export default extension;
+`;
+  let extensionId = "";
+  let extensionAgentId = "";
+
+  beforeAll(async () => {
+    const bundle: InstallExtensionArgs = {
+      manifest: {
+        name: "schedule-veto-probe",
+        description: "Blocks schedule fires by tag",
+        version: "1.0.0",
+        runtime: "api",
+        assets: { hooks: "hooks.ts" },
+      },
+      files: { "hooks.ts": VETO_HOOKS },
+    };
+    const validation = await validateBundle(bundle);
+    if (!validation.ok) throw new Error(validation.diagnostics.join("\n"));
+    const installed = await installExtension(bundle);
+    // A legacy installation (from before migration 463): it owns schedules through its agent.
+    await markLegacyInstallation(installed.extension.id);
+    const enabled = await enableExtension(installed.extension.id);
+    extensionId = enabled.id;
+    extensionAgentId = enabled.agentId!;
+  });
+  afterAll(async () => {
+    await stopExtensionRuntime();
+  });
+
+  const HOUR = 3_600_000;
+  function taggedSchedule(
+    tags: string[],
+    opts: { scheduleType?: "recurring" | "one_time"; createdByAgentId?: string } = {},
+  ) {
+    return db.createScheduledTask({
+      name: `veto-${crypto.randomUUID()}`,
+      taskTemplate: "Run the scheduled task",
+      intervalMs: HOUR,
+      scheduleType: opts.scheduleType ?? "recurring",
+      nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+      tags,
+      createdByAgentId: opts.createdByAgentId,
+    });
+  }
+  async function runsFor(scheduleName: string) {
+    return (await listExtensionRuns(extensionId)).filter((run) =>
+      run.subject?.includes(scheduleName),
+    );
+  }
+
+  test("timer veto consumes the occurrence on cadence, with no dispatch, lastRunAt or error", async () => {
+    const schedule = await taggedSchedule(["veto"]);
+    await executeSchedule(schedule);
+
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await tasksFor(schedule.id)).toHaveLength(0);
+    const after = (await db.getScheduledTaskById(schedule.id))!;
+    expect(after).toMatchObject({ enabled: true, consecutiveErrors: 0 });
+    expect(after.lastRunAt ?? null).toBeNull();
+    expect(after.lastErrorMessage ?? null).toBeNull();
+    // Next run is the cadence (interval from the missed slot or now), not an error backoff.
+    expect(new Date(after.nextRunAt!).getTime()).toBeGreaterThan(Date.now() + HOUR - 5_000);
+
+    const fireId = `${schedule.id}:${schedule.nextRunAt}`;
+    expect(fired).toEqual([
+      expect.objectContaining({
+        trigger: "timer",
+        scheduledFor: schedule.nextRunAt,
+        fireId,
+        outcome: "blocked",
+        blockedBy: { id: extensionId, name: "schedule-veto-probe" },
+        reason: `no fires today: timer ${fireId}`,
+      }),
+    ]);
+    expect(fired[0]).not.toHaveProperty("taskId");
+    expect(await runsFor(schedule.name)).toEqual([
+      expect.objectContaining({
+        event: "pre.schedule.fire",
+        action: "block",
+        subject: `schedule ${schedule.name}: timer`,
+      }),
+    ]);
+  });
+
+  test("repeated vetoes never back off or auto-disable, and the next allowed run dispatches", async () => {
+    const schedule = await taggedSchedule(["veto"]);
+    for (let fire = 0; fire < 6; fire++) {
+      await db.updateScheduledTask(schedule.id, {
+        nextRunAt: new Date(Date.now() - 60_000 * (fire + 1)).toISOString(),
+      });
+      const [due] = (await db.getDueScheduledTasks()).filter((row) => row.id === schedule.id);
+      await executeSchedule(due!);
+    }
+    let after = (await db.getScheduledTaskById(schedule.id))!;
+    expect(after).toMatchObject({ enabled: true, consecutiveErrors: 0 });
+    expect(fired.map((event) => event.outcome)).toEqual(Array(6).fill("blocked"));
+    // Not due again until the next slot: a poll right now claims nothing and asks nobody.
+    expect((await db.getDueScheduledTasks()).some((row) => row.id === schedule.id)).toBe(false);
+
+    // Lift the veto (the hook keys on the tag) and make the next occurrence due.
+    fired.length = 0;
+    await db.updateScheduledTask(schedule.id, {
+      tags: ["daily"],
+      nextRunAt: new Date(Date.now() - 1_000).toISOString(),
+    });
+    const [due] = (await db.getDueScheduledTasks()).filter((row) => row.id === schedule.id);
+    await executeSchedule(due!);
+    after = (await db.getScheduledTaskById(schedule.id))!;
+    expect(await tasksFor(schedule.id)).toHaveLength(1);
+    expect(after.lastRunAt).toBeTruthy();
+    expect(fired).toEqual([expect.objectContaining({ trigger: "timer", outcome: "dispatched" })]);
+  });
+
+  test("a vetoed one-time timer fire disables the schedule; a catch-up veto says catch-up", async () => {
+    const once = await taggedSchedule(["veto"], { scheduleType: "one_time" });
+    await executeSchedule(once);
+    const after = (await db.getScheduledTaskById(once.id))!;
+    expect(after).toMatchObject({ enabled: false, consecutiveErrors: 0 });
+    expect(after.lastRunAt ?? null).toBeNull();
+    expect(await tasksFor(once.id)).toHaveLength(0);
+
+    const recurring = await taggedSchedule(["veto"]);
+    await executeSchedule(recurring, ["recovered"]);
+    expect(fired.map((event) => [event.trigger, event.outcome])).toEqual([
+      ["timer", "blocked"],
+      ["catch-up", "blocked"],
+    ]);
+    expect(await tasksFor(recurring.id)).toHaveLength(0);
+  });
+
+  async function nextPoll(id: string, extraTags: string[]) {
+    const [due] = (await db.getDueScheduledTasks()).filter((row) => row.id === id);
+    expect(due).toBeDefined();
+    await executeSchedule(due!, extraTags);
+  }
+
+  // The poller judges its due-list snapshot. A tag edit after the read (or while
+  // the hook awaits) must not let that stale verdict claim the edited row.
+  test.each([
+    ["timer", [] as string[]],
+    ["catch-up", ["recovered"]],
+  ])("%s: a stale verdict is dropped at claim and the next poll judges the edit", async (_trigger, extraTags) => {
+    // Edit adds `veto` after an allow-snapshot: no dispatch now, the next poll blocks.
+    const allowed = await taggedSchedule([], { scheduleType: "one_time" });
+    await db.updateScheduledTask(allowed.id, { tags: ["veto"] });
+    await executeSchedule(allowed, extraTags);
+    expect(await tasksFor(allowed.id)).toHaveLength(0);
+    expect(await db.getScheduledTaskById(allowed.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: allowed.nextRunAt,
+    });
+    await nextPoll(allowed.id, extraTags);
+    expect(await tasksFor(allowed.id)).toHaveLength(0);
+    expect((await db.getScheduledTaskById(allowed.id))?.enabled).toBe(false);
+
+    // Edit removes `veto` after a block-snapshot: nothing consumed now, the next poll dispatches.
+    const blocked = await taggedSchedule(["veto"], { scheduleType: "one_time" });
+    await db.updateScheduledTask(blocked.id, { tags: [] });
+    await executeSchedule(blocked, extraTags);
+    expect(await db.getScheduledTaskById(blocked.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: blocked.nextRunAt,
+    });
+    await nextPoll(blocked.id, extraTags);
+    expect(await tasksFor(blocked.id)).toHaveLength(1);
+    expect((await db.getScheduledTaskById(blocked.id))?.enabled).toBe(false);
+
+    expect(fired.map((event) => [event.schedule.id, event.outcome])).toEqual([
+      [allowed.id, "blocked"],
+      [blocked.id, "dispatched"],
+    ]);
+  });
+
+  test.each([
+    ["adds", ["pause"], ["pause", "veto"], 0],
+    ["removes", ["pause", "veto"], ["pause"], 1],
+  ] as const)("a tag edit that %s veto while the hook awaits drops the verdict", async (_edit, before, after, tasks) => {
+    const schedule = await taggedSchedule([...before], { scheduleType: "one_time" });
+    const run = executeSchedule(schedule);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await db.updateScheduledTask(schedule.id, { tags: [...after] });
+    await run;
+    expect(await tasksFor(schedule.id)).toHaveLength(0);
+    expect(fired).toEqual([]);
+    expect(await db.getScheduledTaskById(schedule.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: schedule.nextRunAt,
+    });
+
+    await nextPoll(schedule.id, []);
+    expect(await tasksFor(schedule.id)).toHaveLength(tasks);
+    expect(fired.map((event) => event.outcome)).toEqual([tasks ? "dispatched" : "blocked"]);
+    expect((await db.getScheduledTaskById(schedule.id))?.enabled).toBe(false);
+  });
+
+  test("an edit outside the hook inputs keeps the verdict", async () => {
+    const schedule = await taggedSchedule(["pause"]);
+    const run = executeSchedule(schedule);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await db.updateScheduledTask(schedule.id, { taskTemplate: "Run the edited task" });
+    await run;
+    expect(await tasksFor(schedule.id)).toHaveLength(1);
+  });
+
+  test("an allowed fire dispatches as before and logs a continue run", async () => {
+    const schedule = await taggedSchedule(["daily"]);
+    await executeSchedule(schedule);
+    expect(await tasksFor(schedule.id)).toHaveLength(1);
+    expect(fired).toEqual([expect.objectContaining({ outcome: "dispatched" })]);
+    expect(await runsFor(schedule.name)).toEqual([
+      expect.objectContaining({ event: "pre.schedule.fire", action: "continue" }),
+    ]);
+  });
+
+  test("fails open: a throw, a modify and a handler past 2 s all dispatch and log the failure", async () => {
+    for (const mode of ["throw", "modify", "slow"]) {
+      fired.length = 0;
+      const schedule = await taggedSchedule([mode]);
+      const started = Date.now();
+      await executeSchedule(schedule);
+      if (mode === "slow") expect(Date.now() - started).toBeLessThan(2_900);
+      expect(await tasksFor(schedule.id)).toHaveLength(1);
+      expect(fired).toEqual([expect.objectContaining({ outcome: "dispatched" })]);
+      expect((await runsFor(schedule.name)).map((run) => run.action)).toEqual([
+        mode === "slow" ? "timeout" : "error",
+      ]);
+    }
+  }, 10_000);
+
+  test("the extension that owns a schedule is not asked about its own fire", async () => {
+    const schedule = await taggedSchedule(["veto"], { createdByAgentId: extensionAgentId });
+    await executeSchedule(schedule);
+    expect(await tasksFor(schedule.id)).toHaveLength(1);
+    expect(await runsFor(schedule.name)).toEqual([]);
+  });
+
+  test("run-now veto throws before dispatch; recurring stays untouched, one-time is consumed", async () => {
+    const recurring = await taggedSchedule(["veto"]);
+    const error = await dispatchManualSchedule(recurring).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ScheduleFireBlockedError);
+    expect((error as Error).message).toStartWith(
+      `Extension "schedule-veto-probe" blocked schedule "${recurring.name}": no fires today: manual`,
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+    const unchanged = (await db.getScheduledTaskById(recurring.id))!;
+    expect(unchanged).toMatchObject({
+      enabled: true,
+      nextRunAt: recurring.nextRunAt,
+      consecutiveErrors: 0,
+    });
+    expect(unchanged.lastRunAt ?? null).toBeNull();
+    expect(fired).toEqual([
+      expect.objectContaining({
+        trigger: "manual",
+        outcome: "blocked",
+        fireId: expect.any(String),
+      }),
+    ]);
+    expect(fired[0]!.fireId).toMatch(new RegExp(`^${recurring.id}:manual:[0-9a-f-]{36}$`));
+    expect(fired[0]!.reason).toContain(fired[0]!.fireId);
+
+    // runScheduleNow (the MCP tool's path) surfaces the same block.
+    await expect(runScheduleNow(recurring.id)).rejects.toBeInstanceOf(ScheduleFireBlockedError);
+
+    fired.length = 0;
+    const once = await taggedSchedule(["veto"], { scheduleType: "one_time" });
+    await expect(dispatchManualSchedule(once)).rejects.toBeInstanceOf(ScheduleFireBlockedError);
+    expect((await db.getScheduledTaskById(once.id))?.enabled).toBe(false);
+    expect(fired).toEqual([
+      expect.objectContaining({
+        trigger: "manual",
+        outcome: "blocked",
+        fireId: `${once.id}:${once.nextRunAt}`,
+      }),
+    ]);
+    expect(await tasksFor(once.id)).toHaveLength(0);
+  });
 });

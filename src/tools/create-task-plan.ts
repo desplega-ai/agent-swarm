@@ -353,6 +353,8 @@ export async function createTaskPlanHandler(
       overrideSlackContext: item.overrideSlackContext,
       followUpConfig: item.followUpConfig,
       inheritParentFollowUpConfig: item.taskType === "resume",
+      metadata: item.metadata,
+      inheritParentMetadata: item.taskType === "resume",
       outputSchema: item.outputSchema,
       routingReason: targetAgentId ? item.routingReason : undefined,
       routingSource: targetAgentId ? "declared" : undefined,

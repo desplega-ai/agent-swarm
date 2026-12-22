@@ -501,7 +501,7 @@ App shell (`layout: "sidebar"` at the top level of the definition): every page r
 - `sidebarFooter`: the key of one element of this page, pinned to the bottom of the sidebar on desktop (a sprint or SLA `Progress`, a status line, a short `Text`). Same rules as `headerActions`: it must exist in `elements` and not be reachable from `root`. To show the same footer on every page, give each page the element (or an `ElementRef`).
 - `nav: false`: leave the page out of the sidebar. Pages with a `required` param never list (they cannot open without it); open them with `app.navigate`.
 
-The sidebar lists the default page first, then the rest in definition order, and marks the current one. On a page it does not list (a detail page), the item the viewer came from stays marked, and the header shows crumbs ("Epics › Epic") in place of the title. Below 768px the sidebar folds into a menu button at the left of the header. The shell renders in every view mode: inside the bordered canvas (default view, where the app's own controls sit as icon buttons at the right of the header), under the slim bar in `?mode=full`, and as the whole viewport in `?mode=chromeless`. `headerActions`, `sidebarFooter` and `nav` without `layout: "sidebar"` are rejected; `icon` and `description` are accepted and unused.
+The sidebar lists the default page first, then the rest in definition order, and marks the current one. On a page it does not list (a detail page), the item the viewer came from stays marked, and the header shows crumbs ("Epics › Epic") in place of the title. Below 768px the sidebar folds into a menu button at the left of the header. From 768px up, a toggle at the left of the header collapses the sidebar so the page takes the full width; the choice is remembered per app in the viewer's browser. The shell renders in every view mode: inside the bordered canvas (default view, where the app's own controls sit as icon buttons at the right of the header), under the slim bar in `?mode=full`, and as the whole viewport in `?mode=chromeless`. `headerActions`, `sidebarFooter` and `nav` without `layout: "sidebar"` are rejected; `icon` and `description` are accepted and unused.
 
 ```json
 {
@@ -1373,7 +1373,7 @@ The tool returns `{ appId, url: "/apps/<id>" }`. Open that URL to verify the liv
 
 ## Embed a sheet or board
 
-`{ "type": "ObjectEmbed", "props": { "objectId": "<object id>" } }` shows a live, editable sheet or board (see the `boards-and-sheets` skill). Optional props: `height` (160-1200), `readOnly`, and for sheets `tab` and `range`. To show the same object on an HTML page instead, use the page snippet, where `${APP_URL}` is the dashboard origin:
+`{ "type": "ObjectEmbed", "props": { "objectId": "<object id>" } }` shows a live, editable sheet or board (see the `boards-and-sheets` skill). A board opens zoomed to fit its whole content, never above 100%. Optional props: `height` (160-1200, default 480), `fill`, `readOnly`, and for sheets `tab` and `range`. `fill: true` grows the embed to the remaining height of a `fill`-aware parent (a `fill` Stack, Split pane or Tabs), with `height` as the minimum; chain `fill` from the page root so a board takes the whole viewport and the page does not scroll. To show the same object on an HTML page instead, use the page snippet, where `${APP_URL}` is the dashboard origin:
 
 ```html
 <script type="module" src="${APP_URL}/embed/v1/swarm-object.js"></script>

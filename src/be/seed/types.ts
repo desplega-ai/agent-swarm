@@ -61,8 +61,13 @@ export interface Seeder<TItem extends SeedItem = SeedItem> {
   /**
    * Content hash of the *live upstream* entity for `item`, or `null` when it
    * does not exist yet. Same hashing scheme as {@link SeedItem.contentHash}.
+   * `seededParams`: hash a copy of the entity that has the item's own `params`, so the values an
+   * operator filled in do not count as an edit.
    */
-  upstreamHash(item: TItem): string | null | Promise<string | null>;
+  upstreamHash(
+    item: TItem,
+    opts?: { seededParams?: boolean },
+  ): string | null | Promise<string | null>;
   /** Create or update the upstream entity so it matches the source definition. */
   apply(item: TItem, action: "create" | "update", opts?: SeederRunOptions): void | Promise<void>;
   /**

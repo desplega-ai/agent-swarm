@@ -76,6 +76,8 @@ export function extractReasoning(cli: string, line: string): LineReasoning {
       return { reasoning: { chars: str(data.text).length, blocks: 1 } };
     }
     case "cursor":
+    // Only a Grok Build plan run writes this record; the Grok CLI route logs ACP updates.
+    case "grok":
     case "dsh": {
       if (ev.type !== "thinking") break;
       return { reasoning: { chars: str(ev.text).length, blocks: 1 } };

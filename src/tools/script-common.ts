@@ -2,6 +2,7 @@ import * as z from "zod";
 import { getApiKey } from "@/utils/api-key";
 import { getScriptApiBaseUrl } from "@/utils/constants";
 import {
+  managedToolErr,
   type RequestInfo,
   type SwarmToolData,
   type SwarmToolResult,
@@ -170,6 +171,22 @@ export function scriptsApiToolResult(
   args: ScriptToolRendering,
 ): SwarmToolResult {
   const toolData = { status: res.status, data };
+  // The managed lock (409): the same reason and detach tool as the in-process tools.
+  if (res.status === 409 && isRecord(data) && data.code === "managed_by_extension") {
+    // The body is managedErrorBody (src/http/utils.ts): the fields of a ResourceManagedError.
+    return managedToolErr(
+      {
+        message: String(data.error),
+        code: data.code,
+        kind: data.kind as string,
+        id: data.id as string,
+        extensionId: data.extensionId as string,
+        extensionName: data.extensionName as string,
+        fields: Array.isArray(data.fields) ? data.fields : [],
+      },
+      toolData,
+    );
+  }
   const failure = describeScriptFailure(res.ok, res.status, data);
   if (failure) {
     return toolErr(failure.message, {

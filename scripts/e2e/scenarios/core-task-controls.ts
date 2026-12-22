@@ -6,7 +6,9 @@ import {
   claimTask,
   createAssignedTask,
   readTask,
+  registerLead,
   registerWorker,
+  retireAgent,
   UUID,
 } from "./core-helpers";
 
@@ -398,6 +400,7 @@ async function pauseAndResume(ctx: ScenarioContext, agentId: string, otherId: st
     [403],
     "pause as another agent",
   );
+  const prePauseEpoch = (await readTask(ctx, taskId)).claimEpoch;
   let response = await ctx.api("POST", `/api/tasks/${taskId}/pause`, { agentId });
   expectStatus(response, [200], "pause");
   expect(
@@ -433,7 +436,29 @@ async function pauseAndResume(ctx: ScenarioContext, agentId: string, otherId: st
   );
   response = await ctx.api("POST", `/api/tasks/${taskId}/resume`, { agentId });
   expectStatus(response, [200], "resume");
-  expect(asRecord(asRecord(response.json).task).status === "in_progress", "Resume did not restart");
+  const resumed = asRecord(asRecord(response.json).task);
+  expect(resumed.status === "in_progress", "Resume did not restart");
+  // Resume is a new claim: the runner takes the epoch from this row, a pre-pause session is fenced.
+  expect(
+    typeof prePauseEpoch === "number" && resumed.claimEpoch === prePauseEpoch + 1,
+    `Resume did not bump claimEpoch: ${String(prePauseEpoch)} -> ${String(resumed.claimEpoch)}`,
+  );
+  expectStatus(
+    await ctx.api("POST", `/api/tasks/${taskId}/progress`, {
+      agentId,
+      body: { progress: "stale session", claimEpoch: prePauseEpoch },
+    }),
+    [409],
+    "progress with the pre-pause epoch",
+  );
+  expectStatus(
+    await ctx.api("POST", `/api/tasks/${taskId}/progress`, {
+      agentId,
+      body: { progress: "resumed session", claimEpoch: resumed.claimEpoch },
+    }),
+    [200],
+    "progress with the resumed epoch",
+  );
   expect((await readTask(ctx, taskId)).wasPaused === true, "wasPaused flag not set after resume");
   expectStatus(
     await ctx.api("POST", `/api/tasks/${taskId}/resume`, { agentId }),
@@ -613,6 +638,8 @@ async function drafts(ctx: ScenarioContext, agentId: string) {
  * `failed` to /finish. The offer goes back to the pool instead of holding the worker's capacity.
  */
 async function offerStartFailure(ctx: ScenarioContext) {
+  // With a lead online: a task without an agentId defaults to the lead, an offer must not.
+  const leadId = await registerLead(ctx, "offer-start");
   const workerId = await registerWorker(ctx, "offer-start");
   const offered = await ctx.api("POST", "/api/tasks", {
     body: {
@@ -637,6 +664,7 @@ async function offerStartFailure(ctx: ScenarioContext) {
     agentId: workerId,
     body: { status: "failed", failureReason: "Prep failed: boom" },
   });
+  await retireAgent(ctx, leadId);
   expectStatus(finished, [200], "fail the offer the runner could not start");
   const task = await readTask(ctx, taskId);
   expect(
