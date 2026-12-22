@@ -19,8 +19,8 @@ const RESERVED_FAMILIES = new Map([
   ],
   ["heartbeat-checklist", "namespace is reserved for heartbeat checklist receipts"],
   ["worker", "namespace is reserved for worker nudges"],
-  // Versions whose Lead task exists (src/extensions/held-upgrade-task.ts).
-  ["extension-upgrade-task", "namespace is reserved for extension upgrade tasks"],
+  // Versions whose Lead task exists (src/extensions/repair-task.ts).
+  ["extension-upgrade-task", "namespace is reserved for extension upgrade and repair tasks"],
   // Durable dedupe for SLACK_BLOCK_EXTERNAL_CHANNELS alerts (src/slack/external-channel.ts).
   ["slack-external-alert", "namespace is reserved for Slack external channel alerts"],
   // Threads the swarm left via slack-leave-thread (src/slack/left-threads.ts).
