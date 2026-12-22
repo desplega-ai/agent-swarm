@@ -32,14 +32,47 @@ function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: str
 }
 
 // ---------------------------------------------------------------------------
-// The featured banner: one extension at a time.
+// The featured banner: the Giveaway while it runs, then one extension at a time.
 // ---------------------------------------------------------------------------
+
+/**
+ * The Giveaway slide. The image fills the banner, and the text sits on its dark side. The heights
+ * are those of an extension slide, so that the page below does not move.
+ */
+function GiveawaySlide() {
+  return (
+    <div className="flex min-h-[26.3125rem] flex-col justify-end gap-2 p-5 pb-3 md:min-h-[14.6875rem] md:justify-center md:px-8">
+      <img
+        src="/marketplace/giveaway-2026.webp"
+        alt=""
+        className="absolute inset-0 size-full object-cover object-[94%_0%] md:object-[50%_10%]"
+      />
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-linear-to-t from-black/85 via-black/45 via-35% to-transparent to-60% md:bg-linear-to-r md:from-black/80 md:via-black/50 md:via-35% md:to-60%"
+      />
+      <span className="relative font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-80">
+        Until January 7
+      </span>
+      <h2 className="relative max-w-56 text-2xl font-semibold leading-8 lg:max-w-none">
+        The Agent Swarm Giveaway
+      </h2>
+      <p className="relative max-w-xs text-sm leading-6 opacity-90 md:max-w-56 lg:max-w-sm">
+        Free extensions for your swarm, from the team that builds it.
+      </p>
+    </div>
+  );
+}
 
 export function FeaturedBanner({
   packages,
+  giveaway,
   onInstall,
 }: {
+  /** None of them is installed. */
   packages: MarketplacePackage[];
+  /** Shows the Giveaway first. */
+  giveaway: boolean;
   onInstall: (pkg: MarketplacePackage) => void;
 }) {
   const linkState = usePackageLinkState();
@@ -49,7 +82,9 @@ export function FeaturedBanner({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
-  const count = packages.length;
+  // `null` is the Giveaway.
+  const slides = giveaway ? [null, ...packages] : packages;
+  const count = slides.length;
 
   useEffect(() => {
     if (paused || count < 2) return;
@@ -57,17 +92,18 @@ export function FeaturedBanner({
     return () => clearInterval(timer);
   }, [paused, count]);
 
-  const pkg = packages[index % count];
+  const shown = index % count;
+  const pkg = slides[shown] ?? undefined;
   const cover = useCoverLook(pkg);
-  if (!pkg) return null;
+  const mayInstall = useMayInstall(pkg);
   return (
     <section
       aria-label="Featured extensions"
       className={cn(
         "relative overflow-hidden rounded-xl",
-        cover.light ? "text-black" : "text-white",
+        pkg && cover.light ? "text-black" : "text-white",
       )}
-      style={cover.style}
+      style={pkg ? cover.style : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -75,73 +111,80 @@ export function FeaturedBanner({
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       }}
     >
-      <div className="grid items-center gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:gap-8 md:px-8 md:pt-7 md:pb-5">
-        <div className="flex min-w-0 flex-col items-start gap-3">
-          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-65">
-            Featured
-          </span>
-          <div className="flex items-center gap-3">
-            <PackageIcon
-              pkg={pkg}
-              size="lg"
-              className={cover.light ? "shadow-md ring-black/10" : "ring-white/40"}
-            />
-            <h2 className="text-2xl font-semibold leading-8">{pkg.title}</h2>
-          </div>
-          {/* Two lines always, so that the banner keeps one height from extension to extension. */}
-          <p className="line-clamp-2 min-h-12 max-w-xl text-sm leading-6 opacity-85">
-            {pkg.description}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            {pkg.installed ? null : (
-              <InstallButton
-                className={
-                  cover.light
-                    ? "bg-black text-white hover:bg-black/85"
-                    : "bg-white text-black hover:bg-white/90"
-                }
-                onClick={() => onInstall(pkg)}
+      {pkg ? (
+        <div className="grid items-center gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:gap-8 md:px-8 md:pt-7 md:pb-5">
+          <div className="flex min-w-0 flex-col items-start gap-3">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-65">
+              Featured
+            </span>
+            <div className="flex items-center gap-3">
+              <PackageIcon
+                pkg={pkg}
+                size="lg"
+                className={cover.light ? "shadow-md ring-black/10" : "ring-white/40"}
               />
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              className={cn(
-                cover.light
-                  ? "text-black hover:bg-black/10 hover:text-black"
-                  : "text-white hover:bg-white/15 hover:text-white",
-                // Alone in the row, its text lines up with the title.
-                pkg.installed && "-ml-3",
-              )}
-              asChild
-            >
-              <Link to={packageHref(pkg.name)} state={linkState}>
-                See the extension
-                <ChevronRight />
-              </Link>
-            </Button>
+              <h2 className="text-2xl font-semibold leading-8">{pkg.title}</h2>
+            </div>
+            {/* Two lines always, so that the banner keeps one height from extension to extension. */}
+            <p className="line-clamp-2 min-h-12 max-w-xl text-sm leading-6 opacity-85">
+              {pkg.description}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {mayInstall ? (
+                <InstallButton
+                  className={
+                    cover.light
+                      ? "bg-black text-white hover:bg-black/85"
+                      : "bg-white text-black hover:bg-white/90"
+                  }
+                  onClick={() => onInstall(pkg)}
+                />
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                className={cn(
+                  cover.light
+                    ? "text-black hover:bg-black/10 hover:text-black"
+                    : "text-white hover:bg-white/15 hover:text-white",
+                  // Alone in the row, its text lines up with the title.
+                  !mayInstall && "-ml-3",
+                )}
+                asChild
+              >
+                <Link to={packageHref(pkg.name)} state={linkState}>
+                  See the extension
+                  <ChevronRight />
+                </Link>
+              </Button>
+            </div>
           </div>
+          <Cover
+            key={pkg.name}
+            pkg={pkg}
+            className={cn(
+              "rounded-lg shadow-lg ring-1",
+              cover.light ? "ring-black/10" : "ring-white/20",
+            )}
+          />
         </div>
-        <Cover
-          key={pkg.name}
-          pkg={pkg}
-          className={cn(
-            "rounded-lg shadow-lg ring-1",
-            cover.light ? "ring-black/10" : "ring-white/20",
-          )}
-        />
-      </div>
-      <div className="flex justify-center gap-1.5 pb-4">
-        {packages.map((entry, dot) => (
+      ) : (
+        <GiveawaySlide />
+      )}
+      {/* The dots keep their row with one slide: the banner has one height. */}
+      <div
+        className={cn("relative flex h-5.5 justify-center gap-1.5 pb-4", count < 2 && "invisible")}
+      >
+        {slides.map((entry, dot) => (
           <button
-            key={entry.name}
+            key={entry?.name ?? "giveaway"}
             type="button"
-            aria-label={`Show ${entry.title}`}
-            aria-current={dot === index ? "true" : undefined}
+            aria-label={`Show ${entry?.title ?? "the Giveaway"}`}
+            aria-current={dot === shown ? "true" : undefined}
             onClick={() => setIndex(dot)}
             className={cn(
               "h-1.5 rounded-full transition-[width,background-color] duration-200",
-              dot === index ? "w-6 bg-current" : "w-1.5 bg-current opacity-35 hover:opacity-70",
+              dot === shown ? "w-6 bg-current" : "w-1.5 bg-current opacity-35 hover:opacity-70",
             )}
           />
         ))}
@@ -151,7 +194,7 @@ export function FeaturedBanner({
 }
 
 // ---------------------------------------------------------------------------
-// List: a calm two-column list. The cover shows in a hover card.
+// List: a calm list, in two columns where the names fit. The cover shows in a hover card.
 // ---------------------------------------------------------------------------
 
 function ListRow({
@@ -211,7 +254,7 @@ function ListRow({
 
 export function ListView({ packages, onInstall }: BrowseProps) {
   return (
-    <ul className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+    <ul className="grid grid-cols-1 gap-x-10 xl:grid-cols-2">
       {packages.map((pkg) => (
         <ListRow key={pkg.name} pkg={pkg} onInstall={onInstall} />
       ))}
