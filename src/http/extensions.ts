@@ -396,6 +396,33 @@ const registryDetailRoute = route({
   },
 });
 
+const registryVersionRoute = route({
+  method: "get",
+  path: "/api/extensions/registry/{name}/versions/{version}",
+  pattern: ["api", "extensions", "registry", null, "versions", null],
+  operationId: "extensions_registry_version",
+  summary: "Read the files of one registry extension version",
+  description:
+    "Returns the content that an install of this version stores, so that a person can read it first. The server computes its content hash again and refuses another hash than `contentHash`.",
+  tags: ["Extensions"],
+  params: z.object({ name: ExtensionNameSchema, version: z.string().min(1) }),
+  query: z.object({
+    contentHash: z.string().min(1).describe("`listing.contentHash` of the extension."),
+  }),
+  responses: {
+    200: {
+      description: "Manifest and files of the version",
+      schema: ExtensionCatalogDetailSchema.pick({ manifest: true, files: true }),
+    },
+    404: { description: "Version not found in the registry" },
+    409: {
+      description:
+        "The content has another hash (`registry_content_mismatch`), or the name belongs to an extension that ships with the server (`registry_name_reserved`)",
+    },
+    503: { description: "The registry is unavailable or turned off" },
+  },
+});
+
 const listRoute = route({
   method: "get",
   path: "/api/extensions",
@@ -965,7 +992,7 @@ async function refuseRegistryInstall(
   return true;
 }
 
-/** Fetch and verify the content of a registry install. */
+/** Fetch and verify the content of one registry version, to install it or to show it. */
 async function registryInstallSource(registry: NonNullable<ExtensionInstallBody["registry"]>) {
   const { name, version, contentHash } = registry;
   if (isShippedExtensionName(name)) {
@@ -980,7 +1007,7 @@ async function registryInstallSource(registry: NonNullable<ExtensionInstallBody[
   if (verified.ok) return { manifest: verified.manifest, files: fetched.files };
   throw new ExtensionRegistryError(
     "registry_content_mismatch",
-    `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
+    `The registry content of "${name}" ${version} is not the content that its page describes. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
     409,
   );
 }
@@ -1530,6 +1557,16 @@ export async function handleExtensions(
     } catch (error) {
       respondRegistryError(res, error);
     }
+    return true;
+  }
+
+  if (registryVersionRoute.match(req.method, pathSegments)) {
+    const parsed = await registryVersionRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const content = await registryInstallSource({ ...parsed.params, ...parsed.query }).catch(
+      (error) => respondRegistryError(res, error),
+    );
+    if (content) registryVersionRoute.respond(res, 200, content);
     return true;
   }
 

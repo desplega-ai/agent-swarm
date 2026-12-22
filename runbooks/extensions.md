@@ -574,6 +574,7 @@ The `extension-install` MCP tool exposes the same fields.
 - `GET /api/extensions/registry` (`q`, `category`, `limit`, passed to the registry) returns `{ status, message, extensions }`. A registry that is down or off is a 200 with `status: "unavailable"` or `"disabled"` and no extensions. Each item has the catalog's `listing` shape, `installed`, and `updateAvailable` (installed from the registry with an older version). An extension with the name of a catalog or built-in extension is left out. The built-in catalog is not part of this list or its search.
 - `GET /api/extensions/registry/{name}` adds `manifest`, `readme`, `versions` and `setup` (see "Setup"), without the files. It answers 404 for an unknown extension and 503 when the registry is down or off.
 - `POST /api/extensions/install` takes `registry: { name, version, contentHash }`. `contentHash` is `listing.contentHash`, the content that the admin saw.
+- `GET /api/extensions/registry/{name}/versions/{version}?contentHash=` returns the `manifest` and `files` of one version, for the item previews on the Marketplace page before an install. It passes the same checks as an install (hash, reserved name, limits) and has the access of the detail route. The files are untrusted text: the page shows them and never runs them.
 
 | Refusal | Answer |
 |---|---|

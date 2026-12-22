@@ -51,6 +51,7 @@ import { useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { OperatorKeyNote } from "@/pages/settings/extension-runtime-access";
 import {
+  hasHooks,
   type MarketplacePackage,
   NEVER_ALLOWED,
   operationLabel,
@@ -289,7 +290,7 @@ export function AccessList({
  * The limits of an extension. The grants govern the swarm API only: hook code runs inside the
  * API process, so the second line says what it can reach there.
  */
-export function NeverList() {
+export function NeverList({ hooks }: { hooks: boolean }) {
   return (
     <ul className="flex flex-col gap-2.5">
       <Row
@@ -313,22 +314,24 @@ export function NeverList() {
           Through the swarm API: read stored secrets, manage people or change the swarm setup
         </span>
       </Row>
-      <Row
-        icon={Cpu}
-        info={
-          <InfoPop label="More about: Its hooks run inside the API server">
-            <p>
-              Hook code runs in the process of the API server. It can read the environment of that
-              process, credentials included, and call other services. The grants do not limit that.
-              Install only code that you trust.
-            </p>
-          </InfoPop>
-        }
-      >
-        <span className="text-muted-foreground">
-          Its hooks run inside the API server and can read its environment
-        </span>
-      </Row>
+      {hooks ? (
+        <Row
+          icon={Cpu}
+          info={
+            <InfoPop label="More about: Its hooks run inside the API server">
+              <p>
+                Hook code runs in the process of the API server. It can read the environment of that
+                process, credentials included, and call other services. The grants do not limit
+                that. Install only code that you trust.
+              </p>
+            </InfoPop>
+          }
+        >
+          <span className="text-muted-foreground">
+            Its hooks run inside the API server and can read its environment
+          </span>
+        </Row>
+      ) : null}
     </ul>
   );
 }
@@ -807,7 +810,7 @@ function InstallBody({
 
         <section>
           <h3 className="mb-2.5 text-sm font-medium">Its limits</h3>
-          <NeverList />
+          <NeverList hooks={hasHooks(pkg)} />
         </section>
 
         {pkg.kinds.length > 0 ? (

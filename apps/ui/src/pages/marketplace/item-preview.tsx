@@ -9,12 +9,14 @@ import {
   Workflow,
 } from "lucide-react";
 import { CodeViewer } from "@/components/shared/code-viewer";
+import { ErrorBoundary } from "@/components/shared/error-boundary";
 import { MarkdownView } from "@/components/shared/markdown-view";
 import {
   ResponsiveOverlay,
   ResponsiveOverlayContent,
   useOverlayKind,
 } from "@/components/shared/responsive-overlay";
+import { AlertCallout } from "@/components/ui/alert-callout";
 import { Badge } from "@/components/ui/badge";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WorkflowGraph } from "@/components/workflows/workflow-graph";
@@ -139,6 +141,7 @@ function ItemPreviewContent({ item, touch }: { item: PackageItem; touch: boolean
           <MarkdownView
             text={item.markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")}
             normalizeSoftBreaks={false}
+            html={false}
           />
         </div>
       );
@@ -158,7 +161,15 @@ function ItemPreviewContent({ item, touch }: { item: PackageItem; touch: boolean
   }
 }
 
-function ItemPreviewBody({ item, pkg }: { item: PackageItem; pkg: MarketplacePackage }) {
+function ItemPreviewBody({
+  item,
+  pkg,
+  error,
+}: {
+  item: PackageItem;
+  pkg: MarketplacePackage;
+  error?: string;
+}) {
   const touch = useOverlayKind() === "drawer";
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -179,7 +190,17 @@ function ItemPreviewBody({ item, pkg }: { item: PackageItem; pkg: MarketplacePac
           !touch && "px-6 pb-6",
         )}
       >
-        <ItemPreviewContent item={item} touch={touch} />
+        {/* The manifest holds all of a schedule. Every other kind reads a file. */}
+        {error && item.kind !== "schedule" ? (
+          <AlertCallout tone="error">{error}</AlertCallout>
+        ) : (
+          // Nothing checked the files before an install: a broken workflow must not break the page.
+          <ErrorBoundary
+            fallback={<AlertCallout tone="error">The file of this item is not valid.</AlertCallout>}
+          >
+            <ItemPreviewContent item={item} touch={touch} />
+          </ErrorBoundary>
+        )}
       </div>
     </div>
   );
@@ -189,10 +210,13 @@ function ItemPreviewBody({ item, pkg }: { item: PackageItem; pkg: MarketplacePac
 export function ItemPreview({
   item,
   pkg,
+  error,
   onClose,
 }: {
   item: PackageItem | null;
   pkg: MarketplacePackage;
+  /** Why the files are not here. */
+  error?: string;
   onClose: () => void;
 }) {
   return (
@@ -204,7 +228,7 @@ export function ItemPreview({
       }}
     >
       <ResponsiveOverlayContent className="max-h-[90dvh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        {item ? <ItemPreviewBody item={item} pkg={pkg} /> : null}
+        {item ? <ItemPreviewBody item={item} pkg={pkg} error={error} /> : null}
       </ResponsiveOverlayContent>
     </ResponsiveOverlay>
   );

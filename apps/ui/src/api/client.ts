@@ -65,9 +65,11 @@ import type {
   ExtensionAssetKind,
   ExtensionBundle,
   ExtensionCatalogItem,
+  ExtensionContent,
   ExtensionDeleteResult,
   ExtensionInstallInput,
   ExtensionInstallResult,
+  ExtensionInstallSource,
   ExtensionPatchInput,
   ExtensionRegistryDetail,
   ExtensionRegistryList,
@@ -2539,6 +2541,22 @@ class ApiClient {
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { message?: string };
       throw new Error(err.message || `Failed to fetch the extension: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** The files that an install of this registry version stores. */
+  async fetchRegistryExtensionContent({
+    name,
+    version,
+    contentHash,
+  }: NonNullable<ExtensionInstallSource["registry"]>): Promise<ExtensionContent> {
+    const query = new URLSearchParams({ contentHash });
+    const url = `${this.getBaseUrl()}/api/extensions/registry/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}?${query}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(err.message || `The server answered ${res.status}.`);
     }
     return res.json();
   }

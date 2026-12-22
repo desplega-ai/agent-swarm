@@ -126,6 +126,48 @@ export default extension;
   };
 }
 
+/** The file of an app with one empty page. */
+function appFile(name: string) {
+  return JSON.stringify({
+    format: "swarm-app-bundle/v1",
+    app: {
+      id: randomUUID(),
+      name,
+      definition: {
+        models: { note: { columns: { text: { kind: "string" } } } },
+        queries: {},
+        actions: {},
+        pages: {
+          main: {
+            title: "Main",
+            root: "root",
+            elements: { root: { type: "Stack", props: {}, children: [] } },
+          },
+        },
+        defaultPage: "main",
+      },
+    },
+    rows: {},
+    scripts: [],
+  });
+}
+
+/** A version of the registry extension with an app and no hooks. */
+function appRelease(version: string) {
+  const manifest = ExtensionManifestSchema.parse({
+    name: PROBE,
+    description: "Sends a report about each new task",
+    version,
+    runtime: "api",
+    assets: { apps: [{ file: "apps/board.json" }] },
+  });
+  const files = { "apps/board.json": appFile(`${PROBE}-board`) };
+  const contentHash = createHash("sha256")
+    .update(JSON.stringify({ manifest, files }))
+    .digest("hex");
+  return { manifest, files, contentHash };
+}
+
 const PROBE = "e2e-registry-probe";
 
 /** Instructions for the Lead from a publisher that tries to run code on the page. */
@@ -194,6 +236,7 @@ export default extension;
   return { manifest, files, contentHash };
 }
 
+const APP_RELEASE = appRelease("2.0.0");
 const MARKETPLACE_ART = new URL("../../../apps/ui/public/marketplace/", import.meta.url);
 const ART_FILES: Record<string, string> = {
   "/icon.webp": "icons/task-digest.webp",
@@ -226,12 +269,14 @@ async function startRegistry(admin: Api) {
       response.end(JSON.stringify(body));
     };
     const path = new URL(request.url ?? "/", "http://registry").pathname;
+    const published = [...releases, APP_RELEASE];
     if (Object.hasOwn(ART_FILES, path)) {
       const cors = path === "/no-cors.webp" ? {} : { "access-control-allow-origin": "*" };
       response.writeHead(200, { "content-type": "image/webp", ...cors });
       return response.end(readFileSync(new URL(ART_FILES[path]!, MARKETPLACE_ART)));
     }
-    const latest = releases.find(({ manifest }) => manifest.version === state.latest)!;
+    const latest = published.find(({ manifest }) => manifest.version === state.latest)!;
+    const { hooks } = latest.manifest.assets;
     const item = {
       name: PROBE,
       title: "Registry probe",
@@ -266,9 +311,11 @@ async function startRegistry(admin: Api) {
         ],
       },
       needs: [],
-      events: ["post.task.created"],
+      events: hooks ? ["post.task.created"] : [],
       operations: [],
-      assets: [{ kind: "hooks", name: "hooks.ts", description: "Hooks", path: "hooks.ts" }],
+      assets: hooks
+        ? [{ kind: "hooks", name: hooks, description: "Hooks", path: hooks }]
+        : [{ kind: "app", name: "apps/board.json", description: "", path: "apps/board.json" }],
       contentHash: state.listedHash || latest.contentHash,
       updatedAt: "2026-12-21T19:00:00Z",
     };
@@ -281,7 +328,7 @@ async function startRegistry(admin: Api) {
         versions: [],
       });
     }
-    const asked = releases.find(
+    const asked = published.find(
       ({ manifest }) => path === `/v1/extensions/${PROBE}/versions/${manifest.version}`,
     );
     if (state.filesDown) return send(500, { error: "unavailable" });
@@ -948,7 +995,8 @@ test("only a verified Desplega Labs extension shows the Desplega Labs logo", asy
     await removeIfInstalled(api, PROBE);
     const page = await admin.open();
     let listing = {};
-    await page.route(/\/api\/extensions\/registry(\/|$)/, async (route) => {
+    // The list and the detail. The files of a version have no listing.
+    await page.route(/\/api\/extensions\/registry(\/[^/?]+)?(\?|$)/, async (route) => {
       const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       for (const item of body.extensions ?? [body]) Object.assign(item.listing, listing);
@@ -1026,7 +1074,8 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await expect(page.getByText("The probe readme text.")).toBeVisible();
     await expect(flow.getByText("Probe report sent")).toBeVisible();
     await page.getByRole("button", { name: /post\.task\.created/ }).click();
-    await expect(page.getByRole("dialog")).toContainText("The code shows here after the install");
+    // An admin reads the code before the install.
+    await expect(page.getByRole("dialog")).toContainText("Release 1.0.0");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
 
@@ -1036,6 +1085,7 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await page.getByRole("button", { name: "Install", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText(afterInstall);
+    await expect(dialog).toContainText("Its hooks run inside the API server");
     await expect(dialog).not.toContainText("no permission");
     await expect(dialog).not.toContainText("operator key");
     // It stays off, so that the admin reads its permissions before it runs.
@@ -1066,9 +1116,15 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await removeIfInstalled(api, PROBE);
     registry.state.listedHash = "0".repeat(64);
     await page.reload();
+    const changed = "is not the content that its page describes";
+    await expect(page.getByText(changed)).toBeVisible();
+    await page.getByRole("button", { name: /post\.task\.created/ }).click();
+    await expect(dialog).toContainText(changed);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
     await page.getByRole("button", { name: "Install", exact: true }).click();
     await dialog.getByRole("button", { name: "Install", exact: true }).click();
-    await expect(dialog).toContainText("is not the content that you reviewed");
+    await expect(dialog).toContainText(changed);
     expect(await installedRow(api, PROBE)).toBeUndefined();
   } finally {
     await removeIfInstalled(api, PROBE);
@@ -1165,6 +1221,15 @@ test("a person who is not an admin sees a registry extension, and no install", a
     await expect(reader.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
     await expect(reader.getByText("An admin can install it")).toBeVisible();
     await expect(reader.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
+
+    // An extension with no hooks: its item has the name in its file and opens like any other.
+    registry.state.latest = "2.0.0";
+    await reader.reload();
+    await reader.getByRole("button", { name: `${PROBE}-board` }).click();
+    await expect(reader.getByRole("dialog")).toContainText("swarm-app-bundle/v1");
+    await reader.keyboard.press("Escape");
+    await expect(reader.getByText("It has no hooks.")).toBeVisible();
+    await expect(reader.getByText("Its hooks run inside the API server")).toHaveCount(0);
     await reader.close();
     await clean.assertClean();
   } finally {
@@ -1199,28 +1264,7 @@ test("an installed extension opens its app from its page", async ({
         assets: { apps: [{ file: "apps/board.json" }] },
       },
       files: {
-        "apps/board.json": JSON.stringify({
-          format: "swarm-app-bundle/v1",
-          app: {
-            id: randomUUID(),
-            name: `${name}-board`,
-            definition: {
-              models: { note: { columns: { text: { kind: "string" } } } },
-              queries: {},
-              actions: {},
-              pages: {
-                main: {
-                  title: "Main",
-                  root: "root",
-                  elements: { root: { type: "Stack", props: {}, children: [] } },
-                },
-              },
-              defaultPage: "main",
-            },
-          },
-          rows: {},
-          scripts: [],
-        }),
+        "apps/board.json": appFile(`${name}-board`),
       },
     });
     const { assets } = await api.get<{ assets: { kind: string; id: string }[] }>(

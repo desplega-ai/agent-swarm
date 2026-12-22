@@ -26,8 +26,9 @@ import { cn } from "@/lib/utils";
 import { ExampleFlow } from "./example-flow";
 import { HookList } from "./hook-list";
 import { InstallButton } from "./install-button";
-import { ItemSections, ListedItems } from "./item-sections";
+import { ItemSections } from "./item-sections";
 import {
+  hasHooks,
   INSTALL_NEEDS_ADMIN,
   type MarketplacePackage,
   useMarketplacePackage,
@@ -172,11 +173,13 @@ function AccessSection({
  */
 function AccessPanel({
   pkg,
+  hooks,
   grants,
   onRetry,
   onInstall,
 }: {
   pkg: MarketplacePackage;
+  hooks: boolean;
   grants: PackageDetailData["grants"];
   onRetry: () => void;
   onInstall: () => void;
@@ -202,7 +205,7 @@ function AccessPanel({
         {pkg.installed?.legacy ? null : (
           <div className="border-t border-border pt-3">
             <h3 className={cn(SMALL_CAPS, "mb-2.5")}>Limits</h3>
-            <NeverList />
+            <NeverList hooks={hooks} />
           </div>
         )}
         <div className="border-t border-border pt-3">
@@ -334,8 +337,9 @@ function PackageDetail() {
       id="marketplace-package"
       className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto lg:pr-2 lg:[container-type:size] [&>*]:shrink-0"
     >
-      {/* Sticky: the name and the main action stay while the page scrolls. */}
-      <header className="sticky top-0 z-20 -mx-1 mb-6 flex items-center gap-3 border-b border-border bg-background/95 px-1 py-3 backdrop-blur">
+      {/* Sticky: the name and the main action stay while the page scrolls. Opaque: content scrolls
+          under its left part only, so a see-through header shows a band that ends at the panel. */}
+      <header className="sticky top-0 z-20 -mx-1 mb-6 flex items-center gap-3 border-b border-border bg-background px-1 py-3">
         <Button type="button" size="icon-sm" variant="ghost" className="shrink-0" asChild>
           <Link to={browseHref} aria-label={`Back to the ${MARKETPLACE_NAME}`}>
             <ArrowLeft />
@@ -438,6 +442,7 @@ function PackageDetail() {
         <aside className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <AccessPanel
             pkg={pkg}
+            hooks={content ? content.hooks.length > 0 : hasHooks(pkg)}
             grants={grants}
             onRetry={detail.retry}
             onInstall={() => setInstallOpen(true)}
@@ -452,17 +457,17 @@ function PackageDetail() {
           ) : null}
 
           {content === undefined ? <Skeleton className="h-28 w-full" /> : null}
-          {content === null && detail.failed ? (
+          {detail.error ? (
             <AlertCallout tone="error">
               <span className="flex flex-wrap items-center justify-between gap-2">
-                The hooks and the items of the installed version did not load.
+                {detail.error}
                 <Button type="button" size="sm" variant="outline" onClick={detail.retry}>
                   Try again
                 </Button>
               </span>
             </AlertCallout>
           ) : null}
-          {content === null && !detail.failed ? (
+          {content === null && !detail.error ? (
             <AlertCallout tone="neutral" role="note">
               This dashboard has no files of version {pkg.version}, so it cannot show its hooks and
               its items. It shows them when the dashboard and the server are on the same release.
@@ -471,10 +476,9 @@ function PackageDetail() {
           {content ? (
             <>
               <Block title="Hooks" count={content.hooks.length}>
-                <HookList pkg={pkg} hooks={content.hooks} />
+                <HookList pkg={pkg} hooks={content.hooks} error={detail.error} />
               </Block>
-              <ItemSections pkg={pkg} items={content.items} />
-              {pkg.installed ? null : <ListedItems pkg={pkg} />}
+              <ItemSections pkg={pkg} items={content.items} error={detail.error} />
             </>
           ) : null}
 
