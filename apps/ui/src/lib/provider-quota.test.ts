@@ -167,6 +167,35 @@ describe("antigravity quota windows", () => {
   });
 });
 
+describe("Grok and Mistral plan windows", () => {
+  test("show the used share and the reset, with or without a window length", () => {
+    const w = (source: "grok" | "mistral", label: string, utilization: number) => ({
+      status: "allowed",
+      utilization,
+      lastSeenAt: iso(NOW),
+      source,
+      label,
+      resetsAt: NOW / 1000 + 86_400,
+    });
+    const grok = row(
+      { "grok:plan": { ...w("grok", "Plan", 0.12416), durationMins: 10080 } },
+      { keyType: "GROK_BUILD_API_KEY", provider: "grok" },
+    );
+    const mistral = row(
+      { "mistral:plan": w("mistral", "Monthly", 0.425) },
+      { keyType: "MISTRAL_API_KEY", provider: "vibe" },
+    );
+    for (const [status, label, percent] of [
+      [grok, "Weekly · Plan", 12],
+      [mistral, "Monthly", 43],
+    ] as const) {
+      const [window] = currentQuotaWindows([status], NOW);
+      expect(window).toMatchObject({ percent, limited: false, resetsAtMs: NOW + 86_400_000 });
+      expect(quotaLabel(window!)).toBe(label);
+    }
+  });
+});
+
 describe("plan display", () => {
   const plans = [
     { id: "claude_max_20x", label: "Claude Ultra", keyType: "CLAUDE_CODE_OAUTH_TOKEN" },

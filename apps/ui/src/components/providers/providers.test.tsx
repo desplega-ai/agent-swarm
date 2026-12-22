@@ -636,6 +636,55 @@ describe("PoolKeyRow: usage limits", () => {
   });
 });
 
+describe("PoolKeyRow: Mistral", () => {
+  test("a key reads as a plan only when Mistral reported an allowance", async () => {
+    routes["GET /api/keys/plans"] = () => json({ checkedAt: "2026-12-22", plans: [] });
+    const status = {
+      id: "mistral-1",
+      keyType: "MISTRAL_API_KEY",
+      keySuffix: "ab123",
+      scope: "global",
+      provider: "vibe",
+      rateLimitWindows: {},
+    } as unknown as ApiKeyStatus;
+    const planStatus: ApiKeyStatus = {
+      ...status,
+      rateLimitWindows: {
+        "mistral:plan": {
+          source: "mistral",
+          label: "Monthly",
+          status: "allowed",
+          utilization: 0.425,
+          resetsAt: Math.floor(Date.now() / 1000) + 86_400,
+          lastSeenAt: new Date().toISOString(),
+        },
+      },
+    };
+    for (const [row, shown, absent] of [
+      [planStatus, "57% left", "Pay per token"],
+      [status, "Pay per token", "% left"],
+    ] as const) {
+      const view = await mount(
+        <ul>
+          <PoolKeyRow
+            provider={findAiProvider("mistral-vibe")!}
+            poolKey={{
+              ...providerKey("MISTRAL_API_KEY", 0, "ab123", "Key ending ab123"),
+              status: row,
+              statuses: [row],
+            }}
+            readOnly={false}
+          />
+        </ul>,
+      );
+      await settle();
+      expect(text()).toContain(shown);
+      expect(text()).not.toContain(absent);
+      await view.cleanup();
+    }
+  });
+});
+
 describe("PoolKeyRow: Remove", () => {
   test("a pool key confirms, then deletes that pool member", async () => {
     routes["DELETE /api/config/pool-keys"] = () => json(EMPTY_POOL("DEEPSEEK_API_KEY"));

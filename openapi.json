@@ -25345,7 +25345,9 @@
                           "enum": [
                             "claude",
                             "codex",
-                            "antigravity"
+                            "antigravity",
+                            "grok",
+                            "mistral"
                           ]
                         },
                         "limitId": {
@@ -26239,7 +26241,9 @@
                                   "enum": [
                                     "claude",
                                     "codex",
-                                    "antigravity"
+                                    "antigravity",
+                                    "grok",
+                                    "mistral"
                                   ]
                                 },
                                 "limitId": {
