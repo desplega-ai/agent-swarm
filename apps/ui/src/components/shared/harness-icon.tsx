@@ -193,6 +193,19 @@ function AntigravityIcon(props: IconProps) {
   );
 }
 
+// Mistral's mark, the same glyph as public/provider-logos/mistral.svg.
+const MISTRAL_PATH =
+  "M3.428 3.4h3.429v3.428h3.429v3.429h-.002 3.431V6.828h3.427V3.4h3.43v13.714H24v3.429H13.714v-3.428h-3.428v-3.429h-3.43v3.428h3.43v3.429H0v-3.429h3.428V3.4zm10.286 13.715h3.428v-3.429h-3.427v3.429z";
+
+function VibeIcon(props: IconProps) {
+  return (
+    // biome-ignore lint/a11y/noSvgWithoutTitle: decorative icon, harness label provides accessible name
+    <svg aria-hidden {...ICON_BASE_24} fillRule="evenodd" {...props}>
+      <path d={MISTRAL_PATH} />
+    </svg>
+  );
+}
+
 const ICON_BY_HARNESS: Record<ProviderName, (p: IconProps) => ReactElement> = {
   claude: ClaudeIcon,
   "claude-managed": ClaudeManagedIcon,
@@ -207,6 +220,7 @@ const ICON_BY_HARNESS: Record<ProviderName, (p: IconProps) => ReactElement> = {
   grok: GrokIcon,
   fx: FxIcon,
   antigravity: AntigravityIcon,
+  vibe: VibeIcon,
 };
 
 export interface HarnessIconProps extends IconProps {

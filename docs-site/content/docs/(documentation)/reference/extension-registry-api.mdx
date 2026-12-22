@@ -86,7 +86,7 @@ When `q` is omitted, `GET /v1/extensions` returns the full list and omits `score
 ## Security and install rules
 
 - **Content hash verification:** Before installing a registry extension, the swarm parses `manifest` with `ExtensionManifestSchema`, computes `bundleContentHash(manifest, files)`, and verifies that it matches `contentHash` and the hash approved from the extension list. A mismatch refuses the install.
-- **Administrator-only installs:** Only an administrator can install a registry extension. Agents (including the Lead) cannot install registry extensions directly.
+- **Administrator-only installs:** Only an administrator can install a registry extension. Agents (including the Lead) get a refusal with the marketplace link for an admin. See [Remote registry](/docs/guides/extensions#remote-registry).
 - **Forward compatibility:** Resolved response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) let older swarm versions keep parsing responses from newer registry releases.
 - **Versioned examples and inline assets:** In `listing.json` and resolved responses, `example` validates the v1 node/edge graph (`event`, `extension`, and `result` nodes, preserving unknown fields) when `version` is `1` and passes through any object unchanged for integer `version >= 2`. In resolved listings, `assets[].path` is optional because inline manifest assets such as script-backed schedules have no file of their own.
 - **Enable warning:** Optional `enableWarning` (1 to 300 characters) states what an administrator must know before turning the extension on. When present, the marketplace install dialog shows the warning and leaves enable unchecked.

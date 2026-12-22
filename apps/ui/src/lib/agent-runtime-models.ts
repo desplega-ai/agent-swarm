@@ -38,7 +38,8 @@ export type LocalHarnessProvider =
   | "amp"
   | "grok"
   | "fx"
-  | "antigravity";
+  | "antigravity"
+  | "vibe";
 
 /** USD per 1M tokens, as models.dev names the rates. Cache rates are absent for models without prompt caching. */
 export interface ModelCost {
@@ -294,6 +295,7 @@ export const LOCAL_HARNESSES: LocalHarnessProvider[] = [
   "grok",
   "fx",
   "antigravity",
+  "vibe",
   "acp",
 ];
 
@@ -354,10 +356,12 @@ export const HARNESS_LABEL: Record<ProviderName | string, string> = {
   grok: "Grok",
   fx: "fx",
   antigravity: "Antigravity",
+  vibe: "Mistral Vibe",
 } satisfies Record<ProviderName, string>;
 
 export function harnessSupportsModelSelection(harness: LocalHarnessProvider): boolean {
-  return harness !== "acp";
+  // Vibe lists its models over ACP only; MODEL_OVERRIDE still reaches its `model` option.
+  return harness !== "acp" && harness !== "vibe";
 }
 
 const ANTHROPIC_META = {
@@ -482,6 +486,7 @@ const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   fx: "openrouter/deepseek/deepseek-v4.1-flash-1017",
   // The antigravity regular-tier default (DEFAULT_MODEL_TIER_MAP.antigravity in src/types.ts).
   antigravity: "gemini-4-carbon",
+  vibe: "",
   acp: "",
 };
 
@@ -635,7 +640,7 @@ export function modelGroupsForHarness(
   // Undefined for catalog-only callers, null while the selected Pi worker has no report.
   piModelIds?: readonly string[] | null,
 ): ModelGroup[] {
-  if (harness === "acp") return [];
+  if (harness === "acp" || harness === "vibe") return [];
 
   const providerCache = (providerId: SnapshotProviderId): CachedProvider | undefined =>
     liveCatalog?.[providerId] ?? snapshotCache()[providerId];
@@ -1421,6 +1426,7 @@ export function isLocalHarness(
     value === "grok" ||
     value === "fx" ||
     value === "antigravity" ||
+    value === "vibe" ||
     value === "acp"
   );
 }

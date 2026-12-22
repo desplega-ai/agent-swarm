@@ -1,11 +1,17 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import { bundleContentHash, canonicalFiles, verifyBundleHash } from "@desplega/extensions/hashes";
 import { ResolvedExtensionListingSchema } from "@desplega/extensions/listing";
+import {
+  type RegistryExtensionSummary,
+  RegistryExtensionVersionSchema,
+  RegistryListExtensionsQuerySchema,
+} from "@desplega/extensions/registry";
 import {
   EXTENSION_RUNTIME_OPERATIONS,
   MAX_RUNTIME_GRANTS,
   TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
+import { ExtensionNameSchema } from "@desplega/extensions/schemas";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import {
@@ -13,6 +19,7 @@ import {
   ExtensionAssetConflictError,
   listLiveAssets,
 } from "../be/extensions/assets";
+import { isBuiltinGroupName } from "../be/extensions/builtin-groups";
 import {
   ExtensionOwnershipError,
   ExtensionSourceConflictError,
@@ -53,6 +60,12 @@ import {
 } from "../extensions/lifecycle";
 import { ExtensionConfigError } from "../extensions/loader";
 import {
+  ExtensionRegistryError,
+  getRegistryExtension,
+  getRegistryExtensionVersion,
+  listRegistryExtensions,
+} from "../extensions/registry-client";
+import {
   activeRuntimeGrants,
   activeTaskContentGrant,
   changeRuntimeGrants,
@@ -81,6 +94,7 @@ import {
 import {
   type Extension,
   ExtensionAssetKindSchema,
+  type ExtensionInstallBody,
   ExtensionInstallBodySchema,
   type ExtensionManifest,
   ExtensionManifestSchema,
@@ -89,7 +103,9 @@ import {
   ExtensionVersionSchema,
   StoredExtensionManifestSchema,
 } from "../types";
+import { getAppUrl } from "../utils/constants";
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { agentFirstPrincipal, refuseRestrictedWrite } from "./request-principal";
 import { route } from "./route-def";
@@ -176,9 +192,9 @@ const installRoute = route({
   path: "/api/extensions/install",
   pattern: ["api", "extensions", "install"],
   operationId: "extensions_install",
-  summary: "Install an extension from the catalog or inline",
+  summary: "Install an extension from the catalog, the registry or inline",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -198,14 +214,18 @@ const installRoute = route({
     },
     400: {
       description:
-        "Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or extension validation failed",
+        "Inline install disabled, invalid body (template, registry and manifest/files are mutually exclusive), or extension validation failed",
     },
-    403: { description: "Permission denied, including inline installs from workers" },
-    404: { description: "Template not found in the catalog" },
+    403: {
+      description:
+        "Permission denied, including inline installs from workers and registry installs from anyone but an admin (`registry_install_requires_admin`)",
+    },
+    404: { description: "Template not found in the catalog, or version not found in the registry" },
     409: {
       description:
-        "The name is reserved for or belongs to a built-in extension, the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+        "The name is reserved for or belongs to a built-in extension, a registry extension has the name of a catalog or built-in extension (`registry_name_reserved`), the registry content is not the content reviewed (`registry_content_mismatch`), an extension of that name is installed from another source than the registry (or from the registry, for another install), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
     },
+    503: { description: "The registry is unavailable or turned off (registry installs only)" },
   },
   rbac: { permission: "extension.write" },
 });
@@ -261,6 +281,65 @@ const catalogDetailRoute = route({
       schema: ExtensionCatalogDetailSchema,
     },
     404: { description: "Catalog extension not found" },
+  },
+});
+
+const ExtensionRegistryItemSchema = ExtensionCatalogItemSchema.pick({
+  name: true,
+  description: true,
+  version: true,
+  installed: true,
+  listing: true,
+})
+  .extend({
+    updatedAt: z.string(),
+    updateAvailable: z
+      .boolean()
+      .describe("The extension is installed from the registry with an older version."),
+  })
+  .openapi("ExtensionRegistryItem");
+
+const registryRoute = route({
+  method: "get",
+  path: "/api/extensions/registry",
+  pattern: ["api", "extensions", "registry"],
+  operationId: "extensions_registry",
+  summary: "List extensions of the remote registry",
+  description:
+    "Asks the registry at `EXTENSION_REGISTRY_URL`, and adds the installed state. It answers 200 also when the registry is down or off: `status` says so and `extensions` is empty. An extension with the name of a catalog or built-in extension is left out, because it cannot be installed.",
+  tags: ["Extensions"],
+  query: RegistryListExtensionsQuerySchema,
+  responses: {
+    200: {
+      description: "Registry extensions, ranked by `listing.score` when `q` is set",
+      schema: z.object({
+        status: z.enum(["ok", "unavailable", "disabled"]),
+        message: z.string().nullable().describe("Why the status is not `ok`. Null otherwise."),
+        extensions: z.array(ExtensionRegistryItemSchema),
+      }),
+    },
+  },
+});
+
+const registryDetailRoute = route({
+  method: "get",
+  path: "/api/extensions/registry/{name}",
+  pattern: ["api", "extensions", "registry", null],
+  operationId: "extensions_registry_get",
+  summary: "Get one extension of the remote registry",
+  tags: ["Extensions"],
+  params: z.object({ name: ExtensionNameSchema }),
+  responses: {
+    200: {
+      description: "Registry extension with its manifest, README and published versions",
+      schema: ExtensionRegistryItemSchema.extend({
+        manifest: ExtensionManifestSchema,
+        readme: z.string().nullable(),
+        versions: z.array(RegistryExtensionVersionSchema),
+      }).openapi("ExtensionRegistryDetail"),
+    },
+    404: { description: "Registry extension not found" },
+    503: { description: "The registry is unavailable or turned off" },
   },
 });
 
@@ -727,6 +806,81 @@ function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | unde
   };
 }
 
+function registryItemResponse(summary: RegistryExtensionSummary, row: Extension | undefined) {
+  const { updatedAt, ...listing } = summary;
+  return {
+    name: listing.name,
+    description: listing.description,
+    version: listing.version,
+    installed: row ? { id: row.id, version: row.version, enabled: row.enabled } : null,
+    // The registry does not decide its own origin.
+    listing: { ...listing, source: "registry" as const },
+    updatedAt,
+    updateAvailable:
+      row?.source === "registry" &&
+      Bun.semver.order(JSON.parse(row.manifestJson).version, listing.version) < 0,
+  };
+}
+
+/** A registry extension may not take the name of an extension that ships in this image. */
+function isShippedExtensionName(name: string): boolean {
+  return getCatalogEntry(name) !== null || isBuiltinGroupName(name);
+}
+
+function respondRegistryError(res: ServerResponse, error: unknown): null {
+  if (!(error instanceof ExtensionRegistryError)) throw error;
+  json(res, { error: error.code, message: error.message }, error.status);
+  return null;
+}
+
+/**
+ * Only an admin may install from the registry. The person who asked an agent for the install does
+ * not count, and neither does the viewer of a page: an agent can write the code of a page.
+ */
+async function refuseRegistryInstall(
+  req: IncomingMessage,
+  res: ServerResponse,
+  agentId: string | undefined,
+  name: string,
+): Promise<boolean> {
+  const isAdmin = can({
+    principal: await extensionPrincipal(req, agentId),
+    verb: "extension.grant",
+    resource: { kind: "none" },
+    source: "http",
+  }).allow;
+  if (isAdmin && !getRequestAuth(req)?.page) return false;
+  json(
+    res,
+    {
+      error: "registry_install_requires_admin",
+      message: `Only an admin can install an extension from the registry. Ask an admin to install it here: ${getAppUrl()}/marketplace/${name}`,
+    },
+    403,
+  );
+  return true;
+}
+
+/** Fetch and verify the content of a registry install. */
+async function registryInstallSource(registry: NonNullable<ExtensionInstallBody["registry"]>) {
+  const { name, version, contentHash } = registry;
+  if (isShippedExtensionName(name)) {
+    throw new ExtensionRegistryError(
+      "registry_name_reserved",
+      `"${name}" is the name of an extension that ships with Agent Swarm. A registry extension cannot use it.`,
+      409,
+    );
+  }
+  const fetched = await getRegistryExtensionVersion(name, version);
+  const verified = verifyBundleHash(fetched, contentHash);
+  if (verified.ok) return { manifest: verified.manifest, files: fetched.files };
+  throw new ExtensionRegistryError(
+    "registry_content_mismatch",
+    `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
+    409,
+  );
+}
+
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
 // structural pattern names (`github_token`, `sk-ant`).
 const REDACTED_CONFIG_VALUE = /^\[REDACTED:[A-Za-z0-9_.:-]+\]$/;
@@ -883,7 +1037,7 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
 function reservedOrBuiltinInstallMessage(
   name: string,
   existing: Extension | null,
-  installSource: "catalog" | "inline",
+  installSource: "catalog" | "registry" | "inline",
 ): string {
   if (existing?.source === "builtin") {
     return `Extension "${name}" is a built-in extension and cannot be overwritten by a ${installSource} install`;
@@ -908,16 +1062,25 @@ export async function handleExtensions(
       return true;
     }
     if (!parsed) return true;
+    const { template: templateName, registry } = parsed.body;
+    const { manifest: inlineManifest, files: inlineFiles } = parsed.body;
+    if (registry && (await refuseRegistryInstall(req, res, agentId, registry.name))) return true;
     // An install creates the extension's workflow, schedule and skill.
     if (await refuseRestrictedWrite(req, res, agentId, "workflow.write.any")) return true;
-    const { template: templateName, manifest: inlineManifest, files: inlineFiles } = parsed.body;
     let source: { manifest: ExtensionManifest; files: Record<string, string> };
-    let installSource: "catalog" | "inline";
+    let installSource: "catalog" | "registry" | "inline";
     if (inlineManifest !== undefined && inlineFiles !== undefined) {
       // The flag was checked while parsing; the caller's role is checked here.
       if (!(await requirePermission(req, res, agentId, "extension.install.inline"))) return true;
       source = { manifest: inlineManifest, files: inlineFiles };
       installSource = "inline";
+    } else if (registry) {
+      const fetched = await registryInstallSource(registry).catch((error) =>
+        respondRegistryError(res, error),
+      );
+      if (!fetched) return true;
+      source = fetched;
+      installSource = "registry";
     } else {
       // The body schema guarantees a template here.
       const name = templateName ?? "";
@@ -1155,6 +1318,53 @@ export async function handleExtensions(
       manifest: entry.manifest,
       files: entry.files,
     });
+    return true;
+  }
+
+  if (registryRoute.match(req.method, pathSegments)) {
+    const parsed = await registryRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    try {
+      const summaries = await listRegistryExtensions(parsed.query);
+      const installed = new Map((await listExtensions()).map((row) => [row.name, row]));
+      registryRoute.respond(res, 200, {
+        status: "ok",
+        message: null,
+        extensions: summaries
+          .filter((summary) => !isShippedExtensionName(summary.name))
+          .map((summary) => registryItemResponse(summary, installed.get(summary.name))),
+      });
+    } catch (error) {
+      if (!(error instanceof ExtensionRegistryError)) throw error;
+      registryRoute.respond(res, 200, {
+        status: error.code === "registry_disabled" ? "disabled" : "unavailable",
+        message: error.message,
+        extensions: [],
+      });
+    }
+    return true;
+  }
+
+  if (registryDetailRoute.match(req.method, pathSegments)) {
+    const parsed = await registryDetailRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const { name } = parsed.params;
+    if (isShippedExtensionName(name)) {
+      jsonError(res, "Registry extension not found", 404);
+      return true;
+    }
+    try {
+      const { manifest, readme, versions, ...summary } = await getRegistryExtension(name);
+      const row = (await getExtensionByName(name)) ?? undefined;
+      registryDetailRoute.respond(res, 200, {
+        ...registryItemResponse(summary, row),
+        manifest,
+        readme,
+        versions,
+      });
+    } catch (error) {
+      respondRegistryError(res, error);
+    }
     return true;
   }
 

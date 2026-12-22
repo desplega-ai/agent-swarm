@@ -674,6 +674,13 @@ export const extensionWorkflowTrigger: Scenario = {
         await pollUntil(() => runsOf(ctx, routeId) === triggers, 10_000, 250),
         `burst runs: ${runsOf(ctx, routeId)} of ${triggers}`,
       );
+      // Every accepted send returned the id of a task it created.
+      const taskIds = (burst.taskIds as unknown[]).filter((id) => typeof id === "string");
+      expect(taskIds.length === sends, `burst task ids: ${JSON.stringify(burst.taskIds)}`);
+      const sentTasks = ctx.db.get<{ n: number | string }>(
+        sql`SELECT count(*) AS n FROM agent_tasks WHERE id IN (${sqlList(taskIds)})`,
+      )?.n;
+      expect(Number(sentTasks) === sends, `burst tasks: ${sentTasks} of ${sends}`);
       await personRetryOfExtensionRun(sut, seeded.runs);
     } finally {
       await sut.stop();

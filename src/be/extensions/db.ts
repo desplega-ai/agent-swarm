@@ -18,11 +18,11 @@ export type InstallExtensionArgs = {
   manifest: ExtensionManifest;
   files: Record<string, string>;
   /**
-   * Trusted installation provenance. HTTP sets `catalog` or `inline`, never from request
-   * input. Only trusted boot installation may pass `builtin`. `registry` is reserved and
-   * not writable yet. Defaults to `inline` for direct callers that pass a bundle object.
+   * Trusted installation provenance. HTTP sets `catalog`, `registry` or `inline` from the source
+   * it read the content from. Only trusted boot installation may pass `builtin`. Defaults to
+   * `inline` for direct callers that pass a bundle object.
    */
-  source?: Exclude<ExtensionSource, "legacy" | "registry">;
+  source?: Exclude<ExtensionSource, "legacy">;
   priority?: number;
   config?: Record<string, unknown>;
   agentId?: string | null;
@@ -35,7 +35,7 @@ export type InstallExtensionArgs = {
 
 export class ExtensionOwnershipError extends Error {}
 
-/** Raised when a built-in and a non-builtin install collide on the same extension name. */
+/** Raised when a built-in or a registry install and one of another source collide on a name. */
 export class ExtensionSourceConflictError extends Error {}
 
 export type InstallExtensionResult = {
@@ -58,8 +58,8 @@ function rowToExtension(row: ExtensionRow): Extension {
 export async function installExtension(
   args: InstallExtensionArgs,
 ): Promise<InstallExtensionResult> {
-  const incomingSource: Exclude<ExtensionSource, "legacy" | "registry"> = args.source ?? "inline";
-  if (incomingSource !== "builtin" && incomingSource !== "catalog" && incomingSource !== "inline") {
+  const incomingSource: Exclude<ExtensionSource, "legacy"> = args.source ?? "inline";
+  if (!["builtin", "catalog", "inline", "registry"].includes(incomingSource)) {
     throw new Error(`Invalid extension source: ${String(incomingSource)}`);
   }
   const files = canonicalFiles(args.files);
@@ -102,6 +102,12 @@ export async function installExtension(
     if (existing && incomingSource === "builtin" && existing.source !== "builtin") {
       throw new ExtensionSourceConflictError(
         `Cannot install built-in extension "${args.manifest.name}": an existing ${existing.source} extension already uses that name`,
+      );
+    }
+    // The row keeps its source, so content of the registry never mixes with other content.
+    if (existing && (existing.source === "registry") !== (incomingSource === "registry")) {
+      throw new ExtensionSourceConflictError(
+        `Extension "${args.manifest.name}" is installed from another source (${existing.source}). Uninstall it before a ${incomingSource} install of the same name`,
       );
     }
     if (

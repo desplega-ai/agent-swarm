@@ -500,6 +500,10 @@
       "description": "A repeated install of the installed active content of an enabled extension, and an API restart, write nothing: the extension, version, file, grant, run, script, workflow, schedule and skill rows stay identical, timestamps included; a detached script that an operator edited stays theirs, and a new priority with the same content is stored",
       "scenarios": ["extension-unchanged-install"]
     },
+    "extension-registry": {
+      "description": "The remote extension registry against a local stand-in: the list passes q, category and limit, hides catalog names and shows the installed state and an available update; agents (over HTTP, MCP and in a task of an admin), the operator key and a page session get 403 with the marketplace link and never reach the registry; another content hash, a catalog name and an unknown version install nothing; an admin install stores source registry with its grants and an update activates; a broken, stopped or empty registry leaves the built-in catalog working",
+      "scenarios": ["extension-registry"]
+    },
     "extension-asset-ownership": {
       "description": "Extension asset ownership: operator settings merge three ways on upgrade, empty and cleared workflow input survive uninstall and reinstall, the one-time stored-hash conversion from an older release, managedBy on reads, the managed lock (409 managed_by_extension on package edits and deletes over HTTP and MCP, operator settings still save), the detach action (owner or lead, idempotent, audited; upgrades and enable or disable then skip the asset), import refusal over a managed asset, and no recreation of a renamed managed asset on upgrade",
       "scenarios": [

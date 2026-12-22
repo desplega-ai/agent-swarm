@@ -675,6 +675,7 @@ export const PROVIDER_NAMES = [
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 export function isProviderName(value: string | null | undefined): value is ProviderName {
@@ -2478,7 +2479,7 @@ export interface Extension {
   identityMode?: ExtensionIdentityMode;
   /**
    * Where the installation came from: `catalog`, `inline`, `builtin`, `registry`
-   * (reserved for a planned remote registry), or `legacy` (installed before migration 467).
+   * (the remote extension registry), or `legacy` (installed before migration 467).
    * Absent on an older API.
    */
   source?: ExtensionSource;

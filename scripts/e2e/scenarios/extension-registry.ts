@@ -1,0 +1,343 @@
+import { bundleContentHash } from "@desplega/extensions/hashes";
+import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
+import { sql } from "../db";
+import { type ApiOptions, asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import type { Scenario } from "../run";
+import { adminToken } from "./extension-helpers";
+import { callTool, jsonResponse, type MockRequest, startMockServer } from "./platform-helpers";
+import { Cleanup, registerLead } from "./platformb-helpers";
+
+/**
+ * The remote extension registry, against a local stand-in: an admin lists it, reviews one
+ * extension and installs exactly the content reviewed. Everyone else is refused with the
+ * marketplace link, and a registry that is down or off never breaks the built-in catalog.
+ * The SSRF guard allows loopback only because the SUT runs with NODE_ENV=test.
+ */
+
+function release(name: string, version: string) {
+  const manifest = ExtensionManifestSchema.parse({
+    name,
+    description: "Registry probe",
+    version,
+    runtime: "api",
+    assets: { hooks: "hooks.ts" },
+  });
+  const files = {
+    "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
+
+// Release ${version}
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.created", async (event, ctx) => {
+    // Never true: the call is here so that the extension uses a granted operation.
+    if (event.task.id === "none") await ctx.swarm.task_send({ task: "never sent" });
+  });
+};
+
+export default extension;
+`,
+  };
+  return { manifest, files, contentHash: bundleContentHash(manifest, files) };
+}
+
+type Release = ReturnType<typeof release>;
+
+const summary = ({ manifest, contentHash }: Release) => ({
+  name: manifest.name,
+  title: "Registry probe",
+  description: manifest.description,
+  version: manifest.version,
+  publisher: "Desplega",
+  verified: true,
+  // Not true: the swarm must not take the origin from the answer.
+  source: "catalog",
+  pricing: { kind: "free" },
+  needs: [],
+  events: ["post.task.created"],
+  operations: ["send-task"],
+  assets: [],
+  contentHash,
+  updatedAt: "2026-12-21T19:00:00Z",
+});
+
+export const extensionRegistry: Scenario = {
+  name: "extension-registry",
+  order: 170.78,
+  async run(ctx) {
+    const name = `e2e-registry-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+    const v1 = release(name, "1.0.0");
+    const v2 = release(name, "1.1.0");
+    let latest = v1;
+    let answer: ((request: MockRequest) => Response) | null = null;
+    const registry = startMockServer((request) => {
+      if (answer) return answer(request);
+      if (request.path === "/v1/extensions") {
+        const shipped = release("task-digest", "9.0.0");
+        return jsonResponse({ extensions: [summary(latest), summary(shipped)] });
+      }
+      if (request.path === `/v1/extensions/${name}`) {
+        return jsonResponse({
+          ...summary(latest),
+          manifest: latest.manifest,
+          readme: "# Probe",
+          versions: [
+            { version: "1.0.0", contentHash: v1.contentHash, publishedAt: "2026-12-21T19:00:00Z" },
+          ],
+        });
+      }
+      const asked = [v1, v2].find(
+        ({ manifest }) => request.path === `/v1/extensions/${name}/versions/${manifest.version}`,
+      );
+      return asked ? jsonResponse(asked) : jsonResponse({ error: "not found" }, 404);
+    });
+
+    const cleanup = new Cleanup();
+    await cleanup.around(async () => {
+      cleanup.add("stop the registry", async () => registry.stop());
+      const admin = await adminToken(ctx.api, `${name}-admin`);
+      // People cannot be deleted: leave the extra admin without admin rights.
+      cleanup.add("demote the admin", () =>
+        ctx.api("PUT", `/api/users/${admin.userId}/roles`, { body: { roles: ["viewer"] } }),
+      );
+      const asAdmin = { apiKey: admin.token };
+      const leadId = await registerLead(ctx, `${name}-lead`);
+
+      // Only a person may choose where extension code comes from.
+      const config = (value: string) => ({ scope: "global", key: "EXTENSION_REGISTRY_URL", value });
+      expectStatus(
+        await ctx.api("PUT", "/api/config", { agentId: leadId, body: config(registry.origin) }),
+        [403],
+        "a Lead changes the registry URL",
+      );
+      let configId = "";
+      const setRegistry = async (value: string) => {
+        const stored = await ctx.api("PUT", "/api/config", { ...asAdmin, body: config(value) });
+        expectStatus(stored, [200, 201], "an admin sets the registry URL");
+        configId = asString(asRecord(stored.json).id, "config id");
+        expectStatus(await ctx.api("POST", "/api/config/reload", { body: {} }), [200], "reload");
+      };
+      cleanup.add("delete the registry URL", async () => {
+        if (configId) await ctx.api("DELETE", `/api/config/${configId}`, asAdmin);
+        await ctx.api("POST", "/api/config/reload", { body: {} });
+      });
+      await setRegistry(`${registry.origin}/`);
+
+      const list = async (query = "") => {
+        const response = await ctx.api("GET", `/api/extensions/registry${query}`);
+        expectStatus(response, [200], `list the registry${query}`);
+        const body = asRecord(response.json);
+        return { ...body, extensions: asRecords(body, "extensions") } as Record<string, unknown> & {
+          extensions: Record<string, unknown>[];
+        };
+      };
+
+      // ── List and detail ──────────────────────────────────────────────────────
+      const listed = await list("?q=prob&category=Reporting&limit=5");
+      const [item] = listed.extensions;
+      expect(
+        listed.status === "ok" &&
+          listed.extensions.length === 1 &&
+          item?.name === name &&
+          item.installed === null &&
+          item.updateAvailable === false &&
+          asRecord(item.listing).source === "registry" &&
+          asRecord(item.listing).contentHash === v1.contentHash,
+        `the list must hold the one installable extension: ${JSON.stringify(listed)}`,
+      );
+      const asked = registry.requests.at(-1);
+      expect(
+        asked?.query.toString() === "q=prob&category=Reporting&limit=5" &&
+          !asked.headers.has("authorization"),
+        `the search goes to the registry with no credential: ${asked?.query}`,
+      );
+      const detail = await ctx.api("GET", `/api/extensions/registry/${name}`);
+      expectStatus(detail, [200], "registry extension detail");
+      expect(
+        asRecord(detail.json).readme === "# Probe" &&
+          asRecords(detail.json, "versions").length === 1 &&
+          asRecord(asRecord(detail.json).manifest).name === name,
+        `the detail holds the manifest, README and versions: ${detail.text.slice(0, 300)}`,
+      );
+      for (const missing of [`${name}-missing`, "task-digest"]) {
+        expectStatus(
+          await ctx.api("GET", `/api/extensions/registry/${missing}`),
+          [404],
+          `registry detail of ${missing}`,
+        );
+      }
+
+      // ── Everyone but an admin is refused, before the registry is asked ───────
+      const install = (
+        { manifest, contentHash }: Release,
+        options: ApiOptions = asAdmin,
+        path = "/api/extensions/install",
+      ) =>
+        ctx.api("POST", path, {
+          ...options,
+          body: { registry: { name: manifest.name, version: manifest.version, contentHash } },
+        });
+      const rows = () =>
+        ctx.db.query(sql`SELECT source, version FROM extensions WHERE name = ${name}`);
+      const link = `/marketplace/${name}`;
+
+      const viewer = await ctx.api("POST", "/api/users", { body: { name: `${name}-viewer` } });
+      expectStatus(viewer, [200], "create a viewer");
+      const viewerId = asString(asRecord(asRecord(viewer.json).user).id, "viewer id");
+      await ctx.api("PUT", `/api/users/${viewerId}/roles`, { body: { roles: ["viewer"] } });
+      const minted = await ctx.api("POST", `/api/users/${viewerId}/mcp-tokens`, { body: {} });
+      const viewerToken = asString(asRecord(minted.json).plaintext, "viewer token");
+
+      const requested = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `Install ${name}`,
+          agentId: leadId,
+          routingReason: "human_pinned",
+          requestedByUserId: admin.userId,
+        },
+      });
+      expectStatus(requested, [201], "an admin asks the Lead for the install");
+      const taskId = asString(asRecord(requested.json).id, "task id");
+      cleanup.add("cancel the task", () => ctx.api("POST", `/api/tasks/${taskId}/cancel`));
+
+      const page = await ctx.api("POST", "/api/pages", {
+        agentId: leadId,
+        body: {
+          slug: name,
+          title: "Agent page",
+          body: "<p>hi</p>",
+          contentType: "text/html",
+          authMode: "authed",
+        },
+      });
+      expectStatus(page, [201], "the Lead publishes a page");
+      const pageId = asString(asRecord(page.json).id, "page id");
+      cleanup.add("delete the page", () =>
+        ctx.api("DELETE", `/api/pages/${pageId}`, { agentId: leadId }),
+      );
+      const launch = await ctx.api("POST", `/api/pages/${pageId}/launch`, asAdmin);
+      expectStatus(launch, [204], "the admin opens the page");
+      const cookie = (launch.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+      const before = registry.requests.length;
+      const refusals: Record<string, Awaited<ReturnType<typeof install>>> = {
+        "the Lead": await install(v1, { agentId: leadId }),
+        "the Lead in a task of an admin": await install(v1, {
+          agentId: leadId,
+          headers: { "X-Source-Task-ID": taskId },
+        }),
+        "the shared key": await install(v1, {}),
+        "a page that an admin opened": await install(
+          v1,
+          { apiKey: null, headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId } },
+          "/@swarm/api/extensions/install",
+        ),
+      };
+      // RBAC refuses a person without `extension.write` before the route reads the body: no link.
+      expectStatus(await install(v1, { apiKey: viewerToken }), [403], "a viewer installs");
+      for (const [who, response] of Object.entries(refusals)) {
+        expectStatus(response, [403], `${who} installs from the registry`);
+        const { error, message } = asRecord(response.json);
+        expect(
+          error === "registry_install_requires_admin" &&
+            /Ask an admin to install it here: https?:\/\/[^/]+\/marketplace\//.test(
+              String(message),
+            ) &&
+            String(message).endsWith(link),
+          `${who} must get the marketplace link: ${response.text}`,
+        );
+      }
+      const connection = await ctx.connectMcp(leadId);
+      try {
+        const tool = await callTool(connection, "extension-install", {
+          registry: { name, version: "1.0.0", contentHash: v1.contentHash },
+        });
+        expect(
+          tool.isError && tool.text.includes("Ask an admin") && tool.text.includes(link),
+          `extension-install must refuse the Lead with the link: ${tool.text}`,
+        );
+      } finally {
+        await connection.close();
+      }
+      expect(registry.requests.length === before, "a refused install reached the registry");
+
+      // ── Only the content that the admin reviewed ─────────────────────────────
+      const stale = await install({ ...v1, contentHash: v2.contentHash });
+      expectStatus(stale, [409], "install with the hash of another content");
+      answer = () => jsonResponse({ ...v1, files: { "hooks.ts": "export default () => {};\n" } });
+      const swapped = await install(v1);
+      answer = () => jsonResponse(v2);
+      const other = await install({ ...v1, contentHash: v2.contentHash });
+      answer = null;
+      expectStatus(swapped, [409], "install of files that changed under the same hash");
+      expectStatus(other, [503], "an answer that holds another version");
+      for (const response of [stale, swapped]) {
+        expect(
+          asRecord(response.json).error === "registry_content_mismatch",
+          `a changed content must say so: ${response.text}`,
+        );
+      }
+      const reserved = await install(release("task-digest", "9.0.0"));
+      expectStatus(reserved, [409], "a registry extension with a catalog name");
+      expect(
+        asRecord(reserved.json).error === "registry_name_reserved",
+        `a catalog name must be refused: ${reserved.text}`,
+      );
+      expectStatus(await install(release(name, "3.0.0")), [404], "an unknown version");
+      expect(rows().length === 0, "a refused install wrote a row");
+
+      // ── An admin installs, then upgrades ─────────────────────────────────────
+      const installed = await install(v1);
+      expectStatus(installed, [200], "an admin installs from the registry");
+      const extension = asRecord(asRecord(installed.json).extension);
+      const id = asString(extension.id, "extension id");
+      cleanup.add("uninstall the extension", async () => {
+        await ctx.api("POST", `/api/extensions/${id}/disable`);
+        await ctx.api("DELETE", `/api/extensions/${id}`);
+      });
+      expect(
+        extension.source === "registry" &&
+          extension.enabled === false &&
+          extension.contentHash === v1.contentHash &&
+          JSON.stringify(asRecord(installed.json).autoGranted) === '["send-task"]',
+        `the install must store the source and grant the operations: ${installed.text.slice(0, 500)}`,
+      );
+      const current = (await list()).extensions[0];
+      expect(
+        asRecord(current?.installed).id === id && current?.updateAvailable === false,
+        `the list must show the install: ${JSON.stringify(current)}`,
+      );
+
+      latest = v2;
+      expect((await list()).extensions[0]?.updateAvailable === true, "an update must show");
+      expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable");
+      const upgraded = await install(v2);
+      expectStatus(upgraded, [200], "an admin installs the update");
+      const active = asRecord(asRecord(upgraded.json).extension);
+      expect(
+        active.activeVersion === 2 && active.status === "enabled" && active.source === "registry",
+        `the update must run: ${upgraded.text.slice(0, 500)}`,
+      );
+      expect((await list()).extensions[0]?.updateAvailable === false, "no update is left");
+
+      // ── Broken, down and off ─────────────────────────────────────────────────
+      const expectNoRegistry = async (status: string, label: string) => {
+        const body = await list();
+        expect(
+          body.status === status && body.extensions.length === 0 && Boolean(body.message),
+          `${label}: expected ${status}, got ${JSON.stringify(body)}`,
+        );
+        const refused = await ctx.api("GET", `/api/extensions/registry/${name}`);
+        expectStatus(refused, [503], `${label}: detail`);
+        expectStatus(await install(v1), [503], `${label}: install`);
+        const catalog = await ctx.api("GET", "/api/extensions/catalog");
+        expectStatus(catalog, [200], `${label}: built-in catalog`);
+        expect(asRecords(catalog.json, "extensions").length > 0, `${label}: empty catalog`);
+      };
+      answer = () => jsonResponse({ extensions: [{ name }] });
+      await expectNoRegistry("unavailable", "an answer that breaks the contract");
+      registry.stop();
+      await expectNoRegistry("unavailable", "a registry that is down");
+      await setRegistry("");
+      await expectNoRegistry("disabled", "an empty registry URL");
+    });
+  },
+};

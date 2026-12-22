@@ -245,6 +245,8 @@ const HUMAN_ONLY_CONFIG_KEYS = new Set([
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
   RBAC_DEFAULT_ROLE_KEY,
+  // Names the origin of the code that an admin installs from the marketplace.
+  "EXTENSION_REGISTRY_URL",
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
@@ -701,6 +703,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     validateHttpBaseUrl(
       value,
       "Invalid AGENT_FS_PUBLIC_URL (must be an http(s) URL with no query string or fragment, e.g. https://agent-fs.example.com. Leave blank to use AGENT_FS_API_URL)",
+    ),
+  EXTENSION_REGISTRY_URL: (value) =>
+    validateHttpBaseUrl(
+      value,
+      "Invalid EXTENSION_REGISTRY_URL (must be an http(s) URL with no query string or fragment. Leave blank to turn the registry off)",
     ),
   // Where people-facing file links point. Blank keeps the automatic choice.
   ...enumValidator("AGENT_FS_LINK_TARGET", ["dashboard", "live", ""]),
