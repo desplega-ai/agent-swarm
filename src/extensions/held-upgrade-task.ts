@@ -19,13 +19,15 @@ const HELD_UPGRADE_NAMESPACE = "extension-upgrade-task";
 export async function createHeldUpgradeTask(input: {
   extension: Pick<Extension, "id" | "name" | "activeVersion">;
   version: number;
+  /** The agent that installed the version. The Lead reads the answer of its own install. */
+  installedByAgentId?: string;
   /** The person who installed the version, when known. */
   requestedByUserId?: string;
 }): Promise<void> {
   const { extension, version } = input;
   try {
     const lead = await getLeadAgent();
-    if (!lead) return;
+    if (!lead || lead.id === input.installedByAgentId) return;
     const { text, skipped } = await resolveTemplate("extension.upgrade.held", {
       extension_name: extension.name,
       extension_id: extension.id,
