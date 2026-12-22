@@ -7,7 +7,7 @@ Extensions let operators change swarm behavior without changing the API server s
 Each extension has a YAML or JSON manifest and the files it references.
 For a new or custom extension, build an [inline extension](#inline-install), install it on your swarm, enable it, and use it. No pull request or deploy is needed. The catalog provides existing extensions by name; adding a catalog template promotes a proven extension to every deployment and should happen only when a human asks.
 
-An extension can have one `hooks` file and can ship scripts, schedules, workflows, skills, and agent profiles. It needs a `hooks` file, at least one asset, or both. An extension without hooks has no handlers: enabling it turns on its assets only.
+An extension can have one `hooks` file and can ship scripts, schedules, workflows, skills, agent profiles, and Swarm Apps. It needs a `hooks` file, at least one asset, or both. An extension without hooks has no handlers: enabling it turns on its assets only.
 
 Extension identities are internal execution principals. They do not appear in normal agent listings, status counts, or Slack rosters, and cannot receive task or schedule assignments.
 
@@ -652,7 +652,7 @@ An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. 
 - In the current (principal) install mode, a script action or a sync source of the extension's own app runs its extension script as the extension: with the extension's runtime grants only, and with no agent, secrets, connections or agent-fs. Anyone who may use the app can start it, so grant only what the extension needs. The extension must be enabled, and the script must be unchanged since install.
 - Your own app (for example an imported copy), or another extension's app, cannot run the extension script: the action and a sync of that source answer 400 `extension_script_not_runnable` (a sync of more sources runs the others).
 - A sync source of such an extension cannot use a `connection`: the extension holds none, so the install refuses it.
-- An action script that runs as the extension cannot write the app's rows: no app row operation can be granted. A sync pass writes the rows that its script returns.
+- An action script that runs as the extension reads or writes the app's rows only with the matching app data grants (see [Runtime grants](#runtime-grants)). Without them it returns its result to the caller. A sync pass writes the rows that its script returns.
 - App runs do not count toward the 60 `script-run` calls per minute of the extension.
 - If you detach the extension script, a managed app that names it runs it as before: a sync runs it as its owner, which is the Lead for a script with no creator. To avoid that, detach the app too and remove the sync source or name another script.
 - App actions and syncs use at most 4 of the extension's 8 run slots. When none is free, they never wait: an action answers 429 `too_many_runs`, and a sync pass fails with an error that starts with `too_many_runs`. A scheduled sync that only this refused skips the fire, with no count toward auto-disable.
@@ -777,8 +777,8 @@ Six extension names are reserved for built-in extensions: `swarm-core` (required
 
 - Only API runtime hooks can run.
 - Extensions install from the catalog, or from the [remote registry](#remote-registry) by an admin. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Assets are hooks, scripts, schedules, workflows, skills, and agent profiles. `hooks` is optional, but an extension needs hooks or at least one asset.
-- Extensions cannot ship connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
+- Assets are hooks, scripts, schedules, workflows, skills, agent profiles, and Swarm Apps. `hooks` is optional, but an extension needs hooks or at least one asset.
+- Extensions cannot ship connections, config defaults, KV seeds, pages, app rows, prompt templates, task templates, or `requires.repos`.
 - Manifests have no `lifecycle.setup`, `lifecycle.teardown`, or `permissions`.
 - Registry extensions do not update automatically.
 - A schedule cannot pick an agent or a model profile of the deployment. The operator sets those.

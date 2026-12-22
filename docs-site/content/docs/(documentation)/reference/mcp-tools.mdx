@@ -1426,18 +1426,19 @@ and owner (`createdByAgentId`). The owner differs from the extension runtime `ag
 ### extension-catalog
 
 List the predefined extensions that can be installed, with their declared assets and
-installed state. The catalog (also `GET /api/extensions/catalog`) is the only install source.
+installed state. The same list is at `GET /api/extensions/catalog`.
 
 *No parameters.*
 
 ### extension-install
 
 Install an extension from the catalog by `template` name, or inline
-(`manifest` plus `files`). The two forms are mutually exclusive. Inline installs need
+(`manifest` plus `files`). The two forms are mutually exclusive. An admin installs from the
+[remote registry](/docs/guides/extensions#remote-registry) in the dashboard; this tool refuses `registry`. Inline installs need
 `EXTENSION_ALLOW_INLINE_INSTALL=true` and a lead, operator, or dashboard-user caller;
 with the flag off the call fails with `inline_install_disabled`, and workers get 403.
-Install creates the extension, its `ext:<name>` agent, and every asset it declares
-(scripts, and disabled schedules, workflows and skills). Any authenticated agent can
+Install creates the extension and every asset it declares (scripts, apps, agent profiles, and
+disabled schedules, workflows and skills). A new install runs as itself, with no agent. Any authenticated agent can
 install from the catalog; the installing agent becomes its owner (`createdByAgentId`),
 and workers may install subsequent versions only for their own extensions, without
 activating them. A trusted lead can enable the new extension with `extension-enable`;
@@ -1470,7 +1471,7 @@ Extensions execute inside the API process without host isolation.
 | `extension-disable` | `id` (UUID) | Disable an extension and remove its registered hooks |
 | `extension-activate-version` | `id` (UUID), `version` (positive integer), `force` (optional boolean) | Activate a stored version, reloading it if enabled. Refused while the version would run without a grant for operations its code uses, unless `force` is true |
 | `extension-delete` | `id` (UUID) | Delete a disabled extension and its stored history; disable it first |
-| `extension-asset-detach` | `kind` (`script` \| `schedule` \| `workflow` \| `skill`), `id` | Detach one managed asset from its extension. Idempotent; deletes and copies nothing |
+| `extension-asset-detach` | `kind` (`script` \| `schedule` \| `workflow` \| `skill` \| `app`), `id` | Detach one managed asset from its extension. Idempotent; deletes and copies nothing. An agent profile cannot be detached |
 
 The extension fields of an extension-managed asset are read-only: a write to one fails with
 reason `managed_by_extension`. `extension-asset-detach` makes the asset freely editable, and
