@@ -35559,6 +35559,8 @@ export interface components {
             opencodeGo?: components["schemas"]["AgentOpencodeGoStatus"];
             piModelIds?: string[];
             acp?: components["schemas"]["AgentAcpStatus"];
+            /** @enum {string} */
+            claudeTransport?: "cli" | "sdk";
         };
         /** @default null */
         AgentCredStatusLiveTest: {

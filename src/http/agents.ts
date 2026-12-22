@@ -66,6 +66,7 @@ import {
   type Agent,
   AgentAcpStatusSchema,
   AgentAvatarSchema,
+  type AgentCredStatus,
   AgentCredStatusSchema,
   AgentLatestModelSchema,
   AgentSchema,
@@ -80,13 +81,16 @@ import {
   ProviderNameSchema,
   ReasoningEffortSchema,
   RuntimeInstanceSchema,
+  type SwarmConfig,
   VersionableFieldSchema,
 } from "../types";
 import { ensure } from "../utils/business-use";
 import {
   type ClaudeTransport,
+  canUseClaudeSdk,
   isClaudeBridgeEffective,
   resolveClaudeTransport,
+  withClaudeRouteEnv,
 } from "../utils/claude-transport";
 import { MAX_PROFILE_FILE_LENGTH } from "../utils/constants";
 import { HeartbeatExpiryError } from "../utils/heartbeat-expiry";
@@ -331,6 +335,25 @@ const updateAgentRuntimeRoute = route({
 
 class ClaudeTransportConflictError extends Error {}
 
+/**
+ * The transport the agent's worker will use. `configured` is the
+ * `CLAUDE_TRANSPORT` row that applies, `rowEnv` the agent's config rows as env.
+ * Without a row the worker's own report decides, because the API cannot see the
+ * worker's container env. Rows that rule the SDK out win over an older report.
+ */
+function claudeTransportFor(
+  configured: string | undefined,
+  rowEnv: Record<string, string | undefined>,
+  credStatus: AgentCredStatus | null | undefined,
+): ClaudeTransport {
+  if (configured?.trim()) return resolveClaudeTransport({ CLAUDE_TRANSPORT: configured });
+  if (!canUseClaudeSdk(rowEnv, {})) return "cli";
+  return (
+    credStatus?.claudeTransport ??
+    resolveClaudeTransport({ ...rowEnv, CLAUDE_TRANSPORT: undefined })
+  );
+}
+
 async function getClaudeRuntimeMetadata(
   agentId: string,
   repoId?: string,
@@ -353,13 +376,15 @@ async function getClaudeRuntimeMetadata(
   const inheritedEnv = Object.fromEntries(
     inheritedConfigs.map((config) => [config.key, config.value]),
   );
+  const rowEnv = withClaudeRouteEnv(resolvedEnv);
+  const credStatus = (await getAgentById(agentId))?.credStatus;
   const rawTransport = agentTransportRows[0]?.value;
   const transport = rawTransport === "cli" || rawTransport === "sdk" ? rawTransport : null;
   return {
     transport,
-    effectiveTransport: resolveClaudeTransport(resolvedEnv),
-    inheritedTransport: resolveClaudeTransport(inheritedEnv),
-    bridgeEffective: isClaudeBridgeEffective(resolvedEnv),
+    effectiveTransport: claudeTransportFor(resolvedEnv.CLAUDE_TRANSPORT, rowEnv, credStatus),
+    inheritedTransport: claudeTransportFor(inheritedEnv.CLAUDE_TRANSPORT, rowEnv, credStatus),
+    bridgeEffective: isClaudeBridgeEffective(rowEnv),
   };
 }
 
@@ -367,26 +392,38 @@ async function getClaudeRuntimeMetadata(
  * Effective `CLAUDE_TRANSPORT` for a batch of agents, using the same
  * global → agent precedence as `getClaudeRuntimeMetadata` (minus repo scope,
  * which a list has no context for). Two queries total, not two per agent.
- * Non-Claude agents and invalid values yield `undefined` so the list never
- * fails on one bad config row.
+ * They read every row, since the bridge, binary and route keys decide an unset
+ * transport. Non-Claude agents and unreadable values yield `undefined` so the
+ * list never fails on one bad config row.
  */
 async function resolveListClaudeTransports(
-  agents: ReadonlyArray<{ id: string; harnessProvider?: ProviderName | null }>,
+  agents: ReadonlyArray<Pick<Agent, "id" | "harnessProvider" | "credStatus">>,
 ): Promise<Map<string, ClaudeTransport>> {
   const result = new Map<string, ClaudeTransport>();
   if (!agents.some((agent) => agent.harnessProvider === "claude")) return result;
-  const [globalRows, agentRows] = await Promise.all([
-    getSwarmConfigs({ scope: "global", key: "CLAUDE_TRANSPORT" }),
-    getSwarmConfigs({ scope: "agent", key: "CLAUDE_TRANSPORT" }),
-  ]);
-  const globalValue = globalRows[0]?.value;
-  const agentValues = new Map(agentRows.map((row) => [row.scopeId, row.value]));
+  let rows: SwarmConfig[];
+  try {
+    rows = (
+      await Promise.all([getSwarmConfigs({ scope: "global" }), getSwarmConfigs({ scope: "agent" })])
+    ).flat();
+  } catch (err) {
+    // A row that does not decrypt: the list still answers, without transports.
+    console.warn(scrubSecrets(`[agents] Could not read Claude transports: ${err}`));
+    return result;
+  }
+  const envByScope = new Map<string | null, Record<string, string>>();
+  for (const row of rows) {
+    const env = envByScope.get(row.scopeId) ?? {};
+    env[row.key] = row.value;
+    envByScope.set(row.scopeId, env);
+  }
   for (const agent of agents) {
     if (agent.harnessProvider !== "claude") continue;
     try {
+      const env = { ...envByScope.get(null), ...envByScope.get(agent.id) };
       result.set(
         agent.id,
-        resolveClaudeTransport({ CLAUDE_TRANSPORT: agentValues.get(agent.id) ?? globalValue }),
+        claudeTransportFor(env.CLAUDE_TRANSPORT, withClaudeRouteEnv(env), agent.credStatus),
       );
     } catch {
       // Invalid stored value: leave the field absent rather than 500 the list.

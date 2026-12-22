@@ -559,7 +559,7 @@ describe("CLAUDE_BINARY env override", () => {
   beforeEach(async () => {
     probeVersion = null;
     originalClaudeTransport = process.env.CLAUDE_TRANSPORT;
-    delete process.env.CLAUDE_TRANSPORT;
+    process.env.CLAUDE_TRANSPORT = "cli";
     originalClaudeBinary = process.env.CLAUDE_BINARY;
     originalUseClaudeBridge = process.env.SWARM_USE_CLAUDE_BRIDGE;
     originalOauthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -838,8 +838,9 @@ describe("CLAUDE_BINARY env override", () => {
     expect(spawnedArgs[0][0]).toBe(LEGACY_BRIDGE_COMPAT_BINARY);
   });
 
-  test("SWARM_USE_CLAUDE_BRIDGE=true passes OAuth token to the bridge process", async () => {
+  test("SWARM_USE_CLAUDE_BRIDGE=true with no transport set passes OAuth token to the bridge process", async () => {
     process.env.SWARM_USE_CLAUDE_BRIDGE = "true";
+    delete process.env.CLAUDE_TRANSPORT;
 
     const adapter = new ClaudeAdapter();
     await createCompletedSession(adapter, makeConfig());
@@ -906,7 +907,7 @@ describe("Claude Bridge tmux fail-fast gate", () => {
 
   beforeEach(async () => {
     originalClaudeTransport = process.env.CLAUDE_TRANSPORT;
-    delete process.env.CLAUDE_TRANSPORT;
+    process.env.CLAUDE_TRANSPORT = "cli";
     originalClaudeBinary = process.env.CLAUDE_BINARY;
     originalUseClaudeBridge = process.env.SWARM_USE_CLAUDE_BRIDGE;
     originalOauthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -1001,7 +1002,7 @@ describe("Trust pre-seed via ClaudeAdapter.createSession", () => {
 
   beforeEach(async () => {
     originalClaudeTransport = process.env.CLAUDE_TRANSPORT;
-    delete process.env.CLAUDE_TRANSPORT;
+    process.env.CLAUDE_TRANSPORT = "cli";
     originalClaudeBinary = process.env.CLAUDE_BINARY;
     originalUseClaudeBridge = process.env.SWARM_USE_CLAUDE_BRIDGE;
     originalOauthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;

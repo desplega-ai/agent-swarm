@@ -395,6 +395,100 @@ async function harnessAndRuntime(ctx: ScenarioContext, agentId: string): Promise
   );
 }
 
+/**
+ * `CLAUDE_TRANSPORT` unset: the runtime endpoint, the agent detail and the list show the
+ * transport the worker will use, with a Claude Bridge set by config rows or only in the
+ * worker's container env, which its credential report carries.
+ */
+async function unsetClaudeTransport(ctx: ScenarioContext): Promise<void> {
+  const claudeWorker = async (label: string) => {
+    const id = await registerWorker(ctx, label);
+    const response = await ctx.api("PATCH", `/api/agents/${id}/runtime`, {
+      body: { harness_provider: "claude" },
+    });
+    expectStatus(response, [200], `put ${label} on claude`);
+    return id;
+  };
+  const setRow = async (agentId: string, key: string, value: string) =>
+    expectStatus(
+      await ctx.api("PUT", "/api/config", {
+        body: { scope: "agent", scopeId: agentId, key, value },
+      }),
+      [200],
+      `set ${key}`,
+    );
+  const expectTransport = async (
+    label: string,
+    agentId: string,
+    want: { transport: string | null; effective: string; inherited: string; bridge: boolean },
+  ) => {
+    const runtime = asRecord((await ctx.api("GET", `/api/agents/${agentId}/runtime`)).json);
+    const claude = asRecord(runtime.claude);
+    expect(
+      claude.transport === want.transport &&
+        claude.effectiveTransport === want.effective &&
+        claude.inheritedTransport === want.inherited &&
+        claude.bridgeEffective === want.bridge,
+      `${label}: wrong runtime transport ${JSON.stringify(claude)}`,
+    );
+    const listed = asRecords((await ctx.api("GET", "/api/agents")).json, "agents").find(
+      (agent) => agent.id === agentId,
+    );
+    const detail = await readAgent(ctx, agentId);
+    expect(
+      listed?.claudeTransport === want.effective && detail.claudeTransport === want.effective,
+      `${label}: list or detail shows another transport than the runtime endpoint`,
+    );
+  };
+
+  const plain = await claudeWorker("transport-plain");
+  const sdk = { transport: null, effective: "sdk", inherited: "sdk", bridge: false };
+  await expectTransport("unset", plain, sdk);
+
+  const bridged = await claudeWorker("transport-bridged");
+  await setRow(bridged, "SWARM_USE_CLAUDE_BRIDGE", "true");
+  // Without an OAuth token the worker runs plain Claude Code, so the bridge has no effect.
+  await expectTransport("bridge without OAuth", bridged, sdk);
+  await setRow(bridged, "CLAUDE_CODE_OAUTH_TOKEN", `example-oauth-${ctx.nonce}`);
+  const cli = { transport: null, effective: "cli", inherited: "cli", bridge: true };
+  await expectTransport("effective bridge", bridged, cli);
+  expectStatus(
+    await ctx.api("PATCH", `/api/agents/${bridged}/runtime`, {
+      body: { harness_provider: "claude", claude: { transport: null } },
+    }),
+    [200],
+    "save a bridged agent with the transport unset",
+  );
+  expectStatus(
+    await ctx.api("PATCH", `/api/agents/${bridged}/runtime`, {
+      body: { harness_provider: "claude", claude: { transport: "sdk" } },
+    }),
+    [400],
+    "explicit sdk on a bridged agent",
+  );
+
+  const reported = await claudeWorker("transport-reported");
+  expectStatus(
+    await ctx.api("PUT", `/api/agents/${reported}/credential-status`, {
+      body: {
+        ready: true,
+        missing: [],
+        cred_status: { ready: true, reportedAt: Date.now(), claudeTransport: "cli" },
+      },
+    }),
+    [200],
+    "report the container's transport",
+  );
+  await expectTransport("bridge in the container env", reported, { ...cli, bridge: false });
+  await setRow(reported, "CLAUDE_TRANSPORT", "sdk");
+  await expectTransport("explicit row over the report", reported, {
+    transport: "sdk",
+    effective: "sdk",
+    inherited: "cli",
+    bridge: false,
+  });
+}
+
 /** Read-only agent views: runtime instances, skills, MCP servers. */
 async function agentViews(ctx: ScenarioContext, agentId: string): Promise<void> {
   let response = await ctx.api("GET", `/api/agents/${agentId}/runtime-instances`);
@@ -457,6 +551,7 @@ export const coreAgentProfile: Scenario = {
   async run(ctx) {
     const agentId = await identityAndProfile(ctx);
     await harnessAndRuntime(ctx, agentId);
+    await unsetClaudeTransport(ctx);
     await agentViews(ctx, agentId);
     expect(UUID.test(agentId), "Worker id is not a UUID");
   },

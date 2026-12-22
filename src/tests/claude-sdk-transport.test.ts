@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildClaudeSessionEnvironment,
+  ClaudeAdapter,
   cleanupTaskFile,
   getTaskFilePath,
   runClaudeSessionSummary,
@@ -17,7 +18,11 @@ import {
 } from "../providers/claude-sdk-session";
 import { normalizeClaudeMessage } from "../providers/claude-session-events";
 import type { ProviderSessionConfig } from "../providers/types";
-import { isClaudeBridgeEffective, resolveClaudeTransport } from "../utils/claude-transport";
+import {
+  isClaudeBridgeEffective,
+  resolveClaudeTransport,
+  withClaudeRouteEnv,
+} from "../utils/claude-transport";
 
 describe("Claude hook credential boundary", () => {
   test("does not mirror OAuth into the harness and preserves adapter summary credentials", async () => {
@@ -59,12 +64,66 @@ describe("Claude hook credential boundary", () => {
 });
 
 describe("Claude transport resolution", () => {
-  test("uses the resolved overlay, then fallback, then CLI", () => {
+  test("uses the resolved overlay, then fallback, then SDK", () => {
     expect(resolveClaudeTransport({ CLAUDE_TRANSPORT: "sdk" }, { CLAUDE_TRANSPORT: "cli" })).toBe(
       "sdk",
     );
-    expect(resolveClaudeTransport({}, { CLAUDE_TRANSPORT: "sdk" })).toBe("sdk");
-    expect(resolveClaudeTransport({}, {})).toBe("cli");
+    expect(resolveClaudeTransport({ CLAUDE_TRANSPORT: "cli" }, {})).toBe("cli");
+    expect(resolveClaudeTransport({}, { CLAUDE_TRANSPORT: "cli" })).toBe("cli");
+    expect(resolveClaudeTransport({}, {})).toBe("sdk");
+    expect(resolveClaudeTransport({ CLAUDE_TRANSPORT: " " }, {})).toBe("sdk");
+    expect(() => resolveClaudeTransport({ CLAUDE_TRANSPORT: "bogus" }, {})).toThrow("Invalid");
+  });
+
+  test("unset stays on CLI where the SDK cannot run, and an explicit value still wins", () => {
+    const oauth = { CLAUDE_CODE_OAUTH_TOKEN: "example-oauth" };
+    const cliInstalls: Array<[Record<string, string>, string[]?]> = [
+      [{ SWARM_USE_CLAUDE_BRIDGE: "true", ...oauth }],
+      [{ CLAUDE_BINARY: "bunx @desplega.ai/claude-bridge" }],
+      [{ CLAUDE_BINARY: "/opt/shannon" }],
+      [{ CLAUDE_BINARY: "/opt/claude-wrapper.sh" }],
+      [{ CLAUDE_BINARY: "claude --continue" }],
+      [{}, ["--append-system-prompt=extra"]],
+    ];
+    for (const [env, args] of cliInstalls) {
+      expect(resolveClaudeTransport(env, {}, args)).toBe("cli");
+      // The bridge can also sit in the container env only.
+      expect(resolveClaudeTransport({}, env, args)).toBe("cli");
+      expect(resolveClaudeTransport({ ...env, CLAUDE_TRANSPORT: "sdk" }, {}, args)).toBe("sdk");
+    }
+    const sdkInstalls: Array<[Record<string, string>, string[]?]> = [
+      [oauth],
+      [{ ANTHROPIC_API_KEY: "example-key" }],
+      // Bridge requested without an OAuth token: the adapter runs plain Claude Code.
+      [{ SWARM_USE_CLAUDE_BRIDGE: "true", ANTHROPIC_API_KEY: "example-key" }],
+      [{ SWARM_USE_CLAUDE_BRIDGE: "false", ...oauth }],
+      [{ CLAUDE_BINARY: "/usr/local/bin/claude --debug" }],
+      [{}, ["--allowedTools", "Read"]],
+    ];
+    for (const [env, args] of sdkInstalls) {
+      expect(resolveClaudeTransport(env, {}, args)).toBe("sdk");
+    }
+  });
+
+  test("the adapter rejects an explicit SDK transport while a bridge is effective", async () => {
+    const env = {
+      CLAUDE_TRANSPORT: "sdk",
+      SWARM_USE_CLAUDE_BRIDGE: "true",
+      CLAUDE_CODE_OAUTH_TOKEN: "example-oauth",
+    };
+    await expect(
+      new ClaudeAdapter().createSession({ prompt: "hi", cwd: tmpdir(), env } as never),
+    ).rejects.toThrow("cannot run with an effective Claude Bridge");
+  });
+
+  test("a gateway or cloud route turns the bridge off, so unset resolves to SDK", () => {
+    const bridge = { SWARM_USE_CLAUDE_BRIDGE: "true", CLAUDE_CODE_OAUTH_TOKEN: "example-oauth" };
+    for (const route of [
+      { ANTHROPIC_BASE_URL: "http://gateway.invalid", ANTHROPIC_AUTH_TOKEN: "example-gateway" },
+      { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1" },
+    ]) {
+      expect(resolveClaudeTransport(withClaudeRouteEnv({ ...bridge, ...route }), {})).toBe("sdk");
+    }
   });
 
   test("preserves API-only bridge fallback and detects explicit bridge binaries", () => {

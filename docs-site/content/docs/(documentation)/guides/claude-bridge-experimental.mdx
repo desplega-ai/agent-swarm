@@ -64,8 +64,8 @@ In-flight task sessions stay on the binary they spawned with; new spawns pick up
 
 ## Requirements
 
-Use `CLAUDE_TRANSPORT=cli` for bridge sessions.
-The SDK transport rejects an effective bridge, including direct and legacy bridge binaries.
+Bridge sessions use the CLI transport. Leave `CLAUDE_TRANSPORT` unset, or set it to `cli`.
+The worker rejects an explicit `CLAUDE_TRANSPORT=sdk` while a bridge is effective, including direct and legacy bridge binaries.
 The bridge does not implement the SDK control protocol.
 The adapter preserves the existing fallback when the bridge flag is enabled without OAuth credentials.
 

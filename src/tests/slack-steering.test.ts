@@ -105,24 +105,27 @@ describe("Slack thread steering", () => {
     expect(await getChildTasks(leadTask.id)).toHaveLength(1);
   });
 
-  test("unset configuration steers the lead with queued delivery", async () => {
-    delete process.env.SLACK_THREAD_STEERING;
-    delete process.env.SLACK_THREAD_STEERING_MODE;
-    const channelId = "C_DEFAULT_STEER";
-    const threadTs = "1500.0001";
-    const task = await createRunningSlackTask(leadId, channelId, threadTs);
-    const result = await requestSlackThreadSteering({
-      channelId,
-      threadTs,
-      message: "new context",
+  for (const [mode, outcome, effectiveMode] of [
+    [undefined, "steered", "steer"],
+    ["steer", "steered", "steer"],
+    ["queue", "queued", "queue"],
+  ] as const) {
+    test(`steering mode ${mode ?? "unset"} reaches the lead as ${effectiveMode}`, async () => {
+      delete process.env.SLACK_THREAD_STEERING;
+      restoreEnv("SLACK_THREAD_STEERING_MODE", mode);
+      const channelId = `C_MODE_${mode ?? "UNSET"}`;
+      const threadTs = "1500.0001";
+      const task = await createRunningSlackTask(leadId, channelId, threadTs);
+      const result = await requestSlackThreadSteering({
+        channelId,
+        threadTs,
+        message: "new context",
+      });
+      expect(result).toMatchObject({ task: { id: task.id }, result: { outcome, effectiveMode } });
+      expect(await getSteeringMessagesForTask(task.id)).toHaveLength(1);
+      expect(await getChildTasks(task.id)).toEqual([]);
     });
-    expect(result).toMatchObject({
-      task: { id: task.id },
-      result: { outcome: "queued", effectiveMode: "queue" },
-    });
-    expect(await getSteeringMessagesForTask(task.id)).toHaveLength(1);
-    expect(await getChildTasks(task.id)).toEqual([]);
-  });
+  }
 
   test("lead mode sends one steering message to an in-progress lead and creates no task", async () => {
     process.env.SLACK_THREAD_STEERING = "lead";

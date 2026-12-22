@@ -139,7 +139,7 @@ E2E_CLAUDE_TRANSPORT=sdk E2E_MODEL_CLAUDE=claude-haiku-4-5 bun run e2e --only he
 ```
 
 The Claude leg checks the persisted `providerMeta.transport`, task output, and cost records.
-`E2E_CLAUDE_TRANSPORT` defaults to `cli` and accepts `cli` or `sdk`.
+`E2E_CLAUDE_TRANSPORT` defaults to `cli` and accepts `cli` or `sdk`. Workers outside this suite default to `sdk`.
 Use `E2E_CLAUDE_BINARY` to select the same installed executable for both runs.
 Set `E2E_WORKER_BINARY=/usr/local/bin/agent-swarm` to exercise a compiled worker inside its image.
 Run both commands in the same worker image to compare Linux behavior.

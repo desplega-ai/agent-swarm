@@ -212,7 +212,7 @@ describe("ClaudeSession processStreams — ProviderResult.output capture", () =>
 
   beforeEach(() => {
     originalClaudeTransport = process.env.CLAUDE_TRANSPORT;
-    delete process.env.CLAUDE_TRANSPORT;
+    process.env.CLAUDE_TRANSPORT = "cli";
     spawnSpy = spyOn(Bun, "spawn");
   });
 

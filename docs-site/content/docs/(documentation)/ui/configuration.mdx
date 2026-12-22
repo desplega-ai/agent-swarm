@@ -66,7 +66,8 @@ A saved change takes effect after automatic config reload and dashboard polling,
 
 ### Claude transport default
 
-The **Harness & tools** group includes `CLAUDE_TRANSPORT`, with `cli` as the default and `sdk` as the optional value.
+The **Harness & tools** group includes `CLAUDE_TRANSPORT`, with `sdk` as the default and `cli` as the other value.
+While it is unset, agents on Claude Bridge, a custom `CLAUDE_BINARY` or arguments the SDK controls stay on `cli`, and their details page shows it.
 Agents can inherit this default or assign a transport beneath the harness selector on their details page.
 An agent override takes precedence over the global default. A repository override takes precedence when the session supplies its repository.
 Transport changes apply to future sessions and do not require a worker restart.
@@ -581,9 +582,11 @@ Voice-note transcription is configured on the **Transcription** card under **Con
 
 ## Task prep concurrency
 
-`RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `1`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
+`RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `4`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
 
-Workers read the value live, so a saved change needs no restart. The row here sets every worker. To raise it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
+A worker with `MAX_CONCURRENT_TASKS=1` has no free slot to prepare a second task in, so it behaves the same at every value. An invalid value keeps prep sequential.
+
+Workers read the value live, so a saved change needs no restart. The row here sets every worker. To change it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
 
 ### Sizing prep slots
 

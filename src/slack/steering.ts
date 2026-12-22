@@ -46,7 +46,8 @@ export async function requestSlackThreadSteering(
   const task = await configuredSteeringTarget(args.channelId, args.threadTs);
   if (!task || task.status !== "in_progress") return null;
 
-  const mode = process.env.SLACK_THREAD_STEERING_MODE === "steer" ? "steer" : "queue";
+  const mode =
+    process.env.SLACK_THREAD_STEERING_MODE?.trim().toLowerCase() === "queue" ? "queue" : "steer";
   const result = await requestSteering({
     taskId: task.id,
     message: args.message,

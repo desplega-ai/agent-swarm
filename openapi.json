@@ -1244,6 +1244,13 @@
           },
           "acp": {
             "$ref": "#/components/schemas/AgentAcpStatus"
+          },
+          "claudeTransport": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
           }
         },
         "required": [

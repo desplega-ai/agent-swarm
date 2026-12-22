@@ -118,7 +118,8 @@ Internal AI calls also select one member for each resolved provider key, includi
 
 ### Claude execution transports
 
-`ClaudeAdapter` supports `CLAUDE_TRANSPORT=cli|sdk`, with CLI as the default.
+`ClaudeAdapter` supports `CLAUDE_TRANSPORT=cli|sdk`, with SDK as the default.
+Unset, it stays on CLI for an effective Claude Bridge, a `CLAUDE_BINARY` not named `claude`, and arguments the SDK controls.
 The SDK transport uses pinned `@anthropic-ai/claude-agent-sdk` and the existing installed Claude executable.
 It still starts a Claude Code child process.
 Both transports share credential selection, session configuration, event normalization, summaries, costs, and context tracking.

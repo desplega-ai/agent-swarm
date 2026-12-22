@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { ProviderName } from "../types";
+import { withClaudeRouteEnv } from "../utils/claude-transport";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ProviderSessionConfig } from "./types";
 
@@ -74,7 +75,7 @@ export async function validateProviderDependencies(
 
   switch (provider) {
     case "claude": {
-      const { resolveClaudeBinaryArgv, withClaudeRouteEnv } = await import("./claude-adapter");
+      const { resolveClaudeBinaryArgv } = await import("./claude-adapter");
       const sourceEnv = withClaudeRouteEnv(env);
       const { argv, useClaudeBridge } = resolveClaudeBinaryArgv(sourceEnv);
       requireExecutable(
