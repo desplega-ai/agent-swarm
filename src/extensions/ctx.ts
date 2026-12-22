@@ -1,9 +1,9 @@
 import { extensionStateNamespace } from "@desplega/extensions/runtime-operations";
+import { SDK_TOOL_NAME_MAP } from "@desplega/extensions/script-sdk";
 import type { SwarmSdk } from "swarm-sdk";
 import { insertExtensionRun } from "../be/extensions/db";
 import { InProcessToolInvocationError, invokeToolInProcess } from "../http/mcp-bridge";
 import type { ExtensionPrincipal } from "../rbac/types";
-import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
 import { SwarmConfig } from "../scripts-runtime/swarm-config";
 import { createSwarmSdk } from "../scripts-runtime/swarm-sdk";
 import { SwarmToolError } from "../scripts-runtime/swarm-tool-error";

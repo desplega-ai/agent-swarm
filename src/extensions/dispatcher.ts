@@ -1,4 +1,5 @@
 import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
+import { isTaskContentEvent } from "@desplega/extensions/task-content";
 import { isInTransaction } from "../be/db-client";
 import { setAssetsEnabled } from "../be/extensions/assets";
 import { insertExtensionRun, recordExtensionFailure, setExtensionState } from "../be/extensions/db";
@@ -15,11 +16,7 @@ import {
   principalAssetOwner,
   revokeExtensionCredentials,
 } from "./principal";
-import {
-  extensionHasTaskContentGrant,
-  isTaskContentEvent,
-  reduceTaskEventPayload,
-} from "./task-content";
+import { extensionHasTaskContentGrant, reduceTaskEventPayload } from "./task-content";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
 type PostEventName = Extract<keyof SwarmEventMap, `post.${string}`>;

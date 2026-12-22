@@ -16,6 +16,7 @@ import {
   EXTENSION_SCOPE_OPERATIONS,
   TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
+import { isTaskContentEvent, REDUCED_TASK_KEYS } from "@desplega/extensions/task-content";
 import { sql } from "@desplega/storage";
 import { closeDb, initDb } from "../be/db";
 import { closeDatabase, startPostgres } from "../be/db/runtime";
@@ -37,12 +38,7 @@ import {
   replaceRuntimeGrants,
   revokeRuntimeGrants,
 } from "../extensions/runtime-grants";
-import {
-  isTaskContentEvent,
-  REDUCED_TASK_KEYS,
-  reduceTaskEventPayload,
-  reduceTaskForHook,
-} from "../extensions/task-content";
+import { reduceTaskEventPayload, reduceTaskForHook } from "../extensions/task-content";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
 import type { AgentTask } from "../types";
 import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";

@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { SDK_NAMESPACES } from "@desplega/extensions/script-sdk";
 import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import { buildGuestWorkflowCtx } from "../script-workflows/guest-ctx";
 import { buildCtx } from "../scripts-runtime/ctx";
 import { runQuickJSJob } from "../scripts-runtime/executors/quickjs-runner";
 import { DEFAULT_SCRIPT_RESOURCES } from "../scripts-runtime/executors/types";
-import { assertNamespaces, SDK_NAMESPACES } from "../scripts-runtime/sdk-allowlist";
+import { assertNamespaces } from "../scripts-runtime/sdk-allowlist";
 import { SwarmConfig } from "../scripts-runtime/swarm-config";
 
 // kv_list takes a REST route, app_list the MCP bridge: both unwrap paths.

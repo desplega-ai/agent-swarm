@@ -1,9 +1,5 @@
-import {
-  SDK_NAMESPACES,
-  type SdkNamespaceRegistry,
-  sdkMethodForNamespace,
-  unwrapToolPayload,
-} from "../scripts-runtime/sdk-allowlist";
+import { SDK_NAMESPACES, type SdkNamespaceRegistry } from "@desplega/extensions/script-sdk";
+import { sdkMethodForNamespace, unwrapToolPayload } from "../scripts-runtime/sdk-allowlist";
 import { stdlib } from "../scripts-runtime/stdlib";
 import { WORKFLOW_SWARM_CAPABILITY_ALLOWLIST } from "./swarm-capabilities";
 import type { SwarmCallOptions, SwarmCapabilityOptions, WorkflowCtx } from "./workflow-ctx";
