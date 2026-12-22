@@ -105,9 +105,18 @@ const LEAD_ONLY_FAMILIES = new Set([
   "extension",
 ]);
 
-/** True when writes to `namespace` need a Lead agent (`kv.write.any`). */
-export function requiresLeadToWrite(namespace: string): boolean {
-  return LEAD_ONLY_FAMILIES.has(namespace.split(":", 1)[0] ?? "");
+/**
+ * Key prefixes only the Lead may write inside a namespace every agent can write. `weekly/` in
+ * `dreaming-v2` holds the weekly-dreaming memory backup, apply ledger and skill install state.
+ * The Lead's rollback and install act on those rows, so a worker must not be able to forge one.
+ */
+const LEAD_ONLY_KEY_PREFIXES = new Map([["dreaming-v2", "weekly/"]]);
+
+/** True when a write to `key` in `namespace` needs a Lead agent (`kv.write.any`). */
+export function requiresLeadToWrite(namespace: string, key: string): boolean {
+  if (LEAD_ONLY_FAMILIES.has(namespace.split(":", 1)[0] ?? "")) return true;
+  const prefix = LEAD_ONLY_KEY_PREFIXES.get(namespace);
+  return prefix !== undefined && key.startsWith(prefix);
 }
 
 export function isReservedNamespace(namespace: string): boolean {

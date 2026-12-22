@@ -373,7 +373,10 @@ export async function waitForApproval(
     timeoutMs,
     250,
   );
-  expect(reached && found, `run ${runId} never raised a pending approval request`);
+  expect(
+    reached && found,
+    `run ${runId} never raised a pending approval request: ${reached ? "" : describeRun(await getRunDetail(ctx, runId))}`,
+  );
   return found;
 }
 

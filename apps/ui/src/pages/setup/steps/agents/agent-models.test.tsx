@@ -60,10 +60,13 @@ mock.module("@/api/hooks/use-models-catalog", () => ({
 // Mocks of shared modules keep every export of the real module: in one `bun test`
 // process the first file to register a specifier fixes its export names, and a
 // later file importing another name fails to link.
+// Copy the real exports before a mock replaces them in place: a stand-in that
+// reads the live module would call itself.
 // The real hook modules import the API client, which reads `@/lib/config`.
 mock.module("@/lib/config", () => require("../../../../lib/config"));
+const realAgents = { ...require("../../../../api/hooks/use-agents") };
 mock.module("@/api/hooks/use-agents", () => {
-  const real = require("../../../../api/hooks/use-agents");
+  const real = realAgents;
   return {
     ...real,
     useUpdateAgentRuntime: () => {
@@ -84,8 +87,9 @@ mock.module("@/api/hooks/use-agents", () => {
     },
   };
 });
+const realConfigApi = { ...require("../../../../api/hooks/use-config-api") };
 mock.module("@/api/hooks/use-config-api", () => ({
-  ...require("../../../../api/hooks/use-config-api"),
+  ...realConfigApi,
   resolvedConfigsQuery: (filters: { agentId: string }) =>
     queryOptions({
       queryKey: ["configs", "resolved", filters],
@@ -94,7 +98,7 @@ mock.module("@/api/hooks/use-config-api", () => ({
       select: (data: { configs: typeof storedConfigs }) => data.configs,
     }),
 }));
-const realAutosave = require("../../../../hooks/use-autosave");
+const realAutosave = { ...require("../../../../hooks/use-autosave") };
 const idleAutosave = () => ({ phase: "idle", error: null });
 mock.module("@/hooks/use-autosave", () => ({
   ...realAutosave,
