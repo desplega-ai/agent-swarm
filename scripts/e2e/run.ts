@@ -260,6 +260,9 @@ async function probeToolUniverse(
   } finally {
     await connection.close();
   }
+  // The heartbeat gives pool tasks to idle workers, and nothing polls for the probe.
+  const closed = await api("POST", "/close", { agentId: id, body: {} });
+  if (closed.status !== 204) throw new Error(`Closing the universe probe failed: ${closed.status}`);
 }
 
 /** One isolated environment: Slack mock, inference mock, API process and its DB. */
