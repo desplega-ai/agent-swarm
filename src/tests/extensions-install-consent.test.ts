@@ -1507,7 +1507,7 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     const id = await legacyInstall("keep-unmapped", [DB_QUERY, GATE_STATS]);
     const v2 = await bundle("keep-unmapped", [DB_QUERY, GATE_STATS], "1.1.0");
     const staged = await installInline(lead(), v2);
-    const reported = `${GATE_STATS} (hooks.ts:6, no known grant covers its namespace)`;
+    const reported = `${GATE_STATS} (hooks.ts:6, it has no known ext: namespace)`;
     expect(staged.body).toMatchObject({
       extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
       carriedGrants: [],
