@@ -117,6 +117,8 @@ function layoutWithDagre(
   const rankOf = (id: string): number => {
     const cached = rankCache.get(id);
     if (cached !== undefined) return cached;
+    // A listed example can hold a loop: a node that is still open counts as a start.
+    rankCache.set(id, 0);
     const ps = parents.get(id) ?? [];
     const r = ps.length === 0 ? 0 : Math.max(...ps.map(rankOf)) + 1;
     rankCache.set(id, r);

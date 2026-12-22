@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ImageWithFallback } from "@/components/shared/image-with-fallback";
@@ -22,7 +23,6 @@ import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref } from "@/lib/managed-assets";
 import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { cn } from "@/lib/utils";
-import { exampleGraphData } from "./example-data";
 import { ExampleFlow } from "./example-flow";
 import { HookList } from "./hook-list";
 import { InstallButton } from "./install-button";
@@ -54,6 +54,13 @@ import { UpdatePanel } from "./update-panel";
 
 const SMALL_CAPS =
   "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
+
+/** The origin of an extension, as the telemetry catalog names it. */
+const TELEMETRY_SOURCES = {
+  "built-in": "catalog",
+  registry: "registry",
+  custom: "inline",
+} as const;
 
 function SettingsList({ pkg }: { pkg: MarketplacePackage }) {
   return (
@@ -269,6 +276,14 @@ function PackageDetail() {
     document.getElementById("marketplace-package")?.scrollTo(0, 0);
   }, [name]);
 
+  useUiTelemetryOnce(ready ? pkg?.name : undefined, {
+    event: "extension.viewed",
+    properties: {
+      extension_name: pkg?.name ?? "",
+      extension_source: TELEMETRY_SOURCES[pkg?.origin ?? "custom"],
+    },
+  });
+
   if (isLoading) return <PageSkeleton />;
   // Without both lists the page knows neither the extension nor its state: no action, no
   // "not found".
@@ -309,7 +324,7 @@ function PackageDetail() {
   const apps = detail.apps
     .map((app) => ({ ...app, href: assetHref("app", app.id) }))
     .filter((app) => canSeeHref(app.href));
-  const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
+  const { example } = pkg;
   const Icon = pkg.icon;
   const showCover = heroImage !== undefined && heroImage !== failedCover;
 
