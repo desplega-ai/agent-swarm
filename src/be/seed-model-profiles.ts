@@ -38,6 +38,11 @@ import {
 import { tierConfigKey } from "./model-tier-keys";
 import { getStorage } from "./storage";
 
+const RETIRED_FLASH = [
+  "openrouter/deepseek/deepseek-v4.1-flash",
+  "openrouter/deepseek/deepseek-v4.1-flash-1017",
+];
+
 /**
  * Every model a `<harness>-<tier>` seed shipped before the current tier map,
  * from the git history of `DEFAULT_MODEL_TIER_MAP` since the seed landed. When
@@ -63,8 +68,8 @@ export const RETIRED_TIER_SEEDS: Partial<
     (["pi", "opencode", "dsh", "fx"] as const).map((harness) => [
       harness,
       {
-        smol: ["openrouter/deepseek/deepseek-v4.1-flash"],
-        regular: ["openrouter/deepseek/deepseek-v4.1-flash"],
+        smol: RETIRED_FLASH,
+        regular: RETIRED_FLASH,
         smart: ["openrouter/deepseek/deepseek-v4-pro-0813"],
       },
     ]),

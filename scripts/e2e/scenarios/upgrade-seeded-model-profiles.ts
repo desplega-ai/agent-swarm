@@ -19,6 +19,7 @@ const TODAY: Record<string, string> = {
   "codex-ultra": "gpt-6.3-astra",
   "claude-managed-ultra": "claude-fable-5-2",
   "pi-smart": "openrouter/moonshotai/kimi-k3.1-pro",
+  "pi-regular": "openrouter/deepseek/deepseek-v4.1-flash-1214",
 };
 
 async function profile(api: ApiClient, name: string): Promise<Record<string, unknown>> {
@@ -103,6 +104,11 @@ export const upgradeSeededModelProfiles: Scenario = {
       );
       const set = (sql: string, name: string) =>
         expect(db.run(sql, [name]) === 1, `base fixture: no ${name} profile`);
+      // The seed a later release wrote than the base fixture's: a dated flash.
+      set(
+        "UPDATE model_profiles SET model = 'openrouter/deepseek/deepseek-v4.1-flash-1017' WHERE name = ?",
+        "pi-regular",
+      );
       set("UPDATE model_profiles SET effort = 'high' WHERE name = ?", "codex-ultra");
       set(
         `UPDATE model_profiles SET fallbacks = '["cursor-regular"]' WHERE name = ?`,
@@ -114,7 +120,7 @@ export const upgradeSeededModelProfiles: Scenario = {
     });
     const fixture = await ctx.startFixtureSut(edited.fixture);
     try {
-      for (const name of ["codex-smart", "claude-managed-ultra", "pi-smart"]) {
+      for (const name of ["codex-smart", "claude-managed-ultra", "pi-smart", "pi-regular"]) {
         const row = await profile(fixture.api, name);
         expect(
           row.model === TODAY[name] && row.effort === null,

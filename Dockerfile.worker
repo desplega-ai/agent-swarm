@@ -178,7 +178,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.354
+ARG CLAUDE_CODE_VERSION=2.1.355
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -905,8 +905,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.30.9), so none run as root.
-ARG QWEN_CODE_VERSION=0.30.9
+# scripts are not needed for ACP (verified on 0.31.0), so none run as root.
+ARG QWEN_CODE_VERSION=0.31.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -920,9 +920,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1797878088-g263bba
-ARG AMP_SHA512_AMD64=a6cc1689ac6285ebbe7f86e02fbff91fe0581bda7eace301172a47ad3f1344a9e944f0e601c3e8d6a90683b3ffd8c13f99568f147cabe09c81627c8a12b0da8f
-ARG AMP_SHA512_ARM64=97c6ea92435d264108ddc056492723256c4ad49071b94cb7df6ad876571b33e7ccaee91ab72f3a13cb698f2c37d8ab3dd27088814def901ffe6cf068c834dec0
+ARG AMP_VERSION=0.0.1797912038-g99059a
+ARG AMP_SHA512_AMD64=8c1b16ef2f3ef5d046ac01576df4c916bab634a1b2e6e838d7c54c70f95bf306338dd9d5282f925eb14e4314235300639fc5ecd4163b0cbfd67ab76f33336be5
+ARG AMP_SHA512_ARM64=8795484ba1710e51d8bafdded0f1d943d8ca5e14b3d485f4c186c9ef4b10d874c139254191bb0cb320656130a91fb41a3f89d89110058d193e4a82322285207d
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
