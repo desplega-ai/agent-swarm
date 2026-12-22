@@ -1,6 +1,6 @@
 {
   "repo": "desplega-ai/proxy",
-  "commit": "1f8ad3cedc22f159cfca9d799ec24121fc39cc7a",
+  "commit": "fa7056ad65cda0020c13e663f368e13240c6ec22",
   "files": {
     "types.gen.ts": "123b1fdd6f01471f3dc4b2ddd5a048612c203271de539d18ff487ac344d4cd17",
     "catalog.json": "a240c0957541b64e5e6d01c02c231247b4f85a15ee9aab3a371a6b2c2159db27",
