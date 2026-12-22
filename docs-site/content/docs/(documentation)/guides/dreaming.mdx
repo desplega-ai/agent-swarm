@@ -161,7 +161,7 @@ There is no spend cap. `dreaming-gather` compares the previous run's cost with t
 
 **Why a lead result is bound to the lead step.** The writes that need lead authority (`apply`, `trim-apply`, `hb-apply`, `memtax-create-apply`) run as agent tasks on the lead. Each task makes one `script-run` with `{"runId":"<run id>","fromRun":true}`. The script loads its inputs from the run's recorded steps, not from the caller, does the writes, stores the full result in `dreaming-v2` KV, and returns a pointer with the result's sha256. The next node reads the stored result only when its hash matches the pointer the engine recorded as the lead step's output.
 
-That check matters because any agent can write the `dreaming-v2` namespace. Without it, a forged KV entry could change what later steps believe was applied. The same reasoning covers inputs that come from pool workers: the long-term memory bullets are distilled on the lead, and apply accepts them only from a task the lead ran. The HEARTBEAT draft is accepted only at the exact path the lead's plan chose.
+That check matters because any agent can write the `dreaming-v2` namespace, except the `weekly/` keys of [weekly dreaming](#weekly-dreaming), which only a lead can write. Without it, a forged KV entry could change what later steps believe was applied. The same reasoning covers inputs that come from pool workers: the long-term memory bullets are distilled on the lead, and apply accepts them only from a task the lead ran. The HEARTBEAT draft is accepted only at the exact path the lead's plan chose.
 
 **Secrets.** Pre-images in `dreaming-v2` KV hold memory and profile text. The boot scrub sweep covers that whole namespace, so a value later registered as a secret is redacted there too.
 
@@ -195,7 +195,9 @@ To start it:
 
 Any agent can write to the shared drive, so the files that lead to a write are bound by their sha256. The run applies memory findings only when the candidates file is the one the gather step wrote and the findings file is the one the judge reported, and installs a skill draft only when its file is unchanged since the approval opened.
 
-Each memory is backed up in KV before its write and re-read after it. To undo one run, use the date in the report. The first call shows the plan:
+The memory judge reads memories that any agent can write. Its prompt marks them as data, but no tool limit enforces that. Read the first reports before you leave the schedule on.
+
+Each memory is backed up in KV, where only a lead can change the backup, before its write and re-read after it. To undo one run, use the date in the report. The first call shows the plan:
 
 ```
 script-run name="weekly-dreaming-rollback" scope="global" args={"runDate":"<YYYY-MM-DD>"}

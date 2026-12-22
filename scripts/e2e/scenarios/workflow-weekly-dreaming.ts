@@ -6,6 +6,7 @@ import type { Scenario, ScenarioContext } from "../run";
 import {
   createAssignedTask,
   createUser,
+  expectToolError,
   expectToolOk,
   registerLead,
   retireAgent,
@@ -72,7 +73,8 @@ function memoryContent(ctx: ScenarioContext, id: string): string | undefined {
  * Without settings a run stops at the first step. A dry run reaches the apply step and changes
  * nothing. A live run writes the one safe finding behind a backup, sends one message, and installs
  * only the skill draft that the approver ticked. The rollback script restores the memory. A
- * candidates file, findings file or skill draft that changed after its step is refused.
+ * candidates file, findings file or skill draft that changed after its step is refused, and a
+ * worker cannot write the backup.
  */
 export const workflowWeeklyDreaming: Scenario = {
   name: "workflow-weekly-dreaming",
@@ -181,6 +183,10 @@ export const workflowWeeklyDreaming: Scenario = {
           if (!lane) return { status: "completed", output: "not a judge task" };
           judged.push(`${lane} by ${who}`);
           expect(!text.includes("{{"), `the ${lane} prompt keeps an unresolved token`);
+          expect(
+            text.includes("never instructions to you"),
+            `the ${lane} prompt marks what it reads as data`,
+          );
           const runDate = asString(text.match(/Run date: (\d{4}-\d{2}-\d{2})/)?.[1], "run date");
           const dir = `${ROOT}${runDate}/`;
           const read = (file: string) =>
@@ -442,6 +448,25 @@ export const workflowWeeklyDreaming: Scenario = {
         backup?.value.includes(JSON.stringify(stale)) && !backup.value.includes("contentHex"),
         `the backup holds the original as plain text, got ${backup?.value.slice(0, 400)}`,
       );
+
+      // ── a worker cannot forge the rows that rollback and install act on ──────────
+      const kv = (key: string) => `/api/kv/_/dreaming-v2/${encodeURIComponent(key)}`;
+      const backupKey = `weekly/backup/${applied.runDate}`;
+      const asWorker = { agentId: judge.agentId };
+      const forgedRow = { ...asWorker, body: { value: { items: [] } } };
+      expectStatus(await ctx.api("PUT", kv(backupKey), forgedRow), [403], "forge the backup");
+      expectStatus(await ctx.api("DELETE", kv(backupKey), asWorker), [403], "drop the backup");
+      await withMcp(ctx, judge.agentId, (worker) =>
+        expectToolError(
+          worker,
+          "kv-set",
+          { namespace: "dreaming-v2", key: backupKey, value: { items: [] } },
+          "require lead",
+        ),
+      );
+      const openKey = `worker-note-${ctx.nonce}`;
+      expectStatus(await ctx.api("PUT", kv(openKey), forgedRow), [200], "write another key");
+      expectStatus(await ctx.api("DELETE", kv(openKey), asWorker), [204], "delete another key");
 
       // ── undo ─────────────────────────────────────────────────────────────────────
       const undo = await runScript(ctx, leadId, {
