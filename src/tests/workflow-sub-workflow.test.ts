@@ -202,34 +202,6 @@ describe("sub-workflow node", () => {
     expect(step?.error).toContain("failed");
   });
 
-  test("a failed linear child cannot route its parent to success", async () => {
-    const match = instantChild.nodes[0]!;
-    const child = await makeWorkflow({
-      nodes: [
-        { ...match, id: "start", next: "prepare" },
-        { ...match, id: "prepare", next: "check" },
-        {
-          ...match,
-          validation: {
-            executor: "property-match",
-            config: { conditions: [{ field: "check.passed", op: "eq", value: false }] },
-            mustPass: true,
-          },
-        },
-      ],
-    });
-    const parent = await makeWorkflow({
-      nodes: [
-        { ...parentOf(child.id).nodes[0]!, next: { success: "publish" } },
-        { ...match, id: "publish" },
-      ],
-    });
-
-    const runId = await startWorkflowExecution(parent, {}, registry);
-    expect((await waitForRun(runId, isDone)).status).toBe("failed");
-    expect((await getWorkflowRunStepsByRunId(runId)).map((s) => s.nodeId)).toEqual(["child"]);
-  });
-
   test("parent waits for an async child and resumes when it completes", async () => {
     const child = await makeWorkflow(waitingChild);
     const parent = await makeWorkflow(parentOf(child.id));

@@ -178,32 +178,29 @@ export const workflowEngineControl: Scenario = {
       const failFastRun = await triggerWorkflow(ctx, failFastId, { items }, { agentId: workerId });
 
       const childFailId = await make("ctl-child-fail", { nodes: [bash("boom", "exit 7")] });
-      const subFailId = await make("ctl-sub-fail", {
+      const parentOf = (workflowId: string, next: WorkflowNodeDef["next"]): WorkflowDef => ({
         nodes: [
-          {
-            id: "sub",
-            type: "sub-workflow",
-            config: { workflowId: childFailId, inputs: {} },
-            next: "after",
-          },
+          { id: "sub", type: "sub-workflow", config: { workflowId, inputs: {} }, next },
           bash("after", "echo never"),
         ],
       });
+      const subFailId = await make("ctl-sub-fail", parentOf(childFailId, "after"));
       const subFailRun = await triggerWorkflow(ctx, subFailId, {}, { agentId: workerId });
 
       // ── synchronous failure shapes ──────────────────────────────────────────
+      const failingCheck = bash("a", `echo '{"x":1}'`, "z", {
+        validation: {
+          executor: "validate",
+          config: { targetNodeId: "a", schema: { type: "object", required: ["y"] } },
+          mustPass: true,
+        },
+      });
       const mustPassId = await make("ctl-mustpass", {
         nodes: [
           // A successful intermediate step is still on the only path to the failed check.
           bash("start", "echo start", "prep"),
           bash("prep", "echo prepared", "a"),
-          bash("a", `echo '{"x":1}'`, "z", {
-            validation: {
-              executor: "validate",
-              config: { targetNodeId: "a", schema: { type: "object", required: ["y"] } },
-              mustPass: true,
-            },
-          }),
+          failingCheck,
           bash("z", "echo z"),
         ],
       });
@@ -225,6 +222,47 @@ export const workflowEngineControl: Scenario = {
         "a failed mustPass validation stops the branch",
       );
       expect(String(mustPass.run.error).includes("Failed nodes: a"), "run error names the node");
+
+      const parentId = await make(
+        "ctl-mustpass-parent",
+        parentOf(mustPassId, { success: "after" }),
+      );
+      const parentRun = await triggerWorkflow(ctx, parentId, {}, { agentId: workerId });
+      const parent = await waitForRun(ctx, parentRun.runId, ["failed", "completed"]);
+      expect(
+        parent.run.status === "failed" &&
+          stepOf(parent, "sub").status === "failed" &&
+          !hasStep(parent, "after"),
+        `failed mandatory check in the child must stop the parent, got ${parent.run.status}`,
+      );
+
+      // The sibling finishes on its unmapped false port, so this is a partial failure.
+      const partialId = await make("ctl-mustpass-sibling", {
+        nodes: [
+          bash("start", "echo start", ["a", "choose"]),
+          failingCheck,
+          bash("z", "echo z"),
+          {
+            id: "choose",
+            type: "property-match",
+            config: { conditions: [{ field: "start.stdout", op: "eq", value: "other" }] },
+            next: { true: "unused" },
+          },
+          bash("unused", "echo never"),
+        ],
+      });
+      const partialRun = await triggerWorkflow(ctx, partialId, {}, { agentId: workerId });
+      const partial = await waitForRun(ctx, partialRun.runId, ["completed", "failed"]);
+      expect(
+        outputOf(partial, "choose").passed === false && !hasStep(partial, "unused"),
+        "the sibling ends without routing a successor",
+      );
+      expect(
+        partial.run.status === "completed" &&
+          String(partial.run.error).includes("Partial failure: nodes [a]") &&
+          !hasStep(partial, "z"),
+        `expected partial failure for a, got ${partial.run.status} (${partial.run.error})`,
+      );
 
       const timeoutId = await make("ctl-timeout", {
         nodes: [
