@@ -71,10 +71,16 @@ export const RETIRED_TIER_SEEDS: Partial<
         smol: RETIRED_FLASH,
         regular: RETIRED_FLASH,
         smart: ["openrouter/deepseek/deepseek-v4-pro-0813"],
+        ultra: ["openrouter/anthropic/claude-opus-5.5"],
       },
     ]),
   ),
-  cursor: { smol: ["gpt-5.4-mini"] },
+  cursor: {
+    smol: ["gpt-5.4-mini"],
+    regular: ["claude-sonnet-5-5"],
+    smart: ["claude-opus-5-5"],
+    ultra: ["claude-fable-5-1"],
+  },
   grok: { smol: ["grok-build-0.1"] },
 };
 

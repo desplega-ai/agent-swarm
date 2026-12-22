@@ -37,4 +37,30 @@ describe("parseSkillContent", () => {
       'Skill frontmatter is missing required field: "name"',
     );
   });
+
+  test("ignores --- unless it is alone on its own delimiter line", () => {
+    expect(
+      parseSkillContent("---\nname: foo---bar\ndescription: Compare A --- B\n---\nBody\n"),
+    ).toMatchObject({ name: "foo---bar", description: "Compare A --- B", body: "Body" });
+
+    expect(
+      parseSkillContent('---\nname: quoted\ndescription: "Compare A --- B"\n---\nBody\n'),
+    ).toMatchObject({ name: "quoted", description: "Compare A --- B", body: "Body" });
+
+    expect(
+      parseSkillContent("---\nname: block\ndescription: |\n  Line 1\n  ---\n  Line 2\n---\nBody\n"),
+    ).toMatchObject({ name: "block", description: "Line 1\n---\nLine 2\n", body: "Body" });
+
+    expect(
+      parseSkillContent("---\nname: body-hr\ndescription: ok\n---\nPart 1\n---\nPart 2\n"),
+    ).toMatchObject({ name: "body-hr", description: "ok", body: "Part 1\n---\nPart 2" });
+
+    expect(() => parseSkillContent("---\nname: bad-close\ndescription: ok\n----\nBody\n")).toThrow(
+      "unterminated frontmatter",
+    );
+
+    expect(() => parseSkillContent("---bad-open\nname: s\ndescription: ok\n---\nBody\n")).toThrow(
+      "No frontmatter found",
+    );
+  });
 });

@@ -258,7 +258,7 @@ describe("Model Control - Priority Resolution Logic", () => {
       "openrouter/moonshotai/kimi-k3.1-pro",
     );
     expect(resolveModelTier({ tier: "ultra", harnessProvider: "pi" })).toBe(
-      "openrouter/anthropic/claude-opus-5.5",
+      "openrouter/anthropic/claude-opus-5.6",
     );
   });
 

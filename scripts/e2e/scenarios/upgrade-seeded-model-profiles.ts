@@ -20,6 +20,10 @@ const TODAY: Record<string, string> = {
   "claude-managed-ultra": "claude-fable-5-2",
   "pi-smart": "openrouter/moonshotai/kimi-k3.1-pro",
   "pi-regular": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  "pi-ultra": "openrouter/anthropic/claude-opus-5.6",
+  "cursor-regular": "claude-sonnet-5-6",
+  "cursor-smart": "claude-opus-5-6",
+  "cursor-ultra": "claude-fable-5-2",
 };
 
 async function profile(api: ApiClient, name: string): Promise<Record<string, unknown>> {
@@ -120,7 +124,16 @@ export const upgradeSeededModelProfiles: Scenario = {
     });
     const fixture = await ctx.startFixtureSut(edited.fixture);
     try {
-      for (const name of ["codex-smart", "claude-managed-ultra", "pi-smart", "pi-regular"]) {
+      for (const name of [
+        "codex-smart",
+        "claude-managed-ultra",
+        "pi-smart",
+        "pi-regular",
+        "pi-ultra",
+        "cursor-regular",
+        "cursor-smart",
+        "cursor-ultra",
+      ]) {
         const row = await profile(fixture.api, name);
         expect(
           row.model === TODAY[name] && row.effort === null,

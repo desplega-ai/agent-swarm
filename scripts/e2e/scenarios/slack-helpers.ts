@@ -2,14 +2,23 @@ import type { SlackMessage } from "@desplega.ai/slack-mock";
 import { sql } from "../db";
 import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { ScenarioContext } from "../run";
+import { retireAgent } from "./core-helpers";
 
+let lastLead: { baseUrl: string; id: string } | undefined;
+
+/**
+ * Register the scenario's lead and close the one the last scenario left online: a Slack ask goes
+ * to the first live lead by name, so a leftover could take this scenario's asks.
+ */
 export async function registerLead(ctx: ScenarioContext, name: string): Promise<string> {
+  if (lastLead?.baseUrl === ctx.baseUrl) await retireAgent(ctx, lastLead.id);
   const response = await ctx.api("POST", "/api/agents", {
     body: { name, isLead: true },
   });
   expectStatus(response, [201], `register ${name}`);
   const leadId = asRecord(response.json).id;
   expect(typeof leadId === "string", `Registered agent ${name} has no id`);
+  lastLead = { baseUrl: ctx.baseUrl, id: leadId };
   return leadId;
 }
 

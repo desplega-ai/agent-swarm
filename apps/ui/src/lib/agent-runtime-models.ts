@@ -306,9 +306,9 @@ export const LOCAL_HARNESSES: LocalHarnessProvider[] = [
  */
 export const CURSOR_MODELS = [
   "composer-2.5",
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
-  "claude-fable-5-1",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+  "claude-fable-5-2",
   "claude-haiku-4-5",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
@@ -477,7 +477,7 @@ const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   // The dsh regular-tier default (DEFAULT_MODEL_TIER_MAP.dsh in src/types.ts).
   dsh: "openrouter/deepseek/deepseek-v4.1-flash-1214",
   // The cursor regular-tier default (DEFAULT_MODEL_TIER_MAP.cursor in src/types.ts).
-  cursor: "claude-sonnet-5-5",
+  cursor: "claude-sonnet-5-6",
   // `low` is Amp's cheapest mode; the regular tier (`medium`) runs an Opus-class model.
   amp: "low",
   // The grok regular-tier default (DEFAULT_MODEL_TIER_MAP.grok in src/types.ts).

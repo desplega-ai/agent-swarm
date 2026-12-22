@@ -48,14 +48,6 @@ type DailyPoint = {
   backfilled: boolean;
 };
 
-function rowsToObjects(res: any): any[] {
-  const p = res?.data ?? res;
-  const cols: string[] = p?.columns ?? [];
-  return (p?.rows ?? []).map((r: any) =>
-    Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r,
-  );
-}
-
 function pct(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 1000) / 10 : 0;
 }
@@ -67,6 +59,44 @@ function round2(n: number): number {
 function esc(value: unknown): string {
   const s = typeof value === "string" ? value : value == null ? "" : JSON.stringify(value);
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Follow-up tasks created in (from, to], and how many of them retrieved a useful memory
+ * from an earlier task in the same chain. One row, so the db_query row cap cannot cut it.
+ * SQLite binds $N by first appearance in the text, so keep $1, $2, $3 in that order.
+ */
+async function axis1Counts(
+  ctx: any,
+  from: string,
+  to: string,
+  usefulnessThreshold: number,
+): Promise<{ total: number; hits: number }> {
+  const [row] = await ctx.db.query(
+    `SELECT count(*) AS total,
+            sum(CASE WHEN EXISTS (
+              SELECT 1 FROM memory_retrieval mr
+              JOIN agent_memory m ON mr."memoryId" = m.id
+              JOIN agent_tasks src ON m."sourceTaskId" = src.id
+              WHERE mr."taskId" = t.id
+                AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
+                AND m.alpha / nullif(m.alpha + m.beta, 0) > $1
+                AND src."contextKey" = t."contextKey"
+                AND src."createdAt" < t."createdAt"
+            ) THEN 1 ELSE 0 END) AS hits
+     FROM agent_tasks t
+     WHERE t."contextKey" IS NOT NULL
+       AND t.status = 'completed'
+       AND t."createdAt" > $2 AND t."createdAt" <= $3
+       AND EXISTS (
+         SELECT 1 FROM agent_tasks prior
+         WHERE prior."contextKey" = t."contextKey"
+           AND prior.id != t.id
+           AND prior."createdAt" < t."createdAt"
+       )`,
+    [usefulnessThreshold, from, to],
+  );
+  return { total: Number(row.total), hits: Number(row.hits ?? 0) };
 }
 
 async function computeBackfillPoint(
@@ -84,63 +114,23 @@ async function computeBackfillPoint(
   const w = new Date(refMs - days * 86_400_000).toISOString();
   const freshW = new Date(refMs - freshDays * 86_400_000).toISOString();
 
-  const axis1TotalRows = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT count(*) AS cnt FROM agent_tasks t
-            WHERE t."contextKey" IS NOT NULL AND t.status = 'completed'
-              AND t."createdAt" > $1 AND t."createdAt" <= $2
-              AND EXISTS (
-                SELECT 1 FROM agent_tasks p
-                WHERE p."contextKey" = t."contextKey" AND p.id != t.id AND p."createdAt" < t."createdAt"
-              )`,
-      params: [w, ref],
-    }),
-  );
-  const a1Total = Number(axis1TotalRows[0]?.cnt ?? 0);
+  const axis1 = await axis1Counts(ctx, w, ref, usefulnessThreshold);
 
-  let a1Hits = 0;
-  if (a1Total > 0) {
-    const axis1HitRows = rowsToObjects(
-      await ctx.swarm.db_query({
-        sql: `SELECT count(DISTINCT mr."taskId") AS cnt FROM memory_retrieval mr
-              JOIN agent_memory m ON mr."memoryId" = m.id
-              JOIN agent_tasks ct ON mr."taskId" = ct.id
-              WHERE ct."contextKey" IS NOT NULL AND ct.status = 'completed'
-                AND ct."createdAt" > $1 AND ct."createdAt" <= $2
-                AND m."sourceTaskId" IS NOT NULL
-                AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
-                AND m.alpha / nullif(m.alpha + m.beta, 0) > $3
-                AND EXISTS (
-                  SELECT 1 FROM agent_tasks p
-                  WHERE p."contextKey" = ct."contextKey" AND p.id = m."sourceTaskId" AND p."createdAt" < ct."createdAt"
-                )
-                AND EXISTS (
-                  SELECT 1 FROM agent_tasks e
-                  WHERE e."contextKey" = ct."contextKey" AND e.id != ct.id AND e."createdAt" < ct."createdAt"
-                )`,
-        params: [w, ref, usefulnessThreshold],
-      }),
-    );
-    a1Hits = Number(axis1HitRows[0]?.cnt ?? 0);
-  }
-
-  const axis3Rows = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT
-              CASE
-                WHEN m."createdAt" > $1 THEN 'fresh'
-                WHEN m."expiresAt" IS NOT NULL AND m."expiresAt" < $2 THEN 'expired'
-                ELSE 'other'
-              END AS bucket,
-              count(DISTINCT mr."memoryId") AS "uniqueMemories"
-            FROM memory_retrieval mr
-            JOIN agent_memory m ON mr."memoryId" = m.id
-            WHERE mr."retrievedAt" > $3 AND mr."retrievedAt" <= $2
-              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
-            GROUP BY bucket
-            ORDER BY bucket`,
-      params: [freshW, ref, w],
-    }),
+  const axis3Rows = await ctx.db.query(
+    `SELECT
+       CASE
+         WHEN m."createdAt" > $1 THEN 'fresh'
+         WHEN m."expiresAt" IS NOT NULL AND m."expiresAt" < $2 THEN 'expired'
+         ELSE 'other'
+       END AS bucket,
+       count(DISTINCT mr."memoryId") AS "uniqueMemories"
+     FROM memory_retrieval mr
+     JOIN agent_memory m ON mr."memoryId" = m.id
+     WHERE mr."retrievedAt" > $3 AND mr."retrievedAt" <= $2
+       AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
+     GROUP BY bucket
+     ORDER BY bucket`,
+    [freshW, ref, w],
   );
 
   let totalRetrieved = 0;
@@ -153,25 +143,23 @@ async function computeBackfillPoint(
     if (r.bucket === "expired") expiredMem = n;
   }
 
-  const storeRows = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT
-              count(*) AS total,
-              sum(CASE WHEN "expiresAt" IS NULL OR "expiresAt" > $1 THEN 1 ELSE 0 END) AS searchable,
-              sum(CASE WHEN "expiresAt" IS NOT NULL AND "expiresAt" <= $1 THEN 1 ELSE 0 END) AS expired
-            FROM agent_memory
-            WHERE "createdAt" <= $1
-              AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`,
-      params: [ref],
-    }),
+  const storeRows = await ctx.db.query(
+    `SELECT
+       count(*) AS total,
+       sum(CASE WHEN "expiresAt" IS NULL OR "expiresAt" > $1 THEN 1 ELSE 0 END) AS searchable,
+       sum(CASE WHEN "expiresAt" IS NOT NULL AND "expiresAt" <= $1 THEN 1 ELSE 0 END) AS expired
+     FROM agent_memory
+     WHERE "createdAt" <= $1
+       AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`,
+    [ref],
   );
   const store = storeRows[0] ?? {};
 
   return {
     date: refDate,
-    axis1Score: pct(a1Hits, a1Total),
-    axis1Total: a1Total,
-    axis1Hits: a1Hits,
+    axis1Score: pct(axis1.hits, axis1.total),
+    axis1Total: axis1.total,
+    axis1Hits: axis1.hits,
     axis2AvgUsefulness: null,
     axis2Retrievals: null,
     axis2PrefCount: null,
@@ -225,134 +213,76 @@ export default async function memoryEval(args: any, ctx: any) {
   const nowMs = Date.parse(now);
   const w = new Date(nowMs - days * 86_400_000).toISOString();
 
-  const axis1FollowUps = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT t.id AS "taskId", t."contextKey"
-            FROM agent_tasks t
-            WHERE t."contextKey" IS NOT NULL
-              AND t.status = 'completed'
-              AND t."createdAt" > $1
-              AND EXISTS (
-                SELECT 1 FROM agent_tasks prior
-                WHERE prior."contextKey" = t."contextKey"
-                  AND prior.id != t.id
-                  AND prior."createdAt" < t."createdAt"
-              )`,
-      params: [w],
-    }),
-  );
-
-  let axis1HitCount = 0;
-  const axis1Total = axis1FollowUps.length;
-
-  if (axis1Total > 0) {
-    const axis1Hits = rowsToObjects(
-      await ctx.swarm.db_query({
-        sql: `SELECT DISTINCT mr."taskId"
-              FROM memory_retrieval mr
-              JOIN agent_memory m ON mr."memoryId" = m.id
-              JOIN agent_tasks current_task ON mr."taskId" = current_task.id
-              WHERE current_task."contextKey" IS NOT NULL
-                AND current_task.status = 'completed'
-                AND current_task."createdAt" > $1
-                AND m."sourceTaskId" IS NOT NULL
-                AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
-                AND m.alpha / nullif(m.alpha + m.beta, 0) > $2
-                AND EXISTS (
-                  SELECT 1 FROM agent_tasks prior
-                  WHERE prior."contextKey" = current_task."contextKey"
-                    AND prior.id = m."sourceTaskId"
-                    AND prior."createdAt" < current_task."createdAt"
-                )
-                AND EXISTS (
-                  SELECT 1 FROM agent_tasks earlier
-                  WHERE earlier."contextKey" = current_task."contextKey"
-                    AND earlier.id != current_task.id
-                    AND earlier."createdAt" < current_task."createdAt"
-                )`,
-        params: [w, usefulnessThreshold],
-      }),
-    );
-    axis1HitCount = axis1Hits.length;
-  }
+  const axis1 = await axis1Counts(ctx, w, now, usefulnessThreshold);
 
   report.axis1 = {
     name: "Carry-forward context",
     description:
       "Fraction of contextKey-chained follow-up tasks that retrieve ≥1 useful memory from a prior task in the same chain.",
-    followUpTasks: axis1Total,
-    tasksWithUsefulCarryForward: axis1HitCount,
-    score: pct(axis1HitCount, axis1Total),
+    followUpTasks: axis1.total,
+    tasksWithUsefulCarryForward: axis1.hits,
+    score: pct(axis1.hits, axis1.total),
     softTarget: 60,
     unit: "%",
   };
 
   // ─── Axis 2: Follow preferences & constraints ───────────────────────
 
-  const prefMemories = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT id, name, "sourcePath", alpha, beta, "accessCount",
-                   CASE WHEN (alpha + beta) > 0 THEN round(CAST(alpha / (alpha + beta) AS numeric), 4) ELSE 0.5 END AS usefulness
-            FROM agent_memory
-            WHERE source = 'file_index'
-              AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
-              AND ("sourcePath" LIKE '%CLAUDE.md'
-                OR "sourcePath" LIKE '%IDENTITY.md'
-                OR "sourcePath" LIKE '%SOUL.md'
-                OR "sourcePath" LIKE '%TOOLS.md')
-            ORDER BY id`,
-    }),
+  const [pref] = await ctx.db.query(
+    `SELECT count(*) AS total,
+            sum(CASE WHEN "accessCount" > 0 THEN 1 ELSE 0 END) AS accessed,
+            sum("accessCount") AS "totalAccess",
+            avg(CASE WHEN (alpha + beta) > 0 THEN alpha / (alpha + beta) ELSE 0.5 END) AS "avgUsefulness"
+     FROM agent_memory
+     WHERE source = 'file_index'
+       AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
+       AND ("sourcePath" LIKE '%CLAUDE.md'
+         OR "sourcePath" LIKE '%IDENTITY.md'
+         OR "sourcePath" LIKE '%SOUL.md'
+         OR "sourcePath" LIKE '%TOOLS.md')`,
   );
 
-  const prefTotal = prefMemories.length;
-  const prefWithAccess = prefMemories.filter((m: any) => (m.accessCount ?? 0) > 0).length;
-  const prefUsefulnessValues = prefMemories.map((m: any) => Number(m.usefulness ?? 0.5));
-  const prefAvgUsefulness =
-    prefUsefulnessValues.length > 0
-      ? round2(prefUsefulnessValues.reduce((s: number, v: number) => s + v, 0) / prefUsefulnessValues.length)
-      : 0;
-  const prefTotalAccess = prefMemories.reduce((s: number, m: any) => s + (m.accessCount ?? 0), 0);
+  const prefTotal = Number(pref.total);
+  const prefWithAccess = Number(pref.accessed ?? 0);
+  const prefAvgUsefulness = round2(Number(pref.avgUsefulness ?? 0));
+  const prefTotalAccess = Number(pref.totalAccess ?? 0);
 
-  const prefRatings = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT mr.source AS "raterSource", count(*) AS cnt,
-                   round(CAST(avg(mr.signal) AS numeric), 4) AS "avgSignal"
-            FROM memory_rating mr
-            JOIN agent_memory m ON mr."memoryId" = m.id
-            WHERE m.source = 'file_index'
-              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
-              AND (m."sourcePath" LIKE '%CLAUDE.md'
-                OR m."sourcePath" LIKE '%IDENTITY.md'
-                OR m."sourcePath" LIKE '%SOUL.md'
-                OR m."sourcePath" LIKE '%TOOLS.md')
-            GROUP BY mr.source
-            ORDER BY mr.source`,
-    }),
+  const prefRatings = await ctx.db.query(
+    `SELECT mr.source AS "raterSource", count(*) AS cnt,
+            round(CAST(avg(mr.signal) AS numeric), 4) AS "avgSignal"
+     FROM memory_rating mr
+     JOIN agent_memory m ON mr."memoryId" = m.id
+     WHERE m.source = 'file_index'
+       AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
+       AND (m."sourcePath" LIKE '%CLAUDE.md'
+         OR m."sourcePath" LIKE '%IDENTITY.md'
+         OR m."sourcePath" LIKE '%SOUL.md'
+         OR m."sourcePath" LIKE '%TOOLS.md')
+     GROUP BY mr.source
+     ORDER BY mr.source`,
   );
 
-  const prefByPath = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT
-              CASE
-                WHEN "sourcePath" LIKE '%CLAUDE.md' THEN 'CLAUDE.md'
-                WHEN "sourcePath" LIKE '%IDENTITY.md' THEN 'IDENTITY.md'
-                WHEN "sourcePath" LIKE '%SOUL.md' THEN 'SOUL.md'
-                WHEN "sourcePath" LIKE '%TOOLS.md' THEN 'TOOLS.md'
-                ELSE 'other'
-              END AS "fileType",
-              count(*) AS cnt,
-              sum("accessCount") AS "totalAccess",
-              round(CAST(avg(CASE WHEN (alpha + beta) > 0 THEN alpha / (alpha + beta) ELSE 0.5 END) AS numeric), 4) AS "avgUsefulness"
-            FROM agent_memory
-            WHERE source = 'file_index'
-              AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
-              AND ("sourcePath" LIKE '%CLAUDE.md'
-                OR "sourcePath" LIKE '%IDENTITY.md'
-                OR "sourcePath" LIKE '%SOUL.md'
-                OR "sourcePath" LIKE '%TOOLS.md')
-            GROUP BY "fileType"
-            ORDER BY "fileType"`,
-    }),
+  const prefByPath = await ctx.db.query(
+    `SELECT
+       CASE
+         WHEN "sourcePath" LIKE '%CLAUDE.md' THEN 'CLAUDE.md'
+         WHEN "sourcePath" LIKE '%IDENTITY.md' THEN 'IDENTITY.md'
+         WHEN "sourcePath" LIKE '%SOUL.md' THEN 'SOUL.md'
+         WHEN "sourcePath" LIKE '%TOOLS.md' THEN 'TOOLS.md'
+         ELSE 'other'
+       END AS "fileType",
+       count(*) AS cnt,
+       sum("accessCount") AS "totalAccess",
+       round(CAST(avg(CASE WHEN (alpha + beta) > 0 THEN alpha / (alpha + beta) ELSE 0.5 END) AS numeric), 4) AS "avgUsefulness"
+     FROM agent_memory
+     WHERE source = 'file_index'
+       AND substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'
+       AND ("sourcePath" LIKE '%CLAUDE.md'
+         OR "sourcePath" LIKE '%IDENTITY.md'
+         OR "sourcePath" LIKE '%SOUL.md'
+         OR "sourcePath" LIKE '%TOOLS.md')
+     GROUP BY "fileType"
+     ORDER BY "fileType"`,
   );
 
   report.axis2 = {
@@ -383,26 +313,24 @@ export default async function memoryEval(args: any, ctx: any) {
 
   const freshW = new Date(nowMs - freshDays * 86_400_000).toISOString();
 
-  const axis3Buckets = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT
-              CASE
-                WHEN m."createdAt" > $1 THEN 'fresh'
-                WHEN m."expiresAt" IS NOT NULL AND m."expiresAt" < $2 THEN 'expired'
-                WHEN m."accessedAt" < $1 AND m."accessCount" > 0 THEN 'aging'
-                WHEN m."accessCount" = 0 AND m."createdAt" < $1 THEN 'stranded'
-                ELSE 'aging'
-              END AS bucket,
-              count(DISTINCT mr."memoryId") AS "uniqueMemories",
-              count(*) AS retrievals
-            FROM memory_retrieval mr
-            JOIN agent_memory m ON mr."memoryId" = m.id
-            WHERE mr."retrievedAt" > $3
-              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
-            GROUP BY bucket
-            ORDER BY bucket`,
-      params: [freshW, now, w],
-    }),
+  const axis3Buckets = await ctx.db.query(
+    `SELECT
+       CASE
+         WHEN m."createdAt" > $1 THEN 'fresh'
+         WHEN m."expiresAt" IS NOT NULL AND m."expiresAt" < $2 THEN 'expired'
+         WHEN m."accessedAt" < $1 AND m."accessCount" > 0 THEN 'aging'
+         WHEN m."accessCount" = 0 AND m."createdAt" < $1 THEN 'stranded'
+         ELSE 'aging'
+       END AS bucket,
+       count(DISTINCT mr."memoryId") AS "uniqueMemories",
+       count(*) AS retrievals
+     FROM memory_retrieval mr
+     JOIN agent_memory m ON mr."memoryId" = m.id
+     WHERE mr."retrievedAt" > $3
+       AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
+     GROUP BY bucket
+     ORDER BY bucket`,
+    [freshW, now, w],
   );
 
   const bucketMap: Record<string, { uniqueMemories: number; retrievals: number }> = {};
@@ -419,17 +347,15 @@ export default async function memoryEval(args: any, ctx: any) {
   const freshMem = bucketMap.fresh?.uniqueMemories ?? 0;
   const freshScore = pct(freshMem, totalRetrievedMemories);
 
-  const staleRefCount = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT count(DISTINCT mr."memoryId") AS cnt
-            FROM memory_retrieval mr
-            JOIN agent_memory m ON mr."memoryId" = m.id
-            WHERE mr."retrievedAt" > $1
-              AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
-              AND m."expiresAt" IS NOT NULL
-              AND m."expiresAt" < $2`,
-      params: [w, now],
-    }),
+  const staleRefCount = await ctx.db.query(
+    `SELECT count(DISTINCT mr."memoryId") AS cnt
+     FROM memory_retrieval mr
+     JOIN agent_memory m ON mr."memoryId" = m.id
+     WHERE mr."retrievedAt" > $1
+       AND substr(COALESCE(m."agentId", ''), 1, 10) <> 'extension:'
+       AND m."expiresAt" IS NOT NULL
+       AND m."expiresAt" < $2`,
+    [w, now],
   );
 
   report.axis3 = {
@@ -474,15 +400,13 @@ export default async function memoryEval(args: any, ctx: any) {
 
   // ─── Store totals ────────────────────────────────────────────────────
 
-  const totalMemoryRows = rowsToObjects(
-    await ctx.swarm.db_query({
-      sql: `SELECT count(*) AS total,
-                   sum(CASE WHEN "accessCount" > 0 THEN 1 ELSE 0 END) AS accessed,
-                   sum(CASE WHEN "expiresAt" IS NOT NULL AND "expiresAt" < $1 THEN 1 ELSE 0 END) AS expired
-            FROM agent_memory
-            WHERE substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`,
-      params: [now],
-    }),
+  const totalMemoryRows = await ctx.db.query(
+    `SELECT count(*) AS total,
+            sum(CASE WHEN "accessCount" > 0 THEN 1 ELSE 0 END) AS accessed,
+            sum(CASE WHEN "expiresAt" IS NOT NULL AND "expiresAt" < $1 THEN 1 ELSE 0 END) AS expired
+     FROM agent_memory
+     WHERE substr(COALESCE("agentId", ''), 1, 10) <> 'extension:'`,
+    [now],
   );
 
   const storeTotals = totalMemoryRows[0] ?? {};
@@ -521,12 +445,7 @@ export default async function memoryEval(args: any, ctx: any) {
       if (!existingDates.has(dateStr)) toBackfill.push(dateStr);
     }
     for (const dateStr of toBackfill) {
-      try {
-        const pt = await computeBackfillPoint(ctx, dateStr, days, freshDays, usefulnessThreshold);
-        history.push(pt);
-      } catch (_e) {
-        // skip dates that fail
-      }
+      history.push(await computeBackfillPoint(ctx, dateStr, days, freshDays, usefulnessThreshold));
     }
   }
 

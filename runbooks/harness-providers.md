@@ -447,7 +447,7 @@ estimate.
 Set `HARNESS_PROVIDER=dsh` and `OPENROUTER_API_KEY` in the worker environment or
 agent-scoped config. This runs DeepSeek's own harness with the same defaults as
 pi: smol/regular `openrouter/deepseek/deepseek-v4.1-flash-1214`, smart
-`openrouter/moonshotai/kimi-k3.1-pro`, ultra `openrouter/anthropic/claude-opus-5.5`.
+`openrouter/moonshotai/kimi-k3.1-pro`, ultra `openrouter/anthropic/claude-opus-5.6`.
 
 Routing follows the model prefix, even when both keys are available:
 `MODEL_OVERRIDE=openrouter/<model-id>` uses the bundled `llm-pi-ai` adapter with
@@ -531,8 +531,8 @@ hosted models and bills the key's Cursor plan.
 
 - **Models.** `model` is a bare Cursor model id from `Cursor.models.list()`
   (account-specific, so the swarm does not validate it against the catalog).
-  Tiers: smol `gpt-5.6-luna`, regular `claude-sonnet-5-5`, smart
-  `claude-opus-5-5`, ultra `claude-fable-5-1`. Aliases (`sonnet-4.6`) resolve
+  Tiers: smol `gpt-5.6-luna`, regular `claude-sonnet-5-6`, smart
+  `claude-opus-5-6`, ultra `claude-fable-5-2`. Aliases (`sonnet-4.6`) resolve
   through the live model list.
 - **Reasoning effort.** Each Cursor model names its own effort parameter
   (`reasoning`, `reasoning_effort` or `effort`) and values. The adapter writes

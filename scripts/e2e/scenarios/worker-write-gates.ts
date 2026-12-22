@@ -3,12 +3,12 @@ import type { Scenario, ScenarioContext } from "../run";
 import {
   claimTask,
   createAssignedTask,
-  createUser,
   expectToolOk,
   registerLead,
   registerWorker,
   retireAgent,
 } from "./core-helpers";
+import { adminToken } from "./extension-helpers";
 
 async function checkLeadDeferrals(ctx: ScenarioContext, lead: string, worker: string) {
   const leadMcp = await ctx.connectMcp(lead);
@@ -174,12 +174,7 @@ export const workerWriteGates: Scenario = {
     const wf = await make("/api/workflows", workflow);
     const sc = await make("/api/schedules", schedule);
     const other = await registerWorker(ctx, "other-write-worker");
-    const admin = await createUser(ctx, "write-settings-admin");
-    const token = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
-      body: { label: "worker write restrictions" },
-    });
-    expectStatus(token, [200], "mint configuration admin token");
-    const apiKey = asString(asRecord(token.json).plaintext, "admin token");
+    const { token: apiKey } = await adminToken(ctx.api, `write-settings-admin ${ctx.nonce}`);
     const key = "RESTRICT_WORKER_WRITES";
     const setRestriction = async (restricted: boolean) => {
       const write = await ctx.api("PUT", "/api/config", {

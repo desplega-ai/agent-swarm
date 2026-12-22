@@ -81,6 +81,14 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       expected: [`<${ref}|[1]> Release evidence`, `📚 <${ref}|Background>`],
     },
     {
+      // A marker in code is text: it needs no entry and stays in the outcome.
+      name: "code-span",
+      citations: [citation],
+      count: 1,
+      summary: "Sources use `[citation:9]` (code-span).",
+      expected: ["`[citation:9]`", `<${ref}|[1]> Release evidence`],
+    },
+    {
       name: "refused",
       citations: [citation, { ...background, general: undefined }],
       count: 2,
