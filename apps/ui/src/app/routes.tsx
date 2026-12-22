@@ -48,7 +48,6 @@ import { SectionRoute } from "@/components/layout/section-route";
 import { LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import { lazyRoute } from "@/components/shared/app-update-prompt";
 import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
-import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { SettingsLayout } from "@/pages/settings/settings-layout";
 import { UsageLayout } from "@/pages/usage/usage-layout";
 // Relative, not `@/`: `routes.test.ts` loads this file under `bun test`.
@@ -63,6 +62,7 @@ import {
   INTEGRATIONS,
   type IntegrationCategory,
 } from "../lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "../lib/marketplace-name";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
 import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
 import { ADMIN_ONLY_PAGE } from "../lib/use-can";
