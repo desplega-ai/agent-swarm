@@ -15,6 +15,9 @@ export interface ParsedSkill {
   body: string;
 }
 
+const FRONTMATTER_OPEN = /^---[ \t]*(?:\r?\n|$)/;
+const FRONTMATTER_CLOSE = /^---[ \t]*(?:\r?\n|$)/m;
+
 /**
  * Parse SKILL.md content into structured metadata + body.
  * Frontmatter is delimited by `---` lines at the start.
@@ -22,17 +25,19 @@ export interface ParsedSkill {
 export function parseSkillContent(content: string): ParsedSkill {
   const trimmed = content.trim();
 
-  if (!trimmed.startsWith("---")) {
+  const openMatch = FRONTMATTER_OPEN.exec(trimmed);
+  if (!openMatch) {
     throw new Error("Skill content must start with YAML frontmatter (---). No frontmatter found.");
   }
 
-  const secondDelimiter = trimmed.indexOf("---", 3);
-  if (secondDelimiter === -1) {
+  const afterOpen = trimmed.slice(openMatch[0].length);
+  const closeMatch = FRONTMATTER_CLOSE.exec(afterOpen);
+  if (!closeMatch) {
     throw new Error("Skill content has unterminated frontmatter. Missing closing ---.");
   }
 
-  const frontmatterRaw = trimmed.slice(3, secondDelimiter);
-  const body = trimmed.slice(secondDelimiter + 3).trim();
+  const frontmatterRaw = afterOpen.slice(0, closeMatch.index);
+  const body = afterOpen.slice(closeMatch.index + closeMatch[0].length).trim();
 
   // Keep permissive single-line values; delegate block scalar semantics to YAML.
   const metadata: Record<string, string> = {};
