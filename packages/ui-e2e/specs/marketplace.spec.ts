@@ -261,6 +261,7 @@ async function startRegistry(admin: Api) {
     latest: "1.0.0",
     listedHash: "",
     filesDown: false,
+    alsoLists: [] as string[],
     art: {} as { icon?: string; cover?: string },
   };
   const server = createServer((request, response) => {
@@ -319,7 +320,10 @@ async function startRegistry(admin: Api) {
       contentHash: state.listedHash || latest.contentHash,
       updatedAt: "2026-12-21T19:00:00Z",
     };
-    if (path === "/v1/extensions") return send(200, { extensions: [item] });
+    if (path === "/v1/extensions") {
+      const others = state.alsoLists.map((name) => ({ ...item, name, title: `Real ${name}` }));
+      return send(200, { extensions: [item, ...others] });
+    }
     if (path === `/v1/extensions/${PROBE}`) {
       return send(200, {
         ...item,
@@ -361,6 +365,41 @@ async function useRegistry(admin: Api, value: string) {
   return async () => {
     await admin.delete(`/api/config/${row.id}`);
     await admin.post("/api/config/reload", {});
+  };
+}
+
+/**
+ * Takes the emails of the signup forms. The default endpoint is the production one. It refuses
+ * each email until `accept`.
+ */
+async function catchEmails(page: Page, api: Api) {
+  const endpoint = "https://feedback.e2e.test/v1/feedback";
+  const config = await api.put<{ id: string }>("/api/config", {
+    scope: "global",
+    key: "feedback_endpoint",
+    value: endpoint,
+    isSecret: false,
+  });
+  const posts: { email?: string; message?: string }[] = [];
+  let status = 500;
+  await page.route(`${endpoint}**`, async (route) => {
+    const preflight = route.request().method() === "OPTIONS";
+    if (!preflight) posts.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: preflight ? 204 : status,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": "content-type",
+      },
+    });
+  });
+  return {
+    posts,
+    accept: () => {
+      status = 200;
+    },
+    stop: () => api.delete(`/api/config/${config.id}`),
   };
 }
 
@@ -589,28 +628,7 @@ test("the browse page shows the Giveaway until January 7, and examples on hover"
 test("the Giveaway takes an email once, and remembers it", async ({ page, api, seed }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "true");
-  // The default endpoint is the production one: a stand-in takes the email.
-  const endpoint = "https://feedback.e2e.test/v1/feedback";
-  const config = await api.put<{ id: string }>("/api/config", {
-    scope: "global",
-    key: "feedback_endpoint",
-    value: endpoint,
-    isSecret: false,
-  });
-  const posts: { email?: string; message?: string }[] = [];
-  let status = 500;
-  await page.route(`${endpoint}**`, async (route) => {
-    const preflight = route.request().method() === "OPTIONS";
-    if (!preflight) posts.push(route.request().postDataJSON());
-    await route.fulfill({
-      status: preflight ? 204 : status,
-      headers: {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "POST, OPTIONS",
-        "access-control-allow-headers": "content-type",
-      },
-    });
-  });
+  const mail = await catchEmails(page, api);
   try {
     await page.clock.setFixedTime(new Date(2026, 11, 24, 12));
     await page.goto("/marketplace");
@@ -622,11 +640,11 @@ test("the Giveaway takes an email once, and remembers it", async ({ page, api, s
     await dialog.getByRole("button", { name: "Keep me posted" }).click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await expect(dialog.getByLabel("Email")).toHaveValue("me@acme.example");
-    status = 200;
+    mail.accept();
     await dialog.getByRole("button", { name: "Keep me posted" }).click();
     await expect(dialog).toBeHidden();
     await expect(banner.getByText("We keep you posted")).toBeVisible();
-    expect(posts.at(-1)).toMatchObject({
+    expect(mail.posts.at(-1)).toMatchObject({
       email: "me@acme.example",
       message: "[notification] key=giveaway_updates Giveaway updates",
     });
@@ -634,7 +652,7 @@ test("the Giveaway takes an email once, and remembers it", async ({ page, api, s
     await expect(banner.getByText("We keep you posted")).toBeVisible();
     await expect(banner.getByRole("button", { name: "Keep me posted" })).toHaveCount(0);
   } finally {
-    await api.delete(`/api/config/${config.id}`);
+    await mail.stop();
     await setFlag(api, "false");
   }
 });
@@ -1311,6 +1329,55 @@ test("an installed extension opens its app from its page", async ({
     // An uninstall can keep the app.
     if (appId) await api.delete(`/api/apps/${appId}`).catch(() => undefined);
     await api.delete(`/api/config/${inlineFlag}`);
+    await setFlag(api, "false");
+  }
+});
+
+test("a coming app takes an email, and gives way to the real one", async ({
+  page,
+  api,
+  asUser,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  const mail = await catchEmails(page, api);
+  mail.accept();
+  try {
+    await page.goto("/marketplace?view=grid");
+    await expect(page.getByText("Coming soon")).toHaveCount(3);
+    await page.getByRole("button", { name: "Tell me when AI Visibility is ready" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Email").fill("me@acme.example");
+    await dialog.getByRole("button", { name: "Tell me when it's ready" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("We tell you")).toHaveCount(1);
+    expect(mail.posts).toMatchObject([
+      {
+        email: "me@acme.example",
+        message: "[notification] key=coming_soon:ai-visibility AI Visibility waitlist",
+      },
+    ]);
+
+    // The search finds it. The list of installed extensions does not hold it.
+    await page.getByLabel("Search extensions").fill("competitor radar");
+    await expect(page.getByText("Coming soon")).toHaveCount(1);
+    await page.goto("/marketplace?tab=installed");
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
+    await expect(page.getByText("Coming soon")).toHaveCount(0);
+
+    registry.state.alsoLists = ["ai-visibility"];
+    await page.goto("/marketplace?view=list");
+    await expect(page.getByRole("link", { name: "Real ai-visibility" })).toBeVisible();
+    await expect(page.getByText("Coming soon")).toHaveCount(2);
+    // The count of All holds each card of the page.
+    const cards = await page.locator("main").getByRole("listitem").count();
+    await expect(page.getByRole("radio", { name: `All ${cards}` })).toBeVisible();
+    await expect(page.getByText("We tell you")).toHaveCount(0);
+  } finally {
+    await mail.stop();
+    await registry.stop();
     await setFlag(api, "false");
   }
 });
