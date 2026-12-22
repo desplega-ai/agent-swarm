@@ -102,7 +102,11 @@ describe("extension-search", () => {
         installed: true,
         enabled: true,
         updateAvailable: true,
-        mayDo: ["List and read every task", "Use the shared state ext:digest", "future-op"],
+        mayDo: [
+          "List and read every task, with only the filters of get-tasks",
+          "Use the shared state ext:digest",
+          "future-op",
+        ],
         needs: ["Slack token"],
         link: "https://swarm.example.com/marketplace/task-digest",
       },
