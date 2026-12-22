@@ -222,7 +222,7 @@
     "dependency-cruiser": "^18.9.1",
     "emulate": "0.15.0",
     "happy-dom": "^21.0.4",
-    "konsistent": "1.0.0-beta.13",
+    "konsistent": "1.0.0-beta.15",
     "openapi-typescript": "^7",
     "oxlint": "1.97.0",
     "ts-morph": "^28.0.0",
