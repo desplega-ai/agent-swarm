@@ -2,6 +2,8 @@ import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
 import {
   extensionMemoryOwner,
   extensionStateNamespace,
+  reachesLessThanLegacy,
+  withReachReason,
 } from "@desplega/extensions/runtime-operations";
 import { invalidateMemorySearchHealth } from "@/be/memory";
 import { modifiedSeededMemoryReaderScripts } from "@/be/seed-scripts";
@@ -405,11 +407,16 @@ export async function activateVersionWithGrants(
     const settled = consent ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
     const left = missing.filter((operation) => !settled.includes(operation));
     if (left.length > 0) {
-      const detail =
+      const less = current.identityMode === "legacy" ? left.filter(reachesLessThanLegacy) : [];
+      const detail = [
+        ...(less.length > 0 ? [`${less.map(withReachReason).join("; ")}.`] : []),
         grantPlan.skipped ??
-        (modifiedMemoryScripts.length > 0
-          ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
-          : null);
+          (modifiedMemoryScripts.length > 0
+            ? seededMemoryScriptGateMessage(neededGated, modifiedMemoryScripts)
+            : ""),
+      ]
+        .join(" ")
+        .trim();
       throw new ExtensionGrantsMissingError(version, left, code?.granted ?? [], ungranted, detail);
     }
   }

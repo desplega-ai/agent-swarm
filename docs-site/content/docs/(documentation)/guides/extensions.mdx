@@ -456,7 +456,8 @@ For example, version 12 uses `db-query` and `get-config`, and a lead installs ve
 Version 13 becomes active at once with those two grants.
 If version 13 also calls `slack_post`, it stays staged, and the response names only `slack-post`.
 
-- An extension with `identityMode: legacy` has no grants yet. It keeps the operations that the code of its active version uses.
+- An extension with `identityMode: legacy` has no grants yet. Its first upgrade keeps the operations that the code of its active version uses, when they reach as much for an extension: `db-query`, `get-config`, `slack-post`, `system-one-decide`, `task-content-read` and an exact `ext:` namespace. Any other operation, for example `get-task-details`, waits for an admin, and the response says why. A gate that reads less could stop to block. After that, each upgrade keeps every grant.
+- As an extension, `get-config` never returns a secret unmasked, and `db-query` returns at most 100 rows instead of 1000 (the defaults). Check a legacy extension that relies on either before you upgrade it.
 - A grant that an admin removed stays removed, until an admin grants it again. This also holds for a removal on a staged version and on a legacy installation. A `PUT` list is complete: an operation that the version's code uses and the list leaves out counts as removed.
 - A rollback to an older version keeps nothing. `force: true` keeps only `task-content-read`.
 - `memory-store` and `memory-edit` are not kept while an edited copy of a seeded memory script exists.

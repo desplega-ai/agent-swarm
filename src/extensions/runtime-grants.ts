@@ -3,6 +3,7 @@ import {
   EXTENSION_STATE_OPERATIONS,
   isGrantableRuntimeOperation,
   MAX_RUNTIME_GRANTS,
+  reachesLessThanLegacy,
   SHARED_STATE_GRANT_PREFIX,
   TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
@@ -1006,7 +1007,8 @@ export type KeptGrant = { operation: string; actor: string | null; reason: strin
  * The grants that an upgrade of `extension` keeps without new consent, out of `operations` (what
  * the new version uses, is not granted, and nobody consents to). The extension already has an
  * operation when its active version holds the grant now, or, for a legacy installation (it has
- * no grants and acts through its `ext:` agent), when the code of its active version uses it.
+ * no grants and acts through its `ext:` agent), when the code of its active version uses it and
+ * the operation reaches as much for an extension (EXTENSION_EQUAL_REACH_OPERATIONS).
  *
  * An operation that an admin removed is never kept, also when the removal named another stored
  * version (`markGrantsRemoved`), until an admin grants it again. `task-content-read` is the
@@ -1023,9 +1025,11 @@ export async function keptRuntimeGrants(
   const { maintenance } = getStorage().repos;
   const from = `version ${extension.activeVersion}`;
   const { rows } = await versionGrants(extension.id, extension.activeVersion, snapshot.contentHash);
-  const legacyUsed = extension.identityMode === "legacy" ? usedOperations(snapshot.filesJson) : [];
+  const isLegacy = extension.identityMode === "legacy";
+  const legacyUsed = isLegacy ? usedOperations(snapshot.filesJson) : [];
   const kept: KeptGrant[] = [];
   for (const operation of [...new Set([...operations, TASK_CONTENT_READ_OPERATION])].sort()) {
+    if (isLegacy && reachesLessThanLegacy(operation)) continue;
     const row = rows.find((item) => item.operation === operation);
     if (!row && !legacyUsed.includes(operation)) continue;
     const always = row !== undefined && operation === TASK_CONTENT_READ_OPERATION;

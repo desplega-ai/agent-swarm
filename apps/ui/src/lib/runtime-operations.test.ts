@@ -151,6 +151,19 @@ describe("installGrantsNotice", () => {
     );
   });
 
+  test("a staged version names an operation with the reason that the server gives", () => {
+    const entry = "get-task-details (less than the legacy agent can do: read its own tasks)";
+    expect(
+      installGrantsNotice(
+        installResult(
+          { activeVersion: 1, version: 2, enabled: true, identityMode: "legacy" },
+          ops({ used: ["get-task-details"], ungranted: ["get-task-details"] }),
+          { waitingOperations: [entry] },
+        ),
+      )?.reason,
+    ).toStartWith(`Its code calls ${entry} without a grant.`);
+  });
+
   test("a disabled extension keeps a new version staged with its grants", () => {
     expect(
       installGrantsNotice(

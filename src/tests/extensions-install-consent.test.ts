@@ -1541,6 +1541,48 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     expect(last.body).toMatchObject({ extension: { version: 4, activeVersion: 3 } });
   });
 
+  test("a legacy gate goes live at once when each operation reaches as much as an extension", async () => {
+    const OWN_KV = 'ctx.swarm.kv_incr({ namespace: "ext:keep-equal", key: "total" })';
+    const calls = [DB_QUERY, CONFIG_GET, OWN_KV];
+    const id = await legacyInstall("keep-equal", calls);
+    const fixed = await installInline(lead(), await bundle("keep-equal", calls, "1.1.0"));
+    const kept = ["db-query", "get-config", "kv-namespace:ext:keep-equal"];
+    expect(fixed.body).toMatchObject({
+      extension: { version: 2, activeVersion: 2, identityMode: "principal" },
+      carriedGrants: kept,
+      waitingOperations: [],
+    });
+    expect(await operations(id, 2)).toEqual(kept);
+  });
+
+  test("a legacy operation that reaches less as an extension waits for an admin", async () => {
+    const calls = [DB_QUERY, 'ctx.swarm.task_get({ taskId: "t" })'];
+    const id = await legacyInstall("keep-less", calls);
+    const staged = await installInline(lead(), await bundle("keep-less", calls, "1.1.0"));
+    const reason =
+      "get-task-details (less than the legacy agent can do: read the tasks that the extension sent, with their output and logs)";
+    expect(staged.body).toMatchObject({
+      extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
+      carriedGrants: [],
+      waitingOperations: [reason],
+    });
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["get-task-details"]);
+    expect(refused.body.message).toContain(reason);
+    expect(await operations(id, 2)).toEqual([]);
+    // An admin's activation is consent. From then on, an upgrade keeps the grant.
+    expect((await activate(admin, id, 2)).body.autoGranted).toEqual([
+      "db-query",
+      "get-task-details",
+    ]);
+    const next = await installInline(lead(), await bundle("keep-less", calls, "1.2.0"));
+    expect(next.body).toMatchObject({
+      extension: { activeVersion: 3 },
+      carriedGrants: ["db-query", "get-task-details"],
+    });
+  });
+
   test("the scan reports each use of swarm that it cannot map, and no harmless one", () => {
     const unmapped = (source: string) => scanRuntimeOperations({ "hooks.ts": source }).unmapped;
     for (const source of [
@@ -1716,7 +1758,7 @@ describe("an upgrade keeps the grants that the extension already has", () => {
   });
 
   test("a memory write is not kept while an edited copy of a seeded memory script exists", async () => {
-    const id = await legacyInstall("keep-memory", [DB_QUERY, MEMORY_STORE]);
+    const id = await principalInstall("keep-memory", [DB_QUERY, MEMORY_STORE]);
     const calls = [DB_QUERY, MEMORY_STORE];
     const edited = { name: "dreaming-memtax", scope: "global" as const };
     await upsertScriptByName({

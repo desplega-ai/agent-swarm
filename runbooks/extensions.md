@@ -793,14 +793,16 @@ An admin activates it, or grants the listed operations to that version first. Or
 
 An install of new content over an enabled extension activates it at once when the operator key, a dashboard user or a lead that may activate (`EXTENSION_ALLOW_LEAD_ACTIVATION`) installs it, no operation is left without a grant after the grants of the install, and nobody has to review a call that the scan cannot match. Otherwise the new version stays staged, and the response names what it waits for in `waitingOperations`.
 
-To upgrade a legacy installation, install the new version. It activates with its grants. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. When a lead installs content that uses an operation the old version did not use, it stays staged: an admin then activates it.
+To upgrade a legacy installation, install the new version. It activates with its grants. Its state moves to `extension:<id>`, and its old version stays available for a rollback, which keeps it a principal. When a lead installs content that uses an operation the old version did not use, or one that reaches less as an extension, it stays staged: an admin then activates it.
 
 ### An upgrade keeps its grants
 
 Taras approved this rule on 2026-12-22. When nobody consents, an upgrade keeps the grants that the extension already has, for the operations its code uses (`keptRuntimeGrants` in `src/extensions/runtime-grants.ts`). An upgrade is an install that activates, or an `activate-version` call for a version above the active one. Only an operation that the extension does not have waits for an admin.
+Two holds protect existing gates, because a `pre` hook fails open: calls that the scan cannot match, and legacy operations that reach less (both below).
 
 - A principal installation has the grants of its active version. The new row keeps their `created_by`.
 - A legacy installation has no grants. It has the operations that the code of its active version uses, from the same scan. The new row has `created_by` `system:extension-legacy-upgrade`, because no person granted it.
+- The first upgrade of a legacy installation keeps only operations that reach as much for an extension as for the legacy agent: `EXTENSION_EQUAL_REACH_OPERATIONS` in `packages/extensions/src/runtime-operations.ts` (`db-query`, `get-config`, `slack-post`, `system-one-decide`, `task-content-read`), and an exact `kv-namespace:ext:<namespace>`. Any other operation, a new one included, keeps the version staged until an admin acts. `waitingOperations` then holds `name (reason)`, and the 409 message gives the reason. Later upgrades keep every grant. `get-tasks` is not on the list, because it ignores filters of `GET /api/tasks` such as `agentId`. Two known differences stay: `get-config` never returns a secret unmasked, and `db-query` returns at most `DB_QUERY_MCP_MAX_ROWS` rows (100) instead of `DB_QUERY_HTTP_MAX_ROWS` (1000).
 - `carriedGrants` in the response lists what was kept, and `waitingOperations` (install) or `operations` (409) lists only what waits for an admin. `runtimeOperations.ungranted` of a staged version still lists every used operation without a grant row.
 - One `lifecycle.runtime-grants.carried` run names each kept grant with its reason and the calling agent.
 - A staged version gets no kept grant. The activation reads the active version again under the extension row lock (`lockRuntimeGrants`). When an operation it relied on is gone, it answers 409 and rolls back.

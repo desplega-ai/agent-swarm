@@ -160,9 +160,10 @@ export function installGrantsNotice(
   // A staged version waits only for operations that the extension does not have yet: an upgrade
   // keeps the others. An older API does not tell them apart.
   const waiting = staged ? result.waitingOperations : undefined;
-  const ungranted = (ops?.ungranted ?? []).filter(
-    (operation) => !waiting || waiting.includes(operation),
-  );
+  // An entry is the operation, or `operation (reason)`.
+  const ungranted = waiting
+    ? waiting.filter((entry) => (ops?.ungranted ?? []).includes(entry.split(" (")[0] ?? entry))
+    : (ops?.ungranted ?? []);
   const reasons: string[] = [];
   if (unsupported.length > 0) {
     reasons.push(`No grant allows ${unsupported.join(", ")}, which its code calls.`);
