@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { parse } from "yaml";
 import { useExtension } from "@/api/hooks/use-extensions";
-import type { ExtensionManifest, WorkflowDefinition } from "@/api/types";
+import type { ExtensionLiveAsset, ExtensionManifest, WorkflowDefinition } from "@/api/types";
 import type { MarketplacePackage } from "./marketplace-data";
 
 /** The manifest and the files of one extension version. */
@@ -220,6 +220,8 @@ export interface PackageDetailData {
    * server did not give it.
    */
   grants: { granted: string[]; ungranted: string[] } | null | undefined;
+  /** The apps that an installed extension has on this swarm now. */
+  apps: ExtensionLiveAsset[];
   /** An installed extension whose details did not load. */
   failed: boolean;
   retry: () => void;
@@ -252,5 +254,8 @@ export function usePackageContent(pkg: MarketplacePackage | undefined): PackageD
       : failed
         ? null
         : undefined;
-  return { content, grants, failed, retry: () => void installed.refetch() };
+  const apps = pkg?.installed
+    ? (installed.data?.assets ?? []).filter((asset) => asset.kind === "app")
+    : [];
+  return { content, grants, apps, failed, retry: () => void installed.refetch() };
 }

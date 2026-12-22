@@ -18,6 +18,7 @@ import { ClockIcon } from "@/components/icons/clock";
 import { CpuIcon } from "@/components/icons/cpu";
 import { FileClockIcon } from "@/components/icons/file-clock";
 import { FolderOpenIcon } from "@/components/icons/folder-open";
+import { GiftIcon } from "@/components/icons/gift";
 import { GlobeIcon } from "@/components/icons/globe";
 import { HomeIcon } from "@/components/icons/home";
 import { LayoutGridIcon } from "@/components/icons/layout-grid";
@@ -25,7 +26,6 @@ import { ListTodoIcon } from "@/components/icons/list-todo";
 import { MessageCircleIcon } from "@/components/icons/message-circle";
 import { MessageSquareIcon } from "@/components/icons/message-square";
 import { SettingsIcon } from "@/components/icons/settings";
-import { StoreIcon } from "@/components/icons/store";
 import { UsersIcon } from "@/components/icons/users";
 import { WorkflowIcon } from "@/components/icons/workflow";
 import { WrenchIcon } from "@/components/icons/wrench";
@@ -58,6 +58,7 @@ import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
 import { useFeatureFlag } from "@/lib/feature-flags";
 import { navActivePath } from "@/lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { needsYouBadgePoll } from "@/lib/needs-you";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
@@ -144,9 +145,9 @@ interface FooterItem extends NavItem {
  */
 const topNav: NavItem[] = [
   {
-    title: "Marketplace",
+    title: MARKETPLACE_NAME,
     path: "/marketplace",
-    icon: StoreIcon,
+    icon: GiftIcon,
     requires: "marketplace",
     section: "extensions",
     newTag: {

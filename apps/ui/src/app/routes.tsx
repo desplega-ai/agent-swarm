@@ -15,6 +15,7 @@ import {
   FlaskConical,
   FolderGit2,
   FolderOpen,
+  Gift,
   Globe,
   Key,
   KeyRound,
@@ -47,6 +48,7 @@ import { SectionRoute } from "@/components/layout/section-route";
 import { LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import { lazyRoute } from "@/components/shared/app-update-prompt";
 import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { SettingsLayout } from "@/pages/settings/settings-layout";
 import { UsageLayout } from "@/pages/usage/usage-layout";
 // Relative, not `@/`: `routes.test.ts` loads this file under `bun test`.
@@ -859,9 +861,9 @@ export const appRoutes: RouteObject[] = [
         element: guard("extensions", <MarketplacePage />),
         handle: nav(
           {
-            title: "Marketplace",
-            icon: Store,
-            keywords: ["packages", "extensions", "install", "store"],
+            title: MARKETPLACE_NAME,
+            icon: Gift,
+            keywords: ["marketplace", "packages", "extensions", "install", "store"],
             requires: "marketplace",
             section: "extensions",
           },
