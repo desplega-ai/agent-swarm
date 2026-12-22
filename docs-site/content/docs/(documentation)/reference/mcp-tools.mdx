@@ -1423,6 +1423,20 @@ and owner (`createdByAgentId`). The owner differs from the extension runtime `ag
 |-----------|------|----------|-------------|
 | `enabledOnly` | boolean | No | Return only enabled extensions |
 
+### extension-search
+
+Search the built-in extensions and the extension registry in one call. Every agent may call it, and
+it installs nothing. Each result has `name`, `title`, `description`, `source` (`built-in` or
+`registry`), `installed`, `enabled`, `updateAvailable`, `mayDo`, `needs` (labels only) and `link`,
+the marketplace page where an admin installs it. The `registry` field is `ok`, `unavailable` or
+`disabled`. When it is not `ok`, the results hold only built-in extensions.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | No | What the extension should do, in 1 to 3 keywords. Omit it to browse |
+| `category` | string | No | Only this category, for example `Slack` |
+| `limit` | number | No | Maximum number of results, 1 to 20 (default 5) |
+
 ### extension-catalog
 
 List the predefined extensions that can be installed, with their declared assets and
