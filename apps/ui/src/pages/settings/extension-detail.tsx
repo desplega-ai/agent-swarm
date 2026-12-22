@@ -61,6 +61,7 @@ import { assetHref } from "@/lib/managed-assets";
 import { autoGrantedSentence, versionRunsAs } from "@/lib/runtime-operations";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
+import { SetupNote } from "@/pages/marketplace/setup-note";
 import { GrantsMissingDialog, RuntimeAccessCard } from "./extension-runtime-access";
 
 /** Status to badge variant. `error` and `auto-disabled` both need attention. */
@@ -545,7 +546,7 @@ export function ExtensionDetail({
   // Stop fetching once a delete starts: its success drops these caches, and a
   // still-enabled observer would re-create them and poll the 404.
   const live = active && !remove.isPending && !remove.isSuccess;
-  const { data: bundle, isLoading, error } = useExtension(extensionId, { enabled: live });
+  const { data: bundle, isLoading, error, refetch } = useExtension(extensionId, { enabled: live });
   const { data: versions } = useExtensionVersions(extensionId, { enabled: live });
   const { data: runs } = useExtensionRuns(extensionId, { enabled: live });
   const { data: typeDefsText } = useExtensionTypeDefs();
@@ -757,6 +758,8 @@ export function ExtensionDetail({
           </AlertDescription>
         </Alert>
       )}
+
+      {extension.enabled ? null : <SetupNote setup={bundle.setup} onRetry={() => void refetch()} />}
 
       {bundle.runtimeOperations && (
         <RuntimeAccessCard

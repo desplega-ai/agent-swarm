@@ -49,6 +49,7 @@ import {
 import { coverSrcOf, PackageIcon, useCoverLook } from "./package-visuals";
 import { Block, LoadFailed } from "./page-block";
 import { RelatedPackages } from "./related-packages";
+import { SetupNote, usePackageSetup } from "./setup-note";
 import { UpdatePanel } from "./update-panel";
 
 const SMALL_CAPS =
@@ -264,6 +265,7 @@ function PackageDetail() {
   const cover = useCoverLook(pkg);
   const detail = usePackageContent(pkg);
   const { content, grants } = detail;
+  const { setup, retry: retrySetup } = usePackageSetup(pkg);
   const canSeeHref = useCanSeeHref();
 
   // A link to another extension keeps this page mounted: start it at the top again.
@@ -429,6 +431,7 @@ function PackageDetail() {
               one.
             </AlertCallout>
           ) : null}
+          <SetupNote setup={setup} onRetry={retrySetup} />
           <UpdatePanel pkg={pkg} granted={grants?.granted} />
         </div>
 

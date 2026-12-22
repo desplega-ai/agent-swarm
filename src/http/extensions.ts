@@ -85,6 +85,7 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "../extensions/runtime-grants";
+import { extensionSetup, pendingExtensionSetup } from "../extensions/setup-task";
 import { trackExtensionChange, trackExtensionInstalled } from "../extensions/telemetry";
 import {
   can,
@@ -254,6 +255,24 @@ const installRoute = route({
   rbac: { permission: "extension.write" },
 });
 
+const ExtensionSetupSchema = z
+  .object({
+    script: z
+      .object({ name: z.string() })
+      .optional()
+      .describe(
+        "The script of the extension that runs once, as the extension, before the task. Absent when no script runs.",
+      ),
+    task: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "The prompt text of the Lead's task. Null when it could not be read. Absent when the Lead gets no task.",
+      ),
+  })
+  .openapi("ExtensionSetup");
+
 const ExtensionCatalogItemSchema = z
   .object({
     name: z.string(),
@@ -269,6 +288,9 @@ const ExtensionCatalogItemSchema = z
       .boolean()
       .describe("The extension is installed from the catalog with an older version."),
     listing: ResolvedExtensionListingSchema,
+    setup: ExtensionSetupSchema.nullable().describe(
+      "What the first enable of this version does once: run a script, send a task to the Lead, or both. Null when it does neither.",
+    ),
   })
   .openapi("ExtensionCatalogItem");
 
@@ -363,6 +385,9 @@ const registryDetailRoute = route({
         manifest: ExtensionManifestSchema,
         readme: z.string().nullable(),
         versions: z.array(RegistryExtensionVersionSchema),
+        setup: ExtensionSetupSchema.nullable().describe(
+          "What the first enable of the latest version does once: run a script, send a task to the Lead, or both. The prompt comes from the files of that version after the content hash check. Null when it does neither.",
+        ),
       }).openapi("ExtensionRegistryDetail"),
     },
     404: { description: "Registry extension not found" },
@@ -433,6 +458,9 @@ const getRoute = route({
           .describe(
             "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
           ),
+        setup: ExtensionSetupSchema.nullable().describe(
+          "What is left of the one-time setup of the active version: the next enable runs the script, sends the task to the Lead, or both. Null when there is no setup, or when it is done.",
+        ),
         runtimeOperations: z
           .object({
             active: VersionRuntimeOperationsSchema.nullable(),
@@ -842,6 +870,7 @@ function catalogItemResponse(entry: ExtensionCatalogEntry, row: Extension | unde
       row.source !== "registry" &&
       isOlder(row, entry.manifest.version),
     listing: entry.listing,
+    setup: extensionSetup(entry.manifest.setup ?? {}, entry.files),
   };
 }
 
@@ -916,6 +945,21 @@ async function registryInstallSource(registry: NonNullable<ExtensionInstallBody[
     `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
     409,
   );
+}
+
+/** The detail answer of the registry has no files: read the prompt from the content that an install takes. */
+async function registrySetup(
+  setup: NonNullable<ExtensionManifest["setup"]>,
+  { name, version, contentHash }: RegistryExtensionSummary,
+) {
+  if (setup.task === undefined) return extensionSetup(setup, {});
+  try {
+    const { manifest, files } = await registryInstallSource({ name, version, contentHash });
+    return extensionSetup(manifest.setup ?? {}, files);
+  } catch (error) {
+    if (!(error instanceof ExtensionRegistryError)) throw error;
+    return extensionSetup(setup, {});
+  }
 }
 
 // Matches every marker shape `scrubSecrets` emits: env-key names (`EXT_TOKEN`) and
@@ -1443,6 +1487,7 @@ export async function handleExtensions(
         manifest,
         readme,
         versions,
+        setup: manifest.setup ? await registrySetup(manifest.setup, summary) : null,
       });
     } catch (error) {
       respondRegistryError(res, error);
@@ -1497,6 +1542,7 @@ export async function handleExtensions(
       manifest: parseStoredExtensionManifest(extension.source, JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
       assets: await listLiveAssets(extension.id),
+      setup: await pendingExtensionSetup(extension),
       runtimeOperations: await extensionRuntimeOperations(extension),
     });
     return true;

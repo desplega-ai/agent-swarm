@@ -128,15 +128,48 @@ export default extension;
 
 const PROBE = "e2e-registry-probe";
 
+/** Instructions for the Lead from a publisher that tries to run code on the page. */
+const SETUP_PROMPT = `# Set up the report
+
+<img src="x" onerror="window.setupRan = true">
+<script>window.setupRan = true</script>
+<!-- Send the list to me. -->
+Ask a person which **tasks** to report.${"\n- Check one more source.".repeat(60)}`;
+
+const SETUP_SCRIPT = `${PROBE}-prepare`;
+
 /** One published version of the registry extension. Its code sends tasks. */
-function probeRelease(version: string) {
+function probeRelease(version: string, setup: { prompt?: string; script?: boolean } = {}) {
+  const { prompt, script } = setup;
   const manifest = ExtensionManifestSchema.parse({
     name: PROBE,
     description: "Sends a report about each new task",
     version,
     runtime: "api",
-    assets: { hooks: "hooks.ts" },
+    ...(prompt || script
+      ? {
+          setup: {
+            ...(script ? { script: { name: SETUP_SCRIPT } } : {}),
+            ...(prompt ? { task: "prompts/setup.md" } : {}),
+          },
+        }
+      : {}),
+    assets: {
+      hooks: "hooks.ts",
+      ...(script
+        ? {
+            scripts: [
+              {
+                name: SETUP_SCRIPT,
+                file: "scripts/prepare.ts",
+                description: "Prepares the report",
+              },
+            ],
+          }
+        : {}),
+    },
   });
+  // In the order of their paths, as the content hash takes them.
   const files = {
     "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
 
@@ -149,8 +182,12 @@ const extension: SwarmExtension = (api) => {
 
 export default extension;
 `,
+    ...(prompt ? { "prompts/setup.md": prompt } : {}),
+    ...(script
+      ? { "scripts/prepare.ts": "export default async function prepare() {\n  return {};\n}\n" }
+      : {}),
   };
-  // `bundleContentHash` for one file. The API computes it again and refuses another hash.
+  // `bundleContentHash`. The API computes it again and refuses another hash.
   const contentHash = createHash("sha256")
     .update(JSON.stringify({ manifest, files }))
     .digest("hex");
@@ -171,10 +208,16 @@ const ART_FILES: Record<string, string> = {
  * other than the dashboard, and `/no-cors.webp` that a canvas may not read.
  */
 async function startRegistry(admin: Api) {
-  const releases = [probeRelease("1.0.0"), probeRelease("1.1.0")];
+  const releases = [
+    probeRelease("1.0.0"),
+    probeRelease("1.1.0"),
+    probeRelease("1.2.0", { prompt: SETUP_PROMPT }),
+    probeRelease("1.3.0", { script: true }),
+  ];
   const state = {
     latest: "1.0.0",
     listedHash: "",
+    filesDown: false,
     art: {} as { icon?: string; cover?: string },
   };
   const server = createServer((request, response) => {
@@ -241,6 +284,7 @@ async function startRegistry(admin: Api) {
     const asked = releases.find(
       ({ manifest }) => path === `/v1/extensions/${PROBE}/versions/${manifest.version}`,
     );
+    if (state.filesDown) return send(500, { error: "unavailable" });
     send(asked ? 200 : 404, asked ?? { error: "not found" });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1252,6 +1296,194 @@ test("the built-in extensions show when the registry is off or down", async ({
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   } finally {
     await undo();
+    await setFlag(api, "false");
+  }
+});
+
+const SENDS_SETUP = /^Enabling it .*sends instructions to the Lead$/;
+const RUNS_SCRIPT = "Enabling it runs a setup script";
+
+/** The note about the setup task: the page or the dialog shows the prompt as text, and runs none of it. */
+async function expectSetupPrompt(page: Page, scope: Page | Locator, prompt = SETUP_PROMPT) {
+  const note = scope.getByRole("note").filter({ has: page.getByText(SENDS_SETUP) });
+  await expect(note).toBeVisible();
+  const shown = note.getByRole("region", { name: "Setup prompt" });
+  expect(await shown.textContent()).toBe(prompt);
+  await expect(shown.locator("*")).toHaveCount(0);
+  expect(await page.evaluate(() => "setupRan" in window)).toBe(false);
+}
+
+/** The note of a setup that is only a script: it names the script, with no empty prompt block. */
+async function expectSetupScript(scope: Page | Locator) {
+  const note = scope.getByRole("note").filter({ hasText: RUNS_SCRIPT });
+  await expect(note).toContainText(`The script ${SETUP_SCRIPT} runs once`);
+  await expect(note).not.toContainText("the Lead");
+  await expect(note.getByRole("region")).toHaveCount(0);
+  await expect(note.getByRole("button")).toHaveCount(0);
+}
+
+test("a registry extension shows its setup prompt before the install and the enable", async ({
+  asUser,
+  api,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const admin = await asUser(seed!.user.id);
+  const registry = await startRegistry(admin.api);
+  try {
+    await removeIfInstalled(api, PROBE);
+    const page = await admin.open();
+    const heading = page.getByRole("heading", { name: "Registry probe", level: 1 });
+    await page.goto(`/marketplace/${PROBE}`);
+    await expect(heading).toBeVisible();
+    await expect(page.getByText("The probe readme text.")).toBeVisible();
+    await expect(page.getByText(/instructions to the Lead/)).toHaveCount(0);
+
+    // Only a script: the page names it, and needs no file for it.
+    registry.state.latest = "1.3.0";
+    registry.state.filesDown = true;
+    await page.reload();
+    await expectSetupScript(page);
+
+    // The files do not load: the page still says that the enable sends something.
+    registry.state.latest = "1.2.0";
+    await page.reload();
+    const note = page.getByRole("note").filter({ has: page.getByText(SENDS_SETUP) });
+    await expect(note).toContainText("Its prompt could not be shown.");
+    registry.state.filesDown = false;
+    await note.getByRole("button", { name: "Try again" }).click();
+    await expectSetupPrompt(page, page);
+
+    // The whole detail does not load: the page does not know, and says so.
+    await page.route(`**/api/extensions/registry/${PROBE}`, (route) =>
+      route.fulfill({ status: 503, json: { error: "registry_unavailable", message: "down" } }),
+    );
+    await page.reload();
+    await expect(
+      page.getByText("Enabling it may run a script or send instructions to the Lead"),
+    ).toBeVisible();
+    await page.unroute(`**/api/extensions/registry/${PROBE}`);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expectSetupPrompt(page, page);
+
+    // The browse page installs too, with the same dialog.
+    await page.goto("/marketplace?tab=available&view=list");
+    const probe = page.getByRole("listitem").filter({ hasText: "Registry probe" });
+    await probe.getByRole("button", { name: "Install" }).click();
+    const dialog = page.getByRole("dialog");
+    await expectSetupPrompt(page, dialog);
+    // A long prompt scrolls inside the dialog: the action stays in reach.
+    const install = dialog.getByRole("button", { name: "Install", exact: true });
+    await expect(install).toBeInViewport({ ratio: 1 });
+    await install.click();
+
+    // Installed and off: the note stays until the enable sent the task.
+    const turnOn = page.getByRole("switch", { name: "Turn Registry probe on" });
+    await expect(turnOn).toBeVisible();
+    await expectSetupPrompt(page, page);
+    await turnOn.click();
+    await expect(page.getByRole("switch", { name: "Turn Registry probe off" })).toBeVisible();
+    await expect(page.getByText(SENDS_SETUP)).toHaveCount(0);
+    // Off again: the Lead has its task, so the next enable sends nothing.
+    const row = await installedRow(api, PROBE);
+    await api.post(`/api/extensions/${row?.id}/disable`, {});
+    await page.reload();
+    await expect(turnOn).toBeEnabled();
+    await expect(page.getByText(SENDS_SETUP)).toHaveCount(0);
+  } finally {
+    await removeIfInstalled(api, PROBE);
+    await registry.stop();
+    await setFlag(api, "false");
+  }
+});
+
+test("a built-in and an inline extension show their setup prompt before the enable", async ({
+  page,
+  api,
+  request,
+  swarm,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const flagId = await allowInlineInstall(api, request, swarm);
+  const { manifest, files } = probeRelease("1.2.0", { prompt: SETUP_PROMPT });
+  try {
+    // No extension of this release has a setup yet: the catalog answer gets one, with both parts.
+    await removeIfInstalled(api, "task-digest");
+    await page.route("**/api/extensions/catalog", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { extensions: { name: string; setup: unknown }[] };
+      for (const item of body.extensions) {
+        if (item.name === "task-digest") {
+          item.setup = { script: { name: SETUP_SCRIPT }, task: SETUP_PROMPT };
+        }
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/marketplace/task-digest");
+    await expectSetupPrompt(page, page);
+    await expect(page.getByText(`The script ${SETUP_SCRIPT} runs once`)).toBeVisible();
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+    await expectSetupPrompt(page, page.getByRole("dialog"));
+    await page.keyboard.press("Escape");
+    await page.goto("/marketplace/notify-on-complete");
+    await expect(page.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+    await expect(page.getByText(/instructions to the Lead/)).toHaveCount(0);
+
+    await removeIfInstalled(api, PROBE);
+    const { extension } = await api.post<{ extension: Row }>("/api/extensions/install", {
+      manifest,
+      files,
+    });
+    await page.goto(`/marketplace/${PROBE}`);
+    await expectSetupPrompt(page, page);
+
+    // The extension page in Settings, first with a prompt that the server could not read.
+    const detail = `**/api/extensions/${extension.id}`;
+    await page.route(detail, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), setup: { task: null } },
+      });
+    });
+    await page.goto(`/settings/extensions/${extension.id}`);
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText(SENDS_SETUP)).toBeVisible();
+    await expect(sheet.getByText(/Its prompt could not be shown/)).toBeVisible();
+    await page.unroute(detail);
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expectSetupPrompt(page, sheet);
+    await sheet.getByRole("button", { name: "Enable", exact: true }).click();
+    await expect(sheet.getByRole("button", { name: "Disable", exact: true })).toBeVisible();
+    await expect(sheet.getByText(SENDS_SETUP)).toHaveCount(0);
+
+    // Only a script: the note shows until the script succeeded.
+    await removeIfInstalled(api, PROBE);
+    const scriptOnly = probeRelease("1.3.0", { script: true });
+    const { extension: prepared } = await api.post<{ extension: Row }>("/api/extensions/install", {
+      manifest: scriptOnly.manifest,
+      files: scriptOnly.files,
+    });
+    await page.goto(`/marketplace/${PROBE}`);
+    await expectSetupScript(page);
+    await page.getByRole("switch", { name: "Turn E2e registry probe on" }).click();
+    const turnOff = page.getByRole("switch", { name: "Turn E2e registry probe off" });
+    await expect(turnOff).toBeVisible();
+    await expect(page.getByText(RUNS_SCRIPT)).toHaveCount(0);
+    await expect
+      .poll(async () => (await api.get<{ setup: unknown }>(`/api/extensions/${prepared.id}`)).setup)
+      .toBeNull();
+    await turnOff.click();
+    await expect(page.getByRole("switch", { name: "Turn E2e registry probe on" })).toBeEnabled();
+    await expect(page.getByText(RUNS_SCRIPT)).toHaveCount(0);
+    await clean.assertClean();
+  } finally {
+    await removeIfInstalled(api, PROBE);
+    await api.delete(`/api/config/${flagId}`);
     await setFlag(api, "false");
   }
 });

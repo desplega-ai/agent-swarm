@@ -175,6 +175,22 @@ setup:
   task: prompts/setup.md
 ```
 
+#### Shown before the enable
+
+`GET /api/extensions/{id}`, the catalog items and `GET /api/extensions/registry/{name}` answer `setup`:
+
+| Answer | Meaning |
+|---|---|
+| `{ script: { name } }` | Only a script runs. |
+| `{ task: "<prompt text>" }` | Only the Lead gets a task. |
+| `{ script: { name }, task: "<prompt text>" }` | The script runs, then the Lead gets the task. |
+| `task: null` in one of these | The Lead gets a task, but the text could not be read. |
+| `null` | No `setup`, or nothing of it is left to do. |
+
+- **Installed extension.** The answer is what is left for the next enable of the active version: no script after it succeeded, no task after the Lead got it. The task comes from the same function that creates it.
+- **Registry extension.** The detail reads the files of the latest version and checks their content hash, only when its manifest has `setup.task`.
+- **Dashboard.** It names the script and shows the prompt as plain text, never as Markdown or HTML: it comes from a third party.
+
 #### Setup script
 
 `setup.script` names a script of `assets.scripts`, with optional fixed `args`. The first enable runs it once (`src/extensions/setup-script.ts`).
@@ -553,7 +569,7 @@ The `extension-install` MCP tool exposes the same fields.
 - Only an admin user can change the key through config (`HUMAN_ONLY_CONFIG_KEYS`): it is the only proof of where the code comes from.
 - Each request passes `createSsrfGuardedFetch` with `publicEndpointSsrfOptions`, ends after 10 s, reads at most 5 MB and 50,000 JSON values, and must match the contract schema. The value limit comes before the schema check: that check builds several error objects for each invalid value and blocks the event loop. The API asks the registry only while it answers one of the routes below, never at boot. A private or `http://` registry needs `ALLOW_PRIVATE_NETWORK_URLS=true`, or `NODE_ENV=development` or `test`.
 - `GET /api/extensions/registry` (`q`, `category`, `limit`, passed to the registry) returns `{ status, message, extensions }`. A registry that is down or off is a 200 with `status: "unavailable"` or `"disabled"` and no extensions. Each item has the catalog's `listing` shape, `installed`, and `updateAvailable` (installed from the registry with an older version). An extension with the name of a catalog or built-in extension is left out. The built-in catalog is not part of this list or its search.
-- `GET /api/extensions/registry/{name}` adds `manifest`, `readme` and `versions`, without the files. It answers 404 for an unknown extension and 503 when the registry is down or off.
+- `GET /api/extensions/registry/{name}` adds `manifest`, `readme`, `versions` and `setup` (see "Setup"), without the files. It answers 404 for an unknown extension and 503 when the registry is down or off.
 - `POST /api/extensions/install` takes `registry: { name, version, contentHash }`. `contentHash` is `listing.contentHash`, the content that the admin saw.
 
 | Refusal | Answer |
