@@ -156,8 +156,11 @@ const installInline = (caller: Caller, bundle: BundleFixture) =>
   dispatch(caller, "/api/extensions/install", { manifest: bundle.manifest, files: bundle.files });
 const installTemplate = (caller: Caller, template: string) =>
   dispatch(caller, "/api/extensions/install", { template });
-const activate = (caller: Caller, id: string, version: number) =>
-  dispatch(caller, `/api/extensions/${id}/activate-version`, { version });
+const activate = (caller: Caller, id: string, version: number, force?: true) =>
+  dispatch(caller, `/api/extensions/${id}/activate-version`, {
+    version,
+    ...(force ? { force } : {}),
+  });
 
 /** A bundle named `name` whose hook calls the given `ctx.swarm` statements. */
 async function bundle(name: string, calls: string[] = [], version = "1.0.0") {
@@ -1346,6 +1349,151 @@ export default extension;
   });
 });
 
+describe("the first upgrade of a legacy extension stops at a call that no grant can be matched to", () => {
+  const CONFIG_KV = 'ctx.swarm.kv_get({ namespace: _event.description, key: "k" })';
+  const reported = (line: number) =>
+    `${CONFIG_KV} (hooks.ts:${line}, it has no known ext: namespace)`;
+  const REPORTED = reported(6);
+  const lead = (): Caller => ({ kind: "agent", agentId: leadId });
+  const LEGACY = { activeVersion: 1, enabled: true, identityMode: "legacy" };
+  const heldTasks = async () =>
+    await getDbClient().query<{ task: string; agentId: string; requestedByUserId: string | null }>(
+      'SELECT task, "agentId", "requestedByUserId" FROM agent_tasks WHERE "taskType" = \'extension-upgrade\'',
+    );
+
+  let person: Caller & { kind: "user" };
+
+  beforeEach(async () => {
+    await getDbClient().run("DELETE FROM agent_tasks WHERE \"taskType\" = 'extension-upgrade'");
+    // The requester of a task must be a stored user.
+    person = { kind: "user", userId: (await createUser({ name: "Held admin" })).id };
+  });
+
+  async function legacy(name: string, calls: string[]) {
+    const v1 = await bundle(name, calls);
+    return await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+  }
+
+  test("an admin's install stays staged, asks the Lead once, and only force activates it", async () => {
+    const id = await legacy("held-admin", [DB_QUERY, CONFIG_KV]);
+    const v2 = await bundle("held-admin", [DB_QUERY, CONFIG_KV], "1.1.0");
+    const staged = await installInline(person, v2);
+    expect(staged.status).toBe(200);
+    expect(staged.body).toMatchObject({
+      extension: { ...LEGACY, version: 2 },
+      waitingOperations: [REPORTED],
+      autoGranted: ["db-query"],
+    });
+    expect((await grantRows(id, 2)).map((row) => row.operation)).toEqual(["db-query"]);
+    const [task, ...others] = await heldTasks();
+    expect(others).toEqual([]);
+    expect(task).toMatchObject({ agentId: leadId, requestedByUserId: person.userId });
+    expect(task?.task).toContain("held-admin version 2");
+    expect(task?.task).toContain("Version 1 still runs");
+    expect(task?.task).toContain(`\`\`\`\n- ${REPORTED}\n\`\`\``);
+    expect(task?.task).toContain("Do not force the activation");
+    // The same install again answers the same, with no second task.
+    expect((await installInline(person, v2)).body).toMatchObject({
+      extension: { ...LEGACY, version: 2 },
+      waitingOperations: [REPORTED],
+    });
+    expect(await heldTasks()).toHaveLength(1);
+
+    const refused = await activate(person, id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: "runtime_grants_missing",
+      operations: [REPORTED],
+    });
+    expect(refused.body.message).toContain("a rollback does not undo this first upgrade");
+    expect(await getExtensionById(id)).toMatchObject(LEGACY);
+    const forced = await activate(person, id, 2, true);
+    expect(forced.status).toBe(200);
+    expect(forced.body.extension).toMatchObject({ activeVersion: 2, identityMode: "principal" });
+    // The grant prepared at the install stays.
+    expect((await grantRows(id, 2)).map((row) => row.operation)).toEqual(["db-query"]);
+
+    // In principal mode, an admin's install and activation settle such a call, as before.
+    const next = await installInline(person, await bundle("held-admin", [CONFIG_KV], "1.2.0"));
+    expect(next.body).toMatchObject({ extension: { activeVersion: 3 }, waitingOperations: [] });
+    expect((await activate(person, id, 2)).status).toBe(200);
+    expect(await heldTasks()).toHaveLength(1);
+  });
+
+  test("each new version gets its own task, also for an unsupported call", async () => {
+    await legacy("held-again", []);
+    await installInline(person, await bundle("held-again", [CONFIG_KV], "1.1.0"));
+    await installInline(person, await bundle("held-again", [UNSUPPORTED], "1.2.0"));
+    const texts = (await heldTasks()).map((row) => row.task);
+    expect(texts).toHaveLength(2);
+    expect(texts.some((text) => text.includes("version 3") && text.includes("- cancel-task"))).toBe(
+      true,
+    );
+  });
+
+  test("a long list of calls is cut in the task", async () => {
+    await legacy("held-long", []);
+    const calls = Array.from(
+      { length: 12 },
+      (_, index) => `ctx.swarm.kv_get({ namespace: _event.description, key: "k${index}" })`,
+    );
+    await installInline(person, await bundle("held-long", calls, "1.1.0"));
+    const text = (await heldTasks())[0]?.task ?? "";
+    expect(text.match(/^- ctx\.swarm/gm)).toHaveLength(10);
+    expect(text).toContain("- and 2 more");
+  });
+
+  test("no task for a Lead caller, without a Lead, or when only an admin's grant is missing", async () => {
+    await legacy("held-lead", []);
+    const byLead = await installInline(lead(), await bundle("held-lead", [CONFIG_KV], "1.1.0"));
+    expect(byLead.body).toMatchObject({ extension: LEGACY, waitingOperations: [reported(5)] });
+    expect(await heldTasks()).toEqual([]);
+
+    await legacy("held-grant", []);
+    const waits = await installInline(editor, await bundle("held-grant", [DB_QUERY], "1.1.0"));
+    expect(waits.body).toMatchObject({ extension: LEGACY, waitingOperations: ["db-query"] });
+    expect(await heldTasks()).toEqual([]);
+
+    await legacy("held-no-lead", []);
+    await getDbClient().run('UPDATE agents SET "isLead" = ? WHERE id = ?', [false, leadId]);
+    try {
+      const v2 = await bundle("held-no-lead", [CONFIG_KV], "1.1.0");
+      expect((await installInline(person, v2)).body).toMatchObject({
+        waitingOperations: [reported(5)],
+      });
+      expect(await heldTasks()).toEqual([]);
+    } finally {
+      await getDbClient().run('UPDATE agents SET "isLead" = ? WHERE id = ?', [true, leadId]);
+    }
+  });
+
+  test("a failed task never fails the install, and the same install tries again", async () => {
+    await legacy("held-failure", []);
+    const v2 = await bundle("held-failure", [CONFIG_KV], "1.1.0");
+    // No stored user has this id, so the task write fails.
+    const failed = await installInline(admin, v2);
+    expect(failed.status).toBe(200);
+    expect(failed.body).toMatchObject({ extension: { ...LEGACY, version: 2 } });
+    expect(await heldTasks()).toEqual([]);
+    expect((await installInline(person, v2)).status).toBe(200);
+    expect(await heldTasks()).toHaveLength(1);
+  });
+
+  test("enable does not activate the staged version of a disabled legacy extension", async () => {
+    const id = await legacy("held-disabled", []);
+    await disableExtension(id);
+    const v2 = await bundle("held-disabled", [CONFIG_KV], "1.1.0");
+    expect((await installInline(person, v2)).body).toMatchObject({
+      extension: { version: 2, activeVersion: 1, enabled: false },
+    });
+    expect(await heldTasks()).toEqual([]);
+    const enabled = await dispatch(person, `/api/extensions/${id}/enable`, {});
+    expect(enabled.status).toBe(200);
+    expect(enabled.body.extension).toMatchObject({ ...LEGACY, version: 2 });
+    expect((await activate(person, id, 2)).status).toBe(409);
+  });
+});
+
 describe("an upgrade keeps the grants that the extension already has", () => {
   const SLACK_POST = 'ctx.swarm.slack_post({ channelId: "C1", message: "hi" })';
   const MEMORY_STORE = 'ctx.swarm.memory_store({ content: "c", name: "n" })';
@@ -1525,15 +1673,16 @@ describe("an upgrade keeps the grants that the extension already has", () => {
     expect(refused.status).toBe(409);
     expect(refused.body.operations).toEqual([reported]);
     expect(await operations(id, 2)).toEqual([]);
-    // The admin's activation is consent, and its text still names the call.
-    const activated = await activate(admin, id, 2);
+    // An admin confirms this first upgrade with force, and the text still names the call.
+    const activated = await activate(admin, id, 2, true);
     expect(activated.body).toMatchObject({
-      extension: { activeVersion: 2 },
-      autoGranted: ["db-query"],
+      extension: { activeVersion: 2, identityMode: "principal" },
+      autoGranted: [],
       runtimeOperations: { unmapped: [reported] },
     });
     expect(grantSummary(activated.body, false).text).toContain(`may be denied: ${reported}`);
-    // An admin's install activates at once too, also when its code uses nothing grantable.
+    // From then on an admin's install or activation is consent for such a call, also when the
+    // code uses nothing grantable.
     const next = await installInline(admin, await bundle("keep-unmapped", [GATE_STATS], "1.2.0"));
     expect(next.body).toMatchObject({ extension: { activeVersion: 3 }, waitingOperations: [] });
     // A Lead's rollback or upgrade without a call to keep still waits.

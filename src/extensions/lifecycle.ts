@@ -271,7 +271,8 @@ async function stopEnabledExtension(
  * operation that no grant allows (`unsupported`), or one that the extension does not have yet,
  * while the caller may not grant and the version is not catalog content. Nothing changed. An
  * admin grants them, or activate with `force`.
- * Without consent, a call that the scan cannot match to a grant (`unmapped`) refuses it too.
+ * A call that the scan cannot match to a grant (`unmapped`) refuses it too without consent, and
+ * on the first upgrade of a legacy installation also with consent.
  * `granted` is the current grant list of the version, to show: a client adds grants with a
  * change (PATCH), never with a replace built from it.
  * `ungranted` is what its code uses without a grant now: `force` grants none of it.
@@ -434,12 +435,20 @@ export async function activateVersionWithGrants(
   // would not be granted, before anything changes. The active version keeps running.
   if (version !== current.activeVersion) {
     // The legacy agent may make a call that the scan cannot match, and the extension may not: a
-    // `pre` hook would then stop to block. Only consent activates such a version.
-    const settled = consent ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
+    // `pre` hook would then stop to block. Only consent activates such a version, and on the move
+    // of a legacy installation to principal mode, which no rollback undoes, only `force`.
+    const isFirstUpgrade = current.identityMode === "legacy";
+    const settled =
+      consent && !isFirstUpgrade ? [...grantPlan.operations, ...unmapped] : grantPlan.operations;
     const left = missing.filter((operation) => !settled.includes(operation));
     if (left.length > 0) {
-      const less = current.identityMode === "legacy" ? left.filter(reachesLessThanLegacy) : [];
+      const less = isFirstUpgrade ? left.filter(reachesLessThanLegacy) : [];
       const detail = [
+        ...(isFirstUpgrade && left.some((operation) => unmapped.includes(operation))
+          ? [
+              "No grant can be matched to some of these calls, and a rollback does not undo this first upgrade. Change them and install a new version.",
+            ]
+          : []),
         ...(less.length > 0 ? [`${less.map(withReachReason).join("; ")}.`] : []),
         grantPlan.skipped ??
           (modifiedMemoryScripts.length > 0

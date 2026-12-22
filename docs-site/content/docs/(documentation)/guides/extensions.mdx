@@ -428,6 +428,7 @@ Uninstall deletes the grants.
 
 `GET /api/extensions/{id}` shows `runtimeOperations` for the active and the staged version: the operations their code uses, and which of them have no grant.
 `activate-version` refuses a version that would still run with operations it is not granted after the grants of the call: an unsupported operation, or one that the extension does not have yet, when the caller may not grant and the content is not catalog content. It answers 409 `runtime_grants_missing` and lists them, and nothing changes.
+On the first upgrade of a `legacy` installation it also refuses calls that no grant can be matched to, for an admin too (see [An upgrade keeps its grants](#an-upgrade-keeps-its-grants)).
 An admin activates it or grants them to that version first, or send `"force": true` to activate it without them (`force` grants nothing):
 
 ```bash
@@ -458,6 +459,8 @@ Version 13 becomes active at once with those two grants.
 If version 13 also calls `slack_post`, it stays staged, and the response names only `slack-post`.
 
 - An extension with `identityMode: legacy` has no grants yet. Its first upgrade keeps the operations that the code of its active version uses, when they reach as much for an extension: `db-query`, `get-config`, `slack-post`, `system-one-decide`, `task-content-read` and an exact `ext:` namespace. Any other operation, for example `get-task-details`, waits for an admin, and the response says why. A gate that reads less could stop to block. After that, each upgrade keeps every grant.
+- The first upgrade of a `legacy` installation also stays staged when an admin installs it and its code has a call that no grant can be matched to, for example `ctx.swarm.kv_get({ namespace: config.store, key })`. After that upgrade the call may be denied, and a gate could let everything pass. A rollback does not undo it. Use a literal `ext:<name>` namespace, copy the existing rows to it, and change everything else that uses the old namespace. Then install the repaired code as a new version. An admin who accepts the risk activates the staged version with `force: true`.
+- When someone other than a lead installs such a first upgrade over an enabled extension, or one with an unsupported call, the lead gets one task for that version. The task lists the calls to repair. The old version keeps running meanwhile.
 - As an extension, `get-config` never returns a secret unmasked. `db-query` returns as many rows as before (1000 by default).
 - A grant that an admin removed stays removed, until an admin grants it again. This also holds for a removal on a staged version and on a legacy installation. A `PUT` list is complete: an operation that the version's code uses and the list leaves out counts as removed. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant.
 - A rollback to an older version keeps nothing. `force: true` keeps only `task-content-read`.
