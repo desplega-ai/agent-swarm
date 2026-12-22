@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { ImageWithFallback } from "@/components/shared/image-with-fallback";
 import { cn } from "@/lib/utils";
 import {
   type IconAccent,
@@ -9,13 +9,21 @@ import {
 } from "./icon-color";
 import { type MarketplacePackage, packageHue } from "./marketplace-data";
 
-/** The art belongs to the catalog entry. Other content under the same name does not get it. */
+/** An image of a registry listing. It can also be a path inside the extension: that has no URL. */
+function listedImage(ref: string | undefined): string | undefined {
+  return ref && /^https?:\/\//i.test(ref) ? ref : undefined;
+}
+
+/**
+ * The built-in art belongs to the catalog entry. Other content under the same name does not get
+ * it: a registry extension has the art of its own listing.
+ */
 function iconSrcOf(pkg: MarketplacePackage): string | undefined {
-  return pkg.origin === "built-in" ? packageIconSrc(pkg.name) : undefined;
+  return pkg.origin === "built-in" ? packageIconSrc(pkg.name) : listedImage(pkg.listed?.icon);
 }
 
 export function coverSrcOf(pkg: MarketplacePackage): string | undefined {
-  return pkg.origin === "built-in" ? packageCoverSrc(pkg.name) : undefined;
+  return pkg.origin === "built-in" ? packageCoverSrc(pkg.name) : listedImage(pkg.listed?.cover);
 }
 
 function iconGradient(hue: number): string {
@@ -59,36 +67,30 @@ export function PackageIcon({
   size?: keyof typeof ICON_SIZES;
   className?: string;
 }) {
-  const src = iconSrcOf(pkg);
-  const [failed, setFailed] = useState<string | null>(null);
   const Icon = pkg.icon;
-  if (src && failed !== src) {
-    return (
-      <img
-        src={src}
-        alt=""
-        aria-hidden="true"
-        onError={() => setFailed(src)}
-        className={cn(
-          "shrink-0 object-cover shadow-sm ring-1 ring-inset ring-white/10",
-          ICON_SIZES[size],
-          className,
-        )}
-      />
-    );
-  }
   return (
-    <div
-      aria-hidden="true"
+    <ImageWithFallback
+      src={iconSrcOf(pkg)}
+      alt=""
       className={cn(
-        "flex shrink-0 items-center justify-center text-white shadow-sm ring-1 ring-inset ring-white/20",
+        "shrink-0 object-cover shadow-sm ring-1 ring-inset ring-white/10",
         ICON_SIZES[size],
         className,
       )}
-      style={{ background: iconGradient(packageHue(pkg)) }}
-    >
-      <Icon strokeWidth={1.75} />
-    </div>
+      fallback={
+        <div
+          aria-hidden="true"
+          className={cn(
+            "flex shrink-0 items-center justify-center text-white shadow-sm ring-1 ring-inset ring-white/20",
+            ICON_SIZES[size],
+            className,
+          )}
+          style={{ background: iconGradient(packageHue(pkg)) }}
+        >
+          <Icon strokeWidth={1.75} />
+        </div>
+      }
+    />
   );
 }
 
@@ -104,7 +106,6 @@ export function Cover({
   className?: string;
 }) {
   const cover = useCoverLook(pkg);
-  const image = coverSrcOf(pkg);
   return (
     <div
       aria-hidden="true"
@@ -114,19 +115,16 @@ export function Cover({
       )}
       style={cover.style}
     >
-      {image ? (
-        <img
-          src={image}
-          alt=""
-          loading="lazy"
-          className={cn(
-            "size-full object-cover transition-transform duration-500 ease-snappy motion-reduce:transition-none",
-            active && "scale-105",
-          )}
-        />
-      ) : (
-        <PackageIcon pkg={pkg} size="xl" />
-      )}
+      <ImageWithFallback
+        src={coverSrcOf(pkg)}
+        alt=""
+        loading="lazy"
+        className={cn(
+          "size-full object-cover transition-transform duration-500 ease-snappy motion-reduce:transition-none",
+          active && "scale-105",
+        )}
+        fallback={<PackageIcon pkg={pkg} size="xl" />}
+      />
     </div>
   );
 }

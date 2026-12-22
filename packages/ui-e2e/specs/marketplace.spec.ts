@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ExtensionManifestSchema } from "@desplega/extensions/schemas";
@@ -156,19 +157,37 @@ export default extension;
   return { manifest, files, contentHash };
 }
 
+const MARKETPLACE_ART = new URL("../../../apps/ui/public/marketplace/", import.meta.url);
+const ART_FILES: Record<string, string> = {
+  "/icon.webp": "icons/task-digest.webp",
+  "/no-cors.webp": "icons/task-digest.webp",
+  "/cover.webp": "covers/task-digest.webp",
+};
+
 /**
  * A stand-in for the remote registry, and an API that uses it. The listing says no operations,
  * as the live registry does for code that it cannot read. `state.listedHash` replaces the hash.
+ * `state.art` adds an icon and a cover: the server has `/icon.webp` and `/cover.webp` on a host
+ * other than the dashboard, and `/no-cors.webp` that a canvas may not read.
  */
 async function startRegistry(admin: Api) {
   const releases = [probeRelease("1.0.0"), probeRelease("1.1.0")];
-  const state = { latest: "1.0.0", listedHash: "" };
+  const state = {
+    latest: "1.0.0",
+    listedHash: "",
+    art: {} as { icon?: string; cover?: string },
+  };
   const server = createServer((request, response) => {
     const send = (status: number, body: unknown) => {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
     const path = new URL(request.url ?? "/", "http://registry").pathname;
+    if (Object.hasOwn(ART_FILES, path)) {
+      const cors = path === "/no-cors.webp" ? {} : { "access-control-allow-origin": "*" };
+      response.writeHead(200, { "content-type": "image/webp", ...cors });
+      return response.end(readFileSync(new URL(ART_FILES[path]!, MARKETPLACE_ART)));
+    }
     const latest = releases.find(({ manifest }) => manifest.version === state.latest)!;
     const item = {
       name: PROBE,
@@ -177,6 +196,7 @@ async function startRegistry(admin: Api) {
       version: state.latest,
       publisher: "Probe Labs",
       verified: true,
+      ...state.art,
       source: "registry",
       category: "reporting",
       highlights: ["Reports each new task"],
@@ -203,11 +223,10 @@ async function startRegistry(admin: Api) {
     send(asked ? 200 : 404, asked ?? { error: "not found" });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const stopUsing = await useRegistry(
-    admin,
-    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-  );
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const stopUsing = await useRegistry(admin, url);
   return {
+    url,
     state,
     releases,
     stop: async () => {
@@ -930,6 +949,62 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     expect(await installedRow(api, PROBE)).toBeUndefined();
   } finally {
     await removeIfInstalled(api, PROBE);
+    await registry.stop();
+    await setFlag(api, "false");
+  }
+});
+
+test("a registry extension shows the images of its listing, or its glyph without them", async ({
+  page,
+  api,
+  asUser,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  // The hero is the box around the highlights. Its color comes from the icon (`rgb`), or from
+  // the category (`oklch` only).
+  const hero = page.locator("div[style*='gradient']").filter({ hasText: "Reports each new task" });
+  const heroColor = () =>
+    hero.first().evaluate((box) => (box.style.background.includes("rgb(") ? "icon" : "category"));
+  const loaded = (image: Locator) =>
+    image.evaluate((element) => (element as HTMLImageElement).naturalWidth > 0);
+  const open = async (art: { icon?: string; cover?: string }) => {
+    registry.state.art = art;
+    await page.goto(`/marketplace/${PROBE}`);
+    await expect(page.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
+  };
+  const icon = page.locator("header").locator(`img[src^="${registry.url}"]`);
+  const glyph = page.locator("header div[aria-hidden='true'] > svg");
+  try {
+    await removeIfInstalled(api, PROBE);
+    await open({ icon: `${registry.url}/icon.webp`, cover: `${registry.url}/cover.webp` });
+    await expect.poll(() => loaded(icon)).toBe(true);
+    await expect.poll(() => loaded(hero.locator("img"))).toBe(true);
+    await expect.poll(heroColor).toBe("icon");
+
+    for (const view of ["list", "grid"]) {
+      await page.goto(`/marketplace?view=${view}&q=probe`);
+      const images = page.locator("#main-content").locator(`img[src^="${registry.url}"]`);
+      await expect(images).toHaveCount(view === "list" ? 1 : 2);
+      await expect.poll(() => loaded(images.first())).toBe(true);
+    }
+
+    // The host of the image does not let a canvas read it: the image shows, on the category color.
+    await open({ icon: `${registry.url}/no-cors.webp` });
+    await expect.poll(() => loaded(icon)).toBe(true);
+    await expect.poll(heroColor).toBe("category");
+
+    // A broken image, then a path inside the extension, which is not a URL: the look without art.
+    for (const base of [`${registry.url}/missing-`, "images/"]) {
+      await open({ icon: `${base}icon.webp`, cover: `${base}cover.webp` });
+      await expect(glyph).toBeVisible();
+      await expect(icon).toHaveCount(0);
+      await expect(hero.locator("img")).toHaveCount(0);
+      await expect.poll(heroColor).toBe("category");
+    }
+  } finally {
     await registry.stop();
     await setFlag(api, "false");
   }
