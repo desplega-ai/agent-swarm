@@ -192,6 +192,7 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
   // An example describes the hook code of this release. It shows only next to that code.
   const example =
     pkg.origin === "built-in" && hook.bundled ? hookExample(pkg.name, hook.event) : undefined;
+  const summary = example?.description ?? hook.summary;
   const known = hook.event !== UNKNOWN_HOOK_EVENT;
 
   return (
@@ -229,10 +230,10 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
               {info.when}. {info.can}.
             </p>
           </div>
-          {example ? (
+          {summary ? (
             <div className="flex flex-col gap-1.5 p-4">
               <span className={SMALL_CAPS}>What this hook does</span>
-              <p className="text-sm leading-6 text-foreground/90">{example.description}</p>
+              <p className="text-sm leading-6 text-foreground/90">{summary}</p>
             </div>
           ) : null}
         </div>
@@ -253,14 +254,20 @@ function HookPreviewBody({ hook, pkg }: { hook: PackageHook; pkg: MarketplacePac
           </div>
         ) : null}
 
-        <CodeViewer
-          source={hook.source}
-          language="typescript"
-          title={hook.file}
-          label="typescript"
-          stickyTop="top-0"
-          className={cn("w-full min-w-0 shrink-0", !touch && "max-h-[50dvh]")}
-        />
+        {hook.source === null ? (
+          <p className="text-xs leading-5 text-muted-foreground">
+            The code shows here after the install.
+          </p>
+        ) : (
+          <CodeViewer
+            source={hook.source}
+            language="typescript"
+            title={hook.file}
+            label="typescript"
+            stickyTop="top-0"
+            className={cn("w-full min-w-0 shrink-0", !touch && "max-h-[50dvh]")}
+          />
+        )}
       </div>
     </div>
   );

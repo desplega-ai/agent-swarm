@@ -69,6 +69,8 @@ import type {
   ExtensionInstallInput,
   ExtensionInstallResult,
   ExtensionPatchInput,
+  ExtensionRegistryDetail,
+  ExtensionRegistryList,
   ExtensionRun,
   ExtensionRuntimeGrants,
   ExtensionRuntimeGrantsChange,
@@ -2519,16 +2521,34 @@ class ApiClient {
     return data.extensions;
   }
 
-  /** Install (or stage a new version of) a catalog template by name. */
+  /** The extensions of the remote registry. */
+  async fetchExtensionRegistry(): Promise<ExtensionRegistryList> {
+    const url = `${this.getBaseUrl()}/api/extensions/registry`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to fetch the extension registry: ${res.status}`);
+    return res.json();
+  }
+
+  /** One extension of the remote registry, or null when the registry does not have it. */
+  async fetchRegistryExtension(name: string): Promise<ExtensionRegistryDetail | null> {
+    const url = `${this.getBaseUrl()}/api/extensions/registry/${encodeURIComponent(name)}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    // 400: the text is not a valid extension name.
+    if (res.status === 404 || res.status === 400) return null;
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(err.message || `Failed to fetch the extension: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Install (or stage a new version of) a catalog template or a registry extension. */
   async installExtension(input: ExtensionInstallInput): Promise<ExtensionInstallResult> {
     const url = `${this.getBaseUrl()}/api/extensions/install`;
-    const body: ExtensionInstallInput = { template: input.template };
-    if (input.priority !== undefined) body.priority = input.priority;
-    if (input.config !== undefined) body.config = input.config;
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify(body),
+      body: JSON.stringify(input),
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as {
@@ -2538,7 +2558,7 @@ class ApiClient {
       };
       const message =
         err.error === "extension_validation_failed"
-          ? "Bundle validation failed"
+          ? "Extension validation failed"
           : err.message || err.error || `Failed to install extension (${res.status})`;
       throw new ExtensionInstallError(message, err.diagnostics ?? []);
     }

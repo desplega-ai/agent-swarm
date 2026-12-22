@@ -21,9 +21,10 @@ import {
  */
 
 export interface PackageNeed {
-  kind: "secret" | "integration" | "subscription";
+  /** `secret`, `integration` or `subscription`. A registry extension can name another kind. */
+  kind: string;
   label: string;
-  note: string;
+  note?: string;
   /** Integration needs: the id in the integrations catalog (`lib/integrations-catalog.ts`). */
   integration?: string;
   /** Secret needs: the configuration keys. One key with a value meets the need. */
