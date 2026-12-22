@@ -219,7 +219,8 @@ model of a session. Pool selection, the runner, the dependency preflight and
   bench it as an auth failure. The text of a real plan-limit error is not
   recorded yet: check the bench when you first see one.
 - **Test.** `bun run e2e --only grok-build-auth` drives the real SDK against a
-  loopback mock (`CURSOR_BACKEND_URL`, `CURSOR_WEBSITE_URL`).
+  loopback mock (`CURSOR_BACKEND_URL`, `CURSOR_WEBSITE_URL`). Both, and
+  `CURSOR_API_BASE_URL`, are deployment env only: `swarm_config` refuses them.
 
 ### API keys (`XAI_API_KEY`, `OPENROUTER_API_KEY`)
 
