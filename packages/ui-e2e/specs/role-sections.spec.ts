@@ -108,7 +108,7 @@ function productLinks(nav: Locator) {
 }
 
 /** The person's own pages: Sessions, then Settings in the footer. */
-const SESSIONS_ONLY_LINKS = [/^Sessions(\s*NEW)?$/, /^Settings$/];
+const SESSIONS_ONLY_LINKS = [/^Sessions$/, /^Settings$/];
 
 /** The next successful whoami answer. */
 function whoamiOk(page: Page) {
@@ -1284,7 +1284,7 @@ test.describe("role sections @local", () => {
     // Every page of LEGACY_OPEN_SECTIONS (src/rbac/sections.ts), then Settings.
     await expect(productLinks(nav)).toHaveText([
       /^Home$/,
-      /^Sessions(\s*NEW)?$/,
+      /^Sessions$/,
       /^Files$/,
       /^Pages$/,
       /^Apps$/,

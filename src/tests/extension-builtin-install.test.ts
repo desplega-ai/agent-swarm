@@ -199,7 +199,7 @@ for (const engine of [sqlite(), postgres()])
 
       test("off by default: the seeders run and the installer reads nothing", async () => {
         const scripts = spyOn(scriptsSeeder, "items").mockReturnValue([]);
-        const read = spyOn(getStorage().repos.maintenance, "hasSwarmContent");
+        const read = spyOn(getStorage().repos.extensions, "listAssets");
         const provision = spyOn(agentFsProvisionSeeder, "items");
         try {
           for (const value of [undefined, "false", "maybe"]) {
@@ -217,18 +217,6 @@ for (const engine of [sqlite(), postgres()])
         }
         expect(await names()).toEqual([]);
         expect((await beDb.listWorkflows()).length).toBeGreaterThan(0);
-      }, 60_000);
-
-      test("a swarm that already started is refused with a report, and the seeders run", async () => {
-        const scripts = spyOn(scriptsSeeder, "items").mockReturnValue([]);
-        await beDb.createAgent({ name: "worker", isLead: false, status: "idle" });
-        await seedBuiltInContent();
-        scripts.mockRestore();
-        expect(await names()).toEqual([]);
-        expect((await beDb.listWorkflows()).length).toBeGreaterThan(0);
-        const output = logged().join("\n");
-        expect(output).toContain("already holds swarm content");
-        expect(output).toContain("adoption report, nothing was changed: manage=0 ");
       }, 60_000);
 
       for (const off of OFF)
@@ -253,17 +241,15 @@ for (const engine of [sqlite(), postgres()])
           // The next boot is no first boot, but the installer set this database up.
           await seedBuiltInContent();
           expect(await assets()).toEqual(seeded);
-          const summaries = logged().filter((line) =>
-            line.startsWith("[builtin-extensions] installed="),
-          );
-          expect(summaries.at(-1)).toContain("installed=0 updated=0 unchanged=");
+          const summary = logged().findLast((line) => line.includes("installed="));
+          expect(summary).toContain("installed=0 updated=0 unchanged=");
         }, 90_000);
 
-      test("every seed switch off installs nothing, and the next boot is still a first boot", async () => {
+      test("every seed switch off installs nothing", async () => {
         for (const key of SWITCHES) process.env[key] = "false";
         await seedBuiltInContent();
         expect(await names()).toEqual([]);
-        expect(await getStorage().repos.maintenance.hasSwarmContent()).toBe(false);
+        expect(await assets()).toEqual([]);
       }, 60_000);
 
       test("a failed extension keeps nothing, the others install, and the next boot tries again", async () => {
@@ -409,10 +395,12 @@ for (const engine of [sqlite(), postgres()])
         expect(await db().query(sql`SELECT id FROM extension_assets`)).toEqual([]);
         await seedBuiltInContent();
         expect(await kept()).toEqual(installed);
+        expect(await names()).toEqual([]);
         process.env.BUILTIN_EXTENSIONS_INSTALL = "true";
         await seedBuiltInContent();
         scripts.mockRestore();
-        expect(await names()).toEqual([]);
+        expect(await names()).toHaveLength(6);
+        expect(await kept()).toEqual(installed);
       }, 60_000);
 
       test("on again after a release: the seeder's update is managed, an asset it added is not", async () => {

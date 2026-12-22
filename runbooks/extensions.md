@@ -162,6 +162,24 @@ The catalog generator (`src/extensions/catalog-build.ts`) and install preflight 
 The JSON Schema does not contain any of these rules.
 The catalog generator and install enforce them.
 
+### Setup task
+
+`setup.task` names a Markdown (`.md`) prompt file of the extension. `setup` is optional and not an asset. A manifest without it keeps its content hash. `setup` is a strict object with fixed keys, not a list of steps: `task` is the only key today, and an empty `setup` or an unknown key is refused.
+
+```yaml
+name: competitor-radar
+setup:
+  task: prompts/setup.md
+```
+
+The first time the extension is enabled, the Lead gets one task with that prompt (`src/extensions/setup-task.ts`). No hook and no runtime grant are needed. Install and activation refuse an empty prompt and one that holds text that looks like a secret.
+
+- **Once per installation.** `extensions.setupTaskId` (migration 470) holds the task. Enable claims it with a compare-and-set in the transaction that creates the task, so disable and enable, an upgrade, an API start and concurrent enables create no second one. An uninstall and a new install is a new installation. An upgrade that adds `setup.task` to an installation that never got a task creates it when that version loads.
+- **Identity.** The rules of an agent-task schedule: the extension is the creator, the text starts with the sender line, no requester, never memory. Its tags are `extension-setup` and `extension:<name>`. Other extensions' `pre.task.create` hooks judge it with the origin `extension:<name>`: they can block or edit it, and the Lead stays the assignee. A dashboard user who enables with a user token is recorded in the task's `created_by` audit column, not as requester, so the task borrows no rights or connections of that person.
+- **Failure.** No Lead, a blocking hook or a failed write does not fail the enable. The run log gets a `lifecycle.setup-task` entry with `action: "error"`. Retry: enable the extension again (also when it is already enabled), or restart the API.
+- **Approval.** The Lead can call `request-human-input` from the task. The answer arrives as a `hitl-follow-up` task of the Lead, a child of the setup task. No message is sent for a request on a task with no requester: it waits on the dashboard. A request without a timeout is cancelled after `APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS` days (default 7) with no follow-up task.
+- **Apply.** The Lead writes the approved values with `update-schedule` (`params`, `enabled: true`). Both are operator settings, so the schedule stays managed. Scripts have no settings: values that a script needs go in the schedule's `args` as `{{NAME}}`, rendered from `params`.
+
 ### Add a predefined extension
 
 1. Create `templates/extensions/<name>/` with one manifest, one `listing.json` (or `listing.yaml`), the hooks file if it has one, any script, workflow, and skill files, and a `README.md`.
@@ -200,22 +218,24 @@ installer below replaces them behind a switch.
 
 ### Boot installer of the built-in extensions
 
-Experimental, off by default. `BUILTIN_EXTENSIONS_INSTALL=true` makes the API install the six built-in extensions at boot (`src/be/extensions/builtin-install.ts`) in place of the script, skill, workflow and schedule seeders. The agent-fs and app seeders still run. Set the switch in the environment before the first boot of a new swarm. With the switch off, the boot is as before and makes no extra query.
+Experimental, off by default. `BUILTIN_EXTENSIONS_INSTALL=true` makes the API install the six built-in extensions at boot (`src/be/extensions/builtin-install.ts`) in place of the script, skill, workflow and schedule seeders. The agent-fs and app seeders still run. With the switch off, a swarm that has no built-in extension boots as before.
 
-The installer decides from stored state only (`mayInstall`):
+What a boot with the switch on does, for each of the six extensions:
 
-| Database | With the switch on |
+| State | With the switch on |
 |---|---|
-| Fresh: no agent, task, script, skill, workflow, schedule or extension, and no `seed_state` row of a content seeder | Installs |
-| Has an extension with `source: "builtin"` (the installer set it up before) | Updates it to the content of the release. Unchanged content writes nothing |
-| Anything else (a swarm in use) | Refuses, logs the [adoption report](#adoption-report), and the seeders run. The installer does not adopt an existing swarm |
+| The extension is not installed, and the swarm has none of its assets | Installs it |
+| The extension is not installed, and the seeders (or a user) wrote its assets | [Adopts](#adoption-of-an-existing-swarm) them, and installs it |
+| The extension is installed (its row has `source: "builtin"`) | Updates it to the content of the release. Unchanged content writes nothing |
+
+One rule keeps the installer and the seeders apart, with the switch on or off: the seeders never write an asset that a built-in extension tracks. They write all other built-in content, for example the content of an extension that failed to install.
 
 - Order: `swarm-core` first, then the optional extensions. Checks run before the transaction. Then one transaction for each extension writes its version and assets, and enables it.
-- Failure: that extension keeps its previous state, and the boot continues. If `swarm-core` fails, the others are deferred. The log names what is missing, with the prefix `[builtin-extensions]`. The run log has an entry `lifecycle.boot-install.failed` or `lifecycle.boot-install.deferred`, on the extension itself or on `swarm-core`. With neither installed, only the log has it. The next boot tries again. After a failed first boot with nothing installed, an agent that registers makes the database "in use", and the next boot runs the seeders.
+- Failure: that extension keeps its previous state, and the boot continues. If `swarm-core` fails, the others are deferred. The log names what is missing, with the prefix `[builtin-extensions]`. The run log has an entry `lifecycle.boot-install.failed` or `lifecycle.boot-install.deferred`, on the extension itself or on `swarm-core`. With neither installed, only the log has it. The seeders keep serving the content of an extension that is not installed. The next boot tries again, and adopts what the seeders wrote.
 - Identity: assets have no creating agent and no creating user, as seeded assets do. See "Execution rules of built-in assets".
 - Seed switches: `SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED` and `SEED_SCHEDULES_ENABLED` leave out that kind and keep what is there. `SEED_AUTOMATIONS_ENABLED` decides whether a new workflow or schedule arrives on. A schedule is not created while the kind of its target is off and the target is missing.
 - Several API processes: on SQLite the write transactions are serial, so the second process finds the extension and writes nothing. On PostgreSQL only one API process can hold the database.
-- `bun run seed:scripts` runs the seeders whatever the switch says. Do not run it on a swarm that the installer set up.
+- `bun run seed:scripts` never installs an extension. It skips each asset that a built-in extension tracks.
 
 Differences from a seeded swarm:
 
@@ -224,54 +244,64 @@ Differences from a seeded swarm:
 - An update moves the cron of a schedule that the operator did not change. The seeder never does. If the schedule kind was off during the release that changed the cron, the schedule keeps its old cron.
 - An update that changes the timing of a schedule whose time zone is a parameter without a value turns the schedule off.
 
-#### Adoption report
+#### Adoption of an existing swarm
 
-An adoption would hand the seeded rows of an existing swarm to the built-in extensions. It is not implemented: today the API only reports what it would do (`src/be/extensions/builtin-adopt.ts`). To see the report, set `BUILTIN_EXTENSIONS_INSTALL=true` on a swarm in use and restart the API. The report writes nothing. After it, the seeders run as before, so this is safe on a swarm that you do not want to change. A failed report logs one error and the boot continues.
+At the first boot with the switch on, each built-in extension takes over the seeded rows that it ships (`src/be/extensions/builtin-adopt.ts`). It does this in its own install transaction, before the install writes an asset. The adoption itself writes only tracking rows (`extension_assets`). IDs, content, settings and history of the assets stay. If a row has the content of an older release, the install then updates it, as each later update does.
+
+This changes the swarm. Back up the database first. After the adoption, the API refuses an edit of the content of a `manage` asset (409). Cron, time zone, on or off and the other operator settings stay open.
 
 ```
-[builtin-extensions] adoption report, nothing was changed: manage=123 keep-copy=2 create=1 conflict=0
-[builtin-extensions] keep-copy workflow "dreaming" (<id>): its content was edited
-[builtin-extensions] keep-copy schedule "dreaming-daily" (<id>): its extension would not manage the workflow "dreaming" that it runs
-[builtin-extensions] create schedule "gtm-weekly-review"
+[builtin-extensions] swarm-core adopted seeded assets: manage=41 keep-copy=1 create=0
+[builtin-extensions] keep-copy script "json-query" (<id>): its content was edited
+[builtin-extensions] swarm-core installed: created=0 updated=0 retired=0 detached=0 user-modified=1
 ```
 
-It has names, IDs and fixed reasons only, never content or values. A kind that a `SEED_<KIND>_ENABLED` switch leaves out is not in it.
+The log has names, IDs and fixed reasons only, never content or values.
 
 | Outcome | When | Later |
 |---|---|---|
 | `manage` | The live content is what the seeder wrote, in this release or an older one. Operator settings may differ: cron, interval, time zone, on or off, placeholder values, and the input, description, triggers and cooldown of a workflow | The extension manages the row, and it keeps these settings |
-| `keep-copy` | The content was edited, or there is no proof that the seeder wrote it | The row stays the user's own, and updates skip it |
+| `keep-copy` | The content was edited, there is no proof that the seeder wrote it, or a file import writes it | The row stays the user's own (tracked as `replaced`), and updates skip it. If the user deletes it, it is not created again |
 | `create` | No live row has the name | The extension creates it |
-| `conflict` | Another extension manages the row, or has the name of the built-in extension | Nothing until an operator resolves it |
+| `conflict` | Another extension manages the row, or has the name of the built-in extension | The built-in extension is not installed. See below |
 
 The proof is the hash in `seed_state`, or a hash in `adoptHashes` of the seeded script. The seeders' own comparison decides (`Seeder.upstreamHash`, `isPristineSeed`), with two additions:
 
-- That hash covers `params`, so a row with a placeholder value looks edited to the seeders. The report compares a copy that has the original `params`.
-- It does not cover everything that the extension would own. So the report also checks the description, intent, `fsMode`, scratch flag and executor of a script (`scriptMetadataAsSeeded`), every other field of a skill except on or off (`skillMetadataAsSeeded`), and that a schedule still recurs. An older description of a script counts as seeded when the script version that the seeder wrote has it.
+- That hash covers `params`, so a row with a placeholder value looks edited to the seeders. The adoption compares a copy that has the original `params`.
+- It does not cover everything that the extension would own. So the adoption also checks the description, intent, `fsMode`, scratch flag and executor of a script (`scriptMetadataAsSeeded`), every other field of a skill except on or off (`skillMetadataAsSeeded`), and that a schedule still recurs. An older description of a script counts as seeded when the script version that the seeder wrote has it.
 
 Cases that are `keep-copy` on purpose:
 
-- A row with no `seed_state` record, also when it equals the current content. The seeders record such a row on that same boot, so the next report has it as `manage`.
+- A row with no `seed_state` record, also when it equals the current content. The seeders record an equal row at each boot, so this case is rare.
 - A schedule with changed tags: the seed hash covers them.
 - A schedule whose script or workflow its extension would not manage. A built-in schedule does not fire such a target (see "Execution rules of built-in assets"), so it would stop with no notice. This also holds when the target has a creator, when the kind of the target is switched off, and when the schedule itself is missing: then it has no live row, and it is not created.
+
+Other rules:
+
+- Conflict: it stops only its own extension. The log and the run log name the asset and the other extension, and the seeders keep serving the content. To resolve it, detach or uninstall the asset in the other extension, and restart the API.
+- Conflict in `swarm-core`: the five others need `swarm-core`, so nothing is adopted. The swarm stays a seeded one until an operator resolves the conflict.
+- Stop in the middle: each extension is adopted in full or not at all. An extension is adopted when its row exists. The next boot continues with the others.
+- Kind switched on later: a kind that a `SEED_<KIND>_ENABLED` switch leaves out is not adopted. The first boot with that kind on classifies it by the same rules. If an operator disabled the extension in the meantime, the assets that join it are turned off too. The enable restores them.
+- Merge base: an update merges the operator settings against the stored version that has the content of the row. A row with the content of an older release has no such version. In its first update the live settings win, and only new input keys of a workflow and the tags of a schedule come from the package. After that, the normal three-way merge applies.
 
 Only a global script and a swarm skill with no owner count. An agent's own script or skill with the same name is another row.
 
 #### Turn the switch off
 
-At the next boot the seeders run again. They find the same content and change nothing. The six extensions stay installed and enabled, and still lock their assets. This holds until a release changes the content of an asset:
+The six extensions stay installed and enabled, and still lock their assets. The assets keep the version they have, and they keep running. A release does not update them while the switch is off. The seeders still create built-in assets that no extension tracks, for example a new script of a later release. Each boot logs a warning about this. With the switch on again, the installer updates everything and adopts what the seeders added.
 
-- The seeders update the script or workflow, so it no longer has the proof of a built-in asset. A run of that script, and a schedule that needs it, is then refused.
-- With the switch on again in that same release, the installer takes the update over, and the asset runs again. An asset that the seeders added in the meantime stays outside the extension. After one more release, the installer reads the seeder's update as an edit of the user and no longer updates that asset.
+To go back to a seeded swarm:
 
-So do not leave the switch off with the extensions installed. To go back to a seeded swarm, stop the API, back up the database, and delete the extension rows. The assets stay, with their settings and history:
+1. Set the switch off and start the API once. It records the content of the managed assets for the seeders (`seed_state`).
+2. Stop the API and back up the database.
+3. Delete the extension rows. The assets stay, with their settings and history:
 
 ```sql
 PRAGMA foreign_keys = ON; -- SQLite only: the sqlite3 shell has it off, and the delete must cascade
 DELETE FROM extensions WHERE source = 'builtin';
 ```
 
-Start the API with the switch off. The seeders record the assets as theirs. The installer refuses this database from then on.
+4. Start the API with the switch off. The seeders update the assets again, and leave the edited ones alone. An asset that was deleted is created again, as on every seeded swarm.
 
 ### Built-in extensions and reserved names
 
@@ -703,6 +733,8 @@ Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 
 #### Image rollback
 
+An image from before migration 470 does not know `setup`. Its strict manifest schema refuses the field, so it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup`.
+
 An image from before migration 463 (main before step 6a) has no identity mode. Its enable, `activate-version` and install call `ensureExtensionAgent` for every installation. So one enable, activation or reinstall on that image gives a principal-mode installation an `ext:<name>` agent, with Lead equivalence. Before you roll the image back past this release, disable or uninstall every principal-mode installation (`identityMode: principal` in `GET /api/extensions`). Or accept the trust model of that image for them.
 
 An image from before migration 464 (migration 463 only, or main) does not run the scripts of a principal-mode installation as the extension. It runs an enabled schedule of the extension as `"schedule"`, and a script node of a workflow that an event triggers as `"workflow"`, both with the operator key. Before you roll the image back past this release, disable each principal-mode installation that manages schedules or workflows. A disable turns off its schedules and workflows.
@@ -711,7 +743,7 @@ An image from before migration 466 does not know the `app` asset kind. Its stric
 
 An image from before migration 465 does not know agent profiles. Its strict manifest schema refuses `assets.agentProfiles`, and it has no asset adapter for the `agent-profile` kind, so it cannot load, update or uninstall an installation that ships profiles. Its supervisor also gives a worker created from a profile the global `TEMPLATE_ID` again. Before you roll the image back past this release, uninstall every extension that ships agent profiles (an `agent-profile` row in its assets). Workers created from a profile keep their copy.
 
-An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. It has no execution rules for built-in assets, so a swarm that the boot installer set up must first go back to a seeded swarm (see "Turn the switch off"). A swarm without the switch needs no extra step.
+An image from before migration 467 ignores the additive `extensions.source` column (`legacy`, `catalog`, `inline`, `builtin`, `registry`; default `legacy`). Existing installations stay `legacy` and keep working on rollback. It has no execution rules for built-in assets, so a swarm with the built-in extensions installed must first go back to a seeded swarm (see "Turn the switch off"). A swarm without the switch needs no extra step.
 
 ### Provenance (`extensions.source`)
 

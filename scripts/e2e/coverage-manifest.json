@@ -453,6 +453,10 @@
       "description": "A real extension receives post.schedule.fired for HTTP and MCP run-now, a one-time run-now and a failing workflow target, and post.memory.changed for a multi-chunk agent store, a swarm store, edit, move and delete: one event each, ids and fixed errors only, no template, content or agent-scope name, key or tags; an unchanged edit announces nothing",
       "scenarios": ["extension-post-events"]
     },
+    "extension-setup-task": {
+      "description": "A package with setup.task: a blocked first create leaves the enable successful with an error run, a second enable retries, concurrent enables, disable and enable, an upgrade and a restart create no second task; the Lead asks a person from it, saves params with update-schedule and the schedule stays managed and runs with the value",
+      "scenarios": ["extension-setup-task"]
+    },
     "extension-hooks-optional": {
       "description": "A package without hooks (a script and its schedule) installs, enables and runs its scheduled script as the extension with no handlers and no ext: agent; an upgrade by install or version activation to a version with hooks loads them (a marked REST task is blocked) and back to one without removes them (the task is created); a manifest with no hooks and no asset is refused; disable turns the schedule off and uninstall removes the assets",
       "scenarios": ["extension-hooks-optional"]
@@ -494,12 +498,12 @@
       "scenarios": ["extension-builtin-execution"]
     },
     "builtin-extensions-fresh": {
-      "description": "BUILTIN_EXTENSIONS_INSTALL on a fresh database: the six built-in extensions hold the same scripts, skills, workflows and schedules as the seeders write (content, enabled state, cron, time zone, next run, creator); a second boot writes nothing; the Lead and a worker see the same skills, a creator-less schedule starts the dreaming workflow as the Lead and a script schedule runs as schedule; the same holds after the switch goes off again; a swarm that the seeders set up is refused and keeps its seeders",
+      "description": "BUILTIN_EXTENSIONS_INSTALL on a fresh database: the six built-in extensions hold the same scripts, skills, workflows and schedules as the seeders write (content, enabled state, cron, time zone, next run, creator); a second boot writes nothing; the Lead and a worker see the same skills, a creator-less schedule starts the dreaming workflow as the Lead and a script schedule runs as schedule; the same holds after the switch goes off again; with the switch off, a second boot of the seeders changes nothing; with the switch on, the seeded swarm adopts every asset as managed, no asset row changes, and the agents see and run the same",
       "scenarios": ["builtin-extensions-fresh"]
     },
-    "builtin-extensions-adoption-report": {
-      "description": "BUILTIN_EXTENSIONS_INSTALL on a swarm that the seeders set up: the API installs nothing and logs what an adoption would do. Rows with only operator settings changed (cron, time zone, interval, enabled, placeholder value, workflow input, a disabled skill) and an unedited older script count as manage; an edited task prompt, workflow definition, script source, script description, script fsMode, skill content or skill model, and a row with no seeder record, are kept copies; a schedule whose workflow or script is a kept copy is kept too; a row or name of another extension is a conflict; a deleted schedule is a create; an agent's own script or skill of the same name does not count; the log holds no operator value, and no row changes except by the seeders, which run as before",
-      "scenarios": ["builtin-extensions-adoption-report"]
+    "builtin-extensions-adoption": {
+      "description": "BUILTIN_EXTENSIONS_INSTALL on a swarm that the seeders set up: the built-in extensions adopt the seeded assets. Rows with only operator settings changed (cron, time zone, interval, enabled, placeholder value, workflow input, a disabled skill) and an unedited older script become managed, and the script is updated; an edited task prompt, workflow definition, script source, script description, script fsMode, skill content or skill model, and a row with no seeder record, stay kept copies; a schedule whose workflow or script is a kept copy is kept too; a deleted schedule is created; no other asset row changes. A conflict in swarm-core adopts nothing and the seeders serve everything; a blocked optional extension stays seeded until the blocker is uninstalled; an API killed after swarm-core continues at the next boot; one more boot writes nothing; a deleted kept copy does not come back; a managed schedule refuses a prompt edit (409) and takes a new cron; the kept and managed assets run, also with the switch off again; the log holds no operator value",
+      "scenarios": ["builtin-extensions-adoption"]
     },
     "extension-reboot-retry-creator": {
       "description": "The reboot retry of a task that a granted principal-mode extension sent keeps the extension's actor ID as creator: the worker claims the task, the API restarts, and the boot sweep fails it and creates the retry",
@@ -1147,6 +1151,7 @@
         "workflow-predicate-sandbox",
         "workflow-predicate-compat",
         "workflow-script-node-executor-setting",
+        "workflow-script-identity",
         "workflow-executable-config-sources",
         "workflow-edited-script-principal",
         "workflow-script-node-run-row",

@@ -9,7 +9,7 @@ import { expect, test } from "../fixtures";
  * swap commits mid-action types into a node React has just detached: the
  * input event reaches nothing, the draft never lands in the form, and
  * "Start as a session" navigates without `?seed=` (seen on CI shard 6,
- * 2026-11-18, 390px legacy). Wait for the editor to take over the box
+ * 2026-11-18, 390px). Wait for the editor to take over the box
  * first, then check the text stuck.
  */
 async function fillTaskDescription(dialog: Locator, text: string) {
@@ -22,39 +22,32 @@ async function fillTaskDescription(dialog: Locator, text: string) {
 }
 
 for (const width of [1280, 390]) {
-  for (const legacy of [false, true]) {
-    test(`create task transfers an unsent draft at ${width}px (${legacy ? "legacy" : "v2"})`, async ({
-      page,
-      seed,
-      clean,
-    }) => {
-      test.skip(!seed, "remote run without seed");
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(`/sessions?legacy=${legacy ? "1" : "0"}`);
-      await expect(page).not.toHaveURL(/legacy=/);
-      await page.goto("/tasks?new=true");
-      const dialog = page.getByRole("dialog", { name: "Create task" });
-      const prompt = "Review the auth flow\nKeep this draft unsent. & # + café";
-      const creates: string[] = [];
-      page.on("request", (request) => {
-        if (request.method() === "POST" && new URL(request.url()).pathname === "/api/tasks") {
-          creates.push(request.postData() ?? "");
-        }
-      });
-      await fillTaskDescription(dialog, prompt);
-      await expect(dialog.getByLabel("Task type", { exact: true })).not.toBeVisible();
-      await dialog.getByRole("button", { name: "Advanced settings" }).click();
-      await expect(dialog.getByLabel("Task type", { exact: true })).toBeVisible();
-      await dialog.getByRole("button", { name: "Start as a session" }).click();
-      const composer = page.getByRole("textbox", { name: "What's the goal?" });
-      // The box is a rich-text editor: one paragraph per line.
-      await expect(composer.locator("p")).toHaveText(prompt.split("\n"));
-      await expect(page).not.toHaveURL(/seed=/);
-      await expect(page.getByRole("button", { name: "Start session", exact: true })).toBeVisible();
-      expect(creates).toEqual([]);
-      await clean.assertClean();
+  test(`create task transfers an unsent draft at ${width}px`, async ({ page, seed, clean }) => {
+    test.skip(!seed, "remote run without seed");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/sessions");
+    await page.goto("/tasks?new=true");
+    const dialog = page.getByRole("dialog", { name: "Create task" });
+    const prompt = "Review the auth flow\nKeep this draft unsent. & # + café";
+    const creates: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/tasks") {
+        creates.push(request.postData() ?? "");
+      }
     });
-  }
+    await fillTaskDescription(dialog, prompt);
+    await expect(dialog.getByLabel("Task type", { exact: true })).not.toBeVisible();
+    await dialog.getByRole("button", { name: "Advanced settings" }).click();
+    await expect(dialog.getByLabel("Task type", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Start as a session" }).click();
+    const composer = page.getByRole("textbox", { name: "What's the goal?" });
+    // The box is a rich-text editor: one paragraph per line.
+    await expect(composer.locator("p")).toHaveText(prompt.split("\n"));
+    await expect(page).not.toHaveURL(/seed=/);
+    await expect(page.getByRole("button", { name: "Start session", exact: true })).toBeVisible();
+    expect(creates).toEqual([]);
+    await clean.assertClean();
+  });
 }
 
 test("create task keeps advanced settings when collapsed and submits them", async ({

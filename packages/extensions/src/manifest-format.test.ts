@@ -92,4 +92,18 @@ describe("extension manifest format", () => {
       }),
     ).toEqual([]);
   });
+
+  test("setup is an object with a required task and no other key", () => {
+    const withSetup = (extra: Record<string, unknown>) => issues({ ...base(), ...extra });
+    expect(withSetup({ setup: { task: "prompts/setup.md" } })).toEqual([]);
+    expect(withSetup({ setup: {} }).length).toBeGreaterThan(0);
+    expect(withSetup({ setup: { task: "prompts/setup.md", script: "x" } })).toContain(
+      'Unrecognized key: "script"',
+    );
+    expect(withSetup({ setup: ["prompts/setup.md"] }).length).toBeGreaterThan(0);
+    expect(withSetup({ setup: { task: "prompts/setup.txt" } })).toContain(
+      "setup.task must be the path of a Markdown (.md) file",
+    );
+    expect(withSetup({ setupTask: "prompts/setup.md" })).toContain('Unrecognized key: "setupTask"');
+  });
 });

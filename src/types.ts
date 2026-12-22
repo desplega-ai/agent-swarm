@@ -4612,6 +4612,11 @@ export const ExtensionSchema = z
     source: ExtensionSourceSchema.describe(
       "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: installed by an admin from the remote extension registry. `legacy`: installed before provenance was recorded.",
     ),
+    setupTaskId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("The one-time setup task that the Lead got for this installation, if any."),
     createdAt: z.string(),
     updatedAt: z.string(),
   })

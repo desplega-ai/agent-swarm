@@ -18,6 +18,7 @@ import { ClockIcon } from "@/components/icons/clock";
 import { CpuIcon } from "@/components/icons/cpu";
 import { FileClockIcon } from "@/components/icons/file-clock";
 import { FolderOpenIcon } from "@/components/icons/folder-open";
+import { GiftIcon } from "@/components/icons/gift";
 import { GlobeIcon } from "@/components/icons/globe";
 import { HomeIcon } from "@/components/icons/home";
 import { LayoutGridIcon } from "@/components/icons/layout-grid";
@@ -25,7 +26,6 @@ import { ListTodoIcon } from "@/components/icons/list-todo";
 import { MessageCircleIcon } from "@/components/icons/message-circle";
 import { MessageSquareIcon } from "@/components/icons/message-square";
 import { SettingsIcon } from "@/components/icons/settings";
-import { StoreIcon } from "@/components/icons/store";
 import { UsersIcon } from "@/components/icons/users";
 import { WorkflowIcon } from "@/components/icons/workflow";
 import { WrenchIcon } from "@/components/icons/wrench";
@@ -58,6 +58,7 @@ import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
 import { useFeatureFlag } from "@/lib/feature-flags";
 import { navActivePath } from "@/lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { needsYouBadgePoll } from "@/lib/needs-you";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
@@ -144,9 +145,9 @@ interface FooterItem extends NavItem {
  */
 const topNav: NavItem[] = [
   {
-    title: "Marketplace",
+    title: MARKETPLACE_NAME,
     path: "/marketplace",
-    icon: StoreIcon,
+    icon: GiftIcon,
     requires: "marketplace",
     section: "extensions",
     newTag: {
@@ -167,11 +168,7 @@ const navGroups: NavGroup[] = [
         path: "/sessions",
         icon: MessageSquareIcon,
         section: "sessions",
-        gate: { minVersion: "1.76.0" },
-        newTag: {
-          tooltip: "The new sessions view: groups, triage, tabs, and a split",
-          minVersion: SESSIONS_V2_MIN_VERSION,
-        },
+        gate: { minVersion: SESSIONS_V2_MIN_VERSION },
       },
       {
         title: "Files",
@@ -315,11 +312,11 @@ function useNavGates() {
   // Feature-gate lookups for nav items whose backing routes need a min API
   // version. Add a new entry here when introducing another gated surface.
   const gates: Record<string, ReturnType<typeof useFeatureGate>> = {
-    "1.76.0": useFeatureGate("1.76.0"), // Sessions
+    "1.76.0": useFeatureGate("1.76.0"), // Version load for nav pending
     "1.79.0": useFeatureGate("1.79.0"), // Pages
     "1.80.0": useFeatureGate("1.80.0"), // People (users count)
     "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
-    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
+    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions
     [RBAC_ROLES_MIN_VERSION]: useFeatureGate(RBAC_ROLES_MIN_VERSION), // Roles
   };
   const grants = useGrantsState();

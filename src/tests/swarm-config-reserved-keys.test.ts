@@ -166,6 +166,8 @@ describe("swarm-config reserved keys guard", () => {
     "AGENT_SWARM_API_KEY",
     "agent_swarm_api_key",
     "AGENT_SWARM_TEST_MODE",
+    "WORKFLOW_SCRIPT_DROP_PRIVILEGES",
+    "workflow_script_drop_privileges",
   ]) {
     test(`rejects deployment-only ${key} through DB, HTTP, and MCP`, async () => {
       const config = { scope: "global" as const, key, value: "true" };

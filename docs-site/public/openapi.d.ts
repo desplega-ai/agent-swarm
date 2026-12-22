@@ -36165,6 +36165,8 @@ export interface components {
              * @enum {string}
              */
             source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
+            /** @description The one-time setup task that the Lead got for this installation, if any. */
+            setupTaskId?: string | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -36238,6 +36240,11 @@ export interface components {
                     /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
+            };
+            /** @description One-time setup of an installation, run at its first enable. */
+            setup?: {
+                /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+                task: string;
             };
             /** Format: uri */
             homepage?: string;
@@ -36589,6 +36596,11 @@ export interface components {
                     /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
+            };
+            /** @description One-time setup of an installation, run at its first enable. */
+            setup?: {
+                /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+                task: string;
             };
             /** Format: uri */
             homepage?: string;

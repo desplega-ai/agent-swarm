@@ -43,6 +43,7 @@ import {
 } from "@desplega/extensions/hashes";
 import { parseStructuredText, skillDirs } from "@desplega/extensions/manifest-format";
 import {
+  changedFields,
   mergeSettings,
   type Settings,
   sameSettings,
@@ -138,6 +139,7 @@ import { renderDialectSections } from "../seed-skills/render";
 import { getStorage } from "../storage";
 import {
   type BuiltinAssetMetadata,
+  builtinPolicy,
   defaultPolicy,
   type ExtensionInstallPolicy,
   parseStoredExtensionManifest,
@@ -608,6 +610,18 @@ export async function preflightAssets(
     workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
   }
 
+  if (manifest.setup !== undefined) {
+    const { task } = manifest.setup;
+    const prompt = files[task];
+    if (!prompt?.trim()) {
+      diagnostics.push(`setup.task: prompt "${task}" is empty or missing`);
+    } else if (scrubSecrets(prompt) !== prompt) {
+      diagnostics.push(
+        `setup.task: prompt "${task}" holds text that looks like a secret. Remove it.`,
+      );
+    }
+  }
+
   // After the workflows: a workflow target names a workflow file of this bundle.
   const schedules: SchedulePlan[] = [];
   for (const schedule of schedulesEnabled ? (manifest.assets.schedules ?? []) : []) {
@@ -992,7 +1006,10 @@ export type Live = {
   enabled: boolean | null;
   /** Schedules only: the live target, so an update knows when the package changes it. */
   targetType?: ScheduledTask["targetType"];
+  /** Schedules and workflows: what the live package content needs an operator to set up. */
+  setup?: Setup;
 };
+type Setup = Pick<ScheduleSpec, "requiredParams" | "requires">;
 type Actor = string | null;
 
 type Adapter<P extends Plan> = {
@@ -1151,6 +1168,7 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
       settings: liveSettings("schedule", schedule, spec),
       enabled: schedule.enabled,
       targetType: schedule.targetType,
+      setup: spec,
     };
   },
   async create(plan, agentId, actor) {
@@ -1255,6 +1273,7 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
       legacyHash: hashOf(spec),
       settings: liveSettings("workflow", workflow, spec),
       enabled: workflow.enabled,
+      setup: spec,
     };
   },
   async create(plan, agentId, actor) {
@@ -1584,6 +1603,31 @@ async function upsertAssetRow(args: {
  */
 export function neverUserChanged(kind: ExtensionAssetKind): boolean {
   return kind === "agent-profile";
+}
+
+/**
+ * Track an asset that the seeders wrote, with no change to it (`builtin-adopt.ts`). `managed`: its
+ * live content becomes the baseline, so the next update sees no edit. `replaced`: it stays the
+ * user's. With no live asset, a `replaced` row only reserves the name: no install creates it.
+ * `enabledBefore` stays null, so an enable of the extension leaves the live on/off state.
+ */
+export async function trackSeededAsset(
+  extensionId: string,
+  { kind, name, id }: AssetRef & { id: string | null },
+  state: ExtensionAssetState,
+): Promise<void> {
+  const live = id ? await adapterFor(kind).find(name, id, builtinPolicy) : null;
+  if (live?.id !== (id ?? undefined)) throw new Error(`${kind} "${name}" changed its ID`);
+  await upsertAssetRow({
+    extensionId,
+    kind,
+    name,
+    assetId: live?.id ?? crypto.randomUUID(),
+    seededHash: live?.hash ?? "",
+    state,
+    enabledBefore: null,
+    actor: null,
+  });
 }
 
 /** A user edited the package content. Keep the asset, its ID and its pause bookkeeping. */
@@ -2071,7 +2115,7 @@ export async function reconcileAssets(args: {
         continue;
       }
       // Already this version's content (possibly a user's identical edit) is adopted.
-      // Without a base, every live setting stays.
+      // Without a base, every live setting stays, except what a seeder's update writes too.
       const settings = base
         ? mergeSettings(
             item.kind,
@@ -2083,7 +2127,9 @@ export async function reconcileAssets(args: {
               item.kind === "schedule" || item.kind === "workflow" ? item.spec : undefined,
             ),
           )
-        : {};
+        : contentChanged && policy.name === "builtin"
+          ? settingsWithoutBase(item, live)
+          : {};
       if (contentChanged || Object.keys(settings).length > 0) {
         const written = await withWorkflowTarget(args.extensionId, item);
         await adapter.update(
@@ -2101,7 +2147,8 @@ export async function reconcileAssets(args: {
       // created one: NULL makes extension enable leave it off until an operator turns it on.
       // That holds when the previous version needed setup too: the new entry is not set up.
       let baseline = row;
-      if (contentChanged && addsSetup(item, base)) {
+      // Without a base, the unedited live content is what the previous version declared.
+      if (contentChanged && addsSetup(item, base?.spec ?? live.setup)) {
         if (live.enabled) await adapter.enabled?.set(live.id, false, actor);
         if (row.enabledBefore !== null) await setEnabledBefore(row, null, actor);
         baseline = { ...row, enabledBefore: null };
@@ -2204,19 +2251,33 @@ function needsSetup(item: Plan | VersionItem): boolean {
   return (item.spec.requiredParams?.length ?? 0) > 0 || (item.spec.requires?.length ?? 0) > 0;
 }
 
-/**
- * `item` declares a required parameter or integration that `base` (the version that wrote the
- * live asset) does not. Without a base, any it declares.
- */
-function addsSetup(item: Plan, base: VersionItem | undefined): boolean {
+/** `item` declares a required parameter or integration that the version before it does not. */
+function addsSetup(item: Plan, before: Setup | undefined): boolean {
   if (item.kind !== "schedule" && item.kind !== "workflow") return false;
-  if (!base) return needsSetup(item);
-  const added = (next: readonly string[] | undefined, before: readonly string[] | undefined) =>
-    (next ?? []).some((entry) => !(before ?? []).includes(entry));
+  const added = (next: readonly string[] | undefined, old: readonly string[] | undefined) =>
+    (next ?? []).some((entry) => !(old ?? []).includes(entry));
   return (
-    added(item.spec.requiredParams, base.spec.requiredParams) ||
-    added(item.spec.requires, base.spec.requires)
+    added(item.spec.requiredParams, before?.requiredParams) ||
+    added(item.spec.requires, before?.requires)
   );
+}
+
+/**
+ * The settings that the first update of an adopted asset writes, when the seeders of an older
+ * release wrote its content: no stored version holds that release, so there is no merge base. It
+ * does what the seeders do. New keys of a workflow input arrive, because new nodes read them, and
+ * the live values win. The tags follow the package: the seed hash covers them, so the operator did
+ * not change them. Every other setting stays.
+ */
+function settingsWithoutBase(item: Plan, live: Live): Settings {
+  const next: Settings =
+    item.kind === "schedule"
+      ? { tags: item.spec.tags ?? [] }
+      : item.kind === "workflow" && item.spec.input
+        ? { input: { ...item.spec.input, ...(live.settings.input as object | null) } }
+        : {};
+  const changed = changedFields(Object.keys(next), live.settings, next);
+  return Object.fromEntries(changed.map((field) => [field, next[field]]));
 }
 
 /** The live schedule is a workflow target whose workflow ID resolves to no workflow. */

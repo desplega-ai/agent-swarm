@@ -1,20 +1,31 @@
 /**
  * Boot installer of the built-in extensions (`builtin-groups.ts`), behind
  * `BUILTIN_EXTENSIONS_INSTALL` (experimental, off by default). Off: the boot seeders run as they
- * always did. On: the installer writes the same content as six `source: "builtin"` extensions, and
- * the four content seeders do not run on that boot.
+ * always did. On: the installer writes the same content as six `source: "builtin"` extensions. On
+ * a swarm that the seeders set up, each extension first adopts the rows that are there
+ * (`builtin-adopt.ts`).
  *
- * It never adopts an existing swarm: it only reports what an adoption would do
- * (`builtin-adopt.ts`). It runs only on a database with no swarm content, or on one that it set up
- * before (runbooks/extensions.md, "Boot installer of the built-in extensions").
+ * One rule keeps the two writers apart, with the switch on or off: the seeders never write an
+ * asset that a built-in extension tracks. They write the rest: all content of a swarm with no
+ * built-in extension, and the content of an extension that could not be installed.
+ * runbooks/extensions.md, "Boot installer of the built-in extensions", has the rules.
  */
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
+import type { ExtensionAssetRow } from "@desplega/storage";
 import { installExtensionWithAssets } from "../../extensions/lifecycle";
 import { isEnvFlagEnabled } from "../../utils/env-flag";
 import { scrubSecrets } from "../../utils/secret-scrubber";
-import { runAllSeeders, runSeeders } from "../seed";
+import {
+  buildSeeders,
+  getSeedState,
+  recordSeedState,
+  runAllSeeders,
+  runSeeders,
+  type Seeder,
+  type SeederResult,
+  type SeederRunOptions,
+} from "../seed";
 import { agentFsProvisionSeeder } from "../seed/agent-fs-provision";
-import { appsSeeder } from "../seed/apps-seeder";
 import {
   isSeedSchedulesEnabled,
   isSeedScriptsEnabled,
@@ -22,7 +33,8 @@ import {
   isSeedWorkflowsEnabled,
 } from "../seed/seed-toggle";
 import { getStorage } from "../storage";
-import { logBuiltinAdoption } from "./builtin-adopt";
+import { isPristine, listAssetRows, trackedAssetLive } from "./assets";
+import { type AdoptionItem, adoptSeededAssets, logAdoption } from "./builtin-adopt";
 import {
   type BuiltinCatalogEntry,
   composeBuiltinCatalog,
@@ -43,38 +55,86 @@ export type BuiltinInstallReport = {
   deferred: string[];
 };
 
-/** Land the built-in content at boot: through the installer when it may run, else the seeders. */
+/** Land the built-in content at boot: through the installer when the switch is on, else the seeders. */
 export async function seedBuiltInContent(): Promise<void> {
   const options = { scriptEmbeddingMode: "skip" } as const;
   if (!isEnvFlagEnabled("BUILTIN_EXTENSIONS_INSTALL", false)) {
-    await runAllSeeders(options);
-    return;
-  }
-  if (!(await mayInstall())) {
-    // Before the seeders: they update the rows that the report compares.
-    await logBuiltinAdoption();
-    await runAllSeeders(options);
+    await seedBesideBuiltins(options);
     return;
   }
   await runSeeders([agentFsProvisionSeeder], options);
-  await installBuiltinExtensions();
-  // An extension carries no apps: the Goals app comes from its seeder, after the scripts it wires.
-  if (isSeedWorkflowsEnabled()) await runSeeders([appsSeeder], options);
+  try {
+    await installBuiltinExtensions();
+  } finally {
+    const content = buildSeeders().filter((seeder) => seeder !== agentFsProvisionSeeder);
+    await runSeeders(await withoutTracked(content, await builtinAssetRows()), options);
+  }
 }
 
 /**
- * A fresh database holds no agent, task, script, skill, workflow, schedule, extension and no
- * record of a content seeder (`hasSwarmContent`). The content is read first: an installer in
- * another process commits an extension and its assets together, so whoever sees its assets also
- * sees its extension.
+ * Run the seeders with no install. An asset that a built-in extension tracks stays as it is: a
+ * seeder's update would take away the proof that the swarm shipped its content
+ * (`isVerifiedBuiltinAsset`), and its runs would be refused. With no built-in extension, this is
+ * `runAllSeeders`.
  */
-async function mayInstall(): Promise<boolean> {
-  if (!(await getStorage().repos.maintenance.hasSwarmContent())) return true;
-  if ((await listExtensions()).some((extension) => extension.source === "builtin")) return true;
+export async function seedBesideBuiltins(options?: SeederRunOptions): Promise<SeederResult[]> {
+  const tracked = await builtinAssetRows();
+  if (tracked.size === 0) return await runAllSeeders(options);
   console.warn(
-    `${LOG} BUILTIN_EXTENSIONS_INSTALL is on, but this database already holds swarm content that the installer did not write. Existing swarms are not supported yet: the seeders run as before.`,
+    `${LOG} the built-in extensions are installed, so their ${tracked.size} assets keep the version they have and the seeders skip them. Set BUILTIN_EXTENSIONS_INSTALL=true to update them, or see "Turn the switch off" in runbooks/extensions.md`,
   );
-  return false;
+  await recordInstalledSeeds(tracked);
+  return await runSeeders(await withoutTracked(buildSeeders(), tracked), options);
+}
+
+/** The tracking rows of every built-in extension, by `kind:name`. */
+async function builtinAssetRows(): Promise<Map<string, ExtensionAssetRow>> {
+  const rows = new Map<string, ExtensionAssetRow>();
+  for (const { id, source } of await listExtensions()) {
+    if (source !== "builtin") continue;
+    for (const row of await listAssetRows(id)) rows.set(`${row.kind}:${row.name}`, row);
+  }
+  return rows;
+}
+
+/**
+ * `seeders` without the items in `tracked`. One with nothing left stays only for its `retire`. A
+ * kind with nothing tracked runs as it is: the app seeder reads the scripts that this boot seeds.
+ */
+async function withoutTracked(
+  seeders: readonly Seeder[],
+  tracked: ReadonlyMap<string, ExtensionAssetRow>,
+): Promise<Seeder[]> {
+  const kinds = new Set<string>([...tracked.values()].map((row) => row.kind));
+  const result: Seeder[] = [];
+  for (const seeder of seeders) {
+    if (!kinds.has(seeder.kind)) {
+      result.push(seeder);
+      continue;
+    }
+    const items = (await seeder.items()).filter(({ key }) => !tracked.has(`${seeder.kind}:${key}`));
+    if (items.length > 0 || seeder.retire) result.push({ ...seeder, items: () => items });
+  }
+  return result;
+}
+
+/**
+ * Record in `seed_state` the content that the built-in extensions wrote. When an operator then
+ * deletes the extensions, the seeders see their own content and update it, not a user's edit.
+ */
+async function recordInstalledSeeds(
+  tracked: ReadonlyMap<string, ExtensionAssetRow>,
+): Promise<void> {
+  for (const seeder of buildSeeders()) {
+    for (const item of await seeder.items()) {
+      const row = tracked.get(`${seeder.kind}:${item.key}`);
+      const live = row?.state === "managed" ? await trackedAssetLive(row) : null;
+      if (!row || !live || !isPristine(row, live)) continue;
+      const hash = await seeder.upstreamHash(item, { seededParams: true });
+      if (!hash || (await getSeedState(seeder.kind, item.key))?.seededHash === hash) continue;
+      await recordSeedState(seeder.kind, item.key, hash);
+    }
+  }
 }
 
 /** The asset kinds that the `SEED_<KIND>_ENABLED` switches leave on. */
@@ -101,7 +161,8 @@ async function builtinEntries(): Promise<BuiltinCatalogEntry[]> {
  * its author, as the seeders write. Never throws for one entry: a failed entry keeps its previous
  * state, and the next boot tries again. The entries come required first, and a group uses assets
  * of itself and of the required group only (check:builtin-extension-groups), so a failed required
- * entry defers the ones after it.
+ * entry defers the ones after it. A conflict in `swarm-core` thus stops the whole adoption: the
+ * swarm stays a seeded one until an operator resolves it.
  */
 export async function installBuiltinExtensions(
   entries?: readonly BuiltinCatalogEntry[],
@@ -141,6 +202,7 @@ export async function installBuiltinExtensions(
 async function installEntry(
   entry: BuiltinCatalogEntry,
 ): Promise<"installed" | "updated" | "unchanged"> {
+  let adoption: AdoptionItem[] = [];
   const { isNew, contentDeduped, assets } = await installExtensionWithAssets({
     manifest: entry.manifest,
     files: entry.files,
@@ -149,7 +211,11 @@ async function installEntry(
     activate: true,
     enableNew: true,
     changeReason: "Installed at boot",
+    beforeAssets: async (installed) => {
+      adoption = await adoptSeededAssets(installed.extension, installed.isNew);
+    },
   });
+  logAdoption(entry.manifest.name, adoption);
   const changes = {
     created: assets?.created.length ?? 0,
     updated: assets?.updated.length ?? 0,
@@ -178,6 +244,9 @@ async function recordMissing(
   const message = scrubSecrets(reason);
   console.error(`${LOG} ${name} ${outcome}: ${message}`);
   try {
+    if ((await getExtensionByName(name))?.source !== "builtin") {
+      console.error(`${LOG} ${name} is not installed: the seeders keep serving its content`);
+    }
     for (const candidate of [name, ...REQUIRED_BUILTIN_EXTENSION_NAMES]) {
       const extension = await getExtensionByName(candidate);
       if (extension?.source !== "builtin") continue;

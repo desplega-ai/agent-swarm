@@ -336,6 +336,16 @@ const ExtensionManifestBaseSchema = z
           ),
       })
       .strict(),
+    // An object, not a list of steps: a later key needs no order or partial-failure rules.
+    setup: z
+      .object({
+        task: ExtensionBundlePathSchema.describe(
+          "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
+        ),
+      })
+      .strict()
+      .optional()
+      .describe("One-time setup of an installation, run at its first enable."),
     homepage: z.string().url().optional(),
     author: z.string().min(1).optional(),
     toolSources: z
@@ -363,6 +373,13 @@ function refineExtensionManifest(
       code: "custom",
       path: ["assets"],
       message: "An extension needs hooks or at least one asset",
+    });
+  }
+  if (manifest.setup !== undefined && !manifest.setup.task.endsWith(".md")) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["setup", "task"],
+      message: "setup.task must be the path of a Markdown (.md) file",
     });
   }
   const prefix = `${manifest.name}-`;

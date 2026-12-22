@@ -79,6 +79,52 @@ describe("Codex picker credentials", () => {
   });
 });
 
+describe("Claude picker credentials", () => {
+  test.each([
+    [{ ANTHROPIC_BASE_URL: true, ANTHROPIC_AUTH_TOKEN: true }, true],
+    [{ ANTHROPIC_BASE_URL: true }, false],
+    [{ ANTHROPIC_AUTH_TOKEN: true }, false],
+    [{ ANTHROPIC_API_KEY: true }, true],
+    [{ CLAUDE_CODE_OAUTH_TOKEN: true }, true],
+    [{}, false],
+  ] as const)("presence %j enables models: %s", (presence, expected) => {
+    const [group] = modelGroupsForHarness("claude", [], presence);
+    expect(group.enabled).toBe(expected);
+    expect(group.models.length).toBeGreaterThan(0);
+  });
+
+  test("stored gateway and direct keys enable models, single gateway key does not", () => {
+    const both = [
+      { key: "ANTHROPIC_BASE_URL", value: "https://gateway.example" },
+      { key: "ANTHROPIC_AUTH_TOKEN", value: "********" },
+    ] as SwarmConfig[];
+    expect(modelGroupsForHarness("claude", both, {})[0].enabled).toBe(true);
+    expect(modelGroupsForHarness("claude", [both[0]], {})[0].enabled).toBe(false);
+    expect(modelGroupsForHarness("claude", [both[1]], {})[0].enabled).toBe(false);
+    // Split across env presence and swarm config also unlocks.
+    expect(
+      modelGroupsForHarness("claude", [both[0]], { ANTHROPIC_AUTH_TOKEN: true })[0].enabled,
+    ).toBe(true);
+    for (const key of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+      const configs = [{ key, value: "********" }] as SwarmConfig[];
+      expect(modelGroupsForHarness("claude", configs, {})[0].enabled).toBe(true);
+    }
+  });
+
+  test("worker readiness unlocks Claude cloud routes (Foundry/Bedrock/Vertex) without direct keys", () => {
+    expect(modelGroupsForHarness("claude", [], {}, null, null, null, null, true)[0].enabled).toBe(
+      true,
+    );
+    expect(modelGroupsForHarness("claude", [], {}, null, null, null, null, false)[0].enabled).toBe(
+      false,
+    );
+    // Never unlocks codex.
+    expect(modelGroupsForHarness("codex", [], {}, null, null, null, null, true)[0].enabled).toBe(
+      false,
+    );
+  });
+});
+
 describe("effortLevelsFor: what a harness and model accept", () => {
   test("Claude: an adaptive model has no off; a budget-token model gains it", () => {
     // Opus 5.5 lists effort levels; claude does not pass `max` through, so it drops it.

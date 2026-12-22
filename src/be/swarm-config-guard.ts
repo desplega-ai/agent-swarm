@@ -125,6 +125,8 @@ const RESERVED_KEYS = new Set([
   "DATABASE_URL",
   "DATABASE_QUERY_URL",
   "DATABASE_PASSWORD",
+  // Selects the user of workflow script nodes. Deployment env only.
+  "WORKFLOW_SCRIPT_DROP_PRIVILEGES",
   // Locates the encryption key file before any config row is read (D2).
   "SWARM_DATA_DIR",
 ]);

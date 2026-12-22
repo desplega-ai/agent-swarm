@@ -82,6 +82,12 @@ export const patchScheduleInputSchema = z.object({
   targetAgentId: z.string().nullable().optional().describe("New target agent ID"),
   timezone: z.string().optional().describe("New timezone"),
   enabled: z.boolean().optional().describe("Enable or disable the schedule"),
+  params: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      "Values of the schedule's parameters (`requiredParams`, rendered as `{{NAME}}`). Replaces the stored object.",
+    ),
   nextRunAt: z
     .string()
     .datetime({ offset: true })
