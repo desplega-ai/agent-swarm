@@ -135,7 +135,7 @@ When the wizard asks for a preset, choose `full`. It deploys the agent roster of
 | `SWARM_USE_CLAUDE_BRIDGE` | No | `false` | Enables the bundled `@desplega.ai/claude-bridge` path for interactive Claude sessions. Requires `CLAUDE_CODE_OAUTH_TOKEN`; if only `ANTHROPIC_API_KEY` is available, the worker falls back to stock `claude` |
 | `CLAUDE_BINARY` | No | `claude` | Path to the Claude CLI binary (if not in `$PATH`) |
 | `CLAUDE_TRANSPORT` | No | `sdk` | Claude execution transport: `sdk` or `cli`. Unset stays on `cli` with Claude Bridge, a custom `CLAUDE_BINARY` or arguments the SDK controls. Applies to future sessions |
-| `CLAUDE_QUEUE_STEERING` | No | automatic probe | Controls raw Claude queue steering. Unset requires stock Claude Code `>=2.1.205`; `0`/`false`/`off`/`no` keeps the legacy `-p` path; `1`/`true`/`on`/`yes` forces stream-json input. |
+| `CLAUDE_QUEUE_STEERING` | No | automatic probe | Controls raw Claude queue steering. `0`/`false`/`off`/`no` turns it off on either transport. With `CLAUDE_TRANSPORT=cli`, unset requires stock Claude Code `>=2.1.205`, false values keep the legacy `-p` path and `1`/`true`/`on`/`yes` forces stream-json input. |
 
 \* One of `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is required.
 

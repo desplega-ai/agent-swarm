@@ -374,6 +374,12 @@ class ClaudeSdkSession implements ProviderSession {
     );
   }
 
+  /** End input so Claude exits after its current turn and still emits its `result`. */
+  finishInput(): void {
+    this.backgroundKeepalive.stop();
+    this.closeInput();
+  }
+
   async abort(reason?: string): Promise<void> {
     if (this.aborted) return;
     this.aborted = true;

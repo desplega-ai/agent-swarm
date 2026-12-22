@@ -316,6 +316,8 @@ incompatible with SDK transport. CLI behavior is unchanged.
 
 #### Claude queue-steering gate
 
+This gate applies to `CLAUDE_TRANSPORT=cli`. The SDK transport never uses `-p`.
+
 Claude queued input requires `--input-format stream-json`, which cannot be combined with `-p <prompt>`. With `CLAUDE_QUEUE_STEERING` unset, the adapter uses stream-json only when `claude --version` reports `>= 2.1.205` and the effective binary is not a claude-bridge/tmux wrapper. Otherwise it preserves the long-standing `-p` path and the session has no live delivery method.
 
 The operator override accepts:

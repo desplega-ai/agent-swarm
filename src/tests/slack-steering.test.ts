@@ -19,7 +19,7 @@ process.env.SLACK_RENDER_V2 = "false";
 import { linkIdentity } from "../be/users";
 import * as slackApp from "../slack/app";
 import { routeMessage } from "../slack/router";
-import { requestSlackThreadSteering } from "../slack/steering";
+import { formatSlackSteeringAck, requestSlackThreadSteering } from "../slack/steering";
 import { bufferThreadMessage, instantFlush } from "../slack/thread-buffer";
 
 const TEST_DB_PATH = `/tmp/agent-swarm-slack-steering-${process.pid}.sqlite`;
@@ -122,6 +122,11 @@ describe("Slack thread steering", () => {
         message: "new context",
       });
       expect(result).toMatchObject({ task: { id: task.id }, result: { outcome, effectiveMode } });
+      // The fallback notice is for operators who asked for interrupts.
+      const degraded = { ...result!.result, outcome: "queued", degradedFrom: "steer" } as const;
+      expect(formatSlackSteeringAck(degraded).includes("Interrupt steering is unavailable")).toBe(
+        mode !== undefined,
+      );
       expect(await getSteeringMessagesForTask(task.id)).toHaveLength(1);
       expect(await getChildTasks(task.id)).toEqual([]);
     });

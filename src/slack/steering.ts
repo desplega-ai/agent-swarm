@@ -105,7 +105,8 @@ export function formatSlackSteeringAck(result: SteerResult): string {
   if (result.outcome === "promoted") {
     return ":speech_balloon: _Your message was queued as a follow-up task._";
   }
-  if (result.degradedFrom) {
+  // Only an operator who chose `steer` expects an interrupt; the default queues quietly.
+  if (result.degradedFrom && process.env.SLACK_THREAD_STEERING_MODE?.trim()) {
     return ":speech_balloon: _Interrupt steering is unavailable for this task, so your message was queued._";
   }
   return result.outcome === "steered"

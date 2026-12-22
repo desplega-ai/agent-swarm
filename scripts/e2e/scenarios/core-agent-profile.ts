@@ -444,6 +444,15 @@ async function unsetClaudeTransport(ctx: ScenarioContext): Promise<void> {
   const plain = await claudeWorker("transport-plain");
   const sdk = { transport: null, effective: "sdk", inherited: "sdk", bridge: false };
   await expectTransport("unset", plain, sdk);
+  // With its credential check off a worker reports only the model, which says nothing about age.
+  expectStatus(
+    await ctx.api("PUT", `/api/agents/${plain}/credential-status`, {
+      body: { latest_model: { model: "opus", source: "task", reportedAt: Date.now() } },
+    }),
+    [200],
+    "report only the latest model",
+  );
+  await expectTransport("model-only report", plain, sdk);
 
   const bridged = await claudeWorker("transport-bridged");
   await setRow(bridged, "SWARM_USE_CLAUDE_BRIDGE", "true");
@@ -466,6 +475,21 @@ async function unsetClaudeTransport(ctx: ScenarioContext): Promise<void> {
     [400],
     "explicit sdk on a bridged agent",
   );
+
+  // A worker older than the `sdk` default reports no transport and runs `cli`.
+  const older = await claudeWorker("transport-older");
+  expectStatus(
+    await ctx.api("PUT", `/api/agents/${older}/credential-status`, {
+      body: {
+        ready: true,
+        missing: [],
+        cred_status: { ready: true, satisfiedBy: "env", reportedAt: Date.now() },
+      },
+    }),
+    [200],
+    "report without a transport",
+  );
+  await expectTransport("older worker", older, { ...cli, bridge: false });
 
   const reported = await claudeWorker("transport-reported");
   expectStatus(

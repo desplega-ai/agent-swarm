@@ -258,6 +258,11 @@ async function handleLine(line: string): Promise<boolean> {
     return false;
   }
 
+  if (mode === "finish") {
+    await writeStateFile(stateFile, { userMessages });
+    return false;
+  }
+
   if (mode === "stderr-error") {
     writeMessage(errorResultMessage());
     await Bun.sleep(25);
@@ -296,3 +301,9 @@ for await (const chunk of Bun.stdin.stream()) {
 }
 
 if (buffer.trim()) await handleLine(buffer);
+
+// The turn outlives its input: the reply and the cost arrive only after EOF.
+if (mode === "finish") {
+  writeMessage(assistantMessage("DONE", 1));
+  writeMessage(resultMessage("DONE", 1, 0));
+}

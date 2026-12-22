@@ -340,6 +340,9 @@ class ClaudeTransportConflictError extends Error {}
  * `CLAUDE_TRANSPORT` row that applies, `rowEnv` the agent's config rows as env.
  * Without a row the worker's own report decides, because the API cannot see the
  * worker's container env. Rows that rule the SDK out win over an older report.
+ * A worker report that lacks the transport comes from a release whose default is
+ * `cli`. `satisfiedBy` tells it from the row the API fills with the latest model
+ * alone when the worker's credential check is off.
  */
 function claudeTransportFor(
   configured: string | undefined,
@@ -348,10 +351,9 @@ function claudeTransportFor(
 ): ClaudeTransport {
   if (configured?.trim()) return resolveClaudeTransport({ CLAUDE_TRANSPORT: configured });
   if (!canUseClaudeSdk(rowEnv, {})) return "cli";
-  return (
-    credStatus?.claudeTransport ??
-    resolveClaudeTransport({ ...rowEnv, CLAUDE_TRANSPORT: undefined })
-  );
+  if (credStatus?.claudeTransport) return credStatus.claudeTransport;
+  if (credStatus?.satisfiedBy) return "cli";
+  return resolveClaudeTransport({ ...rowEnv, CLAUDE_TRANSPORT: undefined });
 }
 
 async function getClaudeRuntimeMetadata(

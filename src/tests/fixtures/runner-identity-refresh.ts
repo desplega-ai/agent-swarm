@@ -48,6 +48,7 @@ let releaseFirst!: () => void;
 const finishFirst = new Promise<void>((resolve) => {
   releaseFirst = resolve;
 });
+const firstStarted = Promise.withResolvers<void>();
 const bootProfile = {
   name: "Fixture agent",
   description: "Runner integration fixture",
@@ -203,6 +204,7 @@ mock.module("../../providers/index", () => ({
         readPaths.push(paths);
         instructionFiles.push(readInstructions(paths));
         if (captures.length === 1) {
+          firstStarted.resolve();
           baselineAtFirstSpawn = readFileSync(baselinesPath, "utf8");
           workspaceClaudeMdAtFirstSpawn = readFileSync(claudePath, "utf8");
           if (taskCount === 1 && !harnessSwap) finishFixture();
@@ -289,6 +291,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       firstCleanedUp = !existsSync(readPaths[0]!.claudeMdPath);
       finishFixture();
     }
+    // Parallel prep polls while task A is still in prep: task B arrives once A runs.
+    if (concurrent && claims === 1) await firstStarted.promise;
     claims++;
     if (harnessSwap) profile = changedProfile;
     return Response.json(

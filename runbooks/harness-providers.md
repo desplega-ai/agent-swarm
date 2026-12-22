@@ -769,7 +769,7 @@ With `CLAUDE_QUEUE_STEERING` unset, the adapter enables stream-json input only w
 1. reports Claude Code `>= 2.1.205` from `--version`, and
 2. is the stock binary rather than the claude-bridge/tmux wrapper path.
 
-`CLAUDE_QUEUE_STEERING=0|false|off|no` forces the feature off and keeps `-p`. `CLAUDE_QUEUE_STEERING=1|true|on|yes` is an operator force-on override and skips the automatic version/wrapper decision. Invalid or empty values behave like unset.
+`CLAUDE_QUEUE_STEERING=0|false|off|no` forces the feature off. It keeps `-p` only with `CLAUDE_TRANSPORT=cli`; it does not switch an unset transport back to `cli`. `CLAUDE_QUEUE_STEERING=1|true|on|yes` is an operator force-on override and skips the automatic version/wrapper decision. Invalid or empty values behave like unset.
 
 When disabled, the adapter keeps `-p <prompt>` and the live session exposes no `deliverSteering`; an undeliverable message is promoted to a follow-up task. The provider trait remains queue-capable because the stock, supported Claude runtime implements that mode; the per-session gate is an operational availability check.
 
