@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { adminToken, installInline } from "./extension-helpers";
 import { Cleanup, callTool, expectToolOk, registerLead, retireAgent } from "./platformb-helpers";
@@ -34,13 +34,17 @@ function radar(name: string, version: string) {
             script: `${name}-collect`,
             cronExpression: CRON,
             placeholders: ["PRODUCT"],
+            args: { product: "{{PRODUCT}}" },
           },
         ],
       },
     },
     files: {
       "prompts/setup.md": PROMPT,
-      "scripts/collect.ts": "export default async function collect() {\n  return {};\n}\n",
+      "scripts/collect.ts": `export default async function collect(args: { product?: string }) {
+  return { product: args.product };
+}
+`,
     },
   };
 }
@@ -178,22 +182,27 @@ export const extensionSetupTask: Scenario = {
         `setup task ${JSON.stringify(task)}`,
       );
 
-      // The Lead takes the task and asks a person; the answer comes back as its follow-up.
-      expectStatus(await ctx.api("GET", "/api/poll", { agentId: leadId }), [200], "the Lead polls");
+      // The Lead asks a person from the task; the answer comes back as the Lead's follow-up.
       const lead = await ctx.connectMcp(leadId);
       const schedule = () =>
         ctx.db.get<{ id: string; enabled: unknown }>(
           sql`SELECT id, enabled FROM scheduled_tasks WHERE name = ${`${name}-weekly`}`,
         )!;
       expect(!Number(schedule().enabled), "a schedule with placeholders started enabled");
-      const asked = expectToolOk(
-        await callTool(lead, "request-human-input", {
-          title: `Approve ${name}`,
-          questions: [{ id: "ok", type: "approval", label: "Use this list?" }],
-        }),
-        "request-human-input",
-      );
-      const requestId = asString(asked.data.requestId, "approval request id");
+      // As a runner session does: the source task header ties the request to the setup task.
+      const asked = await ctx.api("POST", "/api/mcp-bridge", {
+        agentId: leadId,
+        headers: { "x-source-task-id": task.id },
+        body: {
+          tool: "request-human-input",
+          args: {
+            title: `Approve ${name}`,
+            questions: [{ id: "ok", type: "approval", label: "Use this list?" }],
+          },
+        },
+      });
+      expectStatus(asked, [200], "request-human-input");
+      const requestId = asString(asRecord(asked.json).requestId, "approval request id");
       expectStatus(
         await ctx.api("POST", `/api/approval-requests/${requestId}/respond`, {
           apiKey: admin.token,
@@ -228,6 +237,24 @@ export const extensionSetupTask: Scenario = {
         );
       };
       await applied("after the Lead saved the values");
+      // The script of the schedule gets the approved value.
+      const scheduleId = schedule().id;
+      expectStatus(
+        await ctx.api("POST", `/api/schedules/${scheduleId}/run`),
+        [200],
+        "run the schedule now",
+      );
+      const run = () =>
+        ctx.db.get<{ status: string; output: string | null }>(
+          sql`SELECT status, output FROM script_runs WHERE "scheduleId" = ${scheduleId}`,
+        );
+      const done = await pollUntil(() => (run()?.status ?? "running") !== "running", 30_000, 200);
+      expect(
+        done &&
+          run()?.status === "completed" &&
+          JSON.parse(run()!.output ?? "{}").product === "Swarm",
+        `scheduled run ${JSON.stringify(run())}`,
+      );
 
       // Disable and enable, an upgrade and a restart: no second task, and the values stay.
       expectStatus(await ctx.api("POST", `/api/extensions/${radarId}/disable`), [200], "disable");
