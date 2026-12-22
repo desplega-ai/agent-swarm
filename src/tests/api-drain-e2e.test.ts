@@ -54,6 +54,8 @@ async function bootApi(env: Record<string, string | undefined>): Promise<Api> {
       SLACK_BOT_TOKEN: "",
       GITHUB_WEBHOOK_SECRET: "",
       AGENTMAIL_API_KEY: "",
+      // The drain never reads the script catalog, and typechecking it is most of a fresh boot's CPU.
+      SEED_SCRIPTS_ENABLED: "false",
       ...env,
     };
     for (const [key, value] of Object.entries(childEnv))
