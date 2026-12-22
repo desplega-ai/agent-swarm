@@ -6,10 +6,9 @@
  */
 
 import { LayoutGrid } from "lucide-react";
-import { useEffect } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useApp } from "@/api/hooks/use-apps";
-import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
+import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
 import { AppSurface, errorMessage, viewModeFromParam } from "@/components/apps/app-surface";
 import { ManagedNotice } from "@/components/shared/managed-notice";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
@@ -21,14 +20,11 @@ export default function AppDetailPage() {
   const [searchParams] = useSearchParams();
   const mode = viewModeFromParam(searchParams.get("mode"));
   const { data, isLoading, error } = useApp(id);
-  const track = useUiTelemetry();
-  const extensionName = data?.app?.managedBy?.extensionName;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one event per opened app
-  useEffect(() => {
-    if (extensionName) {
-      track({ event: "extension.app_opened", properties: { extension_name: extensionName } });
-    }
-  }, [id, extensionName]);
+  const extensionName = data?.app?.managedBy?.extensionName ?? "";
+  useUiTelemetryOnce(extensionName && id, {
+    event: "extension.app_opened",
+    properties: { extension_name: extensionName },
+  });
 
   if (isLoading) return <PageSkeleton />;
 

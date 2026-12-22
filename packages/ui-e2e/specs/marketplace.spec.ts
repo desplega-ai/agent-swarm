@@ -943,10 +943,12 @@ test("an installed extension opens its app from its page", async ({
     expect(appId).toBeTruthy();
 
     // The test API has telemetry off. The page thinks that it is on, and each event stops here.
+    // The status answers after the pages are ready: they hold their events until then.
     const sent: { event: string; properties: Record<string, unknown> }[] = [];
     await page.route(/\/status$/, async (route) => {
       const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { telemetry?: object };
+      await sleep(1500);
       await route.fulfill({
         response,
         json: { ...body, telemetry: { ...body.telemetry, enabled: true } },
@@ -970,6 +972,11 @@ test("an installed extension opens its app from its page", async ({
         },
         { event: "extension.app_opened", properties: { extension_name: name } },
       ]);
+    sent.length = 0;
+    await page.reload();
+    await expect
+      .poll(() => sent)
+      .toContainEqual({ event: "extension.app_opened", properties: { extension_name: name } });
     await clean.assertClean();
   } finally {
     await removeIfInstalled(api, name);

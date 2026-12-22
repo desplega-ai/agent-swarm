@@ -11,7 +11,7 @@
  * loading or reports `telemetry.enabled === false`. A dropped analytics event
  * costs less than a leaked one.
  */
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api } from "@/api/client";
 import type { ProviderName, SlackConnectMoment, StatusResponse } from "@/api/types";
 import { useStatusContext } from "@/app/status-context";
@@ -137,4 +137,21 @@ export function useUiTelemetry(): (input: UiTelemetryEvent) => void {
   const status = useStatusContext();
   const data = status.data;
   return useCallback((input: UiTelemetryEvent) => sendUiTelemetry(data, input), [data]);
+}
+
+/**
+ * Sends one event for each `key` that a page shows, for example a page view. It waits for
+ * `/status`: on a cold load the page can be ready first, and an event sent then is dropped.
+ * No `key`, nothing to send yet.
+ */
+export function useUiTelemetryOnce(key: string | undefined, input: UiTelemetryEvent): void {
+  const { data } = useStatusContext();
+  const enabled = isUiTelemetryEnabled(data);
+  const sentKey = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `input`
+  useEffect(() => {
+    if (!key || !enabled || sentKey.current === key) return;
+    sentKey.current = key;
+    sendUiTelemetry(data, input);
+  }, [key, enabled]);
 }

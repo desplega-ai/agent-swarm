@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
+import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MarkdownView } from "@/components/shared/markdown-view";
@@ -53,6 +53,13 @@ import { UpdatePanel } from "./update-panel";
 
 const SMALL_CAPS =
   "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
+
+/** The origin of an extension, as the telemetry catalog names it. */
+const TELEMETRY_SOURCES = {
+  "built-in": "catalog",
+  registry: "registry",
+  custom: "inline",
+} as const;
 
 function SettingsList({ pkg }: { pkg: MarketplacePackage }) {
   return (
@@ -265,17 +272,13 @@ function PackageDetail() {
     document.getElementById("marketplace-package")?.scrollTo(0, 0);
   }, [name]);
 
-  const track = useUiTelemetry();
-  const viewed = ready ? pkg?.name : undefined;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one event per opened extension
-  useEffect(() => {
-    if (!viewed || !pkg) return;
-    const source = { "built-in": "catalog", registry: "registry", custom: "inline" } as const;
-    track({
-      event: "extension.viewed",
-      properties: { extension_name: viewed, extension_source: source[pkg.origin] },
-    });
-  }, [viewed]);
+  useUiTelemetryOnce(ready ? pkg?.name : undefined, {
+    event: "extension.viewed",
+    properties: {
+      extension_name: pkg?.name ?? "",
+      extension_source: TELEMETRY_SOURCES[pkg?.origin ?? "custom"],
+    },
+  });
 
   if (isLoading) return <PageSkeleton />;
   // Without both lists the page knows neither the extension nor its state: no action, no
