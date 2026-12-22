@@ -454,7 +454,7 @@
       "scenarios": ["extension-post-events"]
     },
     "extension-setup-task": {
-      "description": "A package with setup.task: a blocked first create leaves the enable successful with an error run, a second enable retries, concurrent enables, disable and enable, an upgrade and a restart create no second task; the Lead asks a person from it, saves params with update-schedule and the schedule stays managed and runs with the value; GET shows the setup state, and a cancelled setup runs again once for two concurrent calls, never for a worker or while it is live",
+      "description": "A package with setup.task: a blocked first create leaves the enable successful with an error run, a second enable retries, concurrent enables, disable and enable, an upgrade and a restart create no second task; the Lead asks a person from it, saves params with update-schedule and the schedule stays managed and runs with the value; a setup approval messages the enabler with a link and gives the task none of their rights, with nobody to reach the request stays on the extension; GET shows the setup state; a stopped, cancelled or timed-out setup runs again once for two concurrent calls, never for a worker, while it is live or after a rejection",
       "scenarios": ["extension-setup-task"]
     },
     "extension-hooks-optional": {

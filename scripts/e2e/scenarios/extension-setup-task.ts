@@ -18,7 +18,10 @@ import {
  * error, and a second enable retries. Two concurrent enables then create one task, and a
  * disable and enable, an upgrade and an API restart create no second one. From that task the
  * Lead asks a person, saves the values with `update-schedule` and turns the schedule on, which
- * stays managed by the extension. A cancelled setup runs again once, on request.
+ * stays managed by the extension.
+ *
+ * A request from the setup sends the person who enabled a chat card, never to the task. An
+ * unfinished setup (cancelled, timed out, stopped) runs again once, on request.
  */
 
 const PROMPT = "Draft the competitor list, ask a person, then turn on the weekly update.\n";
@@ -192,37 +195,93 @@ export const extensionSetupTask: Scenario = {
 
       // The Lead asks a person from the task; the answer comes back as the Lead's follow-up.
       const lead = await ctx.connectMcp(leadId);
+      // The person who enabled has no chat account yet. Then they link Slack.
+      const slackId = `U0SET${ctx.nonce
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 8)}`;
+      ctx.slack.addUser({ id: slackId, name: slackId.toLowerCase() });
+      // Top level only: a resolved card is edited in place and may get a thread reply.
+      const cards = () =>
+        ctx.slack.messages(ctx.slack.openDm(slackId).id).filter((m) => !m.thread_ts);
+      const messaged = async (requestId: string, label: string) => {
+        const found = await pollUntil(
+          () => cards().some((m) => JSON.stringify(m).includes(`/approval-requests/${requestId}`)),
+          15_000,
+          100,
+        );
+        expect(found, `no message to the enabler ${label}: ${JSON.stringify(cards())}`);
+      };
+      const request = async (
+        taskId: string,
+        extra: Record<string, unknown> = {},
+        who = leadId!,
+      ) => {
+        // As a runner session does: the source task header ties the request to the task.
+        const asked = await ctx.api("POST", "/api/mcp-bridge", {
+          agentId: who,
+          headers: { "x-source-task-id": taskId },
+          body: {
+            tool: "request-human-input",
+            args: {
+              title: `Approve ${name}`,
+              questions: [{ id: "ok", type: "approval", label: "Use this list?" }],
+              ...extra,
+            },
+          },
+        });
+        expectStatus(asked, [200], "request-human-input");
+        return asString(asRecord(asked.json).requestId, "approval request id");
+      };
+      const answer = async (requestId: string, approved: boolean) =>
+        expectStatus(
+          await ctx.api("POST", `/api/approval-requests/${requestId}/respond`, {
+            apiKey: admin!.token,
+            body: { responses: { ok: { approved } } },
+          }),
+          [200],
+          "a person answers",
+        );
+      const cancelRequest = async (requestId: string) =>
+        expectStatus(
+          await ctx.api("POST", `/api/approval-requests/${requestId}/cancel`, { body: {} }),
+          [200],
+          "cancel the approval",
+        );
       const schedule = () =>
         ctx.db.get<{ id: string; enabled: unknown }>(
           sql`SELECT id, enabled FROM scheduled_tasks WHERE name = ${`${name}-weekly`}`,
         )!;
       expect(!Number(schedule().enabled), "a schedule with placeholders started enabled");
-      // As a runner session does: the source task header ties the request to the setup task.
-      const asked = await ctx.api("POST", "/api/mcp-bridge", {
-        agentId: leadId,
-        headers: { "x-source-task-id": task.id },
-        body: {
-          tool: "request-human-input",
-          args: {
-            title: `Approve ${name}`,
-            questions: [{ id: "ok", type: "approval", label: "Use this list?" }],
-          },
-        },
-      });
-      expectStatus(asked, [200], "request-human-input");
-      const requestId = asString(asRecord(asked.json).requestId, "approval request id");
-      expectStatus(
-        await ctx.api("POST", `/api/approval-requests/${requestId}/respond`, {
-          apiKey: admin.token,
-          body: { responses: { ok: { approved: true } } },
-        }),
-        [200],
-        "a person answers",
-      );
-      const followUp = ctx.db.get<{ agentId: string }>(
-        sql`SELECT "agentId" FROM agent_tasks WHERE "parentTaskId" = ${task.id} AND "taskType" = 'hitl-follow-up'`,
+      const requestId = await request(task.id);
+      await answer(requestId, true);
+      const followUp = ctx.db.get<{ id: string; agentId: string }>(
+        sql`SELECT id, "agentId" FROM agent_tasks WHERE "parentTaskId" = ${task.id} AND "taskType" = 'hitl-follow-up'`,
       );
       expect(followUp?.agentId === leadId, `follow-up ${JSON.stringify(followUp)}`);
+      expect(cards().length === 0, `a message without a chat account: ${JSON.stringify(cards())}`);
+
+      // A request from below the setup task reaches them now. The task still borrows nothing.
+      expectStatus(
+        await ctx.api("POST", `/api/users/${admin.userId}/identities`, {
+          body: { kind: "slack", externalId: slackId },
+        }),
+        [200],
+        "link Slack",
+      );
+      const second = await request(followUp!.id);
+      await messaged(second, "for a follow-up of the setup");
+      const borrowed = ctx.db.query(
+        sql`SELECT id FROM agent_tasks WHERE (id = ${task.id} OR "parentTaskId" = ${task.id})
+              AND ("requestedByUserId" IS NOT NULL OR "slackUserId" IS NOT NULL)`,
+      );
+      expect(borrowed.length === 0, `tasks with the person's rights ${JSON.stringify(borrowed)}`);
+      // Only the agent that works on the task can send them a card.
+      const worker = await registerWorker(ctx, `${name}-worker`);
+      cleanup.add("retire the worker", () => retireAgent(ctx, worker));
+      const sent = cards().length;
+      await cancelRequest(await request(task.id, {}, worker));
+      await cancelRequest(second);
 
       expectToolOk(
         await callTool(lead, "update-schedule", {
@@ -299,11 +358,10 @@ export const extensionSetupTask: Scenario = {
       }
       const stopped = await setup();
       expect(
-        stopped.canRunAgain === true && asRecord(stopped.approval).id === requestId,
+        stopped.canRunAgain === true && asRecord(stopped.approval).status === "cancelled",
         `state after a cancelled setup ${JSON.stringify(stopped)}`,
       );
-      const worker = await registerWorker(ctx, `${name}-worker`);
-      cleanup.add("retire the worker", () => retireAgent(ctx, worker));
+      expect(cards().length === sent, `another agent sent a card: ${JSON.stringify(cards())}`);
       expectStatus(await runAgain({ agentId: worker }), [403], "a worker runs the setup");
       const both = await Promise.all([
         runAgain({ apiKey: admin.token }),
@@ -324,6 +382,83 @@ export const extensionSetupTask: Scenario = {
           rerun[0]!.task.includes(PROMPT.trim()),
         `new setup task ${JSON.stringify(rerun)}`,
       );
+
+      // The other ways a setup ends. The Lead finishes its open tasks each time.
+      const finish = async () => {
+        for (const open of ctx.db.query<{ id: string }>(
+          sql`SELECT id FROM agent_tasks WHERE "agentId" = ${leadId!}
+                AND status NOT IN ('completed', 'failed', 'cancelled')`,
+        )) {
+          expectStatus(
+            await ctx.api("POST", "/api/mcp-bridge", {
+              agentId: leadId!,
+              headers: { "x-source-task-id": open.id },
+              body: {
+                tool: "store-progress",
+                args: { taskId: open.id, status: "completed", output: "Done." },
+              },
+            }),
+            [200],
+            "finish the setup task",
+          );
+        }
+      };
+      const current = () =>
+        ctx.db.get<{ setupTaskId: string }>(
+          sql`SELECT "setupTaskId" FROM extensions WHERE id = ${radarId}`,
+        )!.setupTaskId;
+      const newRun = async () => {
+        const response = await runAgain({});
+        expectStatus(response, [200], "run the setup with the operator key");
+        return asString(asRecord(response.json).taskId, "setup task id");
+      };
+      const mayRunAgain = async (expected: boolean, label: string) => {
+        const read = await setup();
+        expect(read.canRunAgain === expected, `${label}: ${JSON.stringify(read)}`);
+      };
+
+      // Asked over REST from the admin's run: a message, and no second run while it waits.
+      const overRest = await ctx.api("POST", "/api/approval-requests", {
+        agentId: leadId,
+        body: {
+          title: `Approve ${name}`,
+          questions: [{ id: "ok", type: "approval", label: "Use this list?" }],
+          approvers: { policy: "any" },
+          sourceTaskId: rerun[0]!.id,
+        },
+      });
+      expectStatus(overRest, [201], "request over REST");
+      const restId = asString(asRecord(asRecord(overRest.json).approvalRequest).id, "request id");
+      await messaged(restId, "for a REST request");
+      await finish();
+      await mayRunAgain(false, "while the approval waits");
+      await cancelRequest(restId);
+      await mayRunAgain(true, "after a cancelled approval");
+
+      // No known person: no message, and the request stays on the extension.
+      const before = cards().length;
+      await newRun();
+      const timing = await request(current(), { timeoutSeconds: 1 });
+      await finish();
+      expect(asRecord((await setup()).approval).id === timing, "the request is not on the page");
+      await Bun.sleep(1100);
+      expectStatus(await ctx.api("POST", "/api/heartbeat/sweep"), [200], "sweep");
+      const timedOut = await pollUntil(
+        async () => asRecord((await setup()).approval).status === "timeout",
+        15_000,
+        200,
+      );
+      expect(timedOut, "the request never timed out");
+      await finish();
+      await mayRunAgain(true, "after a timed-out approval");
+
+      // A rejection is an answer: the setup is finished.
+      await newRun();
+      await answer(await request(current()), false);
+      await finish();
+      await mayRunAgain(false, "after a rejected approval");
+      expectStatus(await runAgain({}), [409], "run after a finished setup");
+      expect(cards().length === before, `a message without a person: ${JSON.stringify(cards())}`);
     });
   },
 };
