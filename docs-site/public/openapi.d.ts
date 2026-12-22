@@ -10020,6 +10020,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/extensions/registry/{name}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the files of one registry extension version
+         * @description Returns the content that an install of this version stores, so that a person can read it first. The server computes its content hash again and refuses another hash than `contentHash`.
+         */
+        get: operations["extensions_registry_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/extensions": {
         parameters: {
             query?: never;
@@ -38511,6 +38531,64 @@ export interface operations {
             };
             /** @description Registry extension not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The registry is unavailable or turned off */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_registry_version: {
+        parameters: {
+            query: {
+                /** @description `listing.contentHash` of the extension. */
+                contentHash: string;
+            };
+            header?: never;
+            path: {
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Manifest and files of the version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        manifest: components["schemas"]["ExtensionManifest"];
+                        files: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            /** @description Version not found in the registry */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The content has another hash (`registry_content_mismatch`), or the name belongs to an extension that ships with the server (`registry_name_reserved`) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
