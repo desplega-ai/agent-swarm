@@ -153,6 +153,30 @@ list prices. They do not include plan discounts, included usage, or the $0.25
 per million Cursor Token Rate that Teams and Enterprise plans add to
 third-party (not Composer) requests.
 
+## Mistral Vibe rates
+
+Vibe reports no USD cost. `VIBE_FIRST_PARTY_PRICING` in `src/be/seed-pricing.ts`
+seeds `provider='vibe'` rows, keyed by the ids Vibe reports, from Mistral's
+published Standard prices in USD (https://docs.mistral.ai/inference/pricing,
+verified 2026-12-21; regional inference, +10%, is off: Vibe calls the global
+endpoint):
+
+| Model | Input | Cache read | Output |
+|---|---|---|---|
+| `mistral-large-4-0` | $0.70 | $0.07 | $2.10 |
+| `mistral-5-0-flash` | $0.21 | $0.025 | $0.60 |
+| `mistral-5-0-nano` | $0.105 | $0.0125 | $0.30 |
+| `zai-glm-5-3` | $1.40 | $0.14 | $4.40 |
+| `zai-glm-5-3-flash` | $0.15 | $0.03 | $0.50 |
+| `deepseek-v4-1-flash-1017` | $0.30 | $0.007 | $1.20 |
+
+models.dev is not the source: it lists Large 4 as `mistral-large-4` at about
+twice Mistral's price, and has neither Mistral 5 model nor DeepSeek V4.1 Flash.
+`mistral-medium-latest` (Medium 3.5) is not on Mistral's page, so
+`buildModelsDevSeedRows()` prices it from models.dev's `mistral` section.
+Mistral publishes no cache-write rate. On a Vibe plan the run is billed to the
+plan's allowance, so these rows are the run's API value, not its bill.
+
 ## Usage recording
 
 Context snapshots use the running harness's latest positive finite window
