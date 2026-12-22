@@ -202,6 +202,31 @@ export default extension;
 2. Enable it as a lead or operator, or hand off the enable step to one. After it is enabled, the dashboard run log shows every dispatch with its result (`continue`, `modify`, `block`, or `error`).
 3. Trigger the event once and confirm the effect (for example, a blocked REST task returns HTTP 422 with your reason).
 
+## Repair an extension after an upgrade
+
+An extension with `identityMode: legacy` acts with wide rights. Its first upgrade gives it only its own runtime grants. No rollback undoes that. Self-made extensions from before v2.22.0 can break there.
+
+Find the cause:
+
+- `GET /api/extensions/{id}`: `identityMode`, and in `runtimeOperations` of each version `ungranted`, `unsupported` and `unmapped` (code, file, line).
+- The run log (`GET /api/extensions/{id}/runs`): an `error` row names each denied operation.
+
+| Symptom | Cause | Repair |
+|---|---|---|
+| The new version stays staged | `waitingOperations` names the calls | `ungranted`: an admin activates it. `unmapped` or `unsupported`: change the code |
+| A denied `kv-*` operation | the KV namespace is not a literal `ext:<name>` | Write `ext:<name>` in the call, copy the rows, change every other reader and writer |
+| A script gets no token, or a masked value | an extension never gets a secret | Move that work to a script and a workflow outside the extension |
+| A schedule or workflow is refused: "differs from the installed package" | someone edited its script, workflow or schedule on the swarm | Put the edit in the extension files and install a new version |
+| A gate lets everything pass | its handler was denied, and a `pre` hook fails open | Install a repaired version now, and ask an admin to activate it |
+
+Rules:
+
+1. Copy KV rows, do not move them. The old version reads the old rows until the switch. Delete them some days later.
+2. Raise the version in the manifest, and in `hooks.ts` when it has one.
+3. Do not roll back a broken gate, and do not disable it: both let everything pass. Go forward to a repaired version.
+4. Do not use `force: true`, and do not edit grants yourself. Tell an admin what waits and why.
+5. After the switch, trigger the event once with input that the gate must block. "No error" is not a proof.
+
 ## Common mistakes
 
 - Guessing event names. Fetch the type definitions.

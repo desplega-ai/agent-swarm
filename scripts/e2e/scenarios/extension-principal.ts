@@ -1817,7 +1817,8 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
         tasks[0]?.agentId === leadId &&
         tasks[0].requestedByUserId === admin.userId &&
         tasks[0].task.includes(`${unmappedName} version 3`) &&
-        tasks[0].task.includes("ctx.swarm.kv_incr"),
+        tasks[0].task.includes(`/api/extensions/${unmappedId}`) &&
+        !tasks[0].task.includes("kv_incr"),
       `the Lead task of the held upgrade: ${JSON.stringify(tasks)}`,
     );
     const activateHeld = (force?: true) =>

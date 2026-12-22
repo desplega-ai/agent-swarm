@@ -1390,7 +1390,9 @@ describe("the first upgrade of a legacy extension stops at a call that no grant 
     expect(task).toMatchObject({ agentId: leadId, requestedByUserId: person.userId });
     expect(task?.task).toContain("held-admin version 2");
     expect(task?.task).toContain("Version 1 still runs");
-    expect(task?.task).toContain(`\`\`\`\n- ${REPORTED}\n\`\`\``);
+    // It says where to read the calls. Their text is code of the package author.
+    expect(task?.task).toContain(`GET /api/extensions/${id}`);
+    expect(task?.task).not.toContain("kv_get");
     expect(task?.task).toContain("Do not force the activation");
     // The same install again answers the same, with no second task.
     expect((await installInline(person, v2)).body).toMatchObject({
@@ -1426,21 +1428,7 @@ describe("the first upgrade of a legacy extension stops at a call that no grant 
     await installInline(person, await bundle("held-again", [UNSUPPORTED], "1.2.0"));
     const texts = (await heldTasks()).map((row) => row.task);
     expect(texts).toHaveLength(2);
-    expect(texts.some((text) => text.includes("version 3") && text.includes("- cancel-task"))).toBe(
-      true,
-    );
-  });
-
-  test("a long list of calls is cut in the task", async () => {
-    await legacy("held-long", []);
-    const calls = Array.from(
-      { length: 12 },
-      (_, index) => `ctx.swarm.kv_get({ namespace: _event.description, key: "k${index}" })`,
-    );
-    await installInline(person, await bundle("held-long", calls, "1.1.0"));
-    const text = (await heldTasks())[0]?.task ?? "";
-    expect(text.match(/^- ctx\.swarm/gm)).toHaveLength(10);
-    expect(text).toContain("- and 2 more");
+    expect(texts.some((text) => text.includes("version 3"))).toBe(true);
   });
 
   test("no task for a Lead caller, without a Lead, or when only an admin's grant is missing", async () => {

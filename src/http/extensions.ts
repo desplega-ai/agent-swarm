@@ -1341,20 +1341,19 @@ export async function handleExtensions(
       (await storedVersionWithContent(extension, contentHash)) ?? extension.version;
     const isStaged = extension.activeVersion !== installedVersion;
     // The Lead reads this answer itself. Anyone else leaves the repair of the code to it.
-    const callsToRepair = [...scanned.unsupported, ...scanned.unmapped].filter((call) =>
+    const needsRepair = [...scanned.unsupported, ...scanned.unmapped].some((call) =>
       waitingOperations.includes(call),
     );
     if (
       isFirstUpgrade &&
       isStaged &&
       extension.enabled &&
-      callsToRepair.length > 0 &&
+      needsRepair &&
       !(principal.kind === "agent" && principal.isLead)
     ) {
       await createHeldUpgradeTask({
         extension,
         version: installedVersion,
-        calls: callsToRepair,
         requestedByUserId: principal.kind === "user" ? principal.userId : undefined,
       });
     }

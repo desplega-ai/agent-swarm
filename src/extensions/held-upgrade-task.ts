@@ -8,35 +8,21 @@ import "../tools/templates";
 
 /** One row for each version that already has its task. Reserved: src/kv-reserved-namespaces.ts. */
 const HELD_UPGRADE_NAMESPACE = "extension-upgrade-task";
-const MAX_CALLS = 10;
-const MAX_CALL_CHARS = 200;
 
 /**
- * The calls as list items for the fenced block of the template. The package author wrote them:
- * each stays on one line behind `- `, so it cannot close the fence.
- */
-function callsBlock(calls: readonly string[]): string {
-  const lines = calls
-    .slice(0, MAX_CALLS)
-    .map((call) => `- ${call.replace(/\s+/g, " ").trim().slice(0, MAX_CALL_CHARS)}`);
-  if (calls.length > MAX_CALLS) lines.push(`- and ${calls.length - MAX_CALLS} more`);
-  return lines.join("\n");
-}
-
-/**
- * Ask the Lead to repair the code of a first upgrade that stays staged because of `calls`: the
- * ones that no grant allows or can be matched to. At most one task for each extension and
- * version, and none without a Lead. Call it after the install committed. It never throws: the
- * install is done, and its response names the calls too.
+ * Ask the Lead to repair the code of a first upgrade that stays staged because of calls that no
+ * grant allows or can be matched to. The text says where to read them and never holds them: they
+ * are code of the package author. At most one task for each extension and version, and none
+ * without a Lead. Call it after the install committed. It never throws: the install is done, and
+ * its response names the calls too.
  */
 export async function createHeldUpgradeTask(input: {
   extension: Pick<Extension, "id" | "name" | "activeVersion">;
   version: number;
-  calls: readonly string[];
   /** The person who installed the version, when known. */
   requestedByUserId?: string;
 }): Promise<void> {
-  const { extension, version, calls } = input;
+  const { extension, version } = input;
   try {
     const lead = await getLeadAgent();
     if (!lead) return;
@@ -45,7 +31,6 @@ export async function createHeldUpgradeTask(input: {
       extension_id: extension.id,
       version,
       active_version: extension.activeVersion,
-      calls_block: callsBlock(calls),
     });
     if (skipped) return;
     // One transaction: a failed task leaves no claim, so the same install can try again.
