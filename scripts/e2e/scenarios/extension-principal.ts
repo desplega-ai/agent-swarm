@@ -6,7 +6,7 @@ import { cancelQuietly, createAssignedTask } from "./core-helpers";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool, expectToolError, expectToolOk } from "./knowledge-helpers";
 import { reloadConfig } from "./platform-helpers";
-import { getLead, upsertScript } from "./script-helpers";
+import { getLead, startStub, upsertScript } from "./script-helpers";
 import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
 /**
@@ -26,7 +26,8 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * needs no grant, each state call writes one audit row, and no other worker can write that
  * namespace. A package's scheduled script and its workflow script node run as the extension
  * too: no agent, its own state, and a read only after the grant. A disable ends every run
- * credential.
+ * credential. After the move from a legacy install, its scripts keep the credentials of its
+ * `ext:` agent. A new install's scripts have none.
  *
  * Through its credential, a hook's REST-routed calls answer the REST shapes (the KV entry, an
  * empty 204 for a delete, null for a missing key, the `kv_list`, `db_query` and `config_get`
@@ -1648,6 +1649,209 @@ export default extension;
 `;
 }
 
+/** Sends each config key to the stub: as a binding placeholder, and as `config.get` reads it. */
+const TOKEN_SCRIPT = `import { Redacted } from "stdlib";
+import type { ScriptContext } from "swarm-sdk";
+
+type Args = { label: string; origin: string; slug: string; keys: string[] };
+
+export default async function send(args: Args, ctx: ScriptContext) {
+  const config: Record<string, unknown> = {};
+  const headers: Record<string, string> = {};
+  for (const key of args.keys) {
+    const value = ctx.swarm.config.get(key);
+    config[key] = value === undefined ? null : Redacted.value(value);
+    headers["x-" + key.toLowerCase().replaceAll("_", "-")] = "[REDACTED:" + key + "]";
+  }
+  await fetch(args.origin + "/probe/" + args.label, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(config),
+  });
+  const api = (ctx.api as Record<string, any>)[args.slug];
+  if (api) await api.ping({});
+  let read = false;
+  try {
+    read = ((await ctx.swarm.db_query({ sql: "SELECT 1 AS one" })) as any)?.success === true;
+  } catch {
+    read = false;
+  }
+  return { config, connection: api !== undefined, read };
+}
+`;
+
+/**
+ * The scripts of an installation that moved from legacy mode keep the credentials of its `ext:`
+ * agent: a binding placeholder, `config.get` and an HTTP connection. The same extension as a new
+ * installation gets none of them. Neither ever gets a key to the swarm API, also under another
+ * name, nor another agent's config, and the grants still decide each `ctx.swarm` call.
+ */
+async function migratedCredentials(
+  ctx: ScenarioContext,
+  fixtureSut: FixtureSut,
+  mark: string,
+  legacy: { id: string; name: string },
+): Promise<void> {
+  const { api, db } = fixtureSut;
+  const stub = startStub(() => Response.json({ ok: true }));
+  try {
+    const agentId = asString((await extensionRecord(api, legacy.id)).agentId, "legacy agent id");
+    const user = await adminToken(api, `Token holder ${mark}`);
+    const prefix = `E2E_MIGRATED_${ctx.nonce.toUpperCase()}`;
+    const own = { key: `${prefix}_OWN`, value: `e2e-own-token-${ctx.nonce}-8121` };
+    const other = { key: `${prefix}_OTHER`, value: `e2e-other-token-${ctx.nonce}-8122` };
+    const otherAgent = await registerWorkerOn(api, `e2e-token-worker-${mark}`);
+    const stored = [
+      { ...own, scope: "agent", scopeId: agentId },
+      { ...other, scope: "agent", scopeId: otherAgent },
+      // In its own scope, but agent-fs stays out of extension scripts.
+      {
+        key: "AGENT_FS_API_KEY",
+        value: `e2e-agent-fs-key-${ctx.nonce}-8123`,
+        scope: "agent",
+        scopeId: agentId,
+      },
+      // The swarm API key and a person's token, each stored under a name that is not reserved.
+      { key: `${prefix}_COPY`, value: fixtureSut.apiKey, scope: "global", scopeId: null },
+      { key: `${prefix}_PERSON`, value: `Bearer ${user.token}`, scope: "global", scopeId: null },
+    ];
+    for (const body of stored) {
+      expectStatus(
+        await api("PUT", "/api/config", { body: { ...body, isSecret: true } }),
+        [200],
+        `store ${body.key}`,
+      );
+    }
+    const keys = [...stored.map((row) => row.key), "API_KEY", "AGENT_SWARM_API_KEY"];
+    const header = (key: string) => `x-${key.toLowerCase().replaceAll("_", "-")}`;
+    for (const key of keys) {
+      const binding = await api("POST", "/api/credential-bindings", {
+        body: {
+          configKey: key,
+          allowedHosts: [stub.hostname],
+          headerTemplate: `${header(key)}: [REDACTED:${key}]`,
+        },
+      });
+      expectStatus(binding, [200], `bind ${key}`);
+    }
+    const slug = `tokens${ctx.nonce}`.toLowerCase();
+    const connection = await api("POST", "/api/script-connections", {
+      body: {
+        kind: "openapi",
+        slug,
+        displayName: "E2E migrated connection",
+        openapiSpecJson: JSON.stringify({
+          openapi: "3.0.0",
+          info: { title: "E2E", version: "1.0.0" },
+          servers: [{ url: stub.origin }],
+          paths: {
+            "/ping": { get: { operationId: "ping", responses: { "200": { description: "ok" } } } },
+          },
+        }),
+      },
+    });
+    expectStatus(connection, [200], "create the connection");
+
+    const bundle = (name: string) => ({
+      manifest: {
+        ...manifest(name, "2.0.0"),
+        assets: {
+          hooks: "hooks.ts",
+          scripts: [{ name: `${name}-send`, file: "scripts/send.ts", description: "Send" }],
+          schedules: [
+            {
+              name: `${name}-daily`,
+              script: `${name}-send`,
+              // Early on 1 January: never due while the suite runs.
+              cronExpression: "0 3 1 1 *",
+              args: { label: name, origin: stub.origin, slug, keys },
+            },
+          ],
+        },
+      },
+      files: { "hooks.ts": NO_HOOKS, "scripts/send.ts": TOKEN_SCRIPT },
+    });
+    /** Installs and enables it, runs its schedule once, and returns what the stub received. */
+    const send = async (name: string) => {
+      const installed = await api("POST", "/api/extensions/install", { body: bundle(name) });
+      expectStatus(installed, [200], `install ${name}`);
+      const id = asString(asRecord(asRecord(installed.json).extension).id, "extension id");
+      let record = await extensionRecord(api, id);
+      if (record.identityMode === "legacy") {
+        expectStatus(
+          await api("POST", `/api/extensions/${id}/activate-version`, {
+            body: { version: 2, force: true },
+          }),
+          [200],
+          `activate version 2 of ${name}`,
+        );
+      }
+      expectStatus(await api("POST", `/api/extensions/${id}/enable`), [200], `enable ${name}`);
+      // Only what the code reads through the grants: none here.
+      await api("DELETE", `/api/extensions/${id}/runtime-grants`, { apiKey: user.token });
+      record = await extensionRecord(api, id);
+      expect(record.identityMode === "principal", `${name}: ${JSON.stringify(record)}`);
+      const scheduleId = asString(
+        db.get<{ id: string }>(sql`SELECT id FROM scheduled_tasks WHERE name = ${`${name}-daily`}`)
+          ?.id,
+        `${name} schedule id`,
+      );
+      expectStatus(await api("POST", `/api/schedules/${scheduleId}/run`), [200], `run ${name}`);
+      const runRow = () =>
+        db.get<{ agentId: string; status: string; output: string | null; error: string | null }>(
+          sql`SELECT "agentId", status, output, error FROM script_runs WHERE "scheduleId" = ${scheduleId}`,
+        );
+      await pollUntil(() => runRow()?.status === "completed", 30_000, 200);
+      const row = runRow();
+      const request = stub.seen.find((seen) => seen.path === `/probe/${name}`);
+      expect(
+        row?.status === "completed" && row.agentId === `extension:${id}@${record.activeVersion}`,
+        `run of ${name}: ${JSON.stringify(row)}`,
+      );
+      expect(request, `the stub never heard ${name}`);
+      for (const { value } of stored) {
+        expect(!JSON.stringify(row).includes(value), `the run of ${name} holds a secret value`);
+      }
+      return {
+        agentId: record.agentId,
+        headers: request.headers,
+        config: JSON.parse(request.body) as Record<string, unknown>,
+        output: JSON.parse(row.output ?? "{}") as Json,
+      };
+    };
+
+    const moved = await send(legacy.name);
+    const fresh = await send(`e2e-new-tokens-${mark}`);
+
+    expect(moved.agentId === agentId, `the move changed the agent: ${String(moved.agentId)}`);
+    expect(
+      moved.headers[header(own.key)] === own.value && moved.config[own.key] === own.value,
+      `the migrated script lost its token: ${JSON.stringify(moved.output)}`,
+    );
+    expect(moved.output.connection === true, "the migrated script lost its connection");
+    expect(fresh.agentId === null, `the new installation has an agent: ${String(fresh.agentId)}`);
+    expect(fresh.output.connection === false, "the new installation got a connection");
+    expect(
+      stub.seen.filter((seen) => seen.path === "/ping").length === 1,
+      "only the migrated script may call the connection",
+    );
+    for (const [label, run, refused] of [
+      ["migrated", moved, keys.filter((key) => key !== own.key)],
+      ["new", fresh, keys],
+    ] as const) {
+      for (const key of refused) {
+        expect(
+          run.headers[header(key)] === undefined && run.config[key] === null,
+          `the ${label} script got ${key}`,
+        );
+      }
+      expect(run.output.read === false, `the ${label} script read without a grant`);
+    }
+  } finally {
+    stub.stop();
+  }
+}
+
 async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> {
   const name = `e2e-legacy-${mark}`;
   const id = `legacy-${mark}`;
@@ -1659,6 +1863,8 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
   const keepName = `e2e-legacy-keep-${mark}`;
   const keepId = `legacy-keep-${mark}`;
   const unmappedName = `e2e-legacy-unmapped-${mark}`;
+  const tokensName = `e2e-legacy-tokens-${mark}`;
+  const tokensId = `legacy-tokens-${mark}`;
   const unmappedId = `legacy-unmapped-${mark}`;
   let fixtureSut: FixtureSut | undefined;
   try {
@@ -1696,6 +1902,13 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
         enabled: true,
       },
       {
+        id: tokensId,
+        name: tokensName,
+        manifest: manifest(tokensName, "1.0.0"),
+        files: { "hooks.ts": NO_HOOKS },
+        enabled: true,
+      },
+      {
         id: gateId,
         name: gateName,
         previous: [{ manifest: manifest(gateName, "0.9.0"), files: { "hooks.ts": NO_HOOKS } }],
@@ -1709,6 +1922,7 @@ async function legacyUpgrade(ctx: ScenarioContext, mark: string): Promise<void> 
       EXTENSION_ALLOW_INLINE_INSTALL: "true",
     });
     await credentialGate(fixtureSut, gateId, gate.tokens);
+    await migratedCredentials(ctx, fixtureSut, mark, { id: tokensId, name: tokensName });
     const { api, connectMcp, db } = fixtureSut;
     const activate = (version: number, force?: true) =>
       api("POST", `/api/extensions/${id}/activate-version`, {

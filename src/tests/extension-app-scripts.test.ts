@@ -3,6 +3,9 @@ import { runAppAction } from "../apps/action-runner";
 import { EXTENSION_APP_SCRIPT_RUNS } from "../apps/extension-script";
 import { type AppRecord, getApp } from "../apps/store";
 import { closeDb, getDbClient, initDb } from "../be/db";
+import { setExtensionState } from "../be/extensions/db";
+import * as scriptConnections from "../be/script-connections";
+import * as credentialBroker from "../be/script-credential-broker";
 import { getScript } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { runScriptAsExtensionWithRunCredential } from "../be/scripts/run-credential";
@@ -200,6 +203,72 @@ describe("package scripts of extension apps", () => {
       expect(done.map((result) => result.status)).toEqual(
         Array(EXTENSION_APP_SCRIPT_RUNS).fill(200),
       );
+    }
+  });
+
+  // An installation that moved from legacy mode (it still has an `agentId`). No black-box test
+  // sees these: a SQL connection that is left out, and a credential error that starts no run.
+  test("a moved installation runs with its agent's credentials, or not at all", async () => {
+    const { extension, app } = await installPackage("moved-feeds");
+    const agentId = crypto.randomUUID();
+    const failedBindings = [
+      { placeholder: "[REDACTED:MAIL]", allowedHosts: ["mail.example.com"], reason: "expired" },
+    ];
+    const userConfig = { CRM_TOKEN: { value: "crm-token-value", isSecret: true } };
+    const binding = (configKey: string, value: string) => ({
+      configKey,
+      allowedHosts: ["a.b"],
+      headerTemplate: `Authorization: Bearer [REDACTED:${configKey}]`,
+      scope: "agent" as const,
+      scopeId: agentId,
+      active: true,
+      authKind: "config" as const,
+      placeholder: `[REDACTED:${configKey}]`,
+      value,
+    });
+    const crm = binding("CRM_TOKEN", "crm-token-value");
+    const agentFsKey = "agent-fs-key-value";
+    const http = {
+      slug: "crm",
+      kind: "graphql" as const,
+      baseUrl: "https://a.b",
+      credential: null,
+    };
+    const broker = spyOn(
+      credentialBroker,
+      "buildScriptCredentialBindingsWithFailures",
+    ).mockResolvedValue({
+      egressSecrets: [binding("AGENT_FS_API_KEY", agentFsKey), crm],
+      failedBindings,
+      userConfig: { ...userConfig, AGENT_FS_API_KEY: { value: agentFsKey, isSecret: true } },
+    });
+    const connections = spyOn(
+      scriptConnections,
+      "getScriptApiConnectionDescriptors",
+    ).mockResolvedValue([http, { slug: "db", kind: "sql", connectionId: "c1" }]);
+    const runScript = spyOn(scriptLoader, "runScript").mockResolvedValue(scriptOutput(RECORDS));
+    try {
+      expect(await action(app)).toMatchObject({ status: 200 });
+      expect(runScript.mock.calls[0]?.[0]).toMatchObject({ userConfig: {}, apiConnections: [] });
+      expect(broker).not.toHaveBeenCalled();
+
+      await setExtensionState(extension.id, { agentId });
+      expect(await action(app)).toMatchObject({ status: 200 });
+      expect(broker).toHaveBeenCalledWith({ agentId });
+      const input = runScript.mock.calls[1]?.[0];
+      expect(input).toMatchObject({ agentId: "", failedBindings, mcpConnections: [] });
+      // agent-fs is left out, and so is its key.
+      expect(input?.userConfig).toEqual(userConfig);
+      expect(input?.egressSecrets).toEqual([crm]);
+      expect(input?.apiConnections).toEqual([http]);
+
+      broker.mockRejectedValue(new Error("cannot read the config"));
+      await expect(action(app)).rejects.toThrow("cannot read the config");
+      expect(runScript).toHaveBeenCalledTimes(2);
+    } finally {
+      broker.mockRestore();
+      connections.mockRestore();
+      runScript.mockRestore();
     }
   });
 });
