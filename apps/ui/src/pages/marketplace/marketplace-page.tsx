@@ -1,5 +1,6 @@
 import { LayoutGrid, List, PackageSearch } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
@@ -86,6 +87,10 @@ function MarketplaceBrowse() {
   const giveaway = Date.now() < GIVEAWAY_END;
 
   useScrollMemory(pageRef, !isLoading);
+  useUiTelemetryOnce(ready ? "marketplace" : undefined, {
+    event: "feature.used",
+    properties: { feature: "marketplace" },
+  });
 
   if (isLoading) return <PageSkeleton />;
   if (!ready) return <LoadFailed error={error} onRetry={retry} />;

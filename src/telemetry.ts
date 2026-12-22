@@ -960,6 +960,14 @@ export const telemetry = {
     );
   },
 
+  extension<S extends EventSuffix<"extension">>(
+    event: S,
+    props: FamilyProps<"extension", S>,
+    actor?: TelemetryActor,
+  ): void {
+    emit(`extension.${event}`, props as Record<string, unknown>, undefined, actor);
+  },
+
   compaction<S extends EventSuffix<"compaction">>(
     event: S,
     props: FamilyProps<"compaction", S>,

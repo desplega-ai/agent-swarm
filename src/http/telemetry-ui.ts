@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { upsertSwarmConfig } from "../be/db";
 import { syncTelemetryEnabled } from "../be/telemetry-enable";
+import { withoutPrivateExtensionName } from "../extensions/telemetry";
 import { isTelemetryEnabled, trackRelayed } from "../telemetry";
 import { uiEventEmitter, validateUiEvent } from "../telemetry-ui-events";
 import { ensureConfigAdmin } from "./config";
@@ -91,7 +92,7 @@ export async function handleTelemetryUi(
 
   if (isTelemetryEnabled()) {
     const owner = await resolveHttpFavoriteOwner(req, myAgentId);
-    trackRelayed(event, properties, {
+    trackRelayed(event, await withoutPrivateExtensionName(properties), {
       actor: owner?.userId ? { userId: owner.userId } : undefined,
       emitter: uiEventEmitter(event) ?? "ui",
     });
