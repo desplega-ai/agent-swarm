@@ -402,6 +402,47 @@ export const extensionRegistry: Scenario = {
       );
       expect((await list()).extensions[0]?.updateAvailable === false, "no update is left");
 
+      // ── A built-in extension that is behind, and an inline one of the same name ──
+      const shipped = "deploy-awareness";
+      const { manifest, files } = release(shipped, "0.0.1");
+      const older = { manifest, files };
+      const installShipped = async (body: Record<string, unknown>, label: string) => {
+        const response = await ctx.api("POST", "/api/extensions/install", { ...asAdmin, body });
+        expectStatus(response, [200], label);
+        return asRecord(asRecord(response.json).extension);
+      };
+      const removeShipped = async () => {
+        const all = await ctx.api("GET", "/api/extensions");
+        const row = asRecords(all.json, "extensions").find((e) => e.name === shipped);
+        if (row) await ctx.api("DELETE", `/api/extensions/${row.id}`, asAdmin);
+      };
+      cleanup.add("uninstall the shipped extension", removeShipped);
+      const expectUpdate = async (update: boolean, label: string) => {
+        const item = asRecord((await ctx.api("GET", "/api/extensions/catalog")).json);
+        const listed = asRecords(item, "extensions").find((e) => e.name === shipped);
+        const found = (await search(leadId, { query: "deploy awareness" })).find(shipped);
+        expect(
+          listed?.installed !== null &&
+            listed?.updateAvailable === update &&
+            found?.installed === true &&
+            found.updateAvailable === update,
+          `${label}: expected updateAvailable ${update}: ${JSON.stringify([listed, found])}`,
+        );
+      };
+      await setConfig("true", "EXTENSION_ALLOW_INLINE_INSTALL");
+      await installShipped({ template: shipped }, "install from the catalog");
+      await expectUpdate(false, "the catalog version");
+      // The row keeps its source, so this is a catalog extension whose content is older.
+      const behind = await installShipped(older, "store an older version");
+      expect(behind.source === "catalog", `the row must stay a catalog one: ${behind.source}`);
+      await expectUpdate(true, "a catalog extension that is behind");
+      await removeShipped();
+      const own = await installShipped(older, "install the same name inline");
+      expect(own.source === "inline", `a new row must be inline: ${own.source}`);
+      await expectUpdate(false, "an inline extension of the same name");
+      await removeShipped();
+      await setConfig("false", "EXTENSION_ALLOW_INLINE_INSTALL");
+
       // ── Broken, down and off ─────────────────────────────────────────────────
       const expectNoRegistry = async (status: string, label: string) => {
         const body = await list();
