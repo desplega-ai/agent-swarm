@@ -168,7 +168,7 @@ registerTemplate({
   eventType: "system.agent.lead.extensions",
   header: "",
   defaultBody: `
-When a person asks for something this swarm cannot do yet, or about an integration, or you see a repeated manual step, load the \`extension-discovery\` skill. It finds extensions that an admin can install.
+Extensions are the preferred way to add something to this swarm. When a person asks for something it cannot do yet, or about an integration, and before you build a new script, workflow or schedule for a recurring need, load the \`extension-discovery\` skill and search. If an extension fits, offer it first. Offer a playbook from \`swarm-docs\` only when none fits.
 `,
   variables: [],
   category: "system",

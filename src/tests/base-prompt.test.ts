@@ -688,9 +688,9 @@ describe("getBasePrompt: lead extension pointer", () => {
     process.env.AS_FF_MARKETPLACE = "true";
   });
 
-  test("a lead gets one line under 40 words, also while its skill list is unknown", async () => {
+  test("a lead gets one line under 70 words, also while its skill list is unknown", async () => {
     const line = (await getBasePrompt(lead)).split("\n").find((text) => text.includes(POINTER));
-    expect(line?.split(/\s+/).length).toBeLessThan(40);
+    expect(line?.split(/\s+/).length).toBeLessThan(70);
     const withSkill = {
       ...lead,
       skillsSummary: [{ name: "extension-discovery", description: "" }],
