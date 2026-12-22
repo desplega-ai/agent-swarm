@@ -1,8 +1,8 @@
 import { TASK_CONTENT_READ_OPERATION } from "@desplega/extensions/runtime-operations";
 import { getStorage } from "../be/storage";
+import type { ActiveSession } from "../types";
 import type {
   HeartbeatRemediateEvent,
-  HookActiveSession,
   HookTask,
   ReducedTaskKey,
   SwarmEventMap,
@@ -99,7 +99,9 @@ const BLOCKED_CONTEXT_SAFE_KEYS = [
   "parentTaskId",
 ] as const;
 
-function reduceBlockedEvent(payload: TaskBlockedEvent): TaskBlockedEvent {
+function reduceBlockedEvent(
+  payload: TaskBlockedEvent,
+): Omit<TaskBlockedEvent, "reason" | "description"> {
   const requester: TaskBlockedEvent["requester"] = {};
   if (payload.requester.agentId !== undefined) requester.agentId = payload.requester.agentId;
   let context: TaskBlockedEvent["context"];
@@ -119,7 +121,7 @@ function reduceBlockedEvent(payload: TaskBlockedEvent): TaskBlockedEvent {
   };
 }
 
-function reduceSession(session: HookActiveSession): HookActiveSession {
+function reduceSession(session: ActiveSession): Omit<ActiveSession, "taskDescription"> {
   const { taskDescription: _omitted, ...rest } = session;
   return rest;
 }
