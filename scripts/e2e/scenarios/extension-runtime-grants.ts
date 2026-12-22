@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { callTool, expectToolError, expectToolOk } from "./knowledge-helpers";
 import { registerLead } from "./slack-helpers";
@@ -9,7 +9,8 @@ import { registerWorker } from "./workflow-helpers";
  * Administrator runtime grants of an extension, through the running API.
  *
  * Anyone who reads extensions reads grants. With RBAC on, only an admin user changes them: a
- * viewer, a Lead and the operator key get 403. With RBAC off (a second API), the operator key
+ * viewer, a Lead and the operator key get 403, unless the operator key names an admin that was
+ * picked in the dashboard. With RBAC off (a second API), the operator key
  * changes them and a Lead still gets 403. A grant binds to one stored version and its content
  * hash: an unknown operation is 400, a version that is not stored or a stale hash is 409. A
  * staged version keeps the active grants, and an admin prepares its own grants before
@@ -200,7 +201,39 @@ export const extensionRuntimeGrants: Scenario = {
         [403],
         "a Lead cannot revoke",
       );
-      // RBAC is on in this API: the operator key cannot name the person behind a change.
+      // RBAC is on in this API: the operator key alone names no person. A dashboard on that key
+      // names its picked user, who counts only as an active admin, and never for an agent.
+      const picked = (userId: string, agentId?: string) =>
+        ctx.api("PUT", grantsPath(), {
+          agentId,
+          body: body1,
+          headers: { "X-Swarm-User-Id": userId },
+        });
+      for (const [label, refused] of [
+        ["a picked viewer", await picked(viewer.userId)],
+        ["a picked user that does not exist", await picked("missing")],
+        ["a Lead that names an admin", await picked(admin.userId, leadId)],
+      ] as const) {
+        expectStatus(refused, [403], label);
+      }
+      const byPickedAdmin = await picked(admin.userId);
+      expectStatus(byPickedAdmin, [200], "the operator key as a picked admin");
+      expect(
+        asRecord(byPickedAdmin.json).grantedBy === admin.userId,
+        `the grant must name the picked admin: ${byPickedAdmin.text}`,
+      );
+      expect(
+        await pollUntil(
+          () =>
+            ctx.db.get(
+              sql`SELECT id FROM permission_audit WHERE "principalId" = ${admin.userId} AND verb = 'extension.grant' AND decision = 'allow' AND reason = 'operator key, acting as this user'`,
+            ) != null,
+          10_000,
+        ),
+        "the audit must say that the operator key acted as the admin",
+      );
+      expectStatus(await ctx.api("DELETE", grantsPath(), asAdmin), [200], "undo that grant");
+
       for (const [method, body] of [
         ["PUT", body1],
         ["DELETE", undefined],

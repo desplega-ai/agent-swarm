@@ -120,7 +120,8 @@ function versionRow(page: Page, version: number) {
   return page.getByRole("row").filter({ has: page.getByText(`v${version}`, { exact: true }) });
 }
 
-test("a catalog install grants what its code uses, an admin removes the grant, and a viewer sees it read-only", async ({
+test("a catalog install grants what its code uses, an admin removes the grant, a viewer sees it read-only, and the operator key grants as the picked admin", async ({
+  page: operator,
   api,
   asUser,
   seed,
@@ -192,6 +193,22 @@ test("a catalog install grants what its code uses, an admin removes the grant, a
     await expect(readOnly.getByRole("checkbox")).toHaveCount(0);
     await expect(readOnly.getByRole("button", { name: "Save grants" })).toHaveCount(0);
     await reader.close();
+
+    // A tab on the operator key acts as the admin picked in it, and the grant names that admin.
+    await operator.goto(`/settings/extensions/${result.extension.id}`);
+    const operatorCard = operator.getByTestId("extension-runtime-access");
+    await expect(operatorCard.getByTestId("operator-key-note")).toContainText(
+      `You use the operator key as ${seed!.user.name}`,
+    );
+    const asOperator = waitFor(operator, `${path}/runtime-grants`, "PATCH");
+    await operatorCard.getByRole("button", { name: "Grant all used" }).click();
+    const granted = await asOperator;
+    expect(granted.status()).toBe(200);
+    expect(await granted.json()).toMatchObject({
+      operations: ["get-tasks"],
+      grantedBy: seed!.user.id,
+    });
+    await expect(operatorCard).not.toContainText("Needs grants");
     await clean.assertClean();
   } finally {
     if (path) await api.delete(path);

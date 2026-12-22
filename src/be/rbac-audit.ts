@@ -105,7 +105,11 @@ function toRow(check: RbacCheck, decision: RbacDecision): AuditRow {
     resourceType: check.resource?.kind ?? null,
     resourceId: resourceIdOf(check.resource),
     decision: decision.allow ? "allow" : "deny",
-    reason: decision.allow ? null : decision.reason,
+    reason: decision.allow
+      ? check.principal.kind === "user" && check.principal.viaOperatorKey
+        ? "operator key, acting as this user"
+        : null
+      : decision.reason,
     source: check.source,
   };
 }
