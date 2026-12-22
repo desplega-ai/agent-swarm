@@ -453,6 +453,10 @@
       "description": "A real extension receives post.schedule.fired for HTTP and MCP run-now, a one-time run-now and a failing workflow target, and post.memory.changed for a multi-chunk agent store, a swarm store, edit, move and delete: one event each, ids and fixed errors only, no template, content or agent-scope name, key or tags; an unchanged edit announces nothing",
       "scenarios": ["extension-post-events"]
     },
+    "extension-setup-task": {
+      "description": "A package with setupTask: a blocked first create leaves the enable successful with an error run, a second enable retries, concurrent enables, disable and enable, an upgrade and a restart create no second task; the Lead asks a person from it, saves params with update-schedule and the schedule stays managed and runs with the value",
+      "scenarios": ["extension-setup-task"]
+    },
     "extension-hooks-optional": {
       "description": "A package without hooks (a script and its schedule) installs, enables and runs its scheduled script as the extension with no handlers and no ext: agent; an upgrade by install or version activation to a version with hooks loads them (a marked REST task is blocked) and back to one without removes them (the task is created); a manifest with no hooks and no asset is refused; disable turns the schedule off and uninstall removes the assets",
       "scenarios": ["extension-hooks-optional"]
