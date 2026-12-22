@@ -97,7 +97,7 @@ async function injectVerification(
     (url) => isRead(url.pathname),
     async (route) => {
       if (route.request().method() !== "GET") return route.continue();
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const json = await response.json();
       const tasks = "root" in json ? [json.root, ...(json.chain ?? [])] : [json];
       for (const task of tasks) if (task?.id === taskId) task.citations = citations;

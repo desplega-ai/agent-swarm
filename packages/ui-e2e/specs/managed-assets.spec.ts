@@ -124,7 +124,7 @@ test("a refused edit shows the managed notice, and Detach makes the schedule the
       (url) => url.pathname === path,
       async (route) => {
         if (route.request().method() !== "GET") return route.continue();
-        const response = await route.fetch();
+        const response = await route.fetch({ maxRetries: 2 });
         const { managedBy: _managedBy, ...body } = await response.json();
         await route.fulfill({ response, json: body });
       },

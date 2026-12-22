@@ -478,7 +478,7 @@ test("a legacy install shows the grants of its active version read-only, and a s
     // install granted get-tasks: serve both versions without it.
     await page.route(`**${path}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       const active = {
         ...body.runtimeOperations.active,

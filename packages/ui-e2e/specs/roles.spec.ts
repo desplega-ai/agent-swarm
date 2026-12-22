@@ -327,7 +327,7 @@ test.describe("roles @local", () => {
 
     const defaultRole = { configured: "viewer", effective: "viewer", source: "env" };
     await tab.route("**/api/rbac/roles", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       await route.fulfill({ response, json: { ...(await response.json()), defaultRole } });
     });
     await tab.reload();
@@ -343,7 +343,7 @@ test.describe("roles @local", () => {
   test("an older API hides Roles and asks for an upgrade on a direct link", async ({ page }) => {
     // The suite's API runs in dev mode, which bypasses the version gate.
     await page.route("**/api/stats", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
     });
     await page.route("**/health", (route) =>

@@ -262,7 +262,7 @@ test.describe("how did you hear about us", () => {
     });
     // A completed workflow run is one of the popup's triggers.
     await page.route(`${swarm.apiUrl}/status`, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
       await route.fulfill({ response, json: body });
@@ -305,7 +305,7 @@ test.describe("how did you hear about us", () => {
       }
     });
     await page.route(`${swarm.apiUrl}/status`, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
       await route.fulfill({ response, json: body });
