@@ -595,18 +595,13 @@ declare module "swarm-extension" {
     | "source"
     | "creatorAgentId";
   /**
-   * A task row as hooks see it. With the `task-content-read` grant (or in legacy mode), every
-   * field of `AgentTask` is present. Without the grant in principal mode, only `ReducedTaskKey`
-   * fields are present and every other field is omitted (`undefined`).
+   * A task row as hooks see it. An extension that reads task content gets the `task-content-read`
+   * grant at install, and then every field of `AgentTask` is present. Without the grant in principal
+   * mode, only `ReducedTaskKey` fields are present and every other field is `undefined`. The type
+   * keeps the fields as they are with the grant, so that the code of existing extensions still
+   * compiles when they install a new version.
    */
-  export type HookTask = Pick<AgentTask, ReducedTaskKey> & Partial<Omit<AgentTask, ReducedTaskKey>>;
-  /**
-   * An active session as `pre.heartbeat.remediate` sees it. Without `task-content-read` in
-   * principal mode, `taskDescription` is omitted (`undefined`).
-   */
-  export type HookActiveSession = Omit<ActiveSession, "taskDescription"> & {
-    taskDescription?: string | null;
-  };
+  export type HookTask = AgentTask;
   /** A pre.task.create hook blocked a task before it was created. */
   export interface TaskBlockedEvent {
     /** The extension that blocked, or whose model/agent rewrite was rejected. */
@@ -614,8 +609,8 @@ declare module "swarm-extension" {
       id: string;
       name: string;
     };
-    /** The scrubbed block reason. Omitted without `task-content-read` in principal mode. */
-    reason?: string;
+    /** The scrubbed block reason. `undefined` without `task-content-read` in principal mode. */
+    reason: string;
     origin: TaskCreateOrigin;
     source?: AgentTask["source"];
     /** Requester markers. Without `task-content-read`, `userId` and `slackUserId` are omitted. */
@@ -636,8 +631,8 @@ declare module "swarm-extension" {
       slackChannelId?: string;
       slackThreadTs?: string;
     };
-    /** The original task description, scrubbed and cut to 500 characters. Omitted without `task-content-read`. */
-    description?: string;
+    /** The original task description, scrubbed and cut to 500 characters. `undefined` without `task-content-read`. */
+    description: string;
   }
   export type TaskCreateModify = Partial<
     Pick<
@@ -679,19 +674,19 @@ declare module "swarm-extension" {
   export interface TaskFollowUpEvent {
     completedTask: HookTask;
     status: "completed" | "failed";
-    /** Omitted without `task-content-read` in principal mode. */
+    /** `undefined` without `task-content-read` in principal mode. */
     output?: string;
-    /** Omitted without `task-content-read` in principal mode. */
+    /** `undefined` without `task-content-read` in principal mode. */
     failureReason?: string;
     workerAgentId: string;
     leadAgentId: string;
-    /** The rendered follow-up summary. Omitted without `task-content-read` in principal mode. */
-    summary?: string;
+    /** The rendered follow-up summary. `undefined` without `task-content-read` in principal mode. */
+    summary: string;
   }
   export interface TaskSteerEvent {
     task: HookTask;
-    /** The steering message. Omitted without `task-content-read` in principal mode. */
-    message?: string;
+    /** The steering message. `undefined` without `task-content-read` in principal mode. */
+    message: string;
     mode: SteerMode;
     source: SteeringSource;
     /** Without `task-content-read` in principal mode, `userId` is omitted. */
@@ -700,9 +695,9 @@ declare module "swarm-extension" {
       userId?: string;
       agentId?: string;
     };
-    /** Omitted without `task-content-read` in principal mode. */
+    /** `undefined` without `task-content-read` in principal mode. */
     messageTimestamps?: string[];
-    /** Slack ingress metadata; not persisted or writable through modify. Omitted without `task-content-read`. */
+    /** Slack ingress metadata; not persisted or writable through modify. `undefined` without `task-content-read`. */
     slack?: {
       channelId: string;
       threadTs: string;
@@ -836,7 +831,7 @@ declare module "swarm-extension" {
   export type HeartbeatAction = "supersede-resume" | "fail" | "record";
   export interface HeartbeatRemediateEvent {
     task: HookTask;
-    session?: HookActiveSession;
+    session?: ActiveSession;
     classification: HeartbeatClassification;
     proposedAction: HeartbeatAction;
     reason: string;
@@ -866,31 +861,31 @@ declare module "swarm-extension" {
     task: HookTask;
   }
   export interface TaskCompletedEvent extends TaskEvent {
-    /** Omitted without `task-content-read` in principal mode. */
-    output?: string;
+    /** `undefined` without `task-content-read` in principal mode. */
+    output: string;
   }
   export interface TaskFailedEvent extends TaskEvent {
-    /** Omitted without `task-content-read` in principal mode. */
-    failureReason?: string;
+    /** `undefined` without `task-content-read` in principal mode. */
+    failureReason: string;
   }
   export interface TaskSupersededEvent extends TaskEvent {
     supersededBy: string;
   }
   export interface TaskProgressEvent extends TaskEvent {
-    /** Omitted without `task-content-read` in principal mode. */
-    progress?: string;
+    /** `undefined` without `task-content-read` in principal mode. */
+    progress: string;
   }
   export interface TaskSkippedEvent extends TaskEvent {
-    /** Why the task was skipped. Omitted without `task-content-read` in principal mode. */
-    reason?: string;
+    /** Why the task was skipped. `undefined` without `task-content-read` in principal mode. */
+    reason: string;
   }
   /** A finished task was reopened in place. `task` is the reopened row. */
   export interface TaskReopenedEvent extends TaskEvent {
     previousStatus: AgentTask["status"];
     previousAgentId?: string;
-    /** Omitted without `task-content-read` in principal mode. */
+    /** `undefined` without `task-content-read` in principal mode. */
     previousFailureReason?: string;
-    /** The reason given for the reopen. Omitted without `task-content-read` in principal mode. */
+    /** The reason given for the reopen. `undefined` without `task-content-read` in principal mode. */
     reason?: string;
   }
   /** A workflow run, top-level or child, turned terminal. Sent once per live-to-terminal change, never for `running` or `waiting`; a retried run reuses its `runId` and can finish again. */
