@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import type {
   Extension,
   ExtensionInstallInput,
+  ExtensionInstallSource,
   ExtensionPatchInput,
   ExtensionRuntimeGrantsChange,
 } from "@/api/types";
@@ -122,6 +123,17 @@ export function useRegistryExtension(
     queryFn: () => api.fetchRegistryExtension(name as string),
     enabled: enabled && !!name,
     staleTime: REGISTRY_STALE_MS,
+    retry: false,
+  });
+}
+
+/** The files of one registry version. The hash names the content, so it never goes stale. */
+export function useRegistryExtensionContent(registry: ExtensionInstallSource["registry"]) {
+  return useQuery({
+    queryKey: ["extension-registry", registry?.name, registry],
+    queryFn: () => api.fetchRegistryExtensionContent(registry!),
+    enabled: !!registry,
+    staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
 }

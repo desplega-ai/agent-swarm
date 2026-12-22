@@ -14,28 +14,16 @@ const KIND_TITLES: Record<PackageItemKind, string> = {
   "agent profile": "Agent profiles",
 };
 
-/** The items of a registry extension that is not installed: names and texts, no code to open. */
-export function ListedItems({ pkg }: { pkg: MarketplacePackage }) {
-  const items = pkg.listed?.assets.filter((asset) => asset.kind !== "hooks") ?? [];
-  if (items.length === 0) return null;
-  return (
-    <Block title="Items" count={items.length}>
-      <ul className="flex flex-col divide-y divide-border border-t border-border">
-        {items.map((item) => (
-          <li key={`${item.kind}:${item.name}`} className="px-2 py-3.5">
-            <p className="break-all text-sm font-medium leading-5">{item.name}</p>
-            <p className="text-sm leading-5 text-muted-foreground">
-              {[item.kind.replaceAll("-", " "), item.description].filter(Boolean).join(" · ")}
-            </p>
-          </li>
-        ))}
-      </ul>
-    </Block>
-  );
-}
-
 /** What the extension installs, one block per kind: scripts, schedules, workflows and so on. */
-export function ItemSections({ pkg, items }: { pkg: MarketplacePackage; items: PackageItem[] }) {
+export function ItemSections({
+  pkg,
+  items,
+  error,
+}: {
+  pkg: MarketplacePackage;
+  items: PackageItem[];
+  error?: string;
+}) {
   const [selected, setSelected] = useState<PackageItem | null>(null);
   const groups = (Object.keys(KIND_TITLES) as PackageItemKind[])
     .map((kind) => ({ kind, items: items.filter((item) => item.kind === kind) }))
@@ -67,7 +55,7 @@ export function ItemSections({ pkg, items }: { pkg: MarketplacePackage; items: P
           </ul>
         </Block>
       ))}
-      <ItemPreview item={selected} pkg={pkg} onClose={() => setSelected(null)} />
+      <ItemPreview item={selected} pkg={pkg} error={error} onClose={() => setSelected(null)} />
     </>
   );
 }

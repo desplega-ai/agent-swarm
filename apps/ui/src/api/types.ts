@@ -2506,8 +2506,15 @@ export interface ExtensionRegistryList {
   extensions: ExtensionRegistryItem[];
 }
 
+/** The manifest and the files of one extension version. */
+export interface ExtensionContent {
+  manifest: ExtensionManifest;
+  files: Record<string, string>;
+}
+
 /** `GET /api/extensions/registry/{name}`. */
 export interface ExtensionRegistryDetail extends ExtensionRegistryItem {
+  manifest: ExtensionManifest;
   readme: string | null;
 }
 

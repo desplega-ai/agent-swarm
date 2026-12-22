@@ -127,16 +127,42 @@ export default extension;
 
 const PROBE = "e2e-registry-probe";
 
-/** One published version of the registry extension. Its code sends tasks. */
-function probeRelease(version: string) {
+/** The file of an app with one empty page. */
+function appFile(name: string) {
+  return JSON.stringify({
+    format: "swarm-app-bundle/v1",
+    app: {
+      id: randomUUID(),
+      name,
+      definition: {
+        models: { note: { columns: { text: { kind: "string" } } } },
+        queries: {},
+        actions: {},
+        pages: {
+          main: {
+            title: "Main",
+            root: "root",
+            elements: { root: { type: "Stack", props: {}, children: [] } },
+          },
+        },
+        defaultPage: "main",
+      },
+    },
+    rows: {},
+    scripts: [],
+  });
+}
+
+/** One published version of the registry extension: a hook that sends tasks, or an app only. */
+function probeRelease(version: string, kind: "hooks" | "app" = "hooks") {
   const manifest = ExtensionManifestSchema.parse({
     name: PROBE,
     description: "Sends a report about each new task",
     version,
     runtime: "api",
-    assets: { hooks: "hooks.ts" },
+    assets: kind === "hooks" ? { hooks: "hooks.ts" } : { apps: [{ file: "apps/board.json" }] },
   });
-  const files = {
+  const hookFiles = {
     "hooks.ts": `import type { SwarmExtension } from "swarm-extension";
 
 // Release ${version}
@@ -149,6 +175,7 @@ const extension: SwarmExtension = (api) => {
 export default extension;
 `,
   };
+  const files = kind === "hooks" ? hookFiles : { "apps/board.json": appFile(`${PROBE}-board`) };
   // `bundleContentHash` for one file. The API computes it again and refuses another hash.
   const contentHash = createHash("sha256")
     .update(JSON.stringify({ manifest, files }))
@@ -161,7 +188,7 @@ export default extension;
  * as the live registry does for code that it cannot read. `state.listedHash` replaces the hash.
  */
 async function startRegistry(admin: Api) {
-  const releases = [probeRelease("1.0.0"), probeRelease("1.1.0")];
+  const releases = [probeRelease("1.0.0"), probeRelease("1.1.0"), probeRelease("2.0.0", "app")];
   const state = { latest: "1.0.0", listedHash: "" };
   const server = createServer((request, response) => {
     const send = (status: number, body: unknown) => {
@@ -170,6 +197,7 @@ async function startRegistry(admin: Api) {
     };
     const path = new URL(request.url ?? "/", "http://registry").pathname;
     const latest = releases.find(({ manifest }) => manifest.version === state.latest)!;
+    const { hooks } = latest.manifest.assets;
     const item = {
       name: PROBE,
       title: "Registry probe",
@@ -182,9 +210,11 @@ async function startRegistry(admin: Api) {
       highlights: ["Reports each new task"],
       pricing: { kind: "free" },
       needs: [],
-      events: ["post.task.created"],
+      events: hooks ? ["post.task.created"] : [],
       operations: [],
-      assets: [{ kind: "hooks", name: "hooks.ts", description: "Hooks", path: "hooks.ts" }],
+      assets: hooks
+        ? [{ kind: "hooks", name: hooks, description: "Hooks", path: hooks }]
+        : [{ kind: "app", name: "apps/board.json", description: "", path: "apps/board.json" }],
       contentHash: state.listedHash || latest.contentHash,
       updatedAt: "2026-12-21T19:00:00Z",
     };
@@ -832,7 +862,8 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await expect(page.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
     await expect(page.getByText("The probe readme text.")).toBeVisible();
     await page.getByRole("button", { name: /post\.task\.created/ }).click();
-    await expect(page.getByRole("dialog")).toContainText("The code shows here after the install");
+    // An admin reads the code before the install.
+    await expect(page.getByRole("dialog")).toContainText("Release 1.0.0");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
 
@@ -842,6 +873,7 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await page.getByRole("button", { name: "Install", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText(afterInstall);
+    await expect(dialog).toContainText("Its hooks run inside the API server");
     await expect(dialog).not.toContainText("no permission");
     await expect(dialog).not.toContainText("operator key");
     // It stays off, so that the admin reads its permissions before it runs.
@@ -872,9 +904,15 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await removeIfInstalled(api, PROBE);
     registry.state.listedHash = "0".repeat(64);
     await page.reload();
+    const changed = "is not the content that its page describes";
+    await expect(page.getByText(changed)).toBeVisible();
+    await page.getByRole("button", { name: /post\.task\.created/ }).click();
+    await expect(dialog).toContainText(changed);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
     await page.getByRole("button", { name: "Install", exact: true }).click();
     await dialog.getByRole("button", { name: "Install", exact: true }).click();
-    await expect(dialog).toContainText("is not the content that you reviewed");
+    await expect(dialog).toContainText(changed);
     expect(await installedRow(api, PROBE)).toBeUndefined();
   } finally {
     await removeIfInstalled(api, PROBE);
@@ -915,6 +953,15 @@ test("a person who is not an admin sees a registry extension, and no install", a
     await expect(reader.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
     await expect(reader.getByText("An admin can install it")).toBeVisible();
     await expect(reader.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
+
+    // An extension with no hooks: its item has the name in its file and opens like any other.
+    registry.state.latest = "2.0.0";
+    await reader.reload();
+    await reader.getByRole("button", { name: `${PROBE}-board` }).click();
+    await expect(reader.getByRole("dialog")).toContainText("swarm-app-bundle/v1");
+    await reader.keyboard.press("Escape");
+    await expect(reader.getByText("It has no hooks.")).toBeVisible();
+    await expect(reader.getByText("Its hooks run inside the API server")).toHaveCount(0);
     await reader.close();
     await clean.assertClean();
   } finally {
@@ -949,28 +996,7 @@ test("an installed extension opens its app from its page", async ({
         assets: { apps: [{ file: "apps/board.json" }] },
       },
       files: {
-        "apps/board.json": JSON.stringify({
-          format: "swarm-app-bundle/v1",
-          app: {
-            id: randomUUID(),
-            name: `${name}-board`,
-            definition: {
-              models: { note: { columns: { text: { kind: "string" } } } },
-              queries: {},
-              actions: {},
-              pages: {
-                main: {
-                  title: "Main",
-                  root: "root",
-                  elements: { root: { type: "Stack", props: {}, children: [] } },
-                },
-              },
-              defaultPage: "main",
-            },
-          },
-          rows: {},
-          scripts: [],
-        }),
+        "apps/board.json": appFile(`${name}-board`),
       },
     });
     const { assets } = await api.get<{ assets: { kind: string; id: string }[] }>(

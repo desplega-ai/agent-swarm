@@ -242,6 +242,38 @@ export const extensionRegistry: Scenario = {
         );
       }
 
+      // The files of one version, for any caller of the detail route: only the content listed.
+      const read = (version: string, contentHash = v1.contentHash, extension = name) =>
+        ctx.api(
+          "GET",
+          `/api/extensions/registry/${extension}/versions/${version}?contentHash=${contentHash}`,
+        );
+      const content = await read("1.0.0");
+      expectStatus(content, [200], "files of a registry version");
+      expect(
+        asRecord(asRecord(content.json).files)["hooks.ts"] === v1.files["hooks.ts"] &&
+          asRecord(asRecord(content.json).manifest).version === "1.0.0",
+        `the version holds its manifest and files: ${content.text.slice(0, 300)}`,
+      );
+      expectStatus(await read("3.0.0"), [404], "files of an unknown version");
+      answer = () => jsonResponse({ ...v1, files: { "hooks.ts": "export default () => {};\n" } });
+      const changed = await read("1.0.0");
+      answer = null;
+      const askedBefore = registry.requests.length;
+      const shippedFiles = await read("9.0.0", v1.contentHash, "task-digest");
+      for (const [response, error] of [
+        [changed, "registry_content_mismatch"],
+        [await read("1.0.0", v2.contentHash), "registry_content_mismatch"],
+        [shippedFiles, "registry_name_reserved"],
+      ] as const) {
+        expectStatus(response, [409], `files refused with ${error}`);
+        expect(asRecord(response.json).error === error, `expected ${error}: ${response.text}`);
+      }
+      expect(
+        registry.requests.length === askedBefore + 1,
+        "the name of a shipped extension must not reach the registry",
+      );
+
       // ── Everyone but an admin is refused, before the registry is asked ───────
       const install = (
         { manifest, contentHash }: Release,
@@ -460,6 +492,7 @@ export const extensionRegistry: Scenario = {
         );
         const refused = await ctx.api("GET", `/api/extensions/registry/${name}`);
         expectStatus(refused, [503], `${label}: detail`);
+        expectStatus(await read("1.0.0"), [503], `${label}: files`);
         expectStatus(await install(v1), [503], `${label}: install`);
         const catalog = await ctx.api("GET", "/api/extensions/catalog");
         expectStatus(catalog, [200], `${label}: built-in catalog`);
