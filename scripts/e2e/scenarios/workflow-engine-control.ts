@@ -194,6 +194,9 @@ export const workflowEngineControl: Scenario = {
       // ── synchronous failure shapes ──────────────────────────────────────────
       const mustPassId = await make("ctl-mustpass", {
         nodes: [
+          // A successful intermediate step is still on the only path to the failed check.
+          bash("start", "echo start", "prep"),
+          bash("prep", "echo prepared", "a"),
           bash("a", `echo '{"x":1}'`, "z", {
             validation: {
               executor: "validate",
@@ -207,9 +210,14 @@ export const workflowEngineControl: Scenario = {
       const mustPass = await waitForRun(
         ctx,
         (await triggerWorkflow(ctx, mustPassId, {}, { agentId: workerId })).runId,
-        "failed",
+        ["failed", "completed"],
         20_000,
         "mustPass run",
+      );
+      expect(outputOf(mustPass, "prep").stdout === "prepared", "preparation completed");
+      expect(
+        mustPass.run.status === "failed",
+        `linear mustPass run should fail, got ${String(mustPass.run.status)}`,
       );
       expect(
         String(stepOf(mustPass, "a").error).includes("Validation failed (mustPass)") &&
