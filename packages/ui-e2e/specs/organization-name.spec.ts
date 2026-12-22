@@ -218,7 +218,7 @@ test.describe("organization name gate", () => {
       // admin from a requester, so no user gets the dialog, even a Title admin.
       const oldApi = await tabFor("admin", "admin", "old-api");
       await oldApi.route("**/api/whoami", async (route) => {
-        const response = await route.fetch();
+        const response = await route.fetch({ maxRetries: 2 });
         const body = (await response.json()) as Record<string, unknown>;
         await route.fulfill({ response, json: { ...body, grants: undefined } });
       });

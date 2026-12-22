@@ -11,7 +11,7 @@ test("Retry does not submit an agent-default execution model as a pin", async ({
   // Simulate a worker's report on a failed task. Creation still reaches the
   // real API, which must not receive an unknown explicit-model override.
   await page.route(`**/api/tasks/${parentId}`, async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const task = await response.json();
     await route.fulfill({
       response,
