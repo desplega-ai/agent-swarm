@@ -9,8 +9,9 @@ import {
 import {
   EXTENSION_RUNTIME_OPERATIONS,
   MAX_RUNTIME_GRANTS,
-  TASK_CONTENT_READ_OPERATION,
+  withReachReason,
 } from "@desplega/extensions/runtime-operations";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { ExtensionNameSchema } from "@desplega/extensions/schemas";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
@@ -32,14 +33,16 @@ import {
   listExtensionVersions,
   updateExtensionMeta,
 } from "../be/extensions/db";
-import { parseStoredExtensionManifest } from "../be/extensions/install-policy";
+import {
+  isReservedBuiltinName,
+  parseStoredExtensionManifest,
+} from "../be/extensions/install-policy";
 import { validateBundle } from "../be/extensions/validate";
 import { modifiedSeededMemoryReaderScripts } from "../be/seed-scripts";
 import {
   type ExtensionCatalogEntry,
   getCatalogEntry,
   getExtensionCatalog,
-  isCatalogContent,
 } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
@@ -64,19 +67,18 @@ import {
 } from "../extensions/registry-client";
 import {
   activeRuntimeGrants,
-  activeTaskContentGrant,
   changeRuntimeGrants,
   extensionRuntimeOperations,
   type GrantConsent,
   gatedMemoryWriteOperations,
   grantConsent,
   grantedRuntimeOperations,
+  keptRuntimeGrants,
   missingRuntimeGrants,
   plannedRuntimeGrants,
   RuntimeGrantError,
   replaceRuntimeGrants,
   revokeRuntimeGrants,
-  scanRuntimeOperations,
   seededMemoryScriptGateMessage,
   storedVersionWithContent,
   versionRuntimeOperations,
@@ -168,20 +170,37 @@ const VersionRuntimeOperationsSchema = z
       .describe(
         "Operations that the code names and no grant allows. They are always denied in principal mode.",
       ),
+    unmapped: z
+      .array(z.string())
+      .describe(
+        "Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. Without consent, a version with one stays staged.",
+      ),
   })
   .openapi("ExtensionVersionRuntimeOperations");
 
 const AutoGrantedSchema = z
   .array(z.string())
   .describe(
-    "Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay.",
+    "Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. Grants kept from the active version are in `carriedGrants`, not here.",
+  );
+
+const CarriedGrantsSchema = z
+  .array(z.string())
+  .describe(
+    "Runtime operations that this upgrade kept without new consent, sorted: the version uses them, and the extension already had them. That means the active version held the grant, or its code used the operation while it ran as a legacy agent. A grant that an admin removed is never kept. Each one is in a `lifecycle.runtime-grants.carried` run with its reason. Empty when nothing was kept, for a rollback, and for a version that stays staged.",
+  );
+
+const WaitingOperationsSchema = z
+  .array(z.string())
+  .describe(
+    "Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, the unsupported ones, and without consent the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`). For a legacy installation, an operation that reaches less as an extension waits too, also when the active version uses it, and its entry is `name (reason)`. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant.",
   );
 
 const AutoGrantSkippedSchema = z
   .string()
   .nullable()
   .describe(
-    "Why this call granted nothing although someone consents: the version would hold more runtime grants than the limit. The install or activation then goes on as without consent. Null otherwise.",
+    "Why this call did not add or keep grants that it could otherwise: the version would hold more runtime grants than the limit, or an edited copy of a seeded memory script blocks a memory write grant. The install or activation then goes on without them. Null otherwise.",
   );
 
 const installRoute = route({
@@ -191,7 +210,7 @@ const installRoute = route({
   operationId: "extensions_install",
   summary: "Install an extension from the catalog, the registry or inline",
   description:
-    "Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key or a dashboard user installs a new version of an enabled extension, it becomes active at once. A Lead that may activate does the same for catalog content. The new version stays staged instead, and the current version keeps running, when it would run as the extension with operations it is not granted after the install (`runtimeOperations.ungranted` or `.unsupported`): an unsupported operation, or a caller who may not grant with other content. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
+    "Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to, or when nobody consented and its code makes a call that the scan cannot match to a grant, or, on the first upgrade of a legacy installation, uses an operation that reaches less as an extension (`waitingOperations` names them all). An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.",
   tags: ["Extensions"],
   body: z.preprocess(gateInlineInstall, ExtensionInstallBodySchema),
   responses: {
@@ -206,6 +225,8 @@ const installRoute = route({
           "What the installed version uses and is granted (`runtimeOperations.version`): the stored version that holds the installed content. That is the newest one, or the active one when the install repeats its content after a rollback. Null when its snapshot is missing.",
         ),
         autoGranted: AutoGrantedSchema,
+        carriedGrants: CarriedGrantsSchema,
+        waitingOperations: WaitingOperationsSchema,
         autoGrantSkipped: AutoGrantSkippedSchema,
       }),
     },
@@ -220,7 +241,7 @@ const installRoute = route({
     404: { description: "Template not found in the catalog, or version not found in the registry" },
     409: {
       description:
-        "The name belongs to a built-in extension, a registry extension has the name of a catalog or built-in extension (`registry_name_reserved`), the registry content is not the content reviewed (`registry_content_mismatch`), an extension of that name is installed from another source than the registry (or from the registry, for another install), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
+        "The name is reserved for or belongs to a built-in extension, a registry extension has the name of a catalog or built-in extension (`registry_name_reserved`), the registry content is not the content reviewed (`registry_content_mismatch`), an extension of that name is installed from another source than the registry (or from the registry, for another install), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry)",
     },
     503: { description: "The registry is unavailable or turned off (registry installs only)" },
   },
@@ -477,6 +498,7 @@ const patchRoute = route({
     400: { description: "Extension config validation failed" },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
+    409: { description: "Built-in extensions cannot be modified" },
   },
   rbac: { permission: "extension.write" },
 });
@@ -506,7 +528,7 @@ const deleteRoute = route({
     404: { description: "Extension not found" },
     409: {
       description:
-        "Enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
+        "Built-in extensions cannot be uninstalled, enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry)",
     },
   },
   rbac: { permission: "extension.write" },
@@ -549,6 +571,7 @@ const disableRoute = route({
     200: { description: "Disabled extension", schema: z.object({ extension: ExtensionSchema }) },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
+    409: { description: "Required built-in extensions cannot be disabled" },
   },
   rbac: { permission: "extension.activate" },
 });
@@ -560,7 +583,7 @@ const activateVersionRoute = route({
   operationId: "extensions_activate_version",
   summary: "Activate an extension version",
   description:
-    "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). A version that would still run as the extension with operations it is not granted (an unsupported operation, or a caller who may not grant with other content) is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
+    "Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet), or without consent with a call that the scan cannot match to a grant, is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.",
   tags: ["Extensions"],
   params: idParamsSchema,
   body: z
@@ -583,6 +606,7 @@ const activateVersionRoute = route({
           "What the activated version uses and is granted",
         ),
         autoGranted: AutoGrantedSchema,
+        carriedGrants: CarriedGrantsSchema,
         autoGrantSkipped: AutoGrantSkippedSchema,
       }),
     },
@@ -591,7 +615,7 @@ const activateVersionRoute = route({
     404: { description: "Extension or version not found" },
     409: {
       description:
-        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or activating a version that carries `memory-store` or `memory-edit` is blocked while edited copies of seeded memory scripts exist, or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
+        "`runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), or activating a version that carries `memory-store` or `memory-edit` is blocked while edited copies of seeded memory scripts exist, or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry)",
       schema: z.object({
         error: z.string(),
         message: z.string().optional(),
@@ -600,7 +624,7 @@ const activateVersionRoute = route({
           .array(z.string())
           .optional()
           .describe(
-            "The operations that the version's code uses and that it would not be granted: the unsupported ones, and the ungranted ones when nobody consents to grant them",
+            "The operations that the version's code uses and that it would not be granted: the unsupported ones, and when nobody consents the ungranted ones and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`)",
           ),
         granted: z
           .array(z.string())
@@ -678,7 +702,7 @@ const runtimeGrantsPutRoute = route({
   pattern: ["api", "extensions", null, "runtime-grants"],
   operationId: "extensions_runtime_grants_replace",
   summary: "Replace the runtime grants of an extension",
-  description: `Replaces the grants of one stored version with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). An empty list revokes that version's grants. Send \`version\` and \`contentHash\` of the version you reviewed: \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`, its \`staged\` version before an upgrade, or any other stored version from \`GET /api/extensions/{id}/versions\` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
+  description: `Replaces the grants of one stored version with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without \`task-content-read\` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send \`version\` and \`contentHash\` of the version you reviewed: \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`, its \`staged\` version before an upgrade, or any other stored version from \`GET /api/extensions/{id}/versions\` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, \`PATCH\` or \`DELETE\` removed. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
   tags: ["Extensions"],
   params: idParamsSchema,
   body: z
@@ -705,7 +729,7 @@ const runtimeGrantsPutRoute = route({
     404: { description: "Extension not found" },
     409: {
       description:
-        "The version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
+        "Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
     },
   },
   rbac: { permission: "extension.grant" },
@@ -753,7 +777,7 @@ const runtimeGrantsPatchRoute = route({
     404: { description: "Extension not found" },
     409: {
       description:
-        "The version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
+        "Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist",
     },
   },
   rbac: { permission: "extension.grant" },
@@ -778,6 +802,7 @@ const runtimeGrantsDeleteRoute = route({
         "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
     },
     404: { description: "Extension not found" },
+    409: { description: "Built-in extension grants cannot be changed" },
   },
   rbac: { permission: "extension.grant" },
 });
@@ -945,19 +970,17 @@ async function extensionPrincipal(
 }
 
 /**
- * The operations that an install over `existing` would activate without a grant, after the
- * grants of `granting` that the install writes: the install then stays staged, and the current
- * version keeps running meanwhile (a legacy installation through its `ext:` agent) until an
- * admin grants and activates the staged version. Empty when the install activates nothing new.
+ * The operations that the version of an install over `existing` uses and is not granted now,
+ * and those that no grant allows. The caller subtracts what the install grants or keeps. When
+ * some are left, the install stays staged, and the current version keeps running meanwhile (a
+ * legacy installation through its `ext:` agent) until an admin grants and activates the staged
+ * version. Empty when the install activates nothing new.
  */
 async function installGrantsMissing(
   existing: Extension,
   contentHash: string,
-  scanned: { used: string[]; unsupported: string[] },
-  granting: readonly string[],
+  scanned: ReturnType<typeof scanRuntimeOperations>,
 ): Promise<string[]> {
-  const notGranted = (operations: readonly string[]) =>
-    operations.filter((operation) => !granting.includes(operation));
   // Same content as the newest stored version: the install activates that version (see
   // installExtension), with the grants prepared for it and those of this install.
   if (contentHash === existing.contentHash) {
@@ -966,11 +989,11 @@ async function installGrantsMissing(
     // nothing new (installExtension keeps the active version).
     const newest = await getExtensionVersion(existing.id, existing.version);
     if (newest?.contentHash !== contentHash) return [];
-    return notGranted((await missingRuntimeGrants(existing, existing.version)) ?? []);
+    return (await missingRuntimeGrants(existing, existing.version)) ?? [];
   }
   // New content becomes a new version, stored since the extension principal: it runs as the
   // extension, with only the grants of this install.
-  return [...notGranted(scanned.used), ...scanned.unsupported].sort();
+  return [...scanned.used, ...scanned.unsupported, ...scanned.unmapped].sort();
 }
 
 /** Restrict ordinary agents; retain the existing blanket access for elevated writers. */
@@ -1040,6 +1063,17 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
   jsonError(res, scrubSecrets(error instanceof Error ? error.message : String(error)), status);
 }
 
+function reservedOrBuiltinInstallMessage(
+  name: string,
+  existing: Extension | null,
+  installSource: "catalog" | "registry" | "inline",
+): string {
+  if (existing?.source === "builtin") {
+    return `Extension "${name}" is a built-in extension and cannot be overwritten by a ${installSource} install`;
+  }
+  return `Extension name "${name}" is reserved for a built-in extension`;
+}
+
 export async function handleExtensions(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1078,8 +1112,22 @@ export async function handleExtensions(
       installSource = "registry";
     } else {
       // The body schema guarantees a template here.
-      const template = getCatalogEntry(templateName ?? "");
+      const name = templateName ?? "";
+      const template = getCatalogEntry(name);
       if (!template) {
+        if (isReservedBuiltinName(name)) {
+          const existing = await getExtensionByName(name);
+          const principal = await requirePermission(req, res, agentId, "extension.write", {
+            kind: "extension",
+            extensionId: existing?.id,
+            createdByAgentId: existing?.createdByAgentId,
+          });
+          if (!principal) return true;
+          if (!existing || existing.source === "builtin") {
+            jsonError(res, reservedOrBuiltinInstallMessage(name, existing, "catalog"), 409);
+            return true;
+          }
+        }
         json(
           res,
           {
@@ -1107,10 +1155,13 @@ export async function handleExtensions(
       extensionResource,
     );
     if (!principal) return true;
-    if (existing?.source === "builtin") {
+    if (
+      existing?.source === "builtin" ||
+      (!existing && isReservedBuiltinName(source.manifest.name))
+    ) {
       jsonError(
         res,
-        `Extension "${existing.name}" is a built-in extension and cannot be overwritten by a ${installSource} install`,
+        reservedOrBuiltinInstallMessage(source.manifest.name, existing, installSource),
         409,
       );
       return true;
@@ -1123,11 +1174,11 @@ export async function handleExtensions(
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     const updatedBy = await resolveHttpAuditUserId(req, writerAgentId);
     const contentHash = bundleContentHash(validation.manifest, canonicalFiles(source.files));
-    const scanned = scanRuntimeOperations(source.files);
+    const scanned = scanRuntimeOperations(source.files, validation.manifest.assets.hooks);
     // Install is consent: a caller who may grant, or catalog content of this image, grants the
     // operations the code uses. The grants are written in the install transaction.
     const consent: GrantConsent | null =
-      scanned.used.length > 0
+      scanned.used.length + scanned.unmapped.length > 0
         ? grantConsent(
             validation.manifest.name,
             contentHash,
@@ -1157,43 +1208,50 @@ export async function handleExtensions(
       existing?.enabled === true && storedTarget !== null && storedTarget !== existing.activeVersion
         ? gatedMemoryWriteOperations(existingTargetGrants)
         : [];
+    // Without consent, an upgrade keeps the grants that the extension already has. Only an
+    // operation that it does not have waits for an admin.
+    const missing = existing ? await installGrantsMissing(existing, contentHash, scanned) : [];
+    const lacking = consent ? [] : missing;
+    const keepable =
+      existing && lacking.length > 0
+        ? (await keptRuntimeGrants(existing, lacking))
+            .map((grant) => grant.operation)
+            .filter((operation) => lacking.includes(operation))
+        : [];
+    const automatic = consent ? scanned.used : keepable;
     const needsScriptGateCheck =
-      (consent !== null && gatedMemoryWriteOperations(scanned.used).length > 0) ||
-      carriedGated.length > 0;
+      gatedMemoryWriteOperations(automatic).length > 0 || carriedGated.length > 0;
     const modifiedMemoryScripts = needsScriptGateCheck
       ? await modifiedSeededMemoryReaderScripts()
       : [];
-    const plan = consent
-      ? plannedRuntimeGrants(
-          storedTarget ?? (existing ? existing.version + 1 : 1),
-          existingTargetGrants,
-          scanned.used,
-          modifiedMemoryScripts,
-        )
-      : { operations: [], skipped: null };
-    const granting = plan.operations;
-    const carriedGateSkipped =
-      carriedGated.length > 0 && modifiedMemoryScripts.length > 0
-        ? seededMemoryScriptGateMessage(carriedGated, modifiedMemoryScripts)
+    // A gated memory write is not kept while an edited copy of a seeded memory script exists.
+    const blockedKeeps =
+      !consent && modifiedMemoryScripts.length > 0 ? gatedMemoryWriteOperations(keepable) : [];
+    const plan = plannedRuntimeGrants(
+      storedTarget ?? (existing ? existing.version + 1 : 1),
+      existingTargetGrants,
+      automatic.filter((operation) => !blockedKeeps.includes(operation)),
+      modifiedMemoryScripts,
+    );
+    const blockedOperations = [...new Set([...carriedGated, ...blockedKeeps])].sort();
+    const gateSkipped =
+      blockedOperations.length > 0 && modifiedMemoryScripts.length > 0
+        ? seededMemoryScriptGateMessage(blockedOperations, modifiedMemoryScripts)
         : null;
-    // The operator key and dashboard users activate an upgrade of an enabled extension. An agent
-    // that may activate (a Lead) does too, but only for catalog content of this image.
+    // A call that the scan cannot match to a grant may be denied: only consent lets it pass.
+    const settled = consent ? [...plan.operations, ...scanned.unmapped] : plan.operations;
+    const waitingOperations = missing
+      .filter((operation) => !settled.includes(operation))
+      .map((name) => (existing?.identityMode === "legacy" ? withReachReason(name) : name));
+    // The operator key, dashboard users and an agent that may activate (a Lead) activate an
+    // upgrade of an enabled extension that waits for no grant.
     const mayActivate = () =>
       principal.kind !== "agent" ||
-      (isCatalogContent(validation.manifest.name, contentHash) &&
-        can({ principal, verb: "extension.activate", source: "http" }).allow);
-    const carriedTaskContent =
-      existing && contentHash !== existing.contentHash
-        ? (await activeTaskContentGrant(existing)) !== null
-        : false;
-    const effectiveGranting = carriedTaskContent
-      ? [...granting, TASK_CONTENT_READ_OPERATION]
-      : granting;
+      can({ principal, verb: "extension.activate", source: "http" }).allow;
     const shouldActivate =
       existing?.enabled === true &&
-      carriedGateSkipped === null &&
-      (await installGrantsMissing(existing, contentHash, scanned, effectiveGranting)).length ===
-        0 &&
+      !(carriedGated.length > 0 && modifiedMemoryScripts.length > 0) &&
+      waitingOperations.length === 0 &&
       mayActivate();
     // Enforce ownership again inside the upsert transaction: validation can yield
     // while another agent installs the same name.
@@ -1211,9 +1269,10 @@ export async function handleExtensions(
         activate: shouldActivate,
         ownerOnly,
         grant:
-          consent && granting.length > 0
-            ? { consent, operations: granting, actor: updatedBy, agentId: writerAgentId }
+          consent && plan.operations.length > 0
+            ? { consent, operations: plan.operations, actor: updatedBy, agentId: writerAgentId }
             : undefined,
+        keep: !consent && shouldActivate ? plan.operations : undefined,
       });
     } catch (error) {
       if (
@@ -1259,7 +1318,9 @@ export async function handleExtensions(
       assets: result.assets,
       runtimeOperations: await versionRuntimeOperations(extension.id, installedVersion),
       autoGranted: result.autoGranted,
-      autoGrantSkipped: plan.skipped ?? carriedGateSkipped,
+      carriedGrants: result.carriedGrants,
+      waitingOperations: extension.activeVersion === installedVersion ? [] : waitingOperations,
+      autoGrantSkipped: plan.skipped ?? gateSkipped,
     });
     return true;
   }
@@ -1482,6 +1543,14 @@ export async function handleExtensions(
       createdByAgentId: stored.createdByAgentId,
     });
     if (!principal) return true;
+    if (stored.source === "builtin") {
+      jsonError(
+        res,
+        `Built-in extension "${stored.name}" is managed by the swarm and cannot be modified`,
+        409,
+      );
+      return true;
+    }
     const writerAgentId = principal.kind === "agent" ? principal.agentId : undefined;
     const ownerOnly = ownerOnlyAgentId(principal);
     // PATCH reloads live code; ordinary owners may edit only disabled drafts.
@@ -1538,6 +1607,10 @@ export async function handleExtensions(
     });
     if (!principal) return true;
     const extension = stored;
+    if (extension.source === "builtin") {
+      jsonError(res, `Built-in extension "${extension.name}" cannot be uninstalled`, 409);
+      return true;
+    }
     if (extension.enabled) {
       jsonError(res, "Disable the extension before uninstalling it", 409);
       return true;
@@ -1601,7 +1674,7 @@ export async function handleExtensions(
     const by = await resolveHttpAuditUserId(req, writerAgentId);
     try {
       // Activation is consent too: a caller who may grant, or catalog content of this image.
-      const { extension, autoGranted, autoGrantSkipped } = await activateVersionWithGrants(
+      const { extension, ...grants } = await activateVersionWithGrants(
         parsed.params.id,
         parsed.body.version,
         {
@@ -1624,8 +1697,7 @@ export async function handleExtensions(
       activateVersionRoute.respond(res, 200, {
         extension: redactExtension(extension),
         runtimeOperations: await versionRuntimeOperations(extension.id, extension.activeVersion),
-        autoGranted,
-        autoGrantSkipped,
+        ...grants,
       });
     } catch (error) {
       respondLifecycleError(res, error);

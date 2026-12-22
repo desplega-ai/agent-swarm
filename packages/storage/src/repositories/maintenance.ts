@@ -19,6 +19,11 @@ export type KeyedTextTable = {
 };
 
 export interface MaintenanceRepository {
+  /**
+   * Whether the database belongs to a swarm that already started: it holds an agent, a task, a
+   * script, a skill, a workflow, a schedule, an extension, or a record of a content seeder.
+   */
+  hasSwarmContent(): Promise<boolean>;
   /** `seededHash` of the `('maintenance', key)` row, or null. */
   getState(key: string): Promise<string | null>;
   /** Upsert `('maintenance', key)` with `value`, stamped with the engine time (`YYYY-MM-DD HH:MM:SS`). */
@@ -52,6 +57,20 @@ export interface MaintenanceRepository {
 
 export abstract class BaseMaintenanceRepository implements MaintenanceRepository {
   constructor(protected readonly db: SqlExecutor) {}
+
+  async hasSwarmContent(): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS present
+      WHERE EXISTS (SELECT 1 FROM seed_state WHERE kind IN ('script', 'skill', 'workflow', 'schedule'))
+        OR EXISTS (SELECT 1 FROM agents)
+        OR EXISTS (SELECT 1 FROM agent_tasks)
+        OR EXISTS (SELECT 1 FROM scripts)
+        OR EXISTS (SELECT 1 FROM skills)
+        OR EXISTS (SELECT 1 FROM workflows)
+        OR EXISTS (SELECT 1 FROM scheduled_tasks)
+        OR EXISTS (SELECT 1 FROM extensions)`);
+    return row !== null;
+  }
 
   async getState(key: string): Promise<string | null> {
     const row = await this.db.get<{ seededHash: string }>(

@@ -298,7 +298,7 @@ function BundleFiles({
   const [selected, setSelected] = useState<string | null>(null);
   const current = selected && selected in files ? selected : (paths[0] ?? null);
 
-  if (!current) return <p className="text-sm text-muted-foreground">No files in this bundle.</p>;
+  if (!current) return <p className="text-sm text-muted-foreground">No files in this extension.</p>;
 
   const source = files[current] ?? "";
   // Size the viewer to its content (18px lines + padding),
@@ -353,7 +353,7 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   ) {
     return (
       <p className="text-sm text-muted-foreground">
-        Hooks only — this bundle declares no scripts, schedules, skills, or workflows.
+        Hooks only: this extension declares no scripts, schedules, skills, or workflows.
       </p>
     );
   }
@@ -775,7 +775,7 @@ export function ExtensionDetail({
       {/* Tighter Bundle card on a phone (less chrome above the source) */}
       <Card className="max-sm:gap-4 max-sm:py-4">
         <CardHeader className="max-sm:px-4">
-          <CardTitle>Bundle</CardTitle>
+          <CardTitle>Extension</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4 max-sm:px-4">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -815,7 +815,7 @@ export function ExtensionDetail({
           )}
           <BundleFiles files={files} hooksPath={manifest.assets.hooks} typeDefs={typeDefs} />
           <p className="text-xs text-muted-foreground">
-            Read-only. Bundles install from the{" "}
+            Read-only. Extensions install from the{" "}
             <Link to="/settings/extensions/new" className="underline underline-offset-2">
               extension catalog
             </Link>

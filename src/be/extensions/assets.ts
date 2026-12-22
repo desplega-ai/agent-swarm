@@ -34,6 +34,7 @@ import {
   agentProfileHash,
   appHash,
   appOrderHash,
+  computeContentHash,
   hashOf,
   scheduleHash,
   scriptHash,
@@ -79,7 +80,7 @@ import { type AppRecord, getApp } from "../../apps/store";
 import { type AssetKeyResource, defaultAssetKey } from "../../assets/key";
 import { parseWorkflowText } from "../../extensions/manifest-format";
 import { EXTENSION_SCRIPT_NOT_RUNNABLE } from "../../extensions/principal";
-import { calculateNextRun } from "../../scheduler/scheduler";
+import { calculateNextRun, renderScheduledTaskParams } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
 import type {
@@ -1190,9 +1191,14 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
     const spec = plan.spec;
     const timing = { ...live.settings, ...settings } as Parameters<typeof timingOf>[0];
     const retimed = TIMING_FIELDS.some((field) => Object.hasOwn(settings, field));
+    // A time zone can be a parameter. The scheduler reads its value at each fire, so the next run
+    // needs it too. Without a value there is no next run: turn the schedule off, where an operator
+    // sees it, rather than leave it on and never due.
+    const params = settings.params ?? live.settings.params ?? {};
+    const timed = renderScheduledTaskParams({ ...timingOf(timing), params } as ScheduledTask);
     const timezonePending =
       policy?.allowDisabledTimezonePlaceholder === true &&
-      hasTimezonePlaceholder({ ...spec, timezone: timing.timezone });
+      hasTimezonePlaceholder({ ...spec, timezone: timed.timezone });
     await updateScheduledTask(live.id, {
       description: spec.description ?? "",
       ...scheduleTargetColumns(spec, live.targetType !== spec.targetType),
@@ -1201,7 +1207,9 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
       ...(settings as Partial<UpdateScheduledTaskData>),
       // Same rule as PUT /api/schedules: new timing on an enabled schedule moves its next run.
       ...(live.enabled && retimed
-        ? { nextRunAt: timezonePending ? null : calculateNextRun(timingOf(timing)) }
+        ? timezonePending
+          ? { enabled: false, nextRunAt: null }
+          : { nextRunAt: calculateNextRun(timed) }
         : {}),
       updatedBy: actor,
       updatedByAgentId: agentId,
@@ -1710,6 +1718,34 @@ export function baselineFinder(
   };
 }
 
+/**
+ * True when the stored version `snapshot` ships the content of `live` under the row's name. It
+ * reads the snapshot, not the row's `seededHash`: a row can still hold the content of an older
+ * version. False for an unreadable snapshot and for a kind that runs nothing.
+ */
+export function versionShips(
+  snapshot: { manifestJson: string; filesJson: string } | null,
+  source: ExtensionSource,
+  row: Pick<ExtensionAssetRow, "kind" | "name">,
+  live: Live,
+): boolean {
+  if (!snapshot) return false;
+  if (row.kind !== "script") {
+    return versionItems(snapshot, source).some(
+      (item) => item.kind === row.kind && item.name === row.name && item.hash === live.hash,
+    );
+  }
+  try {
+    const manifest = parseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
+    const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+    const file = manifest.assets.scripts?.find((script) => script.name === row.name)?.file;
+    const text = file === undefined ? undefined : files[file];
+    return text !== undefined && computeContentHash(text) === live.contentHash;
+  } catch {
+    return false;
+  }
+}
+
 /** The live asset under the row's name, only while it is still the tracked asset ID. */
 export async function trackedAssetLive(row: ExtensionAssetRow): Promise<Live | null> {
   const live = await adapterFor(row.kind).find(row.name, row.assetId);
@@ -1935,17 +1971,28 @@ export async function reconcileAssets(args: {
   };
   const enabled = (kind: ExtensionAssetKind) => kindEnabled(policy, builtinMeta, kind);
   // Omit disabled kinds from `tracked` so prior tracking stays intact without detaching or deleting.
+  const rows = await listAssetRows(args.extensionId);
   const tracked = new Map(
-    (await listAssetRows(args.extensionId))
-      .filter((row) => enabled(row.kind))
-      .map((row) => [`${row.kind}:${row.name}`, row]),
+    rows.filter((row) => enabled(row.kind)).map((row) => [`${row.kind}:${row.name}`, row]),
   );
+  // A schedule whose target kind is off waits until the extension has the target.
+  const waiting = new Set(
+    args.plan.schedules.filter(({ spec }) => {
+      if (spec.targetType === "agent-task") return false;
+      const [kind, name] =
+        spec.targetType === "workflow"
+          ? (["workflow", spec.workflowName] as const)
+          : (["script", spec.scriptName] as const);
+      return !enabled(kind) && !rows.some((row) => row.kind === kind && row.name === name);
+    }),
+  );
+  for (const { name } of waiting) tracked.delete(`schedule:${name}`);
 
   // In KIND_ORDER: a schedule finds the workflow it targets already written.
   const desired: Plan[] = [
     ...(enabled("script") ? args.plan.scripts : []),
     ...(enabled("workflow") ? args.plan.workflows : []),
-    ...(enabled("schedule") ? args.plan.schedules : []),
+    ...(enabled("schedule") ? args.plan.schedules.filter((item) => !waiting.has(item)) : []),
     ...(enabled("skill") ? args.plan.skills : []),
     ...(enabled("agent-profile") ? args.plan.agentProfiles : []),
     ...(enabled("app") ? args.plan.apps : []),

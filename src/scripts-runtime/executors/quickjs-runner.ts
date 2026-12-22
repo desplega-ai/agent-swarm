@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { SDK_NAMESPACES, type SdkNamespaceRegistry } from "@desplega/extensions/script-sdk";
 import type {
   QuickJSContext,
   QuickJSDeferredPromise,
@@ -10,7 +11,6 @@ import { Redacted, type Redacted as RedactedValue } from "../redacted";
 import { SCRIPT_SDK_RESPONSE_LIMIT_BYTES } from "../response-limit";
 import type { ScriptDbSql } from "../script-db";
 import { ctxSignatureHintFor } from "../script-error-hints";
-import { SDK_NAMESPACES, type SdkNamespaceRegistry } from "../sdk-allowlist";
 import { runtimeFetch } from "../stdlib/fetch";
 import { table } from "../stdlib/table";
 import { SwarmConfig } from "../swarm-config";

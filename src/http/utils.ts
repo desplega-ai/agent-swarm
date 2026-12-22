@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzip } from "node:zlib";
 import { getActiveTaskCount } from "../be/db";
 import {
+  ResourceConflictError,
   ResourceForbiddenError,
   ResourceInvalidError,
   ResourceManagedError,
@@ -628,6 +629,7 @@ export function respondResourceError(res: ServerResponse, error: unknown): boole
   if (error instanceof ResourceNotFoundError) jsonError(res, error.message, 404);
   else if (error instanceof ResourceInvalidError) jsonError(res, error.message, 400);
   else if (error instanceof ResourceForbiddenError) jsonError(res, error.message, 403);
+  else if (error instanceof ResourceConflictError) jsonError(res, error.message, 409);
   else if (error instanceof ResourceManagedError) json(res, managedErrorBody(error), 409);
   else return false;
   return true;

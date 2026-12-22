@@ -1562,7 +1562,7 @@ declare module "swarm-sdk" {
     db: ScriptDb;
     stdlib: ScriptStdlib;
     logger: ScriptLogger;
-    // Each SDK_NAMESPACES entry (src/scripts-runtime/sdk-allowlist.ts) needs a typed `<ns>` key here.
+    // Each SDK_NAMESPACES entry (packages/extensions/src/script-sdk.ts) needs a typed `<ns>` key here.
     /** Primitive objects on your default agent-fs drive (object-* tools). */
     objects: ObjectsNamespace;
     /** Sheets on your default agent-fs drive (sheet-* tools). */

@@ -618,8 +618,9 @@ async function dispatchAndAnnounce(
  * a seeded workflow runs as the lead, resolved at fire time; with no lead the
  * fire fails instead of running agentless. Operator settings such as inputs
  * or on/off keep that. Any agent can edit a workflow, so one whose nodes or
- * params changed never inherits the lead and its fire fails. Workflows the
- * seeder never wrote keep their previous principal.
+ * params changed never inherits the lead and its fire fails. Workflows that
+ * neither the seeder nor a built-in extension wrote keep their previous
+ * principal.
  */
 async function scheduledWorkflowPrincipal(
   schedule: ScheduledTask,
@@ -627,7 +628,12 @@ async function scheduledWorkflowPrincipal(
 ): Promise<string | undefined> {
   if (schedule.createdByAgentId) return schedule.createdByAgentId;
   if (workflow.createdByAgentId) return undefined;
-  const seeded = await seededWorkflowState(workflow);
+  // A built-in extension's workflow is proven by its stored versions, never by `seed_state`, which
+  // can still hold the hash of a seed from before the extension took the workflow over.
+  const { builtinWorkflowRunsAsLead } = await import("@/extensions/managed-run");
+  const builtin = await builtinWorkflowRunsAsLead(workflow);
+  const seeded =
+    builtin === null ? await seededWorkflowState(workflow) : builtin ? "pristine" : "edited";
   if (seeded === "unseeded") return undefined;
   if (seeded === "edited") {
     throw new Error(

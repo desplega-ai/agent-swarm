@@ -5,6 +5,7 @@ import {
   MAX_RUNTIME_GRANTS,
   TASK_CONTENT_READ_OPERATION,
 } from "@desplega/extensions/runtime-operations";
+import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   closeDb,
@@ -23,22 +24,30 @@ import {
   listExtensionRuns,
 } from "../be/extensions/db";
 import { upgradeExtensionTaskContentGrants } from "../be/extensions/task-content-grant-upgrade";
+import { deleteScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { getStorage } from "../be/storage";
-import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
+import {
+  disableExtension,
+  enableExtension,
+  installExtensionWithAssets,
+  stopExtensionRuntime,
+  uninstallExtension,
+} from "../extensions/lifecycle";
 import { activeRunBinding, resolveExtensionPrincipal } from "../extensions/principal";
 import {
   addRuntimeGrants,
   changeRuntimeGrants,
   replaceRuntimeGrants,
   revokeRuntimeGrants,
-  scanRuntimeOperations,
 } from "../extensions/runtime-grants";
 import { handleCore } from "../http/core";
 import { handleExtensions } from "../http/extensions";
+import { invokeToolInProcess } from "../http/mcp-bridge";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { decide, type PermissionVerb } from "../rbac";
 import { registerExtensionActivateVersionTool } from "../tools/extension-activate-version";
+import { grantSummary } from "../tools/extension-common";
 import { registerExtensionInstallTool } from "../tools/extension-install";
 import type { User } from "../types";
 import { setRequestAuth } from "../utils/request-auth-context";
@@ -250,7 +259,10 @@ beforeEach(async () => {
 });
 
 describe("the scan that decides automatic grants reads the syntax, not the text", () => {
-  const scan = (source: string) => scanRuntimeOperations({ "hooks.ts": source });
+  const scan = (source: string) => {
+    const { used, unsupported } = scanRuntimeOperations({ "hooks.ts": source });
+    return { used, unsupported };
+  };
   const none = { used: [], unsupported: [] };
 
   test("a comment names nothing", () => {
@@ -1129,10 +1141,13 @@ export default extension;
     const id = (v1.body.extension as { id: string }).id;
     await enableExtension(id);
 
+    // A Lead that may not activate leaves it staged.
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
     const stagedV2 = await installInline(
       { kind: "agent", agentId: leadId },
       taskHookBundle("tc-staged-revoke", "1.1.0", "v2"),
     );
+    delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
     expect(stagedV2.status).toBe(200);
     expect(stagedV2.body.extension).toMatchObject({ version: 2, activeVersion: 1 });
     // Staged v2 must NOT pre-carry task-content-read before activation.
@@ -1328,5 +1343,613 @@ export default extension;
     expect(v3.status).toBe(200);
     expect(v3.body.extension).toMatchObject({ version: 3, activeVersion: 2 });
     expect(await grantRows(id, 3)).toEqual([]);
+  });
+});
+
+describe("an upgrade keeps the grants that the extension already has", () => {
+  const SLACK_POST = 'ctx.swarm.slack_post({ channelId: "C1", message: "hi" })';
+  const MEMORY_STORE = 'ctx.swarm.memory_store({ content: "c", name: "n" })';
+  const LEGACY_ACTOR = "system:extension-legacy-upgrade";
+  const lead = (): Caller => ({ kind: "agent", agentId: leadId });
+
+  /** An enabled legacy installation (version 1) whose code makes `calls`, with no grant. */
+  async function legacyInstall(name: string, calls: string[]) {
+    const v1 = await bundle(name, calls);
+    return await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+  }
+
+  /** An enabled principal installation (version 1) that an admin installed: it holds its grants. */
+  async function principalInstall(name: string, calls: string[]) {
+    const installed = await installInline(admin, await bundle(name, calls));
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    return id;
+  }
+
+  async function change(id: string, version: number, add: string[], remove: string[]) {
+    const contentHash = (await getExtensionVersion(id, version))!.contentHash;
+    await changeRuntimeGrants({ extensionId: id, version, contentHash, add, remove, actor: ADMIN });
+  }
+
+  const operations = async (id: string, version: number) =>
+    (await grantRows(id, version)).map((row) => row.operation);
+
+  const carriedRuns = async (id: string) =>
+    (await listExtensionRuns(id)).filter((run) => run.event === "lifecycle.runtime-grants.carried");
+
+  test("a Lead's wording fix of a legacy extension activates at once with what its code used", async () => {
+    const id = await legacyInstall("keep-legacy", [DB_QUERY, CONFIG_GET]);
+    const fixed = await installInline(
+      lead(),
+      await bundle("keep-legacy", [DB_QUERY, CONFIG_GET], "1.1.0"),
+    );
+    expect(fixed.status).toBe(200);
+    expect(fixed.body).toMatchObject({
+      extension: { version: 2, activeVersion: 2, enabled: true, identityMode: "principal" },
+      autoGranted: [],
+      carriedGrants: ["db-query", "get-config"],
+      waitingOperations: [],
+    });
+    // No person granted them: the row and the run say where they come from.
+    expect((await grantRows(id, 2)).map((row) => [row.operation, row.created_by])).toEqual([
+      ["db-query", LEGACY_ACTOR],
+      ["get-config", LEGACY_ACTOR],
+    ]);
+    const [run] = await carriedRuns(id);
+    expect(run).toMatchObject({ version: 2, agentId: leadId });
+    expect(run?.message).toContain(
+      "db-query (used by version 1, which ran as a legacy agent without grants)",
+    );
+    expect(run?.message).toContain("without new consent");
+    await expectCarriedState(id, "keep-legacy");
+  });
+
+  test("only a new operation waits for an admin, and the response names only that one", async () => {
+    const id = await legacyInstall("keep-new-op", [DB_QUERY, CONFIG_GET]);
+    const calls = [DB_QUERY, CONFIG_GET, SLACK_POST];
+    const staged = await installInline(lead(), await bundle("keep-new-op", calls, "1.1.0"));
+    expect(staged.body).toMatchObject({
+      extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
+      autoGranted: [],
+      carriedGrants: [],
+      waitingOperations: ["slack-post"],
+    });
+    // Nothing is written to a staged version.
+    expect(await operations(id, 2)).toEqual([]);
+    const summary = grantSummary(staged.body, true);
+    expect(summary.data).toMatchObject({ staged: true, ungranted: ["slack-post"] });
+    expect(summary.text).toBe(
+      "Version 2 is staged and version 1 stays active: no grant for slack-post. An admin activates it with extension-activate-version.",
+    );
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["slack-post"]);
+    // The admin's activation grants them all, as consent.
+    const activated = await activate(admin, id, 2);
+    expect(activated.body.autoGranted).toEqual(["db-query", "get-config", "slack-post"]);
+    expect(activated.body.carriedGrants).toEqual([]);
+  });
+
+  test("a principal extension keeps the grants of its active version that the new code uses", async () => {
+    const id = await principalInstall("keep-principal", [DB_QUERY, CONFIG_GET]);
+    const fixed = await installInline(lead(), await bundle("keep-principal", [DB_QUERY], "1.1.0"));
+    expect(fixed.body).toMatchObject({
+      extension: { version: 2, activeVersion: 2 },
+      carriedGrants: ["db-query"],
+    });
+    // The person who granted it stays on the row and in the run.
+    expect(await grantRows(id, 2)).toEqual([
+      expect.objectContaining({ operation: "db-query", created_by: ADMIN }),
+    ]);
+    expect((await carriedRuns(id))[0]?.message).toContain(
+      `db-query (granted to version 1 by ${ADMIN})`,
+    );
+    expect(grantSummary(fixed.body, true).text).toBe("Kept from the previous version: db-query.");
+    // Version 2 no longer has get-config, so asking for it again waits for an admin.
+    const again = await installInline(
+      lead(),
+      await bundle("keep-principal", [DB_QUERY, CONFIG_GET], "1.2.0"),
+    );
+    expect(again.body).toMatchObject({
+      extension: { version: 3, activeVersion: 2 },
+      waitingOperations: ["get-config"],
+    });
+  });
+
+  test("a staged version keeps them when a Lead activates it, or installs it again", async () => {
+    const id = await principalInstall("keep-activate", [DB_QUERY]);
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    const v2 = await bundle("keep-activate", [DB_QUERY], "1.1.0");
+    const staged = await installInline(lead(), v2);
+    expect(staged.body).toMatchObject({
+      extension: { version: 2, activeVersion: 1 },
+      carriedGrants: [],
+      waitingOperations: [],
+    });
+    expect(await operations(id, 2)).toEqual([]);
+    expect((await activate(lead(), id, 2)).status).toBe(403);
+    delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+
+    const repeated = await installInline(lead(), v2);
+    expect(repeated.body).toMatchObject({
+      contentDeduped: true,
+      extension: { version: 2, activeVersion: 2 },
+      carriedGrants: ["db-query"],
+    });
+
+    // A disabled extension stages every install: the activation keeps the grants.
+    await disableExtension(id);
+    await installInline(lead(), await bundle("keep-activate", [DB_QUERY], "1.2.0"));
+    const activated = await activate(lead(), id, 3);
+    expect(activated.status).toBe(200);
+    expect(activated.body).toMatchObject({
+      extension: { activeVersion: 3, enabled: false },
+      autoGranted: [],
+      carriedGrants: ["db-query"],
+    });
+    expect(await operations(id, 3)).toEqual(["db-query"]);
+  });
+
+  test("an unsupported operation stays refused, also when the legacy code used it", async () => {
+    const id = await legacyInstall("keep-unsupported", [DB_QUERY, UNSUPPORTED]);
+    const calls = [DB_QUERY, UNSUPPORTED];
+    const staged = await installInline(lead(), await bundle("keep-unsupported", calls, "1.1.0"));
+    expect(staged.body).toMatchObject({
+      extension: { activeVersion: 1 },
+      waitingOperations: ["cancel-task"],
+    });
+    expect((await activate(lead(), id, 2)).body.operations).toEqual(["cancel-task"]);
+  });
+
+  // `pre` hooks fail open: a legacy gate whose KV call the extension may not make stops to block.
+  const GATE_STATS = 'ctx.swarm.kv_incr({ namespace: "gate-stats", key: "total" })';
+
+  test("a call that no grant can be matched to keeps a legacy gate staged for a Lead", async () => {
+    const id = await legacyInstall("keep-unmapped", [DB_QUERY, GATE_STATS]);
+    const v2 = await bundle("keep-unmapped", [DB_QUERY, GATE_STATS], "1.1.0");
+    const staged = await installInline(lead(), v2);
+    const reported = `${GATE_STATS} (hooks.ts:6, it has no known ext: namespace)`;
+    expect(staged.body).toMatchObject({
+      extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
+      carriedGrants: [],
+      waitingOperations: [reported],
+      runtimeOperations: { unmapped: [reported], unsupported: [] },
+    });
+    expect(grantSummary(staged.body, true).text).toContain(`no grant for ${reported}. An admin`);
+    // The same content again, and the activation, change nothing.
+    expect((await installInline(lead(), v2)).body).toMatchObject({
+      extension: { activeVersion: 1 },
+      waitingOperations: [reported],
+    });
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual([reported]);
+    expect(await operations(id, 2)).toEqual([]);
+    // The admin's activation is consent, and its text still names the call.
+    const activated = await activate(admin, id, 2);
+    expect(activated.body).toMatchObject({
+      extension: { activeVersion: 2 },
+      autoGranted: ["db-query"],
+      runtimeOperations: { unmapped: [reported] },
+    });
+    expect(grantSummary(activated.body, false).text).toContain(`may be denied: ${reported}`);
+    // An admin's install activates at once too, also when its code uses nothing grantable.
+    const next = await installInline(admin, await bundle("keep-unmapped", [GATE_STATS], "1.2.0"));
+    expect(next.body).toMatchObject({ extension: { activeVersion: 3 }, waitingOperations: [] });
+    // A Lead's rollback or upgrade without a call to keep still waits.
+    expect((await activate(lead(), id, 2)).body.operations).toEqual(["db-query", reported].sort());
+    const last = await installInline(lead(), await bundle("keep-unmapped", [GATE_STATS], "1.3.0"));
+    expect(last.body).toMatchObject({ extension: { version: 4, activeVersion: 3 } });
+  });
+
+  test("a legacy gate goes live at once when each operation reaches as much as an extension", async () => {
+    const OWN_KV = 'ctx.swarm.kv_incr({ namespace: "ext:keep-equal", key: "total" })';
+    const calls = [DB_QUERY, CONFIG_GET, OWN_KV];
+    const id = await legacyInstall("keep-equal", calls);
+    const fixed = await installInline(lead(), await bundle("keep-equal", calls, "1.1.0"));
+    const kept = ["db-query", "get-config", "kv-namespace:ext:keep-equal"];
+    expect(fixed.body).toMatchObject({
+      extension: { version: 2, activeVersion: 2, identityMode: "principal" },
+      carriedGrants: kept,
+      waitingOperations: [],
+    });
+    expect(await operations(id, 2)).toEqual(kept);
+  });
+
+  test("a legacy operation that reaches less as an extension waits for an admin", async () => {
+    const calls = [DB_QUERY, 'ctx.swarm.task_get({ taskId: "t" })'];
+    const id = await legacyInstall("keep-less", calls);
+    const staged = await installInline(lead(), await bundle("keep-less", calls, "1.1.0"));
+    const reason =
+      "get-task-details (less than the legacy agent can do: read the tasks that the extension sent, with their output and logs)";
+    expect(staged.body).toMatchObject({
+      extension: { version: 2, activeVersion: 1, identityMode: "legacy" },
+      carriedGrants: [],
+      waitingOperations: [reason],
+    });
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["get-task-details"]);
+    expect(refused.body.message).toContain(reason);
+    expect(await operations(id, 2)).toEqual([]);
+    // An admin's activation is consent. From then on, an upgrade keeps the grant.
+    expect((await activate(admin, id, 2)).body.autoGranted).toEqual([
+      "db-query",
+      "get-task-details",
+    ]);
+    const next = await installInline(lead(), await bundle("keep-less", calls, "1.2.0"));
+    expect(next.body).toMatchObject({
+      extension: { activeVersion: 3 },
+      carriedGrants: ["db-query", "get-task-details"],
+    });
+  });
+
+  /** A bundle whose hook reads the task text: it uses `task-content-read`. */
+  const reader = async (name: string, version: string) => {
+    const base = await bundle(name, [], version);
+    const hooks = `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.task.completed", async (event, ctx) => {
+    if (event.task.task?.includes("x")) await ctx.state.incr("hit");
+  });
+};
+export default extension;
+`;
+    return { ...base, files: { "hooks.ts": hooks } };
+  };
+
+  test("a legacy extension keeps task content only when the new code reads it", async () => {
+    for (const reads of [true, false]) {
+      const name = `keep-content-${reads}`;
+      const v1 = await reader(name, "1.0.0");
+      expect(scanRuntimeOperations(v1.files).used).toEqual([TASK_CONTENT_READ_OPERATION]);
+      const id = await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+      const v2 = reads ? await reader(name, "1.1.0") : await bundle(name, [], "1.1.0");
+      const kept = reads ? [TASK_CONTENT_READ_OPERATION] : [];
+      expect((await installInline(lead(), v2)).body).toMatchObject({
+        extension: { activeVersion: 2 },
+        carriedGrants: kept,
+      });
+      expect(await operations(id, 2)).toEqual(kept);
+    }
+  });
+
+  test("the scan reports each use of swarm that it cannot map, and no harmless one", () => {
+    const unmapped = (source: string) => scanRuntimeOperations({ "hooks.ts": source }).unmapped;
+    for (const source of [
+      "const s = ctx.swarm; s.task_list({})",
+      "ctx.swarm[method]({})",
+      'ctx["swarm"].task_list({})',
+      "ctx[key].task_list({})",
+      "const { swarm: s } = ctx",
+      "const { db_query } = ctx.swarm",
+      "let s; ({ swarm: s } = ctx)",
+      "const q = ctx.swarm.db_query",
+      "ctx.swarm.db_query.call(null, {})",
+      "ctx.swarm.no_such_method()",
+      "elsewhere(ctx.swarm)",
+      "function h(sdk: Swarm) { sdk.task_list({}) } h(ctx.swarm)",
+      "const h = (...swarm) => swarm[0]; h(ctx.swarm)",
+      "function h(swarm) {} { const h = (s) => s.task_list({}); h(ctx.swarm) }",
+      GATE_STATS,
+      "ctx.swarm.kv_get(options)",
+      'ctx.swarm.kv_get({ namespace: "ext:a", ...options })',
+      'ctx.swarm.kv_get({ namespace: "ext:" + name, key: "k" })',
+      "ctx.swarm.memory_search({ scope })",
+      "ctx.swarm.memory_search(options)",
+    ]) {
+      expect([source, unmapped(source).length > 0]).toEqual([source, true]);
+    }
+    for (const source of [
+      "const swarm = ctx.swarm; swarm.task_list({})",
+      "const { swarm } = ctx; swarm.task_list({})",
+      "function h(c: ApiCtx) { return c.swarm.task_list({}) } h(ctx)",
+      "const h = async (swarm: Swarm, id: string) => swarm.task_get({ id }); h(ctx.swarm, id)",
+      'import type { SwarmSdk } from "swarm-sdk"; type S = ApiCtx["swarm"]; type T = typeof ctx.swarm',
+      "await Promise.all([(ctx.swarm as any)!.db_query({}), ctx.swarm?.task_list?.({})])",
+      'const NS = "ext:a"; ctx.swarm.kv_get({ namespace: NS, key })',
+      'ctx.swarm.kv_get({ key: "its own state" })',
+      'ctx.swarm.memory_search({ query, scope: "all" })',
+      'log({ scope: "swarm" }); // ctx.swarm[x]',
+    ]) {
+      expect([source, unmapped(source)]).toEqual([source, []]);
+    }
+  });
+
+  test("the scan counts ctx.db.query as db-query and reports the other ctx clients", () => {
+    const scan = (source: string) => scanRuntimeOperations({ "scripts/run.ts": source });
+    for (const source of [
+      'await ctx.db.query("SELECT 1")',
+      "(ctx as any).db!.query(sql, params)",
+      "export default async (args, ctx) => (await ctx.db.query(args.sql)).rows",
+    ]) {
+      expect([source, scan(source)]).toEqual([
+        source,
+        { used: ["db-query"], unsupported: [], unmapped: [] },
+      ]);
+    }
+    for (const source of [
+      "const q = ctx.db.query",
+      "helper(ctx.db)",
+      'ctx["db"].query("SELECT 1")',
+      "const { db } = ctx",
+      "const { db: database } = ctx",
+      "let db; ({ db } = ctx)",
+      "export default async (args, { db }) => db.query(args.sql)",
+      "export default async function run(args, { sheets }) { return sheets.list({}) }",
+      "ctx.objects.list({})",
+      "ctx.sheets.getRange({})",
+      "ctx.boards.get({})",
+      'ctx.data.query({ sql: "SELECT 1" })',
+    ]) {
+      const { used, unmapped } = scan(source);
+      expect([source, used, unmapped.length]).toEqual([source, [], 1]);
+    }
+    for (const source of [
+      "result.data.rows; response.data.query(x); app.db.query(y)",
+      "const { data } = await ctx.swarm.db_query({}); log(data)",
+      "const pick = (id, { data }) => data[id]",
+    ]) {
+      expect([source, scan(source).unmapped]).toEqual([source, []]);
+    }
+  });
+
+  test("the scan reports kv_get and config_get options that answer in another way", () => {
+    const unmapped = (source: string) => scanRuntimeOperations({ "hooks.ts": source }).unmapped;
+    for (const source of [
+      'ctx.swarm.kv_get({ namespace: "ext:a", key: "k", path: "x.y" })',
+      'ctx.swarm.kv_get({ key: "k", offset: 10 })',
+      'ctx.swarm.kv_getOrNull({ key: "k", limit })',
+      'ctx.swarm.config_get({ key: "X", repoId: "" })',
+      'ctx.swarm.config_get({ key: "X", includeSecrets: true })',
+      "ctx.swarm.config_get(options)",
+      'ctx.swarm.config_get({ key: "X", ...options })',
+      'ctx.swarm.config_get({ key: "X", [name]: true })',
+    ]) {
+      expect([source, unmapped(source).length]).toEqual([source, 1]);
+    }
+    for (const source of [
+      'ctx.swarm.kv_getOrNull({ namespace: "ext:a", key })',
+      'ctx.swarm.kv_list({ namespace: "ext:a", limit: 10 })',
+      "ctx.swarm.config_get()",
+      "ctx.swarm.config_get({ key, agentId })",
+    ]) {
+      expect([source, unmapped(source)]).toEqual([source, []]);
+    }
+  });
+
+  test("the hooks file is scanned whatever its extension", async () => {
+    const tsx = async (version: string) => {
+      const { manifest, files } = await bundle("keep-tsx", [DB_QUERY, GATE_STATS], version);
+      return {
+        manifest: { ...manifest, assets: { ...manifest.assets, hooks: "hooks.tsx" } },
+        files: { "hooks.tsx": files["hooks.ts"] },
+      };
+    };
+    const v1 = await tsx("1.0.0");
+    await enabledLegacy(v1, () => installInline(OPERATOR, v1));
+    expect((await installInline(lead(), await tsx("1.1.0"))).body).toMatchObject({
+      extension: { version: 2, activeVersion: 1 },
+      waitingOperations: [`${GATE_STATS} (hooks.tsx:6, it has no known ext: namespace)`],
+      runtimeOperations: { used: ["db-query"] },
+    });
+  });
+
+  test("db-query gives an extension the HTTP row limit of its legacy agent", async () => {
+    // The test database is in memory: a query process cannot open it.
+    process.env.DB_QUERY_BOUNDED_ENABLED = "false";
+    try {
+      const operations = ["db-query"];
+      const result = await invokeToolInProcess({
+        toolName: "db-query",
+        args: {
+          sql: "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500) SELECT i FROM n",
+        },
+        callOrigin: "extension",
+        extension: { kind: "extension", extensionId: "e1", version: 1, name: "gate", operations },
+      });
+      expect(result).toMatchObject({ structuredContent: { total: 1500, rowLimit: 1000 } });
+    } finally {
+      delete process.env.DB_QUERY_BOUNDED_ENABLED;
+    }
+  });
+
+  test("force keeps its meaning: it activates and grants nothing", async () => {
+    const id = await principalInstall("keep-force", [DB_QUERY]);
+    await disableExtension(id);
+    await installInline(lead(), await bundle("keep-force", [DB_QUERY], "1.1.0"));
+    const forced = await dispatch(lead(), `/api/extensions/${id}/activate-version`, {
+      version: 2,
+      force: true,
+    });
+    expect(forced.body).toMatchObject({ autoGranted: [], carriedGrants: [] });
+    expect(await operations(id, 2)).toEqual([]);
+  });
+
+  test("a grant removed on the active version while a newer one is staged stays removed", async () => {
+    const id = await principalInstall("removed-active", [DB_QUERY, CONFIG_GET]);
+    await disableExtension(id);
+    const v2 = await bundle("removed-active", [DB_QUERY, CONFIG_GET], "1.1.0");
+    await installInline(lead(), v2);
+    await change(id, 1, [], ["get-config"]);
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["get-config"]);
+    // An admin grants it again on the active version: the upgrade keeps it.
+    await change(id, 1, ["get-config"], []);
+    expect((await activate(lead(), id, 2)).body.carriedGrants).toEqual(["db-query", "get-config"]);
+  });
+
+  test("a grant removed from the staged version is not kept from the active one", async () => {
+    const id = await principalInstall("removed-staged", [DB_QUERY, CONFIG_GET]);
+    await disableExtension(id);
+    // An admin stages version 2 with its grants, then takes one away from it.
+    await installInline(admin, await bundle("removed-staged", [DB_QUERY, CONFIG_GET], "1.1.0"));
+    expect(await operations(id, 2)).toEqual(["db-query", "get-config"]);
+    await change(id, 2, [], ["get-config"]);
+    expect((await activate(lead(), id, 2)).body.operations).toEqual(["get-config"]);
+    // Also for the next version, although version 1 still holds the grant.
+    await installInline(lead(), await bundle("removed-staged", [CONFIG_GET], "1.2.0"));
+    expect(await operations(id, 1)).toEqual(["db-query", "get-config"]);
+    expect((await activate(lead(), id, 3)).body.operations).toEqual(["get-config"]);
+  });
+
+  test("the complete list that an admin writes for a staged version wins", async () => {
+    const id = await principalInstall("put-staged", [DB_QUERY, CONFIG_GET]);
+    await disableExtension(id);
+    const calls = [DB_QUERY, CONFIG_GET];
+    await installInline(lead(), await bundle("put-staged", calls, "1.1.0"));
+    const { contentHash } = (await getExtensionVersion(id, 2))!;
+    const target = { extensionId: id, version: 2, contentHash, actor: ADMIN };
+    await replaceRuntimeGrants({ ...target, operations: ["db-query"] });
+    // Version 1 still holds get-config, and version 2 never had it: the list left it out.
+    expect(await operations(id, 1)).toEqual(["db-query", "get-config"]);
+    const refused = await activate(lead(), id, 2);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["get-config"]);
+    // A list that names it grants it.
+    await replaceRuntimeGrants({ ...target, operations: ["db-query", "get-config"] });
+    expect((await activate(lead(), id, 2)).status).toBe(200);
+    expect(await operations(id, 2)).toEqual(["db-query", "get-config"]);
+  });
+
+  test("a list for a staged version without task-content-read counts as its removal", async () => {
+    const installed = await installInline(admin, await reader("put-content", "1.0.0"));
+    const id = (installed.body.extension as { id: string }).id;
+    await enableExtension(id);
+    await installInline(lead(), await bundle("put-content", [DB_QUERY], "1.1.0"));
+    // Version 2 does not read task content, and the list leaves it out.
+    await replaceRuntimeGrants({
+      extensionId: id,
+      version: 2,
+      contentHash: (await getExtensionVersion(id, 2))!.contentHash,
+      operations: ["db-query"],
+      actor: ADMIN,
+    });
+    expect(await operations(id, 1)).toEqual([TASK_CONTENT_READ_OPERATION]);
+    expect((await activate(lead(), id, 2)).body.carriedGrants).toEqual([]);
+    expect(await operations(id, 2)).toEqual(["db-query"]);
+    expect((await installInline(lead(), await reader("put-content", "1.2.0"))).body).toMatchObject({
+      extension: { version: 3, activeVersion: 2 },
+      waitingOperations: [TASK_CONTENT_READ_OPERATION],
+    });
+  });
+
+  test("a removal on a legacy extension counts, by PATCH, PUT and DELETE", async () => {
+    const calls = [DB_QUERY, CONFIG_GET];
+    const removals = {
+      patch: (id: string) => change(id, 1, [], ["get-config"]),
+      put: async (id: string) => {
+        await replaceRuntimeGrants({
+          extensionId: id,
+          version: 1,
+          contentHash: (await getExtensionVersion(id, 1))!.contentHash,
+          operations: ["db-query"],
+          actor: ADMIN,
+        });
+      },
+      delete: async (id: string) => {
+        await revokeRuntimeGrants(id);
+      },
+    };
+    for (const [kind, remove] of Object.entries(removals)) {
+      const name = `removed-legacy-${kind}`;
+      const id = await legacyInstall(name, calls);
+      await remove(id);
+      const staged = await installInline(lead(), await bundle(name, calls, "1.1.0"));
+      expect(staged.body).toMatchObject({
+        extension: { activeVersion: 1 },
+        waitingOperations: kind === "delete" ? ["db-query", "get-config"] : ["get-config"],
+      });
+    }
+  });
+
+  test("a rollback keeps nothing, and no old grant comes back with the next upgrade", async () => {
+    const id = await principalInstall("removed-rollback", [DB_QUERY, CONFIG_GET]);
+    const calls = [DB_QUERY, CONFIG_GET];
+    await installInline(lead(), await bundle("removed-rollback", calls, "1.1.0"));
+    expect(await operations(id, 2)).toEqual(["db-query", "get-config"]);
+    await change(id, 2, [], ["get-config"]);
+    // Version 1 lost its grants when version 2 became active. A Lead's rollback gets none.
+    const refused = await activate(lead(), id, 1);
+    expect(refused.status).toBe(409);
+    expect(refused.body.operations).toEqual(["db-query", "get-config"]);
+    await dispatch(lead(), `/api/extensions/${id}/activate-version`, { version: 1, force: true });
+    expect(await operations(id, 1)).toEqual([]);
+    // Back to version 2: its old grants are gone, and version 1 has none to keep.
+    expect((await activate(lead(), id, 2)).body.operations).toEqual(["db-query", "get-config"]);
+  });
+
+  test("unreadable active code carries nothing", async () => {
+    const id = await legacyInstall("keep-unreadable", [DB_QUERY]);
+    await getDbClient().run(
+      "UPDATE extension_versions SET filesJson = '{' WHERE extensionId = ? AND version = 1",
+      [id],
+    );
+    const staged = await installInline(
+      lead(),
+      await bundle("keep-unreadable", [DB_QUERY], "1.1.0"),
+    );
+    expect(staged.status).toBe(200);
+    expect(staged.body).toMatchObject({
+      extension: { activeVersion: 1 },
+      waitingOperations: ["db-query"],
+    });
+  });
+
+  test("a grant removed between the check and the write rolls the upgrade back", async () => {
+    const id = await principalInstall("keep-race", [DB_QUERY]);
+    await change(id, 1, [], ["db-query"]);
+    const v2 = await bundle("keep-race", [DB_QUERY], "1.1.0");
+    // The caller checked before the removal, so it still expects to keep db-query.
+    await expect(
+      installExtensionWithAssets({ ...v2, activate: true, keep: ["db-query"] }),
+    ).rejects.toThrow("can no longer keep db-query");
+    expect(await getExtensionById(id)).toMatchObject({ version: 1, activeVersion: 1 });
+  });
+
+  test("a memory write is not kept while an edited copy of a seeded memory script exists", async () => {
+    const id = await principalInstall("keep-memory", [DB_QUERY, MEMORY_STORE]);
+    const calls = [DB_QUERY, MEMORY_STORE];
+    const edited = { name: "dreaming-memtax", scope: "global" as const };
+    await upsertScriptByName({
+      ...edited,
+      scopeId: null,
+      source: "export default async function run() { return 1; }\n",
+      description: "Edited",
+      intent: "Edited",
+      signatureJson: "{}",
+      isScratch: false,
+      typeChecked: true,
+      fsMode: "none",
+      embeddingMode: "skip",
+    });
+    try {
+      const staged = await installInline(lead(), await bundle("keep-memory", calls, "1.1.0"));
+      expect(staged.body).toMatchObject({
+        extension: { activeVersion: 1 },
+        waitingOperations: ["memory-store"],
+      });
+      expect(staged.body.autoGrantSkipped).toContain("dreaming-memtax");
+      const refused = await activate(lead(), id, 2);
+      expect(refused.status).toBe(409);
+      expect(refused.body.operations).toEqual(["memory-store"]);
+      expect(refused.body.message).toContain("dreaming-memtax");
+    } finally {
+      await deleteScript({ ...edited, scopeId: null });
+    }
+    expect((await activate(lead(), id, 2)).body.carriedGrants).toEqual([
+      "db-query",
+      "memory-store",
+    ]);
+  });
+
+  test("an uninstall drops the removal records", async () => {
+    const id = await principalInstall("removed-uninstall", [DB_QUERY]);
+    await change(id, 1, [], ["db-query"]);
+    const key = `extension-grant-removed:${id}:db-query`;
+    expect(await getStorage().repos.maintenance.getState(key)).toBe("removed");
+    await uninstallExtension(id);
+    expect(await getStorage().repos.maintenance.getState(key)).toBeNull();
   });
 });

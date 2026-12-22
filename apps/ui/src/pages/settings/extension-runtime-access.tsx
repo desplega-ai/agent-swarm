@@ -70,13 +70,18 @@ function OperationStatus({
       </Badge>
     );
   }
+  if (!applies) {
+    return (
+      <Badge variant="outline" size="tag" className="text-muted-foreground">
+        Not needed yet
+      </Badge>
+    );
+  }
   return (
     <Badge
       variant="outline"
       size="tag"
-      className={
-        applies ? "border-status-warning/30 text-status-warning-strong" : "text-muted-foreground"
-      }
+      className="border-status-warning/30 text-status-warning-strong"
     >
       not granted
     </Badge>
@@ -274,7 +279,7 @@ export function RuntimeAccessCard({
   });
   const activeMissing = activeApplies ? missingOperations(active) : [];
   const legacyNote =
-    "It runs as the legacy agent, so grants do not apply to it. They apply after a version that runs as the extension becomes active.";
+    "It runs as the legacy agent, so grants do not apply now. An upgrade keeps the operations that its code uses today, except those that give an extension less access and those that an admin removed. Any other operation keeps the new version staged.";
 
   return (
     <Card data-testid="extension-runtime-access">

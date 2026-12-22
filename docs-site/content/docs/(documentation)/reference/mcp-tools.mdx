@@ -1457,7 +1457,9 @@ install from the catalog; the installing agent becomes its owner (`createdByAgen
 and workers may install subsequent versions only for their own extensions, without
 activating them. A trusted lead can enable the new extension with `extension-enable`;
 operators and dashboard users can also activate it. Installation itself never enables
-an extension.
+an extension. When a trusted lead installs a new version of an enabled extension, it
+becomes active at once and keeps the grants that the extension already has. A version
+that needs a new operation stays staged until an admin activates it.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
