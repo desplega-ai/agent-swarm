@@ -2467,6 +2467,10 @@ export interface ExtensionRegistryListing {
   category?: string;
   tags?: string[];
   highlights?: string[];
+  /** A URL, or a path inside the extension, which the dashboard cannot load. */
+  icon?: string;
+  /** 16:9. A URL or a path, as `icon`. */
+  cover?: string;
   enableWarning?: string;
   publisher: string;
   /** The registry vouches for the publisher. */
@@ -3651,7 +3655,7 @@ export interface RateLimitWindow {
     Record<"durationMins" | "resetsAt" | "label" | "normalModelSlug", string>
   >;
   durationMins?: number;
-  source?: "claude" | "codex" | "antigravity";
+  source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
   limitId?: string;
   label?: string;
   /** Display metadata only: it does not prove which models the quota charges. */

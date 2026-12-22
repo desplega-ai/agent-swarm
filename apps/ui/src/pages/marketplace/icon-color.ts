@@ -21,18 +21,22 @@ const STORE_PREFIX = "marketplace-icon-colors:";
 const SIZE = 16;
 const pending = new Map<string, Promise<IconAccent | null>>();
 
-function mean(data: Uint8ClampedArray, inArea: (x: number, y: number) => boolean): string {
+/** The mean color of an area by alpha, or `null` when the area is fully transparent. */
+function mean(data: Uint8ClampedArray, inArea: (x: number, y: number) => boolean): string | null {
   const sum = [0, 0, 0];
-  let count = 0;
+  let weight = 0;
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       if (!inArea(x, y)) continue;
       const at = (y * SIZE + x) * 4;
-      for (let channel = 0; channel < 3; channel++) sum[channel] += data[at + channel] ?? 0;
-      count++;
+      const alpha = data[at + 3] ?? 0;
+      for (let channel = 0; channel < 3; channel++) {
+        sum[channel] += (data[at + channel] ?? 0) * alpha;
+      }
+      weight += alpha;
     }
   }
-  return `rgb(${sum.map((value) => Math.round(value / count)).join(" ")})`;
+  return weight ? `rgb(${sum.map((value) => Math.round(value / weight)).join(" ")})` : null;
 }
 
 /**
@@ -45,6 +49,9 @@ function sample(src: string): Promise<IconAccent | null> {
   if (running) return running;
   const next = new Promise<IconAccent | null>((resolve) => {
     const image = new Image();
+    // A registry icon is on another host: without CORS the canvas refuses to give its pixels.
+    image.crossOrigin = "anonymous";
+    image.referrerPolicy = "no-referrer";
     image.onload = () => {
       const canvas = document.createElement("canvas");
       canvas.width = SIZE;
@@ -56,10 +63,9 @@ function sample(src: string): Promise<IconAccent | null> {
       const last = SIZE - 1;
       const from = SIZE / 4;
       const to = SIZE - from;
-      resolve({
-        edge: mean(data, (x, y) => x === 0 || x === last || y === 0 || y === last),
-        center: mean(data, (x, y) => x >= from && x < to && y >= from && y < to),
-      });
+      const edge = mean(data, (x, y) => x === 0 || x === last || y === 0 || y === last);
+      const center = mean(data, (x, y) => x >= from && x < to && y >= from && y < to);
+      resolve(edge && center ? { edge, center } : null);
     };
     image.onerror = () => resolve(null);
     image.src = src;

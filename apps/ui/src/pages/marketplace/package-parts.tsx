@@ -59,7 +59,16 @@ import { packageHref, usePackageLinkState } from "./marketplace-nav";
 import type { PackageNeed, PackageSetting } from "./package-listings";
 import { PackageIcon } from "./package-visuals";
 
-/** Who made the extension. The extensions of the Agent Swarm team show the logo and a check. */
+/** The logo next to the name. A name alone proves nothing: the registry must vouch for it. */
+function publisherLogo({ origin, publisher }: MarketplacePackage): string | null {
+  if (origin === "built-in") return "/logo.png";
+  if (origin === "registry" && publisher?.verified && publisher.name === "Desplega Labs") {
+    return "/desplega-labs.png";
+  }
+  return null;
+}
+
+/** Who made the extension, with a logo for our own two publishers. */
 export function PublisherMark({
   pkg,
   check = false,
@@ -73,11 +82,10 @@ export function PublisherMark({
       <span className="shrink-0">{pkg.origin === "registry" ? "Registry" : "This swarm"}</span>
     );
   }
+  const logo = publisherLogo(pkg);
   return (
     <span className="inline-flex shrink-0 items-center gap-1">
-      {pkg.origin === "built-in" ? (
-        <img src="/logo.png" alt="" className="size-4 shrink-0 object-contain" />
-      ) : null}
+      {logo ? <img src={logo} alt="" className="size-4 shrink-0 object-contain" /> : null}
       {pkg.publisher.name}
       {check ? <VerifiedMark pkg={pkg} /> : null}
     </span>

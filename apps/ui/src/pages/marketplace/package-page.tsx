@@ -8,8 +8,10 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
 import { MarketplaceRoute } from "@/components/layout/marketplace-route";
 import { EmptyState } from "@/components/shared/empty-state";
+import { ImageWithFallback } from "@/components/shared/image-with-fallback";
 import { MarkdownView } from "@/components/shared/markdown-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { AlertCallout } from "@/components/ui/alert-callout";
@@ -52,6 +54,13 @@ import { UpdatePanel } from "./update-panel";
 
 const SMALL_CAPS =
   "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
+
+/** The origin of an extension, as the telemetry catalog names it. */
+const TELEMETRY_SOURCES = {
+  "built-in": "catalog",
+  registry: "registry",
+  custom: "inline",
+} as const;
 
 function SettingsList({ pkg }: { pkg: MarketplacePackage }) {
   return (
@@ -251,6 +260,7 @@ function PackageDetail() {
   const { pkg, packages, isLoading, ready, error, retry, registryError, retryRegistry } =
     useMarketplacePackage(name);
   const [installOpen, setInstallOpen] = useState(false);
+  const [failedCover, setFailedCover] = useState<string>();
   const mayInstall = useMayInstall(pkg);
   const cover = useCoverLook(pkg);
   const detail = usePackageContent(pkg);
@@ -263,6 +273,14 @@ function PackageDetail() {
     document.getElementById("main-content")?.scrollTo(0, 0);
     document.getElementById("marketplace-package")?.scrollTo(0, 0);
   }, [name]);
+
+  useUiTelemetryOnce(ready ? pkg?.name : undefined, {
+    event: "extension.viewed",
+    properties: {
+      extension_name: pkg?.name ?? "",
+      extension_source: TELEMETRY_SOURCES[pkg?.origin ?? "custom"],
+    },
+  });
 
   if (isLoading) return <PageSkeleton />;
   // Without both lists the page knows neither the extension nor its state: no action, no
@@ -306,6 +324,7 @@ function PackageDetail() {
     .filter((app) => canSeeHref(app.href));
   const example = pkg.origin === "built-in" ? exampleGraphData(pkg.name) : undefined;
   const Icon = pkg.icon;
+  const showCover = heroImage !== undefined && heroImage !== failedCover;
 
   return (
     // From `lg` up the shell does not scroll, so this page does, and the side panel takes its
@@ -358,14 +377,14 @@ function PackageDetail() {
             <div
               className={cn(
                 "grid items-center gap-6 rounded-xl p-5 md:p-7",
-                heroImage && "md:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]",
+                showCover && "md:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]",
               )}
               style={cover.style}
             >
               <div
                 className={cn(
                   "flex min-w-0 flex-col gap-2.5",
-                  heroImage ? "items-start" : "items-center py-4",
+                  showCover ? "items-start" : "items-center py-4",
                 )}
               >
                 {pkg.highlights.map((highlight) => (
@@ -378,10 +397,12 @@ function PackageDetail() {
                   </div>
                 ))}
               </div>
-              {heroImage ? (
-                <img
+              {showCover ? (
+                <ImageWithFallback
                   src={heroImage}
                   alt=""
+                  fallback={null}
+                  onError={() => setFailedCover(heroImage)}
                   className="aspect-video w-full rounded-lg object-cover shadow-lg ring-1 ring-black/10"
                 />
               ) : null}

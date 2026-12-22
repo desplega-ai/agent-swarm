@@ -509,6 +509,10 @@
       "description": "The reboot retry of a task that a granted principal-mode extension sent keeps the extension's actor ID as creator: the worker claims the task, the API restarts, and the boot sweep fails it and creates the retry",
       "scenarios": ["extension-reboot-retry-creator"]
     },
+    "extension-telemetry": {
+      "description": "Extension telemetry against the sink: an install, an enable, a disable and an uninstall each send one event, and a repeated call sends none; the dashboard relay sends a page view and an opened app; the name and the version of an extension of the user, or of one from another registry, never leave the install",
+      "scenarios": ["extension-telemetry"]
+    },
     "extension-unchanged-install": {
       "description": "A repeated install of the installed active content of an enabled extension, and an API restart, write nothing: the extension, version, file, grant, run, script, workflow, schedule and skill rows stay identical, timestamps included; a detached script that an operator edited stays theirs, and a new priority with the same content is stored",
       "scenarios": ["extension-unchanged-install"]

@@ -210,7 +210,7 @@ export const rateLimitWindowSchema = z.object({
   resetsAt: z.number().finite().optional(),
   fieldObservedAt: windowFieldObservedAtSchema.optional(),
   durationMins: z.number().int().positive().max(576000).optional(),
-  source: z.enum(["claude", "codex", "antigravity"]).optional(),
+  source: z.enum(["claude", "codex", "antigravity", "grok", "mistral"]).optional(),
   limitId: z.string().min(1).max(128).optional(),
   label: z.string().max(256).optional(),
   normalModelSlug: z.string().max(256).optional(),
@@ -1262,6 +1262,11 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, scope, scopeId } = parsed.query;
+    // AI providers and Usage poll this route. The reply never waits for the provider.
+    // Imported late: plan-quota reads the pool through pool-keys, which imports this file.
+    import("./plan-quota")
+      .then((planQuota) => planQuota.refreshPlanQuotas())
+      .catch((err) => console.error("[plan-quota] refresh failed:", scrubSecrets(String(err))));
     try {
       const statuses = await getKeyStatuses(keyType, scope, scopeId ?? null);
       const nowMs = Date.now();
