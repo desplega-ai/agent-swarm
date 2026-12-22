@@ -765,6 +765,10 @@
       "description": "The quickjs bundler accepts only stdlib, swarm-sdk and zod imports (other imports fail the build), and the seeded memory-eval script validates its stored history and escapes it inside the dashboard script.",
       "scenarios": ["script-input-handling"]
     },
+    "script-memory-eval": {
+      "description": "The seeded memory-eval script counts follow-up tasks and carry-forward hits past the db-query row cap, and a failed query fails the run without changing the stored history.",
+      "scenarios": ["script-memory-eval"]
+    },
     "script-limits": {
       "description": "Sandbox limits and failure surfaces: wall-clock timeout, output cap, executors, workspace-rw 501.",
       "scenarios": ["script-limits"]
