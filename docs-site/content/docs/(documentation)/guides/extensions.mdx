@@ -764,6 +764,15 @@ const extension: SwarmExtension = (api) => {
 export default extension;
 ```
 
+## Built-in extensions and reserved names
+
+Six extension names are reserved for built-in extensions: `swarm-core` (required), `swarm-dev-workflow`, `swarm-dreaming`, `swarm-reports`, `swarm-github`, and `swarm-integrations`.
+
+- New external installs (catalog or inline, over HTTP or MCP) cannot claim a reserved name (409). An existing non-built-in extension that already uses one of those names keeps working and can still be upgraded or uninstalled.
+- Built-in extensions (`source: "builtin"`) cannot be overwritten, patched, manually version-activated, uninstalled, detached at the asset level, or edited via runtime grants over HTTP or MCP (409).
+- Optional built-in extensions can be disabled and re-enabled. Disabling required `swarm-core` returns 409.
+- Read endpoints stay open and unchanged. `GET /api/extensions` and `GET /api/extensions/{id}` show each extension's `source`. The catalog endpoint does not carry it.
+
 ## Version 1 limits
 
 - Only API runtime hooks can run.

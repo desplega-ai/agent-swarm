@@ -21,6 +21,7 @@ import {
 import {
   activateExtensionVersionSnapshot,
   deleteExtension,
+  ExtensionSourceConflictError,
   getExtensionById,
   getExtensionByName,
   getExtensionVersion,
@@ -35,6 +36,7 @@ import {
 import {
   type BuiltinAssetMetadata,
   type ExtensionInstallPolicy,
+  isRequiredBuiltinExtension,
   parseStoredExtensionManifest,
   policyForSource,
   safeParseStoredExtensionManifest,
@@ -233,6 +235,20 @@ export async function disableExtension(
 ): Promise<Extension> {
   const record = await getExtensionById(id);
   if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
+  if (isRequiredBuiltinExtension(record)) {
+    throw new ExtensionSourceConflictError(
+      `Required built-in extension "${record.name}" cannot be disabled`,
+    );
+  }
+  return await stopEnabledExtension(record, opts);
+}
+
+/** The disable itself, also for the pause in an activation, which a required built-in may pass. */
+async function stopEnabledExtension(
+  record: Extension,
+  opts: { by?: string | null; agentId?: string },
+): Promise<Extension> {
+  const { id } = record;
   await recordLifecycleRequest(record, "disable", opts.agentId);
   await setAssetsEnabled(id, false, opts.by);
   await removeRegistered(id);
@@ -320,6 +336,20 @@ function snapshotContentHash(
 }
 
 /**
+ * Only trusted boot code activates a version of a built-in extension. It passes `builtinMeta`,
+ * which no HTTP route or MCP tool can set.
+ */
+function refuseManualBuiltinActivation(
+  extension: Extension,
+  builtinMeta: BuiltinAssetMetadata | undefined,
+): void {
+  if (extension.source !== "builtin" || builtinMeta) return;
+  throw new ExtensionSourceConflictError(
+    `Built-in extension "${extension.name}" versions are managed by the swarm and cannot be activated manually`,
+  );
+}
+
+/**
  * Activate a stored version. Without `force`, and with `opts.grant`, the version first gets the
  * grantable operations its code uses and is not granted yet, when someone consents
  * (`grantConsent`: catalog content, or a caller who may grant), in the activation transaction.
@@ -343,6 +373,7 @@ export async function activateVersionWithGrants(
 ): Promise<ActivationResult> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
+  refuseManualBuiltinActivation(current, opts.builtinMeta);
   const snapshot = await getExtensionVersion(id, version);
   if (!snapshot) {
     throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
@@ -423,7 +454,7 @@ export async function activateVersionWithGrants(
 
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
   const wasEnabled = current.enabled;
-  if (wasEnabled) await disableExtension(id, opts);
+  if (wasEnabled) await stopEnabledExtension(current, opts);
   let activated: ActivationResult | null;
   try {
     // The app locks first: an app migrates inside the transaction (withTrackedAppLocks).
@@ -433,6 +464,7 @@ export async function activateVersionWithGrants(
         // A grant that an admin removes meanwhile is gone before the read below, or waits.
         await lockRuntimeGrants(id);
         const before = await getExtensionById(id);
+        if (before) refuseManualBuiltinActivation(before, opts.builtinMeta);
         // Read again under the lock. `task-content-read` stays also under `force: true`.
         const kept =
           before &&
@@ -753,6 +785,12 @@ export async function uninstallExtension(
   return await withTrackedAppLocks(id, null, (assertLocked) =>
     getStorage().transaction(async () => {
       await assertLocked(id);
+      const record = await getExtensionById(id);
+      if (record?.source === "builtin") {
+        throw new ExtensionSourceConflictError(
+          `Built-in extension "${record.name}" cannot be uninstalled`,
+        );
+      }
       const assets = await removeAssets(id, opts.agentId);
       const deleted = await deleteExtension(id, opts.ownerOnly);
       if (deleted) {
