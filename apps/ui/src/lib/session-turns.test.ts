@@ -11,6 +11,7 @@ import {
   localClockTime,
   onlyWaits,
   partSteps,
+  placeOfTask,
   resumedWaitLabel,
   resumedWaitsSummaryLabel,
   shownTry,
@@ -771,5 +772,42 @@ describe("external-event waits", () => {
   test("task and time-only waits are not event waits", () => {
     expect(eventWaitOf(wait("Waiting on Fast Coder — or today at 17:09 at the latest"))).toBeNull();
     expect(eventWaitOf(wait("Checking back today at 17:14"))).toBeNull();
+  });
+});
+
+describe("placeOfTask", () => {
+  const task = (id: string, minAgo: number, extra: Partial<AgentTask>) =>
+    ({
+      id,
+      task: id,
+      source: "mcp",
+      status: "completed",
+      agentId: "worker",
+      isLeadTask: false,
+      createdAt: at(minAgo),
+      ...extra,
+    }) as AgentTask;
+  const lead = { agentId: LEAD, isLeadTask: true, source: "ui" as const };
+  const { turns } = buildTurns([
+    task("root", 60, lead),
+    task("try-1", 55, { parentTaskId: "root", taskType: "fix", status: "failed" }),
+    task("try-2", 50, { parentTaskId: "root", taskType: "fix" }),
+    task("second", 40, { ...lead, parentTaskId: "root" }),
+    task("other", 35, { parentTaskId: "second", taskType: "review" }),
+  ]);
+  const place = (taskId: string) => {
+    const found = placeOfTask(turns, taskId);
+    return found && [found.turn.id, found.part.id, found.stepId];
+  };
+
+  test("finds the turn, the part and the step's last try", () => {
+    expect(place("second")).toEqual(["second", "second", null]);
+    expect(place("try-1")).toEqual(["root", "root", "try-2"]);
+    expect(place("try-2")).toEqual(["root", "root", "try-2"]);
+    expect(place("other")).toEqual(["second", "second", "other"]);
+  });
+
+  test("a task in no turn has no place", () => {
+    expect(place("gone")).toBeNull();
   });
 });

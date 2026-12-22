@@ -1479,6 +1479,16 @@ export interface SessionDetailResponse {
   lastActivityAt?: string;
   /** Active shares for owners, batched on `GET /api/sessions/:rootTaskId`. */
   shares?: SessionShares;
+  /** `view=core`: the tasks carry no extras yet (`SessionExtrasResponse`). Older servers ignore the view. */
+  extrasOmitted?: true;
+}
+
+/** `GET /api/sessions/:rootTaskId/extras`: what `view=core` leaves out, by task id. */
+export interface SessionExtrasResponse {
+  tasks: Record<
+    string,
+    Required<Pick<AgentTask, "citations" | "uiSpec" | "attachments" | "steeringMessages">>
+  >;
 }
 
 /** What the caller may do in a session: `owner` and `write` can post, `read` can only view. */

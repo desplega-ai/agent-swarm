@@ -41,6 +41,11 @@ export function TaskSheetParamProvider({ children }: { children: ReactNode }) {
   return createElement(TaskSheetParamContext.Provider, { value }, children);
 }
 
+/** The task a link opens in this session (`?task=<id>`), or null. */
+export function useTaskSheetTarget(): string | null {
+  return useContext(TaskSheetParamContext)?.taskId ?? null;
+}
+
 /**
  * Open state of a task's detail sheet, kept in the URL (`?task=<id>`), so a
  * link to a session with one task open can be shared. `replace` keeps Back

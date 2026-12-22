@@ -5,9 +5,17 @@
  * Creates its own database (a new temp SQLite file, or a new Postgres database in a
  * temp cluster), seeds 10,000+ sessions, starts the local API on it and the dashboard
  * UI unless --ui-url is supplied, runs 12 cold sidebar switches + 24 warm tab
- * switches in headless Chromium, and prints ONE JSON line on stdout:
+ * switches in headless Chromium, then cold switches on 30 and 90 task sessions (the
+ * long-session case), and prints ONE JSON line on stdout:
  *
- *   {"backend":"sqlite","sessions":10000,"switchP50Ms":...,"switchP95Ms":...,"apiP95Ms":...,"renderP95Ms":...}
+ *   {"backend":"sqlite","sessions":10000,"switchP50Ms":...,"switchP95Ms":...,"apiP95Ms":...,"renderP95Ms":...,"long":{...}}
+ *
+ * The long-session case opens each session in a fresh page (nothing cached), once with
+ * the pointer landing on the row as it clicks (`direct`) and once after a 600 ms hover
+ * (`hovered`, where the hover prefetch already holds the data). Per switch, from the click:
+ *   - highlight: the row shows as open.
+ *   - taskText:  the newest answer's text is painted.
+ *   - paint:     the viewport is complete: the text and the answer's file (its extras).
  *
  * All progress logs go to stderr. Pass --out <file> for the full breakdown (cold/warm,
  * per-route counts, direct API microbench). The database is removed after the run
@@ -30,7 +38,7 @@ import {
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import type { SeedManifest, TargetSessionInfo } from "./session-switch-seed";
 
 interface Stats {
@@ -39,6 +47,23 @@ interface Stats {
   p95: number;
   mean: number;
   max: number;
+}
+
+interface LongSample {
+  taskCount: number;
+  mode: "direct" | "hovered";
+  highlightMs: number;
+  taskTextMs: number;
+  paintMs: number;
+  /** The click until the session response with the task text arrived. 0 when the hover had it. */
+  fetchMs: number;
+  /** Main-thread time from the click until the full paint (Chromium's own counters). */
+  scriptMs: number;
+  styleMs: number;
+  layoutMs: number;
+  longestTaskMs: number;
+  domNodes: number;
+  requestCount: number;
 }
 
 interface SwitchSample {
@@ -75,6 +100,10 @@ function parseBenchArgs() {
       label: { type: "string" },
       out: { type: "string" },
       "keep-tmp": { type: "boolean", default: false },
+      "long-rounds": { type: "string", default: "3" },
+      "long-only": { type: "boolean", default: false },
+      "cpu-profile": { type: "string" },
+      "cpu-slowdown": { type: "string", default: "1" },
     },
   });
   return values;
@@ -489,6 +518,25 @@ async function benchApiEndpoints(apiUrl: string, apiKey: string, manifest: SeedM
   await timedGet(`/api/sessions/${manifest.targets[0]!.id}`);
   await timedGet(`/api/session-tree?show=mine&showSource=ui`);
 
+  // Payload of the long sessions: what a paged session API would save.
+  const longPayload: Record<string, { ms: Stats; bytes: number; gzipBytes: number }> = {};
+  for (const taskCount of new Set(manifest.longTargets.map((t) => t.taskCount))) {
+    const samples: number[] = [];
+    let bytes = 0;
+    let gzipBytes = 0;
+    for (const target of manifest.longTargets.filter((t) => t.taskCount === taskCount)) {
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        const res = await fetch(`${apiUrl}/api/sessions/${target.id}`, { headers });
+        const text = await res.text();
+        samples.push(performance.now() - t0);
+        bytes = Buffer.byteLength(text);
+        gzipBytes = Bun.gzipSync(text).byteLength;
+      }
+    }
+    longPayload[`${taskCount} tasks`] = { ms: stats(samples), bytes, gzipBytes };
+  }
+
   const detailSamples: number[] = [];
   const detailBytes: number[] = [];
   const sharesSamples: number[] = [];
@@ -537,7 +585,230 @@ async function benchApiEndpoints(apiUrl: string, apiKey: string, manifest: SeedM
     "GET /api/session-tree": stats(treeSamples),
     "GET /api/sessions (inbox page)": stats(listSamples),
     sessionSwitchApi: stats([...detailSamples, ...listSamples]),
+    longPayload,
   };
+}
+
+/** Dashboard auth and Sessions v2 preferences, set before the page loads. */
+async function seedDashboardStorage(
+  page: Page,
+  auth: { apiUrl: string; apiKey: string; userId: string },
+) {
+  await page.addInitScript(({ apiUrl, apiKey, userId }) => {
+    const connId = "bench-conn";
+    localStorage.setItem(
+      "agent-swarm-connections",
+      JSON.stringify({
+        connections: [{ id: connId, name: "Bench", apiUrl, apiKey }],
+        activeId: connId,
+      }),
+    );
+    localStorage.setItem(`swarm:v1:${apiUrl}:current-user`, userId);
+    localStorage.setItem("agent-swarm-sessions-v2-guide", "off");
+    localStorage.setItem("sessions:legacy", "false");
+    localStorage.setItem(
+      `swarm:feedback-popup:v1:${apiUrl}:${userId}`,
+      JSON.stringify({
+        version: 1,
+        lastSubmittedAt: null,
+        lastDismissedAt: new Date().toISOString(),
+        submissionCount: 0,
+      }),
+    );
+    localStorage.setItem(`swarm:v1:${apiUrl}:github-star-nudge:${userId}:done`, "1");
+    const year = new Date().getFullYear();
+    localStorage.setItem(`swarm:v1:${apiUrl}:wrapped-auto-open:${year}:${userId}`, "1");
+    localStorage.setItem(`swarm:v1:${apiUrl}:wrapped-auto-open:${year - 1}:${userId}`, "1");
+    // Clear any persisted query cache from earlier runs so cold starts are clean.
+    localStorage.removeItem("agent-swarm-query-cache-v1");
+  }, auth);
+}
+
+/** Cold switches on the long sessions, each in a fresh browser context. */
+async function benchLongSessions(
+  apiUrl: string,
+  apiKey: string,
+  uiUrl: string,
+  manifest: SeedManifest,
+  options: { rounds: number; cpuSlowdown: number; cpuProfileDir?: string; chromium?: string },
+): Promise<LongSample[]> {
+  const browser = await chromium.launch({
+    executablePath: findChromium(options.chromium),
+    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    headless: true,
+  });
+  const samples: LongSample[] = [];
+  try {
+    for (let round_ = 0; round_ < options.rounds; round_++) {
+      for (const target of manifest.longTargets) {
+        for (const mode of ["direct", "hovered"] as const) {
+          const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+          const page = await context.newPage();
+          await seedDashboardStorage(page, { apiUrl, apiKey, userId: manifest.userId });
+          await page.goto(`${uiUrl}/sessions`, { waitUntil: "domcontentloaded" });
+          const row = page.locator(`[role="treeitem"]`, { hasText: target.title }).first();
+          const showMore = page
+            .locator(`[role="treeitem"]`, { hasText: /^Show \d+ more$/ })
+            .first();
+          await page.waitForSelector(`[role="treeitem"]`);
+          while (!(await row.isVisible())) {
+            await showMore.click();
+            await page.waitForTimeout(300);
+          }
+          await row.scrollIntoViewIfNeeded();
+          // The page's own first queries settle, so the numbers hold only the switch.
+          await page.waitForTimeout(1200);
+
+          const cdp = await context.newCDPSession(page);
+          await cdp.send("Performance.enable");
+          if (options.cpuSlowdown > 1) {
+            await cdp.send("Emulation.setCPUThrottlingRate", { rate: options.cpuSlowdown });
+          }
+          const counters = async () => {
+            const { metrics } = await cdp.send("Performance.getMetrics");
+            return Object.fromEntries(metrics.map((m) => [m.name, m.value]));
+          };
+          if (mode === "hovered") {
+            await row.hover();
+            await page.waitForTimeout(600);
+          }
+          let requestCount = 0;
+          page.on("request", (req) => {
+            if (req.url().startsWith(apiUrl) && req.method() !== "OPTIONS") requestCount++;
+          });
+          await page.evaluate(
+            ({ title, marker, sessionId }) => {
+              const w = window as unknown as { __longSwitch: Promise<unknown> };
+              w.__longSwitch = new Promise((resolveSwitch, rejectSwitch) => {
+                const longTasks: number[] = [];
+                new PerformanceObserver((list) => {
+                  for (const entry of list.getEntries()) longTasks.push(entry.duration);
+                }).observe({ type: "longtask" });
+                performance.clearResourceTimings();
+                let clickedAt = 0;
+                document.addEventListener(
+                  "click",
+                  (event) => {
+                    clickedAt ||= event.timeStamp;
+                  },
+                  { capture: true, once: true },
+                );
+                const at: Record<string, number> = {};
+                const checks: Record<string, () => boolean> = {
+                  highlight: () =>
+                    !!document
+                      .querySelector('[role="treeitem"][data-open="true"]')
+                      ?.textContent?.includes(title),
+                  taskText: () =>
+                    [...document.querySelectorAll("[data-outcome-text]")].some((el) =>
+                      el.textContent?.includes(`${marker}_NEWEST`),
+                    ),
+                  paint: () =>
+                    [...document.querySelectorAll('[data-slot="swarm-reply"]')].some(
+                      (el) =>
+                        el.textContent?.includes(`${marker}_NEWEST`) &&
+                        el.textContent.includes(`${marker}-report`),
+                    ),
+                };
+                const tick = () => {
+                  if (clickedAt) {
+                    for (const [name, check] of Object.entries(checks)) {
+                      if (at[name] !== undefined || !check()) continue;
+                      at[name] = -1;
+                      // The next task after this frame: the change is on screen.
+                      const channel = new MessageChannel();
+                      channel.port1.onmessage = () => {
+                        at[name] = performance.now() - clickedAt;
+                        if (name !== "paint") return;
+                        const detail = performance
+                          .getEntriesByType("resource")
+                          .filter((r) => new URL(r.name).pathname === `/api/sessions/${sessionId}`)
+                          .map((r) => (r as PerformanceResourceTiming).responseEnd)
+                          .sort((a, b) => a - b)[0];
+                        // The long-task observer reports on the next turn.
+                        setTimeout(() => {
+                          resolveSwitch({
+                            highlightMs: at.highlight,
+                            taskTextMs: at.taskText,
+                            paintMs: at.paint,
+                            fetchMs: detail === undefined ? 0 : Math.max(0, detail - clickedAt),
+                            longestTaskMs: Math.max(0, ...longTasks),
+                            domNodes: document.querySelectorAll('[role="tabpanel"] *').length,
+                          });
+                        });
+                      };
+                      channel.port2.postMessage(null);
+                    }
+                  }
+                  if (at.paint === undefined) requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+                setTimeout(() => rejectSwitch(new Error(`No paint of ${title}`)), 30_000);
+              });
+            },
+            { title: target.title, marker: target.marker, sessionId: target.id },
+          );
+          const before = await counters();
+          if (options.cpuProfileDir) {
+            await cdp.send("Profiler.enable");
+            await cdp.send("Profiler.start");
+          }
+          await row.click();
+          const timing = (await page.evaluate(
+            () => (window as unknown as { __longSwitch: Promise<unknown> }).__longSwitch,
+          )) as Omit<
+            LongSample,
+            "taskCount" | "mode" | "scriptMs" | "styleMs" | "layoutMs" | "requestCount"
+          >;
+          const after = await counters();
+          if (options.cpuProfileDir) {
+            const { profile } = await cdp.send("Profiler.stop");
+            mkdirSync(options.cpuProfileDir, { recursive: true });
+            writeFileSync(
+              join(
+                options.cpuProfileDir,
+                `${target.taskCount}-${mode}-${target.marker}.cpuprofile`,
+              ),
+              JSON.stringify(profile),
+            );
+          }
+          const spent = (name: string) => round((after[name]! - before[name]!) * 1000);
+          await page.waitForTimeout(350);
+          samples.push({
+            taskCount: target.taskCount,
+            mode,
+            ...timing,
+            scriptMs: spent("ScriptDuration"),
+            styleMs: spent("RecalcStyleDuration"),
+            layoutMs: spent("LayoutDuration"),
+            requestCount,
+          });
+          await context.close();
+        }
+      }
+      log(`long sessions: round ${round_ + 1}/${options.rounds} done`);
+    }
+  } finally {
+    await browser.close();
+  }
+  return samples;
+}
+
+function summarizeLong(samples: LongSample[]) {
+  const out: Record<string, Record<string, Stats>> = {};
+  for (const taskCount of new Set(samples.map((s) => s.taskCount))) {
+    for (const mode of ["direct", "hovered"] as const) {
+      const group = samples.filter((s) => s.taskCount === taskCount && s.mode === mode);
+      const { taskCount: _t, mode: _m, ...fields } = group[0]!;
+      out[`${taskCount} tasks, ${mode}`] = Object.fromEntries(
+        Object.keys(fields).map((field) => [
+          field,
+          stats(group.map((s) => s[field as keyof typeof fields])),
+        ]),
+      );
+    }
+  }
+  return out;
 }
 
 async function benchBrowser(
@@ -564,69 +835,39 @@ async function benchBrowser(
     });
     const page = await context.newPage();
 
-    // Seed dashboard auth + Sessions v2 preferences before page load.
-    await page.addInitScript(
-      ({ apiUrl, apiKey, userId }) => {
-        const connId = "bench-conn";
-        localStorage.setItem(
-          "agent-swarm-connections",
-          JSON.stringify({
-            connections: [{ id: connId, name: "Bench", apiUrl, apiKey }],
-            activeId: connId,
-          }),
-        );
-        localStorage.setItem(`swarm:v1:${apiUrl}:current-user`, userId);
-        localStorage.setItem("agent-swarm-sessions-v2-guide", "off");
-        localStorage.setItem("sessions:legacy", "false");
-        localStorage.setItem(
-          `swarm:feedback-popup:v1:${apiUrl}:${userId}`,
-          JSON.stringify({
-            version: 1,
-            lastSubmittedAt: null,
-            lastDismissedAt: new Date().toISOString(),
-            submissionCount: 0,
-          }),
-        );
-        localStorage.setItem(`swarm:v1:${apiUrl}:github-star-nudge:${userId}:done`, "1");
-        const year = new Date().getFullYear();
-        localStorage.setItem(`swarm:v1:${apiUrl}:wrapped-auto-open:${year}:${userId}`, "1");
-        localStorage.setItem(`swarm:v1:${apiUrl}:wrapped-auto-open:${year - 1}:${userId}`, "1");
-        // Clear any persisted query cache from earlier runs so cold starts are clean.
-        localStorage.removeItem("agent-swarm-query-cache-v1");
-
-        // Track main-thread Long Tasks (>50ms) and exact in-page click timestamps.
-        const w = window as unknown as {
-          __benchLongTasks: { start: number; duration: number }[];
-          __benchLastClickAt: number;
-          __benchPendingSwitch: Promise<{
-            clickToPaintMs: number;
-            apiWaitMs: number;
-            renderMs: number;
-          }> | null;
-        };
-        w.__benchLongTasks = [];
-        w.__benchLastClickAt = 0;
-        w.__benchPendingSwitch = null;
-        document.addEventListener(
-          "click",
-          () => {
-            w.__benchLastClickAt = performance.now();
-          },
-          { capture: true },
-        );
-        try {
-          const obs = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-              w.__benchLongTasks.push({ start: entry.startTime, duration: entry.duration });
-            }
-          });
-          obs.observe({ type: "longtask", buffered: false });
-        } catch {
-          // ignore if longtask unsupported
-        }
-      },
-      { apiUrl, apiKey, userId: manifest.userId },
-    );
+    await seedDashboardStorage(page, { apiUrl, apiKey, userId: manifest.userId });
+    await page.addInitScript(() => {
+      // Track main-thread Long Tasks (>50ms) and exact in-page click timestamps.
+      const w = window as unknown as {
+        __benchLongTasks: { start: number; duration: number }[];
+        __benchLastClickAt: number;
+        __benchPendingSwitch: Promise<{
+          clickToPaintMs: number;
+          apiWaitMs: number;
+          renderMs: number;
+        }> | null;
+      };
+      w.__benchLongTasks = [];
+      w.__benchLastClickAt = 0;
+      w.__benchPendingSwitch = null;
+      document.addEventListener(
+        "click",
+        () => {
+          w.__benchLastClickAt = performance.now();
+        },
+        { capture: true },
+      );
+      try {
+        const obs = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            w.__benchLongTasks.push({ start: entry.startTime, duration: entry.duration });
+          }
+        });
+        obs.observe({ type: "longtask", buffered: false });
+      } catch {
+        // ignore if longtask unsupported
+      }
+    });
 
     // Track API network requests with high-res timestamps.
     interface PendingReq {
@@ -1020,13 +1261,18 @@ async function main(args: BenchArgs) {
     const apiBench = await benchApiEndpoints(apiUrl, apiKey, manifest);
 
     log(`running Playwright switch bench against ${uiUrl}`);
-    const { coldSamples, warmSamples } = await benchBrowser(
-      apiUrl,
-      apiKey,
-      uiUrl,
-      manifest,
-      args.chromium,
-    );
+    const { coldSamples, warmSamples } = args["long-only"]
+      ? { coldSamples: [], warmSamples: [] }
+      : await benchBrowser(apiUrl, apiKey, uiUrl, manifest, args.chromium);
+
+    log("running the long-session case (30 and 90 tasks)");
+    const longSamples = await benchLongSessions(apiUrl, apiKey, uiUrl, manifest, {
+      rounds: Number(args["long-rounds"]),
+      cpuSlowdown: Number(args["cpu-slowdown"]),
+      cpuProfileDir: args["cpu-profile"],
+      chromium: args.chromium,
+    });
+    const longSummary = summarizeLong(longSamples);
 
     const allSamples = [...coldSamples, ...warmSamples];
     const allSummary = summarizeBrowser(allSamples);
@@ -1040,6 +1286,17 @@ async function main(args: BenchArgs) {
       switchP95Ms: allSummary.clickToPaintMs.p95,
       apiP95Ms: apiBench.sessionSwitchApi.p95,
       renderP95Ms: allSummary.renderOnlyMs.p95,
+      long: Object.fromEntries(
+        Object.entries(longSummary).map(([key, s]) => [
+          key,
+          Object.fromEntries(
+            (["highlightMs", "taskTextMs", "paintMs", "requestCount"] as const).map((field) => [
+              field,
+              [s[field]!.p50, s[field]!.p95],
+            ]),
+          ),
+        ]),
+      ),
     };
 
     if (args.out) {
@@ -1051,6 +1308,8 @@ async function main(args: BenchArgs) {
         browserAllSwitch: allSummary,
         browserColdSwitch: coldSummary,
         browserWarmSwitch: warmSummary,
+        browserLongSwitch: longSummary,
+        longSamples,
         coldSamples: coldSamples.map(({ apiLatenciesMs: _a, ...rest }) => rest),
         warmSamples: warmSamples.map(({ apiLatenciesMs: _a, ...rest }) => rest),
       };

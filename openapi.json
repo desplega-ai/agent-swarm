@@ -69588,6 +69588,19 @@
             "required": true,
             "name": "rootTaskId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "core"
+              ],
+              "description": "`core` leaves out what `GET /api/sessions/{rootTaskId}/extras` returns: `citations` is empty, `uiSpec` is null, `attachments` and `steeringMessages` are absent, and `extrasOmitted` is true. Omit it for the full response."
+            },
+            "required": false,
+            "description": "`core` leaves out what `GET /api/sessions/{rootTaskId}/extras` returns: `citations` is empty, `uiSpec` is null, `attachments` and `steeringMessages` are absent, and `extrasOmitted` is true. Omit it for the full response.",
+            "name": "view",
+            "in": "query"
           }
         ],
         "responses": {
@@ -70050,6 +70063,12 @@
                     },
                     "shares": {
                       "$ref": "#/components/schemas/SessionShares"
+                    },
+                    "extrasOmitted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   },
                   "required": [
@@ -70058,6 +70077,256 @@
                     "access",
                     "owner",
                     "groupKey"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller has no access to this session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Root task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{rootTaskId}/extras": {
+      "get": {
+        "summary": "Get the extras of every task in a session",
+        "description": "What `view=core` leaves out of `GET /api/sessions/{rootTaskId}`: citations, UI spec, attachments and steering messages, by task id, for the same tasks.",
+        "tags": [
+          "Sessions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "rootTaskId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Extras by task id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "citations": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "index": {
+                                  "type": "integer",
+                                  "minimum": 1
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "task",
+                                    "memory",
+                                    "github",
+                                    "slack",
+                                    "agent-fs",
+                                    "page",
+                                    "script-run",
+                                    "url"
+                                  ]
+                                },
+                                "ref": {
+                                  "type": "string",
+                                  "maxLength": 2048
+                                },
+                                "label": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "quote": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "general": {
+                                  "type": "boolean"
+                                },
+                                "verifies": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "resolvedUrl": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "verified": {
+                                  "type": "string",
+                                  "enum": [
+                                    "true",
+                                    "false",
+                                    "unchecked"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "index",
+                                "kind",
+                                "ref",
+                                "resolvedUrl",
+                                "verified"
+                              ]
+                            }
+                          },
+                          "uiSpec": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "spec": {
+                                "type": "object",
+                                "properties": {
+                                  "root": {
+                                    "type": "string"
+                                  },
+                                  "elements": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "root",
+                                  "elements"
+                                ]
+                              },
+                              "actions": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "follow_up"
+                                          ]
+                                        },
+                                        "prompt": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "prompt"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "script"
+                                          ]
+                                        },
+                                        "script": {
+                                          "type": "string"
+                                        },
+                                        "args": {
+                                          "type": "object",
+                                          "additionalProperties": {}
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "script"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "fallbackText": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "spec",
+                              "fallbackText"
+                            ]
+                          },
+                          "attachments": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/TaskAttachment"
+                            }
+                          },
+                          "steeringMessages": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/SteeringMessage"
+                            }
+                          }
+                        },
+                        "required": [
+                          "citations",
+                          "uiSpec",
+                          "attachments",
+                          "steeringMessages"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "tasks"
                   ]
                 }
               }

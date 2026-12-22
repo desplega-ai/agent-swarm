@@ -26374,7 +26374,10 @@ export interface paths {
         /** Get a session — root task + the entire descendant chain */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description `core` leaves out what `GET /api/sessions/{rootTaskId}/extras` returns: `citations` is empty, `uiSpec` is null, `attachments` and `steeringMessages` are absent, and `extrasOmitted` is true. Omit it for the full response. */
+                    view?: "core";
+                };
                 header?: never;
                 path: {
                     rootTaskId: string;
@@ -26495,6 +26498,122 @@ export interface paths {
                             readState?: "unread" | "read" | "later" | "done";
                             lastActivityAt?: string;
                             shares?: components["schemas"]["SessionShares"];
+                            /** @enum {boolean} */
+                            extrasOmitted?: true;
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The caller has no access to this session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Root task not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{rootTaskId}/extras": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the extras of every task in a session
+         * @description What `view=core` leaves out of `GET /api/sessions/{rootTaskId}`: citations, UI spec, attachments and steering messages, by task id, for the same tasks.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    rootTaskId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Extras by task id */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: {
+                                [key: string]: {
+                                    citations: {
+                                        index: number;
+                                        /** @enum {string} */
+                                        kind: "task" | "memory" | "github" | "slack" | "agent-fs" | "page" | "script-run" | "url";
+                                        ref: string;
+                                        label?: string | null;
+                                        quote?: string | null;
+                                        general?: boolean;
+                                        verifies?: string | null;
+                                        resolvedUrl: string | null;
+                                        /** @enum {string} */
+                                        verified: "true" | "false" | "unchecked";
+                                    }[];
+                                    uiSpec: {
+                                        spec: {
+                                            root: string;
+                                            elements: {
+                                                [key: string]: unknown;
+                                            };
+                                            state?: {
+                                                [key: string]: unknown;
+                                            };
+                                        };
+                                        actions?: {
+                                            [key: string]: {
+                                                /** @enum {string} */
+                                                kind: "follow_up";
+                                                prompt: string;
+                                            } | {
+                                                /** @enum {string} */
+                                                kind: "script";
+                                                script: string;
+                                                args?: {
+                                                    [key: string]: unknown;
+                                                };
+                                            };
+                                        };
+                                        fallbackText: string;
+                                    } | null;
+                                    attachments: components["schemas"]["TaskAttachment"][];
+                                    steeringMessages: components["schemas"]["SteeringMessage"][];
+                                };
+                            };
                         };
                     };
                 };

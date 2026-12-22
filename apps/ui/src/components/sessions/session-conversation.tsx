@@ -11,6 +11,7 @@ import {
   memo,
   type ReactNode,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,9 +19,9 @@ import {
   useState,
 } from "react";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
-import { sessionErrorStatus, useSession } from "@/api/hooks/use-sessions";
+import { sessionErrorStatus, useSession, useSessionExtras } from "@/api/hooks/use-sessions";
 import { useSteeringEnabled } from "@/api/hooks/use-stats";
-import type { AgentTask, SessionApproval } from "@/api/types";
+import type { AgentTask, SessionApproval, SessionDetailResponse } from "@/api/types";
 import { TurnTimeline } from "@/components/sessions-v2/pane/turn-timeline";
 import { EmptyState } from "@/components/shared/empty-state";
 import { TaskComposer, type TaskComposerProps } from "@/components/shared/task-composer";
@@ -127,6 +128,11 @@ export const SessionConversation = memo(function SessionConversation({
   } = useSession(rootTaskId, {
     poll: active ? "pane" : "off",
   });
+  // The timeline renders after the frame that shows the click (the row, the
+  // header, a skeleton) and never blocks input: React renders a deferred value
+  // in slices. Each poll and the late extras reach it the same way.
+  const deferred = useDeferredValue<SessionDetailResponse | null | undefined>(detail, null);
+  const shown = deferred?.root.id === rootTaskId ? deferred : undefined;
   // A 403 wins over cached data, so a viewer whose share was revoked loses
   // the conversation on the next poll instead of keeping a stale copy.
   const noAccess = sessionErrorStatus(error) === 403;
@@ -137,7 +143,7 @@ export const SessionConversation = memo(function SessionConversation({
     const filtered = viewers.filter((viewer) => viewer.typing);
     return filtered.length > 0 ? filtered : EMPTY_VIEWERS;
   }, [viewers]);
-  const approvals = detail?.approvals?.length ? detail.approvals : EMPTY_APPROVALS;
+  const approvals = shown?.approvals?.length ? shown.approvals : EMPTY_APPROVALS;
 
   // Typing = the composer has focus and holds text. The steer box and the
   // follow-up dock swap under a typing user, so track both on a wrapper.
@@ -171,8 +177,8 @@ export const SessionConversation = memo(function SessionConversation({
   // existing task's status/output updates. Stable when polling returns the
   // same data, so auto-scroll doesn't fire on no-op refetches.
   const chainSignature = useMemo(
-    () => detail?.chain.map((t) => `${t.id}:${t.status}:${t.lastUpdatedAt}`).join(",") ?? "",
-    [detail?.chain],
+    () => shown?.chain.map((t) => `${t.id}:${t.status}:${t.lastUpdatedAt}`).join(",") ?? "",
+    [shown?.chain],
   );
 
   // Sessions steers only the latest *lead* task (decision 6). The `any` rule
@@ -183,7 +189,7 @@ export const SessionConversation = memo(function SessionConversation({
     (anyAgent ? canSteerAnyAgentTask(latestLeafTask) : canSteerSessionTask(latestLeafTask));
 
   // Optimistic follow-ups (text only, never with `onFollowUp`): sending or failed.
-  const pendingFollowUps = usePendingFollowUps(rootTaskId, detail?.chain);
+  const pendingFollowUps = usePendingFollowUps(rootTaskId, shown?.chain);
   const pendingSignature = pendingFollowUps
     .map((item) => `${item.mutationId}:${item.status}`)
     .join(",");
@@ -193,11 +199,11 @@ export const SessionConversation = memo(function SessionConversation({
 
   // The turn timeline also grows with a typing bubble and an approval line.
   const flowSignature = turns
-    ? `${typingViewers.map((viewer) => viewer.id).join(",")}|${(detail?.approvals ?? []).map((approval) => approval.id).join(",")}|${pendingSignature}`
+    ? `${typingViewers.map((viewer) => viewer.id).join(",")}|${approvals.map((approval) => approval.id).join(",")}|${pendingSignature}`
     : pendingSignature;
 
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const { isFollowing, scrollToBottom, recheck } = useAutoScroll(scrollEl, [
+  const { isFollowing, scrollToBottom, recheck, unfollow } = useAutoScroll(scrollEl, [
     chainSignature,
     flowSignature,
   ]);
@@ -209,6 +215,7 @@ export const SessionConversation = memo(function SessionConversation({
   const openedAt = useRef<string | null>(null);
   const wasActive = useRef(active);
   const userScrolled = useRef(false);
+  const pinned = useRef(false);
   const savedScroll = useRef<{ top: number; following: boolean }>({ top: 0, following: true });
 
   useEffect(() => {
@@ -227,7 +234,7 @@ export const SessionConversation = memo(function SessionConversation({
     if (!active || !scrollEl) return;
     const returning = !wasActive.current;
     wasActive.current = true;
-    if (turns && detail?.root.id === rootTaskId && openedAt.current !== rootTaskId) {
+    if (turns && shown && openedAt.current !== rootTaskId) {
       openedAt.current = rootTaskId;
       userScrolled.current = false;
       scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -245,23 +252,23 @@ export const SessionConversation = memo(function SessionConversation({
     return () => {
       wasActive.current = false;
     };
-  }, [active, turns, scrollEl, detail, rootTaskId]);
+  }, [active, turns, scrollEl, shown, rootTaskId]);
 
   // Markdown, attachments, and logs keep growing the timeline after that
   // first jump, which left it short of the end. Hold the bottom while the
   // content settles, until the person scrolls, clicks, or types in it.
-  const pinFor = active && turns && detail && !userScrolled.current ? rootTaskId : null;
+  const pinFor = active && turns && shown && !userScrolled.current ? rootTaskId : null;
   useEffect(() => {
     if (!pinFor || !scrollEl?.firstElementChild) return;
-    let pinned = true;
+    pinned.current = true;
     const release = () => {
-      pinned = false;
+      pinned.current = false;
       userScrolled.current = true;
     };
     const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const name of events) scrollEl.addEventListener(name, release, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (pinned && scrollEl.clientHeight > 0) scrollEl.scrollTop = scrollEl.scrollHeight;
+      if (pinned.current && scrollEl.clientHeight > 0) scrollEl.scrollTop = scrollEl.scrollHeight;
     });
     observer.observe(scrollEl.firstElementChild);
     return () => {
@@ -269,6 +276,13 @@ export const SessionConversation = memo(function SessionConversation({
       for (const name of events) scrollEl.removeEventListener(name, release);
     };
   }, [pinFor, scrollEl]);
+
+  // A link to an older task scrolls to it: nothing may pull the view back to the end.
+  const leaveBottom = useCallback(() => {
+    pinned.current = false;
+    userScrolled.current = true;
+    unfollow();
+  }, [unfollow]);
 
   const handleComposerValueChange = useCallback(
     (next: string) => {
@@ -298,7 +312,7 @@ export const SessionConversation = memo(function SessionConversation({
           // The cut above the strip fades instead of slicing a message.
           style={turns && !isFollowing ? SCROLLED_UP_FADE : undefined}
         >
-          {isLoading ? (
+          {isLoading || (detail && !shown && !noAccess) ? (
             <div className={cn("flex flex-col gap-3", CHAT_COLUMN)}>
               <Skeleton className="h-20 w-full" />
               <Skeleton className="h-16 w-full" />
@@ -306,22 +320,23 @@ export const SessionConversation = memo(function SessionConversation({
             </div>
           ) : noAccess ? (
             <SessionNoAccess />
-          ) : detail ? (
+          ) : shown ? (
             turns ? (
               <TurnTimeline
                 rootTaskId={rootTaskId}
-                chain={detail.chain}
+                chain={shown.chain}
                 approvals={approvals}
                 showHandoffs={showInternalHandoffs}
                 typing={typingViewers}
                 onLayoutChange={recheck}
+                onJump={leaveBottom}
                 requestText={requestText}
                 requestFiles={requestFiles}
               />
             ) : (
               <SessionTimeline
                 rootTaskId={rootTaskId}
-                chain={detail.chain}
+                chain={shown.chain}
                 showInternalHandoffs={showInternalHandoffs}
               />
             )
@@ -330,6 +345,8 @@ export const SessionConversation = memo(function SessionConversation({
               Couldn't load this session. It may have been deleted, or the API server is offline.
             </p>
           )}
+          {/* After the timeline: its effects run first, so a transcript is asked for before these. */}
+          {shown?.extrasOmitted ? <SessionExtras rootTaskId={rootTaskId} /> : null}
           {noAccess ? null : (
             <PendingFollowUps
               rootTaskId={rootTaskId}
@@ -431,6 +448,12 @@ export const SessionConversation = memo(function SessionConversation({
     </SessionPaneActiveProvider>
   );
 });
+
+/** Fills the session's files, citations, UI specs and steering messages in, after its text shows. */
+function SessionExtras({ rootTaskId }: { rootTaskId: string }) {
+  useSessionExtras(rootTaskId);
+  return null;
+}
 
 /** A session that exists but was not shared with this viewer (HTTP 403). */
 export function SessionNoAccess() {

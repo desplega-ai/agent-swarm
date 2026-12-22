@@ -41,6 +41,11 @@ let ROOTS = 10000;
 let TEXT_BYTES = 2048;
 const USERS = 15;
 const TARGET_COUNT = 24;
+/**
+ * Long sessions for the cold long-switch case: four of 30 tasks and four of 90 tasks.
+ * Two workers per turn, so a session of `turns` turns holds `turns * 3` tasks.
+ */
+const LONG_TURNS = [10, 10, 10, 10, 30, 30, 30, 30];
 const NOW = Date.now();
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -135,6 +140,21 @@ function markdownReply(sessionIdx: number, turnIdx: number, marker: string): str
     "```",
     "",
     `Next step: validate edge cases for ${marker} and confirm p95 stays below target.`,
+  ].join("\n");
+}
+
+/** The size of a real lead answer (~1.5 KB): the short reply plus a table and prose. */
+function longReply(sessionIdx: number, turnIdx: number, marker: string): string {
+  return [
+    markdownReply(sessionIdx, turnIdx, marker),
+    "",
+    "| Check | Before | After |",
+    "|---|---|---|",
+    ...Array.from({ length: 5 }, (_, n) => `| Route ${n + 1} | ${n * 7 + 21} ms | ${n + 9} ms |`),
+    "",
+    "The [reference change](https://github.com/desplega-ai/agent-swarm/pull/4200) keeps `session_members` exact, so the count per root needs no scan. ".repeat(
+      3,
+    ),
   ].join("\n");
 }
 
@@ -247,6 +267,8 @@ export interface SeedManifest {
     attachments: number;
   };
   targets: TargetSessionInfo[];
+  /** 30 and 90 task sessions. Their `marker` is only in the newest answer. */
+  longTargets: TargetSessionInfo[];
 }
 
 /** Refuse a SQLite target that is not a new or zero-byte file, before `initDb` opens it. */
@@ -405,17 +427,31 @@ async function main(args: SeedArgs) {
     const citations: CitationInsert[] = [];
     const attachments: AttachmentInsert[] = [];
     const targets: TargetSessionInfo[] = [];
+    const longTargets: TargetSessionInfo[] = [];
 
     // 1. Build 24 rich target sessions owned by benchuser00 at the very top of Inbox.
     //    Vary chain lengths (12 to 48 tasks, 4 to 12 human turns) so switching exercises
     //    realistic multi-turn timelines with markdown, worker steps, citations, steering, attachments.
-    for (let i = 0; i < TARGET_COUNT; i++) {
+    //    Then the long sessions (`LONG_TURNS`), built the same way with real-sized texts.
+    //    The Inbox shows 20 rows at most: the newest 12 targets, then the 8 long sessions.
+    const longCount = ROOTS >= TARGET_COUNT + LONG_TURNS.length ? LONG_TURNS.length : 0;
+    for (let i = 0; i < TARGET_COUNT + longCount; i++) {
+      const longTurns = LONG_TURNS[i - TARGET_COUNT];
+      const long = longTurns !== undefined;
       const rootId = uuid();
-      const title = `Target Session ${String(i + 1).padStart(2, "0")}`;
-      const marker = `BENCH_MARKER_${String(i + 1).padStart(2, "0")}`;
-      const turns = 4 + (i % 5) * 2; // 4, 6, 8, 10, 12 turns
-      const workersPerTurn = i % 3 === 0 ? 3 : 2;
-      const baseMs = NOW - (TARGET_COUNT - i) * 60_000 - 120_000;
+      const number = String((long ? i - TARGET_COUNT : i) + 1).padStart(2, "0");
+      const title = long ? `Long Session ${number}` : `Target Session ${number}`;
+      const marker = long ? `LONG_MARKER_${number}` : `BENCH_MARKER_${number}`;
+      const turns = longTurns ?? 4 + (i % 5) * 2; // 4, 6, 8, 10, 12 turns
+      const workersPerTurn = !long && i % 3 === 0 ? 3 : 2;
+      const baseMs = long
+        ? NOW - 1.5 * HOUR - turns * 55_000
+        : NOW - (TARGET_COUNT - i) * 60_000 - 120_000 - (i < TARGET_COUNT / 2 ? 2 * HOUR : 0);
+      const reply = (turn: number) =>
+        long
+          ? longReply(i, turn, turn === turns - 1 ? `${marker}_NEWEST` : marker)
+          : markdownReply(i, turn, marker);
+      const prompt = long ? ` ${filler.slice(0, 1400)}` : "";
       const key = defaultAssetKey("task", rootId);
 
       let prevLeadId = rootId;
@@ -438,7 +474,7 @@ async function main(args: SeedArgs) {
         requestedByUserId: primaryUser,
         requestedByUserIdInherited: false,
         slackChannelId: null,
-        output: markdownReply(i, 0, marker),
+        output: reply(0),
         createdAt: iso(cursorMs),
         acceptedAt: iso(cursorMs + 1000),
         lastUpdatedAt: iso(rootFinishMs),
@@ -484,7 +520,7 @@ async function main(args: SeedArgs) {
             key,
             agentId: workerId,
             creatorAgentId: LEAD_ID,
-            task: `Worker slice ${w + 1} for ${title} turn ${turn + 1}`,
+            task: `Worker slice ${w + 1} for ${title} turn ${turn + 1}${prompt}`,
             title: null,
             status: "completed",
             source: "mcp",
@@ -531,7 +567,7 @@ async function main(args: SeedArgs) {
             requestedByUserId: primaryUser,
             requestedByUserIdInherited: false,
             slackChannelId: null,
-            output: markdownReply(i, turn + 1, marker),
+            output: reply(turn + 1),
             createdAt: iso(cursorMs),
             acceptedAt: iso(cursorMs + 1000),
             lastUpdatedAt: iso(fEnd),
@@ -554,6 +590,18 @@ async function main(args: SeedArgs) {
             label: `Turn ${turn + 2} note`,
             url: `https://github.com/desplega-ai/agent-swarm/pull/${4201 + turn}`,
           });
+          // The newest answer of a long session carries a file, so its extras show in the viewport.
+          if (long && turn === turns - 2) {
+            attachments.push({
+              id: uuid(),
+              taskId: followUpId,
+              agentId: LEAD_ID,
+              name: `${marker}-report.md`,
+              url: `https://example.com/reports/long-${number}`,
+              intent: "deliverable",
+              createdAt: iso(fEnd),
+            });
+          }
           if (turn === 0) {
             steerings.push({
               id: uuid(),
@@ -593,11 +641,13 @@ async function main(args: SeedArgs) {
         });
       }
 
-      targets.push({ id: rootId, title, taskCount, turns, initialReadState, marker });
+      const info = { id: rootId, title, taskCount, turns, initialReadState, marker };
+      if (long) longTargets.push(info);
+      else targets.push(info);
     }
 
-    // 2. Build remaining (ROOTS - TARGET_COUNT) sessions with realistic distribution.
-    const bgRoots = Math.max(0, ROOTS - TARGET_COUNT);
+    // 2. Build remaining (ROOTS - targets) sessions with realistic distribution.
+    const bgRoots = Math.max(0, ROOTS - TARGET_COUNT - longCount);
     for (let i = 0; i < bgRoots; i++) {
       const rootId = uuid();
       const source = pick(ROOT_SOURCES);
@@ -859,6 +909,7 @@ async function main(args: SeedArgs) {
         attachments: attachments.length,
       },
       targets,
+      longTargets,
     };
 
     log(`seeded ${ROOTS} sessions (${tasks.length} tasks) in ${seedMs} ms`);
