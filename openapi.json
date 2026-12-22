@@ -2555,6 +2555,39 @@
             ],
             "description": "The one-time setup task that the Lead got for this installation, if any."
           },
+          "setupScript": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "completed",
+                  "failed"
+                ]
+              },
+              "runId": {
+                "type": "string",
+                "description": "The script run (`GET /api/script-runs/{id}`) once it ends."
+              },
+              "leaseUntil": {
+                "type": "string",
+                "description": "While `running`: after this time the API that runs it is gone, and it runs again."
+              },
+              "error": {
+                "type": "string",
+                "description": "While `failed`: why. The next enable runs it again."
+              }
+            },
+            "required": [
+              "status",
+              "runId"
+            ],
+            "description": "The one-time setup script of this installation. Null until its first run starts."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -2841,17 +2874,34 @@
           "setup": {
             "type": "object",
             "properties": {
+              "script": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The name of a script in `assets.scripts`."
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "description": "Fixed arguments."
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat."
+              },
               "task": {
                 "type": "string",
                 "minLength": 1,
                 "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text."
               }
             },
-            "required": [
-              "task"
-            ],
             "additionalProperties": false,
-            "description": "One-time setup of an installation, run at its first enable."
+            "description": "One-time setup of an installation, run at its first enable. Needs `script`, `task` or both."
           },
           "homepage": {
             "type": "string",
@@ -4207,17 +4257,34 @@
           "setup": {
             "type": "object",
             "properties": {
+              "script": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The name of a script in `assets.scripts`."
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "description": "Fixed arguments."
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat."
+              },
               "task": {
                 "type": "string",
                 "minLength": 1,
                 "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text."
               }
             },
-            "required": [
-              "task"
-            ],
             "additionalProperties": false,
-            "description": "One-time setup of an installation, run at its first enable."
+            "description": "One-time setup of an installation, run at its first enable. Needs `script`, `task` or both."
           },
           "homepage": {
             "type": "string",

@@ -71,7 +71,13 @@ import {
   storedVersionWithContent,
   versionRuntimeOperations,
 } from "./runtime-grants";
-import { createExtensionSetupTask } from "./setup-task";
+import {
+  forgetSetupScriptRun,
+  isSetupScriptStale,
+  setupScriptsMayRun,
+  startExtensionSetup,
+  stopSetupScripts,
+} from "./setup-script";
 
 const EXTENSION_RELOAD_INTERVAL_MS = 30_000;
 
@@ -94,6 +100,7 @@ export class ExtensionLifecycleError extends Error {
 
 export function setExtensionLoopbackBaseUrl(url: string): void {
   loopbackBaseUrl = url;
+  setupScriptsMayRun();
 }
 
 export function getExtensionLoopbackBaseUrl(): string {
@@ -163,7 +170,12 @@ async function recordLifecycleRequest(
 
 export async function enableExtension(
   id: string,
-  opts: { by?: string | null; agentId?: string; deferSetupTask?: boolean } = {},
+  opts: {
+    by?: string | null;
+    agentId?: string;
+    /** `defer`: the caller starts the setup later. `no-retry`: a failed setup script stays failed. */
+    setup?: "defer" | "no-retry";
+  } = {},
 ): Promise<Extension> {
   initExtensionPostBridge();
   let record = await getExtensionById(id);
@@ -202,9 +214,10 @@ export async function enableExtension(
     await removeRegistered(id);
     throw error;
   }
-  // After the enable is stored: a failed task never fails or undoes it.
-  const setupTaskId = opts.deferSetupTask ? undefined : await createExtensionSetupTask(id);
-  return setupTaskId ? { ...enabled, setupTaskId } : enabled;
+  // After the enable is stored: a failed setup never fails or undoes it.
+  if (opts.setup === "defer") return enabled;
+  await startExtensionSetup(id, opts.setup !== "no-retry");
+  return (await getExtensionById(id)) ?? enabled;
 }
 
 /** Store the enabled state. A row that already holds it stays as it is, also its `updatedAt`. */
@@ -266,7 +279,7 @@ async function stopEnabledExtension(
     updatedBy: opts.by,
   });
   if (!disabled) throw new ExtensionLifecycleError("Extension not found", 404);
-  return disabled;
+  return await forgetSetupScriptRun(disabled);
 }
 
 /**
@@ -856,7 +869,7 @@ async function syncEnabledExtensions(extensions: Extension[]): Promise<void> {
     if (!registered && attemptedFingerprints.get(extension.id) === fingerprint) continue;
     attemptedFingerprints.set(extension.id, fingerprint);
     try {
-      await enableExtension(extension.id);
+      await enableExtension(extension.id, { setup: "no-retry" });
     } catch (error) {
       console.error(
         `[extensions] Reload failed for ${extension.name}:`,
@@ -873,7 +886,10 @@ async function pollForExtensionChanges(): Promise<void> {
     lastObservedUpdate = observedUpdate;
     await syncEnabledExtensions(extensions);
   }
-  for (const extension of extensions) await pruneExtensionRuns(extension.id);
+  for (const extension of extensions) {
+    await pruneExtensionRuns(extension.id);
+    if (isSetupScriptStale(extension.setupScript)) await startExtensionSetup(extension.id);
+  }
 }
 
 function startReloadPoll(): void {
@@ -913,7 +929,7 @@ export async function loadEnabledExtensions(): Promise<void> {
     if (!extension.enabled) continue;
     attemptedFingerprints.set(extension.id, extensionFingerprint(extension));
     try {
-      await enableExtension(extension.id, { deferSetupTask: true });
+      await enableExtension(extension.id, { setup: "defer" });
     } catch (error) {
       console.error(
         `[extensions] Load failed for ${extension.name}:`,
@@ -923,7 +939,7 @@ export async function loadEnabledExtensions(): Promise<void> {
   }
   // Only now: the `pre.task.create` hooks of every extension are registered.
   for (const extension of extensions) {
-    if (extension.enabled) await createExtensionSetupTask(extension.id);
+    if (extension.enabled) await startExtensionSetup(extension.id);
   }
   lastObservedUpdate = maxUpdatedAt(await listExtensions());
   startReloadPoll();
@@ -936,6 +952,7 @@ export async function stopExtensionRuntime(): Promise<void> {
     reloadTimer = undefined;
   }
   await pollInFlight;
+  await stopSetupScripts();
   loopbackBaseUrl = undefined;
   teardownExtensionPostBridge();
   for (const loaded of listRegistered()) await removeRegistered(loaded.record.id);

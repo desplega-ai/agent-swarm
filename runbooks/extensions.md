@@ -162,15 +162,33 @@ The catalog generator (`src/extensions/catalog-build.ts`) and install preflight 
 The JSON Schema does not contain any of these rules.
 The catalog generator and install enforce them.
 
-### Setup task
+### Setup
 
-`setup.task` names a Markdown (`.md`) prompt file of the extension. `setup` is optional and not an asset. A manifest without it keeps its content hash. `setup` is a strict object with fixed keys, not a list of steps: `task` is the only key today, and an empty `setup` or an unknown key is refused.
+`setup` is optional and not an asset. A manifest without it keeps its content hash. It is a strict object with fixed keys, not a list of steps: `script` and `task`. An empty `setup` or an unknown key is refused. The script runs first, then the Lead gets the task.
 
 ```yaml
 name: competitor-radar
 setup:
+  script:
+    name: competitor-radar-prepare
+    args: { days: 7 }
   task: prompts/setup.md
 ```
+
+#### Setup script
+
+`setup.script` names a script of `assets.scripts`, with optional fixed `args`. The first enable runs it once (`src/extensions/setup-script.ts`).
+
+- **Identity.** It runs like the other scripts of the extension (`ownScriptBinding`): as the extension, with only its runtime grants, no secrets, only while its content is unchanged since install, for at most 60 seconds. The person who enables lends it no rights. So grant the operations it needs before the enable.
+- **In the background.** The enable answers at once, with `setupScript.status: running`. `extensions.setupScript` (migration 471) holds the state: status, script run ID, lease and error.
+- **Success.** The server creates the setup task, if there is one. The script never runs again for this installation, also not after an upgrade that changes it. An upgrade that adds `setup.script` runs it when that version loads.
+- **Failure.** No setup task. The extension stays enabled. `setupScript.error` and a `lifecycle.setup-script` entry with `action: "error"` in the run log say why. Retry: enable the extension again (also when it is already enabled), or restart the API.
+- **Once.** A run claims the state with a compare-and-set and a 90 second lease, so concurrent enables and API processes start one run. A disable forgets the run in progress. A clean API stop ends the lease, and the next start runs the script again. After a crash, a start or a reload poll runs it again once the lease is over.
+- **Safe to repeat.** A crash can come after the script did its work and before the server stored the result. Then it runs twice, so write it so that a second run does no harm.
+
+#### Setup task
+
+`setup.task` names a Markdown (`.md`) prompt file of the extension.
 
 The first time the extension is enabled, the Lead gets one task with that prompt (`src/extensions/setup-task.ts`). No hook and no runtime grant are needed. Install and activation refuse an empty prompt and one that holds text that looks like a secret.
 
@@ -720,6 +738,8 @@ Do not put the variable name or the host in extension config: config is lead-wri
 Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 
 #### Image rollback
+
+An image from before migration 471 does not know `setup.script`. Its strict manifest schema refuses the key (`Unrecognized key: "script"`): an install fails with that error, and it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup.script`.
 
 An image from before migration 470 does not know `setup`. Its strict manifest schema refuses the field, so it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup`.
 

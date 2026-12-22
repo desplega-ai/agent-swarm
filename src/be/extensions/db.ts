@@ -52,6 +52,7 @@ function rowToExtension(row: ExtensionRow): Extension {
     agentId: row.agentId ?? null,
     createdByAgentId: row.createdByAgentId ?? null,
     source: ExtensionSourceSchema.parse(row.source),
+    setupScript: row.setupScript ? JSON.parse(row.setupScript) : null,
   } as Extension;
 }
 
