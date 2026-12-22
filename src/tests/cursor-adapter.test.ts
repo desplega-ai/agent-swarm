@@ -678,6 +678,6 @@ describe("CursorAdapter sessions", () => {
     sdk.script = [{ messages: [], result: "ok" }];
     const session = await new CursorAdapter().createSession(await sessionConfig({ model: "" }));
     await session.waitForCompletion();
-    expect((sdk.created[0] as { model: { id: string } }).model.id).toBe("claude-sonnet-5-5");
+    expect((sdk.created[0] as { model: { id: string } }).model.id).toBe("claude-sonnet-5-6");
   });
 });
