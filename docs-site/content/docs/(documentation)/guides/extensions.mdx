@@ -336,6 +336,10 @@ A `pre` handler is the exception, so a gate never auto-disables itself into lett
 For a legacy installation the row is a record only, and the handler's result applies.
 A denial is an HTTP 401 or 403 answer, a `SwarmToolError` with code `permission` or `not_exposed`, or a tool refusal that carries `code: "forbidden"`.
 
+The Lead gets one task to repair the extension when the swarm denies an operation in a run, and one when the extension becomes `auto-disabled`.
+Each version gets at most one task for each of the two reasons.
+A denied run of a legacy installation creates no task.
+
 ## Runtime grants
 
 An administrator can grant runtime operations to one stored version of an installed extension: the active version, or another version before you activate it.

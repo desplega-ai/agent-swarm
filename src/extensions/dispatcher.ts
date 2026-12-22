@@ -16,6 +16,7 @@ import {
   principalAssetOwner,
   revokeExtensionCredentials,
 } from "./principal";
+import { requestRuntimeRepair } from "./repair-task";
 import { extensionHasTaskContentGrant, reduceTaskEventPayload } from "./task-content";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
@@ -456,6 +457,12 @@ async function markFailure(
     loaded.record = next;
     if (next.status === "auto-disabled") {
       unregister(next.id);
+      requestRuntimeRepair({
+        extension: next,
+        reason: "auto-disabled",
+        event,
+        isGate: loaded.handlers.some((handler) => handler.event.startsWith("pre.")),
+      });
       // Its scheduled and workflow script runs stop acting too, as on a disable.
       await revokeExtensionCredentials(next.id);
       await loaded.dispose();
@@ -572,6 +579,16 @@ async function runHandler(
     return { ok: false };
   } finally {
     if (timeout) clearTimeout(timeout);
+    // A legacy installation's denial stays a record only.
+    if (denials.size > 0 && isPrincipalMode(loaded)) {
+      requestRuntimeRepair({
+        extension: loaded.record,
+        reason: "denied",
+        event,
+        isGate: event.startsWith("pre."),
+        deniedOperations: denials,
+      });
+    }
   }
 }
 

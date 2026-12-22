@@ -19,7 +19,9 @@ import { pointLayaAtMock, triggerWorkflow, waitForRun } from "./workflow-helpers
  * - a gate that throws after the denial fails open for that event, and counts nothing either;
  * - a hook that ignores the denial fails its run, and five such runs auto-disable it;
  * - a gate that hangs after the denial times out, and five timeouts auto-disable it too;
- * - the denials leave a permission audit row that names the extension and its version.
+ * - the denials leave a permission audit row that names the extension and its version;
+ * - the Lead gets one task for the denied runs and one for the auto-disable, also when both
+ *   happen again on the same version.
  * After an admin grants `db-query` to that version, the same call works. Its own KV state
  * needs no grant, each state call writes one audit row, and no other worker can write that
  * namespace. A package's scheduled script and its workflow script node run as the extension
@@ -272,6 +274,39 @@ function auditRows(
   );
 }
 
+/** The Lead tasks that ask to repair a running extension. They never hold its code or its errors. */
+async function expectRepairTasks(
+  ctx: ScenarioContext,
+  id: string,
+  leadId: string,
+  wanted: readonly string[],
+  label: string,
+): Promise<void> {
+  const rows = () =>
+    ctx.db.query<{ task: string; agentId: string }>(
+      sql`SELECT task, "agentId" FROM agent_tasks
+          WHERE "taskType" = 'extension-repair' AND task LIKE ${`%${id}%`}`,
+    );
+  await pollUntil(() => rows().length >= wanted.length, 10_000, 100);
+  const tasks = rows();
+  expect(
+    tasks.length === wanted.length &&
+      wanted.every((text) => tasks.filter((row) => row.task.includes(text)).length === 1) &&
+      tasks.every(
+        (row) =>
+          row.agentId === leadId &&
+          row.task.includes("active version 1") &&
+          row.task.includes("may pass unchecked") &&
+          row.task.includes(`GET /api/extensions/${id}/runs`) &&
+          !row.task.includes("check failed"),
+      ),
+    `${label}: ${JSON.stringify(tasks)}`,
+  );
+}
+
+const DENIED_TASK = "denied `db-query` in a run for the event `pre.tool.call`";
+const DISABLED_TASK = "The swarm disabled the extension";
+
 /** The audit writer flushes in batches: wait for a row. */
 async function waitForAudit(
   db: ScenarioContext["db"],
@@ -306,6 +341,7 @@ async function installInline(ctx: ScenarioContext, body: Json) {
 }
 
 async function newInstall(ctx: ScenarioContext, mark: string) {
+  const leadId = await getLead(ctx);
   const name = `e2e-principal-${mark}`;
   const installed = await installInline(ctx, {
     manifest: manifest(name, "1.0.0"),
@@ -351,6 +387,7 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
     `gate runs: ${JSON.stringify(gateRuns)}`,
   );
   await waitForAudit(ctx.db, `${id}@1`, "db-query", "deny");
+  await expectRepairTasks(ctx, id, leadId, [DENIED_TASK], "six denied runs");
 
   // ---------------------------------------------------------------- no grant: a throwing gate counts nothing
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -381,6 +418,8 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
     record.status === "auto-disabled" && record.consecutiveFailures === 5,
     `five denied runs did not auto-disable: ${JSON.stringify(record)}`,
   );
+  const repairs = [DENIED_TASK, DISABLED_TASK];
+  await expectRepairTasks(ctx, id, leadId, repairs, "the auto-disable");
   expect(
     (await runs(ctx.api, id)).some(
       (row) =>
@@ -418,6 +457,7 @@ async function newInstall(ctx: ScenarioContext, mark: string) {
       hung.every((row) => !String(row.message).includes("counts toward no auto-disable")),
     `timeout rows: ${JSON.stringify(hung)}`,
   );
+  await expectRepairTasks(ctx, id, leadId, repairs, "the second auto-disable of version 1");
 
   // ---------------------------------------------------------------- an admin grant makes it work
   const admin = await adminToken(ctx.api, `Principal admin ${ctx.nonce}`);

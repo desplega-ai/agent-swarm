@@ -46,7 +46,6 @@ import {
   getExtensionCatalog,
 } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
-import { createHeldUpgradeTask } from "../extensions/held-upgrade-task";
 import { ExtensionIdentityConflictError } from "../extensions/identity";
 import {
   activateVersionWithGrants,
@@ -67,6 +66,7 @@ import {
   getRegistryExtensionVersion,
   listRegistryExtensions,
 } from "../extensions/registry-client";
+import { createHeldUpgradeTask } from "../extensions/repair-task";
 import {
   activeRuntimeGrants,
   changeRuntimeGrants,
