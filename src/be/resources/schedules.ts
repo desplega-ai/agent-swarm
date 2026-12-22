@@ -101,8 +101,6 @@ function updateGates(
           "schedule.target.update.any",
           `Schedule "${existing.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName, scriptArgs or params.`,
           {
-            // MCP cannot change params.
-            toolMessage: `Schedule "${existing.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
             restricted,
           },
         ),

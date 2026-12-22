@@ -41,7 +41,7 @@ export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
     ...(manifest.assets.hooks === undefined ? [] : [manifest.assets.hooks]),
     ...(manifest.assets.scripts ?? []).map((script) => script.file),
     ...(manifest.assets.workflows ?? []).map((workflow) => workflow.file),
-    ...new Set(prompts),
+    ...new Set([...prompts, ...(manifest.setup === undefined ? [] : [manifest.setup.task])]),
     ...(manifest.assets.apps ?? []).map((app) => app.file),
   ];
 }
