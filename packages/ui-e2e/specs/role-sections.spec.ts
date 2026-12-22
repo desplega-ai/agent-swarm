@@ -234,7 +234,7 @@ async function openOnboarding(
 ) {
   await page.route("**/api/onboarding", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const data = await response.json();
     Object.assign(data.state, {
       completedAt: null,
@@ -250,7 +250,7 @@ async function openOnboarding(
 /** whoami as an older API sends it: no grants. */
 async function whoamiWithoutGrants(page: Page) {
   await page.route("**/api/whoami", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const body = (await response.json()) as Record<string, unknown>;
     await route.fulfill({ response, json: { ...body, grants: undefined } });
   });
@@ -1025,7 +1025,7 @@ test.describe("role sections @local", () => {
     });
     // What the API serves for a role stored with only Debug: Manage, no page.
     await page.route("**/api/rbac/roles", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { roles: (Role & { sections: string[] })[] };
       for (const entry of body.roles) if (entry.id === role.id) entry.sections = [];
       await route.fulfill({ response, json: body });
@@ -1270,7 +1270,7 @@ test.describe("role sections @local", () => {
       await route.fulfill({ response, json: { ...body, agent_fs: { ...body.agent_fs, comb } } });
     });
     await page.route("**/api/whoami", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { grants?: Record<string, unknown> };
       const { sections: _sections, ...grants } = body.grants ?? {};
       await route.fulfill({ response, json: { ...body, grants } });

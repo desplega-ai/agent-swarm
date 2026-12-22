@@ -48,7 +48,7 @@ const definition = {
 async function stubAgentFs(page: Page, apiUrl: string, baseURL: string) {
   const agentFs = `${baseURL}/e2e-agent-fs`;
   await page.route(`${apiUrl}/status`, async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const body = await response.json();
     body.agent_fs = {
       ...(body.agent_fs ?? {}),

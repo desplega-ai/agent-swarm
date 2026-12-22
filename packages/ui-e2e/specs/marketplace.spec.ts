@@ -61,7 +61,7 @@ async function patchListRow(page: Page, name: string, change: (row: Row) => Row 
   await page.unroute(/\/api\/extensions$/);
   await page.route(/\/api\/extensions$/, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const body = (await response.json()) as { extensions: Row[] };
     body.extensions = body.extensions.flatMap((row) => {
       if (row.name !== name) return [row];
@@ -591,7 +591,7 @@ test("a failed refresh offers a retry, and no second install", async ({ page, ap
       if (details === "down") {
         return route.fulfill({ status: 503, json: { error: "unavailable" } });
       }
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as Detail;
       await route.fulfill({
         response,
@@ -733,7 +733,7 @@ test("an update keeps an extension off, and needs the list of its permissions", 
     // The server now has versions that this dashboard does not know. It cannot list their
     // permissions, so it neither updates nor installs them.
     await page.route(/\/api\/extensions\/catalog$/, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { extensions: { version: string }[] };
       for (const item of body.extensions) item.version = "9.9.9";
       await route.fulfill({ response, json: body });

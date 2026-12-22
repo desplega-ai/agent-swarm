@@ -195,7 +195,7 @@ async function manifestReads(
   await page.route("**/version.json*", async (route) => {
     const n = reads++;
     const buildId = answers[n] ?? null;
-    const response = buildId ? null : await route.fetch();
+    const response = buildId ? null : await route.fetch({ maxRetries: 2 });
     await hold[n];
     await (response
       ? route.fulfill({ response })
