@@ -55,6 +55,8 @@ name owned by another agent (or by an operator) does not transfer ownership.
 `changedByAgentId`. GET and `extension-list` expose the creator. The separate
 `agentId` is the `ext:<name>` agent of a legacy installation (see [Identity modes](#identity-modes)), not its owner.
 
+The Lead prompt lists the extensions that are on, one short line each (`system.agent.lead.installed_extensions`, without the built-in groups). While a newer version is staged, or after a rollback, the line holds only the name: nobody approved the text of a staged version. The worker reads them again for each task. An operator override with an empty body switches the list off.
+
 A new install has `enabled=false` and `status=disabled`. It has no runtime agent:
 it runs as the extension itself. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.
@@ -475,7 +477,7 @@ The `extension-install` MCP tool exposes the same fields.
 
 | Refusal | Answer |
 |---|---|
-| Any agent (a lead too, also through the `extension-install` tool or a script), a page session, or the operator key with RBAC on | 403 `registry_install_requires_admin`, with the link `<APP_URL>/marketplace/<name>` for an admin |
+| Any agent (a lead too, also through the `extension-install` tool or a script), a page session, or the operator key with RBAC on and no picked admin | 403 `registry_install_requires_admin`, with the link `<APP_URL>/marketplace/<name>` for an admin |
 | A user without the admin role | 403 from RBAC admission, before the route reads the body, so without the link |
 | The name of a catalog or built-in extension | 409 `registry_name_reserved` |
 | The content has another hash than `contentHash`, or than the hash that the registry declares | 409 `registry_content_mismatch` |
@@ -827,7 +829,7 @@ The grantable operations are in `packages/extensions/src/runtime-operations.ts`:
 `GET` is readable like the other extension routes.
 `PUT` and `DELETE` need the `extension.grant` permission (`admin-user` rule in `src/rbac/legacy-policy.ts`):
 
-- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`.
+- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`. A dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`), on every extension route, when that user is an active admin. With RBAC off, any active picked user is recorded. The header is ignored with an `X-Agent-ID` and in a page session. The permission audit then names the user, with the reason `operator key, acting as this user`. Anyone who holds the operator key can send this header, as they can already mint a token of that user.
 - With RBAC off, the operator key and dashboard users may change grants, so swarms without user accounts keep working.
 - Agents get 403 in both modes, Leads and extension agents too.
 

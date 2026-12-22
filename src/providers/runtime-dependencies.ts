@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { ProviderName } from "../types";
+import { grokRoute } from "../utils/credentials";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ProviderSessionConfig } from "./types";
 
@@ -116,6 +117,10 @@ export async function validateProviderDependencies(
     case "fx":
     case "vibe":
     case "acp": {
+      // A Grok Build plan runs on the bundled @cursor/sdk, not on the CLI.
+      if (provider === "grok" && grokRoute(config.model, env).keyVar === "GROK_BUILD_API_KEY") {
+        return;
+      }
       const { resolveAcpTarget, grokTargetProfile, fxTargetProfile, vibeTargetProfile } =
         await import("./acp-targets");
       const target =

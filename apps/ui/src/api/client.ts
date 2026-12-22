@@ -1466,6 +1466,26 @@ class ApiClient {
     return res.json();
   }
 
+  /** Start a Grok Build browser sign-in. The API waits for the approval and saves the key. */
+  async startGrokBuildAuth(): Promise<import("./types").GrokBuildAuthStartResponse> {
+    const url = `${this.getBaseUrl()}/api/grok-build/auth`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders(), body: "{}" });
+    return credentialResponse(res, "Could not start the Grok sign-in");
+  }
+
+  async fetchGrokBuildAuth(flowId: string): Promise<import("./types").GrokBuildAuthStatusResponse> {
+    const url = `${this.getBaseUrl()}/api/grok-build/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    return credentialResponse(res, "Could not check the Grok sign-in");
+  }
+
+  /** `cancelled` is false when the sign-in had already ended or its key was being saved. */
+  async cancelGrokBuildAuth(flowId: string): Promise<{ cancelled: boolean }> {
+    const url = `${this.getBaseUrl()}/api/grok-build/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return credentialResponse(res, "Could not cancel the Grok sign-in");
+  }
+
   /** The stored Antigravity Google accounts (`antigravity_oauth_<n>` slots), sorted by slot. */
   async fetchAntigravityAccounts(): Promise<import("./types").AntigravityAccountsResponse> {
     const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts`;

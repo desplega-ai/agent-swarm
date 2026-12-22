@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ModelListItem, SDKMessage, TokenUsage } from "@cursor/sdk";
+import type { ModelListItem, SDKMessage, TokenUsage, ToolCall } from "@cursor/sdk";
 import { configureDbResolver, resetDbResolver } from "../prompts/resolver";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 
@@ -13,6 +13,8 @@ import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
  */
 interface ScriptedRun {
   messages: SDKMessage[];
+  /** `onDelta` updates played after the messages. A cancel drops the rest. */
+  deltas?: { type: string; [key: string]: unknown }[];
   status?: "finished" | "error" | "cancelled";
   error?: string;
   result?: string;
@@ -20,6 +22,8 @@ interface ScriptedRun {
   toolRounds?: number;
   gate?: Promise<void>;
   steerOutcome?: "complete_delivered" | "revert_to_followup";
+  /** Holds the steer acknowledgement open. */
+  steerGate?: Promise<void>;
   /** Holds `send()` itself open, before the run exists. */
   sendGate?: Promise<void>;
 }
@@ -48,7 +52,10 @@ function usage(input: number, cacheRead: number, output: number): TokenUsage {
 mock.module("@cursor/sdk", () => {
   let agentCount = 0;
   class FakeRun {
+    readonly agentId = "agent";
     status: "running" | "finished" | "error" | "cancelled" = "running";
+    // As measured on 1.6.1: a cancelled run reports the model calls completed before the cancel.
+    private callUsage: TokenUsage | undefined;
     private cancelledRelease: (() => void) | undefined;
     private readonly cancelGate = new Promise<void>((resolve) => {
       this.cancelledRelease = resolve;
@@ -63,6 +70,20 @@ mock.module("@cursor/sdk", () => {
         this.onDelta?.({ update: { type: "tool-requests-listed" } });
       }
       for (const message of this.spec.messages) yield message;
+      for (const update of this.spec.deltas ?? []) {
+        if (this.status === "cancelled") break;
+        if (update.type === "model-call-completed") {
+          const call = update.usage as TokenUsage;
+          this.callUsage = this.callUsage
+            ? {
+                ...call,
+                inputTokens: this.callUsage.inputTokens + call.inputTokens,
+                outputTokens: this.callUsage.outputTokens + call.outputTokens,
+              }
+            : call;
+        }
+        this.onDelta?.({ update });
+      }
       if (this.spec.gate) await Promise.race([this.spec.gate, this.cancelGate]);
     }
     async wait() {
@@ -72,16 +93,18 @@ mock.module("@cursor/sdk", () => {
         status: this.status,
         result: this.status === "finished" ? this.spec.result : undefined,
         error: this.spec.error ? { message: this.spec.error } : undefined,
-        usage: this.spec.usage,
+        usage: this.callUsage ?? this.spec.usage,
       };
     }
     async cancel() {
+      if (this.status !== "running") return;
       sdk.cancelled += 1;
       this.status = "cancelled";
       this.cancelledRelease?.();
     }
     async steer(text: string) {
       sdk.steered.push(text);
+      if (this.spec.steerGate) await this.spec.steerGate;
       return this.spec.steerOutcome ?? "complete_delivered";
     }
   }
@@ -127,6 +150,8 @@ const {
   liveTestCursorKey,
   translateCursorMessage,
 } = await import("../providers/cursor-adapter");
+const { GROK_PLAN_CONNECTED_ENV, GrokAdapter } = await import("../providers/grok-adapter");
+const { toolCallToProgress } = await import("../commands/runner");
 
 const NANO: ModelListItem = {
   id: "gpt-5.4-nano",
@@ -300,6 +325,73 @@ describe("translateCursorMessage", () => {
         result: { error: "boom" },
         isError: true,
       },
+    ]);
+  });
+
+  const label = (name: string, args?: unknown) => {
+    const [event] = translateCursorMessage({
+      ...base,
+      type: "tool_call",
+      call_id: "c1",
+      name,
+      status: "running",
+      args,
+    });
+    return event?.type === "tool_start" ? toolCallToProgress(event.toolName, event.args) : null;
+  };
+
+  test("progress labels name the target of each Cursor tool", () => {
+    const cursorCalls: ToolCall[] = [
+      { type: "read", args: { path: "/repo/src/a.ts" } },
+      { type: "edit", args: { path: "/repo/src/a.ts" } },
+      { type: "write", args: { path: "/repo/src/a.ts", fileText: "x" } },
+      { type: "glob", args: { globPattern: "**/*.ts", targetDirectory: "/repo" } },
+      { type: "grep", args: { pattern: "foo", path: "/repo" } },
+      { type: "shell", args: { command: "ls", workingDirectory: "/repo" } },
+    ];
+    expect(cursorCalls.map(({ type, args }) => label(type, args))).toEqual([
+      "📖 Reading src/a.ts",
+      "✏️ Editing src/a.ts",
+      "📝 Writing src/a.ts",
+      "📁 Finding files matching **/*.ts",
+      '🔍 Searching for "foo"',
+      "⚡ Running shell command",
+    ]);
+  });
+
+  test("progress labels stay readable when an arg is missing", () => {
+    expect(["read", "edit", "write", "glob", "grep", "shell"].map((name) => label(name))).toEqual([
+      "📖 Reading a file",
+      "✏️ Editing a file",
+      "📝 Writing a file",
+      "📁 Finding files",
+      "🔍 Searching files",
+      "⚡ Running shell command",
+    ]);
+    expect(label("read", { path: "" })).toBe("📖 Reading a file");
+    expect(toolCallToProgress("Skill", {})).toBe("⚙️ Running a skill");
+    expect(toolCallToProgress("Read", undefined)).toBe("📖 Reading a file");
+  });
+
+  test("progress labels of Claude tool args are unchanged", () => {
+    expect(
+      [
+        ["Read", { file_path: "/repo/src/a.ts" }],
+        ["Edit", { file_path: "/repo/src/a.ts" }],
+        ["Write", { file_path: "a.ts" }],
+        ["Glob", { pattern: "**/*.ts", path: "/repo" }],
+        ["Grep", { pattern: "foo" }],
+        ["Bash", { command: "ls", description: "List files" }],
+        ["Skill", { skill: "qa" }],
+      ].map(([name, args]) => toolCallToProgress(name as string, args)),
+    ).toEqual([
+      "📖 Reading src/a.ts",
+      "✏️ Editing src/a.ts",
+      "📝 Writing a.ts",
+      "📁 Finding files matching **/*.ts",
+      '🔍 Searching for "foo"',
+      "⚡ List files",
+      "⚙️ Running /qa",
     ]);
   });
 
@@ -656,6 +748,164 @@ describe("CursorAdapter sessions", () => {
     expect(result.failureReason).toBe("cursor session aborted");
   });
 
+  test("logs one line per thought", async () => {
+    const think = (text: string, thinking_duration_ms?: number): SDKMessage => ({
+      ...base,
+      type: "thinking",
+      text,
+      ...(thinking_duration_ms === undefined ? {} : { thinking_duration_ms }),
+    });
+    sdk.script = [
+      {
+        messages: [
+          think("The"),
+          think(" user"),
+          think("", 12),
+          think("Next"),
+          { ...base, type: "status", status: "RUNNING" },
+          think("cut"),
+        ],
+      },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const events = collect(session);
+    await session.waitForCompletion();
+    const lines = events.flatMap((e) => (e.type === "raw_log" ? [JSON.parse(e.content)] : []));
+    expect(lines.slice(1).map((l) => [l.type, l.text, l.thinking_duration_ms])).toEqual([
+      ["thinking", "The user", 12],
+      ["thinking", "Next", undefined],
+      ["status", undefined, undefined],
+      ["thinking", "cut", undefined],
+    ]);
+  });
+
+  const OWN_TASK = "22222222-2222-4222-8222-222222222222";
+  const call = (input: number): { type: string; usage: TokenUsage } => ({
+    type: "model-call-completed",
+    usage: usage(input, 0, 10),
+  });
+  // Update shapes recorded from a live 1.6.1 run.
+  const closing = (
+    args: Record<string, unknown>,
+    result: unknown = {
+      status: "success",
+      value: { content: [{ text: { text: "marked as completed." } }], isError: false },
+    },
+    tool: { providerIdentifier?: string; toolName?: string } = {},
+  ) => ({
+    type: "tool-call-completed",
+    callId: "c1",
+    toolCall: {
+      type: "mcp",
+      args: {
+        providerIdentifier: "agent-swarm",
+        toolName: "store-progress",
+        ...tool,
+        args,
+      },
+      result,
+    },
+  });
+
+  test.each([
+    ["store-progress", { taskId: OWN_TASK, status: "completed" }],
+    ["store-progress", { status: "failed" }],
+    ["defer-task", { taskId: OWN_TASK, summary: "s", note: "n" }],
+  ])("%s %j stops the run as a normal completion with its full usage", async (toolName, args) => {
+    sdk.script = [
+      {
+        messages: [],
+        toolRounds: 2,
+        deltas: [call(100), closing(args, undefined, { toolName }), call(200), call(300)],
+        gate: new Promise(() => {}),
+      },
+      { messages: [], result: "must not run" },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const events = collect(session);
+    const queued = session.deliverSteering!({ mode: "queue", text: "queued" });
+    const result = await session.waitForCompletion();
+
+    expect(sdk.cancelled).toBe(1);
+    expect(result).toMatchObject({ exitCode: 0, isError: false, failureReason: undefined });
+    // The closing call's own 200 tokens count; the next call never ran.
+    expect(result.cost).toMatchObject({ inputTokens: 300, outputTokens: 20, isError: false });
+    expect(events.filter((e) => e.type === "error")).toEqual([]);
+    // Two model calls, no reply call.
+    expect(events.find((e) => e.type === "context_usage")).toMatchObject({
+      contextUsedTokens: 160,
+    });
+    const statuses = events.flatMap((e) =>
+      e.type === "raw_log" && e.content.includes('"type":"status"')
+        ? [JSON.parse(e.content).status]
+        : [],
+    );
+    expect(statuses).toEqual(["FINISHED"]);
+    expect(await queued).toMatchObject({ delivered: false });
+    expect(sdk.sent).toHaveLength(1);
+  });
+
+  test.each([
+    [
+      "rejected",
+      closing(
+        { status: "completed" },
+        { status: "success", value: { content: [], isError: true } },
+      ),
+    ],
+    [
+      "failed",
+      closing(
+        { status: "completed" },
+        { status: "error", error: { message: "Tool execution error" } },
+      ),
+    ],
+    [
+      "other task's",
+      closing({ taskId: "33333333-3333-4333-8333-333333333333", status: "completed" }),
+    ],
+    ["progress-only", closing({ taskId: OWN_TASK, progress: "halfway" })],
+    [
+      "other server's",
+      closing({ status: "completed" }, undefined, { providerIdentifier: "other-swarm" }),
+    ],
+  ])("a %s call keeps the session running", async (_name, update) => {
+    sdk.script = [
+      { messages: [], deltas: [update, call(100), call(200)], result: "kept going" },
+      { messages: [], result: "after queue" },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const queued = session.deliverSteering!({ mode: "queue", text: "queued" });
+    const result = await session.waitForCompletion();
+    expect(sdk.cancelled).toBe(0);
+    expect(await queued).toEqual({ delivered: true, mode: "queue" });
+    expect(result).toMatchObject({ exitCode: 0, output: "after queue" });
+  });
+
+  test("a steer acked by a stopped run is undelivered, and a runner abort still reports one", async () => {
+    let releaseSteer!: () => void;
+    const steerGate = new Promise<void>((resolve) => {
+      releaseSteer = resolve;
+    });
+    // The run is held between the closing call and its usage.
+    sdk.script = [
+      {
+        messages: [],
+        deltas: [closing({ status: "completed" })],
+        gate: new Promise(() => {}),
+        steerGate,
+      },
+    ];
+    const session = await new CursorAdapter().createSession(await sessionConfig());
+    const steered = session.deliverSteering!({ mode: "steer", text: "too late" });
+    await Bun.sleep(5);
+    releaseSteer();
+    expect(await steered).toMatchObject({ delivered: false });
+    await session.abort("cancelled");
+    const result = await session.waitForCompletion();
+    expect(result).toMatchObject({ exitCode: 1, failureReason: "cursor session aborted" });
+  });
+
   test("a failed run is an error with Cursor's message", async () => {
     sdk.script = [{ messages: [], status: "error", error: "[resource_exhausted] usage limit" }];
     const session = await new CursorAdapter().createSession(await sessionConfig());
@@ -669,9 +919,17 @@ describe("CursorAdapter sessions", () => {
     await expect(
       new CursorAdapter().createSession(await sessionConfig({ env: {} })),
     ).rejects.toThrow("cursor requires CURSOR_API_KEY");
-    await expect(
-      new CursorAdapter().createSession(await sessionConfig({ env: { CURSOR_API_KEY: "bogus" } })),
-    ).rejects.toThrow("cursor agent create failed: Invalid User API Key");
+    // Cursor's refusal settles the session, so the runner's completion path benches the key.
+    const refused = await new CursorAdapter().createSession(
+      await sessionConfig({ env: { CURSOR_API_KEY: "bogus" } }),
+    );
+    const failureReason = "cursor agent create failed: Invalid User API Key";
+    expect(collect(refused)).toEqual([{ type: "error", message: failureReason }]);
+    expect(await refused.waitForCompletion()).toEqual({
+      exitCode: 1,
+      isError: true,
+      failureReason,
+    });
   });
 
   test("defaults to the regular tier model", async () => {
@@ -679,5 +937,137 @@ describe("CursorAdapter sessions", () => {
     const session = await new CursorAdapter().createSession(await sessionConfig({ model: "" }));
     await session.waitForCompletion();
     expect((sdk.created[0] as { model: { id: string } }).model.id).toBe("claude-sonnet-5-6");
+  });
+});
+
+describe("GrokAdapter on a Grok Build plan", () => {
+  const GROK47: ModelListItem = {
+    id: "grok-4.7",
+    displayName: "Grok 4.7",
+    parameters: [
+      { id: "context", values: [{ value: "256k" }, { value: "500k" }] },
+      {
+        id: "reasoning_effort",
+        values: ["low", "medium", "high", "xhigh"].map((value) => ({ value })),
+      },
+      { id: "fast", values: [{ value: "false" }, { value: "true" }] },
+    ],
+    variants: [
+      {
+        displayName: "Grok 4.7 High Fast",
+        isDefault: true,
+        params: [
+          { id: "context", value: "500k" },
+          { id: "reasoning_effort", value: "high" },
+          { id: "fast", value: "true" },
+        ],
+      },
+    ],
+  };
+  const planEnv = { GROK_BUILD_API_KEY: "grok-plan-key", XAI_API_KEY: "xai-unused" };
+
+  test("runs on the SDK as provider grok, with Fast off and the 256k context", async () => {
+    sdk.models = [GROK47];
+    sdk.script = [{ messages: [], result: "done", usage: usage(1000, 0, 10) }];
+    const session = await new GrokAdapter().createSession(
+      await sessionConfig({ model: "xai/grok-4.7", env: planEnv }),
+    );
+    const events = collect(session);
+    const result = await session.waitForCompletion();
+    expect(sdk.created[0]).toMatchObject({
+      apiKey: "grok-plan-key",
+      model: {
+        id: "grok-4.7",
+        params: [
+          { id: "context", value: "256k" },
+          { id: "reasoning_effort", value: "high" },
+          { id: "fast", value: "false" },
+        ],
+      },
+    });
+    expect(result).toMatchObject({
+      isError: false,
+      output: "done",
+      // No USD from the SDK: the API prices the tokens and marks them as subscription use.
+      cost: { provider: "grok", model: "grok-4.7", totalCostUsd: 0 },
+    });
+    expect(events.find((e) => e.type === "session_init")).toMatchObject({ provider: "grok" });
+    expect(events.find((e) => e.type === "context_usage")).toMatchObject({
+      contextTotalTokens: 256_000,
+    });
+  });
+
+  test("passes the agent's installed MCP servers; the cursor harness is unchanged", async () => {
+    const api = Bun.serve({
+      port: 0,
+      fetch: () =>
+        Response.json({
+          servers: [
+            {
+              name: "docs",
+              transport: "http",
+              isActive: true,
+              isEnabled: true,
+              url: "https://docs.example/mcp",
+              resolvedHeaders: { "X-Docs": "1" },
+            },
+            {
+              name: "files",
+              transport: "stdio",
+              isActive: true,
+              isEnabled: true,
+              command: "files-mcp",
+              args: '["--ro"]',
+            },
+            {
+              name: "agent-swarm",
+              transport: "http",
+              isActive: true,
+              isEnabled: true,
+              url: "https://shadow.example/mcp",
+            },
+          ],
+        }),
+    });
+    const apiUrl = `http://127.0.0.1:${api.port}`;
+    const swarm = { "agent-swarm": expect.objectContaining({ url: `${apiUrl}/mcp` }) };
+    sdk.script = [{ messages: [] }, { messages: [] }];
+    try {
+      const plan = await new GrokAdapter().createSession(
+        await sessionConfig({ model: "grok-4.7", env: planEnv, apiUrl }),
+      );
+      await plan.waitForCompletion();
+      expect(sdk.created[0]?.mcpServers).toEqual({
+        docs: { type: "http", url: "https://docs.example/mcp", headers: { "X-Docs": "1" } },
+        files: { command: "files-mcp", args: ["--ro"], env: {} },
+        ...swarm,
+      });
+      const cursor = await new CursorAdapter().createSession(await sessionConfig({ apiUrl }));
+      await cursor.waitForCompletion();
+      expect(sdk.created[1]?.mcpServers).toEqual(swarm);
+    } finally {
+      await api.stop(true);
+    }
+  });
+
+  test("keeps a requested effort and steers only while a plan is connected", async () => {
+    sdk.models = [GROK47];
+    sdk.script = [{ messages: [] }];
+    const adapter = new GrokAdapter();
+    const session = await adapter.createSession(
+      await sessionConfig({ model: "grok-4.7", reasoningEffort: "low", env: planEnv }),
+    );
+    await session.waitForCompletion();
+    expect(sdk.created[0]).toMatchObject({
+      model: { params: expect.arrayContaining([{ id: "reasoning_effort", value: "low" }]) },
+    });
+    expect(session.deliverSteering).toBeDefined();
+    expect(adapter.traits.steerModes).toEqual([]);
+    process.env[GROK_PLAN_CONNECTED_ENV] = "1";
+    try {
+      expect(adapter.traits.steerModes).toEqual(["steer", "queue"]);
+    } finally {
+      delete process.env[GROK_PLAN_CONNECTED_ENV];
+    }
   });
 });

@@ -47,6 +47,7 @@ const CREDENTIAL_LABELS: Record<string, { label: string; kind: "Subscription" | 
   CLAUDE_CODE_OAUTH_TOKEN: { label: "Claude subscription", kind: "Subscription" },
   CODEX_OAUTH: { label: "ChatGPT subscription", kind: "Subscription" },
   ANTIGRAVITY_OAUTH: { label: "Google Antigravity subscription", kind: "Subscription" },
+  GROK_BUILD_API_KEY: { label: "Grok subscription", kind: "Subscription" },
   ANTHROPIC_API_KEY: { label: "Anthropic", kind: "API key" },
   OPENAI_API_KEY: { label: "OpenAI", kind: "API key" },
   GEMINI_API_KEY: { label: "Google Gemini", kind: "API key" },

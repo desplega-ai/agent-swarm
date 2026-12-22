@@ -769,10 +769,10 @@ test("an admin installs and updates a registry extension, exactly as its page sh
   const registry = await startRegistry(admin.api);
   try {
     await removeIfInstalled(api, PROBE);
-    // The operator key is not an admin when RBAC is on: the dialog says so before the install.
+    // An operator-key tab acts as the user picked in it: the dialog says so before the install.
     await operatorPage.goto(`/marketplace/${PROBE}`);
     await operatorPage.getByRole("button", { name: "Install", exact: true }).click();
-    await expect(operatorPage.getByRole("dialog")).toContainText("sign in as an admin");
+    await expect(operatorPage.getByRole("dialog")).toContainText("You use the operator key as");
 
     const page = await admin.open();
     await removeIfInstalled(api, "task-digest");

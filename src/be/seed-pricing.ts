@@ -122,6 +122,18 @@ const CURSOR_FIRST_PARTY_PRICING: Record<string, ModelsDevCostBlock> = {
   "composer-2": { input: 3, output: 15, cache_read: 0.5 },
 };
 
+/**
+ * Composer on a Grok Build plan (the grok harness), which sends `fast=false`:
+ * the standard rate, verified 2026-12-22 on
+ * https://docs.grok.com/build/agents-window/models-and-pricing. The Grok models
+ * it serves cost the xAI API rates seeded from models.dev.
+ */
+const GROK_BUILD_COMPOSER_PRICING: ModelsDevCostBlock = {
+  input: 0.5,
+  output: 2.5,
+  cache_read: 0.2,
+};
+
 export interface PricingSeedRow {
   provider: PricingProvider;
   model: string;
@@ -420,9 +432,14 @@ export function buildModelsDevSeedRows(cache: ModelsDevCache): PricingSeedRow[] 
 /** Build the exact provider rows inserted by the boot-time pricing seeder. */
 export function buildPricingSeedRows(cache: ModelsDevCache | null): PricingSeedRow[] {
   const modelsdevRows = cache ? buildModelsDevSeedRows(cache) : [];
-  const cursorRows = Object.entries(CURSOR_FIRST_PARTY_PRICING).flatMap(([model, cost]) =>
-    projectCostBlock("cursor", model, cost, { anthropicBilled: false }),
-  );
+  const cursorRows = [
+    ...Object.entries(CURSOR_FIRST_PARTY_PRICING).flatMap(([model, cost]) =>
+      projectCostBlock("cursor", model, cost, { anthropicBilled: false }),
+    ),
+    ...projectCostBlock("grok", "composer-2.5", GROK_BUILD_COMPOSER_PRICING, {
+      anthropicBilled: false,
+    }),
+  ];
   const manualRows = MANUAL_PRICING_OVERRIDES.map((override) => ({
     provider: override.provider,
     model: override.model,

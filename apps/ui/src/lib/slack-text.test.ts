@@ -30,3 +30,13 @@ describe("parseSlackPrompt", () => {
     ]);
   });
 });
+
+test("a message mirrored from the dashboard is a person's own entry, not the agent's", () => {
+  const { thread } = parseSlackPrompt(
+    "<thread_context>\n[Agent]: The epic is live.\n[Person via dashboard]: nice, does it work?\n</thread_context>\n\n<@U1|Ana>: what is that?",
+  );
+  expect(thread).toEqual([
+    { speaker: "Agent", text: "The epic is live." },
+    { speaker: undefined, text: "nice, does it work?" },
+  ]);
+});

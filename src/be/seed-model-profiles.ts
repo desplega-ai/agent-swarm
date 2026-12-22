@@ -81,6 +81,7 @@ export const RETIRED_TIER_SEEDS: Partial<
     smart: ["claude-opus-5-5"],
     ultra: ["claude-fable-5-1"],
   },
+  grok: { smol: ["grok-build-0.1"] },
 };
 
 function seedDescription(harness: ProviderName, tier: ModelTier): string {

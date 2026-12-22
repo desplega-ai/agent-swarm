@@ -48,6 +48,7 @@ import { deriveIntegrationStatus, findConfigForKey } from "@/lib/integrations-st
 import { describeRuntimeOperation, installGrantsNotice } from "@/lib/runtime-operations";
 import { useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { OperatorKeyNote } from "@/pages/settings/extension-runtime-access";
 import {
   type MarketplacePackage,
   NEVER_ALLOWED,
@@ -679,9 +680,7 @@ function InstallFields({
       </div>
 
       {pkg.origin === "registry" && operatorTab ? (
-        <p className="text-xs leading-5 text-muted-foreground">
-          With RBAC on, the operator key cannot install from the registry: sign in as an admin.
-        </p>
+        <OperatorKeyNote action="install from the registry" />
       ) : null}
 
       {flow.error ? <AlertCallout tone="error">{flow.error}</AlertCallout> : null}

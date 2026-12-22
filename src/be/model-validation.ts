@@ -194,6 +194,8 @@ export async function explicitModelError(check: ExplicitModelCheck): Promise<str
     if (mismatch) return mismatch;
   }
   if (check.allowCustomModel) return null;
+  // Grok Build's own Composer models: only a plan runs them, and no catalog section lists them.
+  if (check.harnessProvider === "grok" && /^composer-[^/]+$/.test(model)) return null;
 
   if (isAlias(model)) {
     if (!parseAlias(model)) {

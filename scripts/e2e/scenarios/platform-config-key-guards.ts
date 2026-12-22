@@ -18,10 +18,11 @@ function startProxy() {
 
 /**
  * Guards on swarm_config writes: `envPath` is stored but never written to disk,
- * keys that cannot be env names are refused, `OPENCODE_SDK_PATH` and
- * `AGENT_SWARM_API_KEY` are deployment env only, process-control keys stay out
- * of the API process env on reload, API self-calls ignore a stored
- * `MCP_BASE_URL`, and an improvement send goes through the outbound URL guard.
+ * keys that cannot be env names are refused, `OPENCODE_SDK_PATH`,
+ * `AGENT_SWARM_API_KEY` and the Cursor SDK hosts are deployment env only,
+ * process-control keys stay out of the API process env on reload, API
+ * self-calls ignore a stored `MCP_BASE_URL`, and an improvement send goes
+ * through the outbound URL guard.
  */
 export const platformConfigKeyGuards: Scenario = {
   name: "platform-config-key-guards",
@@ -65,8 +66,14 @@ export const platformConfigKeyGuards: Scenario = {
         expect(response.text.includes("Invalid config key"), `key error ${response.text}`);
       }
 
-      // ── OPENCODE_SDK_PATH and AGENT_SWARM_API_KEY are deployment env only ──
-      for (const key of ["OPENCODE_SDK_PATH", "AGENT_SWARM_API_KEY"]) {
+      // ── deployment env only: no config row may set these ──────────────────
+      for (const key of [
+        "OPENCODE_SDK_PATH",
+        "AGENT_SWARM_API_KEY",
+        "CURSOR_API_BASE_URL",
+        "CURSOR_BACKEND_URL",
+        "CURSOR_WEBSITE_URL",
+      ]) {
         for (const scope of ["global", "agent"] as const) {
           response = await ctx.api("PUT", "/api/config", {
             body: {

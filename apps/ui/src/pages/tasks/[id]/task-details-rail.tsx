@@ -56,6 +56,7 @@ function shortTokens(n: number): string {
 const API_KEY_LABELS: Record<string, string> = {
   CLAUDE_CODE_OAUTH_TOKEN: "OAuth",
   ANTIGRAVITY_OAUTH: "Google Antigravity",
+  GROK_BUILD_API_KEY: "Grok subscription",
   ANTHROPIC_API_KEY: "Anthropic",
   GEMINI_API_KEY: "Google Gemini",
   OPENROUTER_API_KEY: "OpenRouter",

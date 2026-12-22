@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { reportCredentialOutcomeThenFinish } from "../commands/credential-outcome-report";
-import { type ApiConfig, ensureTaskFinished } from "../commands/runner";
+import { type ApiConfig, ensureTaskFinished, reportKeyCompletionOutcome } from "../commands/runner";
 import type { ProviderResult } from "../providers/types";
 import { resolveCredentialPools } from "../utils/credentials";
 
@@ -201,6 +201,27 @@ describe("reportCredentialOutcomeThenFinish — key-wide rate limit", () => {
     expect(keyReportRespondedAt).toBeDefined();
     expect(finish!.at).toBeGreaterThanOrEqual(keyReportRespondedAt!);
   });
+});
+
+test("only a Grok Build key counts the SDK's bad-key error toward its bench", async () => {
+  const finish = (keyType: string) =>
+    reportKeyCompletionOutcome({
+      apiUrl: apiConfig.apiUrl,
+      apiKey: apiConfig.apiKey,
+      credential: { keyType, keySuffix: "nplan", keyIndex: 1 },
+      taskId: "55555555-5555-4555-8555-555555555555",
+      exitCode: 1,
+      failureReason: "grok agent create failed: Invalid User API Key",
+    });
+  await finish("CURSOR_API_KEY");
+  expect(requests).toEqual([]);
+  await finish("GROK_BUILD_API_KEY");
+  expect(requests).toMatchObject([
+    {
+      path: "/api/keys/report-auth-failure",
+      body: { keyType: "GROK_BUILD_API_KEY", keySuffix: "nplan", keyIndex: 1 },
+    },
+  ]);
 });
 
 describe("reportCredentialOutcomeThenFinish — lost key bench write", () => {
