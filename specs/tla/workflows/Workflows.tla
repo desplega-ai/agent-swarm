@@ -18,7 +18,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS
   Branches,          \* parallel branch node ids, e.g. {"A","B"}
   Converge,          \* TRUE: branches converge on "M"; FALSE: branches are leaves
-  BranchOutcomes,    \* executor outcomes a branch may produce: subset of {"ok","fail","async"}
+  BranchOutcomes,    \* outcomes a branch may produce: subset of {"ok","fail","async","refuse","halt"}; "refuse" (#4352, #4353): the executor fails with retryable = FALSE; "halt" (#4352): the executor succeeds and its mustPass validation fails with no retry
   MaxRetries,        \* retry policy maxRetries for branch nodes (>= 1)
   MaxSteps,          \* state constraint: max workflow_run_steps rows
   MaxSweeps,         \* heartbeat recovery sweeps
@@ -51,7 +51,9 @@ CONSTANTS
   FixRetryDisarm,    \* F15 (#4169): the poller drops the queued retry of a failed run instead of reviving it; a user retry disarms every queued retry and resets every failed node it walks to `pending`; a node whose latest row is `pending` holds the join
   FixJoinTrace       \* F16 (#4167): the join gate reads only the step rows (a branch whose latest row is pending, running, waiting or pending its retry, or that was routed to and has no row, holds it); a walk re-checks reached joins with no row; the step insert memoizes a latest `failed` row; the poller owns its row (executingSteps) from the claim; the poller's checkpoint sets the run `running` when it routes successors
 
-ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async"}
+ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async", "refuse", "halt"}
+\* Both no-retry settles go through the claim fence, so they exist only with F8.
+ASSUME BranchOutcomes \cap {"refuse", "halt"} # {} => FixStepFence
 \* #3851 settles a throw through the claim fence, so it exists only with F8.
 ASSUME CheckpointThrows => FixStepFence
 
@@ -60,7 +62,11 @@ Succ(n) == IF n = "T" THEN Branches
            ELSE IF n \in Branches /\ Converge THEN {"M"}
            ELSE {}
 Preds(n) == {p \in Nodes : n \in Succ(p)}
-Outcomes(n) == IF n \in Branches THEN BranchOutcomes ELSE {"ok"}
+\* What the executor call itself returns. "halt" is a later verdict on an "ok"
+\* result (runStepValidation), taken at the checkpoint (XHalt, P7NoRetry).
+Outcomes(n) == IF n \in Branches
+               THEN (BranchOutcomes \ {"halt"}) \cup (IF "halt" \in BranchOutcomes THEN {"ok"} ELSE {})
+               ELSE {"ok"}
 Edges(S) == {e \in Nodes \X Nodes : e[1] \in S /\ e[2] \in Succ(e[1])}
 
 RunTerminal == {"completed", "failed", "cancelled"}
@@ -150,8 +156,8 @@ Awaited(p, edges) ==
 \* F16 (#4167) retry-poller.ts:86-87: the poller reserves its row too
 \* (holdWorkflowRun with the step id, before claimRetry) and releases it in
 \* its `finally`; the row is running only until its P6 / P7 / P8 write.
-Owned == {thr[t].sid : t \in {u \in Threads : thr[u].pc \in {"xRun", "xChild", "xTaskIns", "xCkOk", "xFail", "xCkWait"}}}
-         \cup (IF FixJoinTrace /\ thr[TPoll].pc \in {"p5", "p5i", "p6", "p7", "p8", "pRF"}
+Owned == {thr[t].sid : t \in {u \in Threads : thr[u].pc \in {"xRun", "xChild", "xTaskIns", "xCkOk", "xFail", "xRefuse", "xCkWait"}}}
+         \cup (IF FixJoinTrace /\ thr[TPoll].pc \in {"p5", "p5i", "p6", "p7", "p7n", "p8", "pRF"}
                THEN {thr[TPoll].sid} ELSE {})
 
 \* F13 (#3215): every branch is an `agent-task` step, as ChildRunResume makes
@@ -220,7 +226,7 @@ TreeLive == ~(FixCancelTree /\ run = "cancelled")
 Owed == \E u \in Threads : thr[u].dh
 
 \* The node the retry poller currently holds (step flipped to running, not yet checkpointed).
-PollerHeld == IF thr[TPoll].pc \in {"p5", "p5i", "p6", "p7", "p8", "p9", "p10"}
+PollerHeld == IF thr[TPoll].pc \in {"p5", "p5i", "p6", "p7", "p7n", "p8", "p9", "p10"}
               THEN {thr[TPoll].cur} ELSE {}
 
 Init ==
@@ -363,18 +369,25 @@ TaskRead(t, okPc, insPc, waitPc) ==
   /\ SetT(t, [thr[t] EXCEPT !.pc = IF tk = "none" THEN insPc ELSE IF tk = "ok" THEN okPc ELSE waitPc])
   /\ UNCHANGED steps
 
-\* F13 createTaskExtended (agent-task.ts:164): refused (F9) unless the step
+\* F13 createTaskExtended (agent-task.ts:202): refused (F9) unless the step
 \* runs in a live run. A row that already has a task bound gets a second one
 \* (no unique index on agent_tasks.workflowRunStepId): marked "dup", which
 \* AtMostOneExecuting counts twice.
+\* With "fail" in BranchOutcomes, the executor may also fail between the read
+\* and the insert (agent-task.ts:123-129: since #4349 a run that acts as an
+\* extension is refused for a config field, a foreign parent or its task rate).
+\* On the first call XRun / P5 already pick "fail"; this covers a re-claimed
+\* row (XTaskIns), whose first call crashed before the insert.
 TaskIns(t, failPc, waitPc) ==
   LET i == thr[t].sid IN
   IF FixCancelTree /\ ~(steps[i].st = "running" /\ run \in {"running", "waiting"})
   THEN SetT(t, [thr[t] EXCEPT !.pc = failPc]) /\ UNCHANGED steps
-  ELSE /\ steps' = IF steps[i].task = "none"
-                   THEN [steps EXCEPT ![i].task = "run", ![i].tg = @ + 1]
-                   ELSE [steps EXCEPT ![i].task = "dup"]
-       /\ SetT(t, [thr[t] EXCEPT !.pc = waitPc])
+  ELSE \/ /\ steps' = IF steps[i].task = "none"
+                      THEN [steps EXCEPT ![i].task = "run", ![i].tg = @ + 1]
+                      ELSE [steps EXCEPT ![i].task = "dup"]
+          /\ SetT(t, [thr[t] EXCEPT !.pc = waitPc])
+       \/ /\ "fail" \in BranchOutcomes
+          /\ SetT(t, [thr[t] EXCEPT !.pc = failPc]) /\ UNCHANGED steps
 
 TaskStart(t) == TaskRead(t, "xCkOk", "xTaskIns", "xCkWait")
 
@@ -385,9 +398,15 @@ XTaskIns(t) ==
 
 \* F8 + CR: the re-claimed row's executor call (reconnect or start).
 \* F13: an agent-task row (no ChildRunResume) runs TaskStart instead.
+\* "refuse" (#4353): BaseExecutor.run refuses the node before execute(), so
+\* before either read. The refusal of these node types depends only on who
+\* started the run, so an attempt that already bound a task or child was not
+\* refused and never is: only a row with nothing bound takes this branch.
 XChild(t) ==
   /\ thr[t].pc = "xChild"
-  /\ IF ChildRunResume THEN ChildStart(t, "xCkOk", "xFail", "xCkWait") ELSE TaskStart(t)
+  /\ \/ IF ChildRunResume THEN ChildStart(t, "xCkOk", "xFail", "xCkWait") ELSE TaskStart(t)
+     \/ /\ "refuse" \in BranchOutcomes /\ steps[thr[t].sid].task = "none"
+        /\ SetT(t, [thr[t] EXCEPT !.pc = "xRefuse"]) /\ UNCHANGED steps
   /\ UNCHANGED <<run, active, execLive, okCount, hbLeft, crashes>>
 
 \* X2 engine.ts:1031 — executor.run returns (ok / failed / async dispatch).
@@ -398,6 +417,7 @@ XRun(t) ==
      /\ \E o \in Outcomes(n) :
           CASE o = "ok" -> SetT(t, [thr[t] EXCEPT !.pc = "xCkOk"]) /\ UNCHANGED steps
             [] o = "fail" -> SetT(t, [thr[t] EXCEPT !.pc = "xFail"]) /\ UNCHANGED steps
+            [] o = "refuse" -> SetT(t, [thr[t] EXCEPT !.pc = "xRefuse"]) /\ UNCHANGED steps
             [] o = "async" ->
                  IF FixStepFence /\ ChildRunResume
                  THEN ChildStart(t, "xCkOk", "xFail", "xCkWait")
@@ -455,6 +475,37 @@ XFail(t) ==
                   !.ex = @ \cup {n}])
      /\ UNCHANGED run
   /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
+\* XR (#4352, #4353) engine.ts:1269-1290 — the executor failed with
+\* retryable = FALSE (BaseExecutor.run refuses a node of a run that an
+\* extension started; an inline script node of a run that acts as an
+\* extension). No retry policy whatever the attempt: the exhausted XFail
+\* branch, step and run failed in one fenced transaction, on a first attempt
+\* too. executeStep throws, so the walk sees outcome "failed".
+XRefuse(t) ==
+  /\ thr[t].pc = "xRefuse"
+  /\ LET i == thr[t].sid IN
+     IF ~Fence(t)
+     THEN UNCHANGED <<steps, run>>
+     ELSE /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].nra = FALSE]
+          /\ run' = "failed"
+  /\ StaleOut(t)
+  /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
+\* XH (#4352) engine.ts:1341-1348 — the executor succeeded and its mustPass
+\* validation halts: no retry policy, or since #4352 a validator that failed
+\* with retryable = FALSE (validation.ts:132-145; before, that took the policy
+\* and went to XFail). Fenced checkpointStepFailure with markRunFailed: false:
+\* the step fails for good and the run is left as it is, so the walk sees
+\* "failed" in a live run, re-checks the joins and settles in WFinal.
+XHalt(t) ==
+  /\ "halt" \in BranchOutcomes
+  /\ thr[t].pc = "xCkOk"
+  /\ thr[t].cur \in Branches
+  /\ steps' = IF Fence(t) THEN [steps EXCEPT ![thr[t].sid].st = "failed", ![thr[t].sid].nra = FALSE]
+              ELSE steps
+  /\ StaleOut(t)
+  /\ UNCHANGED <<run, active, execLive, okCount, hbLeft, crashes>>
 
 \* XT (#3851) engine.ts:1029-1045 — CheckpointThrows: the checkpoint write
 \* (checkpointStep at xCkOk, checkpointStepWaiting at xCkWait) throws and its
@@ -607,7 +658,7 @@ RFRun(t) ==
   /\ SetT(t, [thr[t] EXCEPT !.pc = thr[t].rf])
   /\ UNCHANGED <<steps, active, execLive, okCount, hbLeft, crashes>>
 
-Walk(t) == WStart(t) \/ WPick(t) \/ XDedup(t) \/ XRun(t) \/ XChild(t) \/ XTaskIns(t) \/ XCkOk(t) \/ XFail(t)
+Walk(t) == WStart(t) \/ WPick(t) \/ XDedup(t) \/ XRun(t) \/ XChild(t) \/ XTaskIns(t) \/ XCkOk(t) \/ XFail(t) \/ XRefuse(t) \/ XHalt(t)
            \/ XCkWait(t) \/ XCkThrow(t) \/ WBatchEnd(t) \/ WFinal(t) \/ WRet(t)
            \/ WStartUnreadable(t) \/ XDedupUnreadable(t) \/ RFStep(t) \/ RFRun(t)
 
@@ -689,6 +740,7 @@ P5 ==
   /\ \E o \in Outcomes(thr[TPoll].cur) :
        CASE o = "ok" -> SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p6"]) /\ UNCHANGED steps
          [] o = "fail" -> SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p7"]) /\ UNCHANGED steps
+         [] o = "refuse" -> SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p7n"]) /\ UNCHANGED steps
          [] o = "async" ->
               IF FixStepFence /\ ChildRunResume
               THEN ChildStart(TPoll, "p6", "p7", "p8")
@@ -776,6 +828,21 @@ P7 ==
           /\ UNCHANGED run
   /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
 
+\* P7n (#4352, #4353): the no-retry settles of a retried attempt, whatever its
+\* retryCount: a result with retryable = FALSE (retry-poller.ts:161-175, from
+\* P5) or a halted validation of an "ok" result (:246-256, from P6's pc). Both
+\* fail the step and the run in one fenced transaction: unlike XHalt, the
+\* poller's halt does not pass markRunFailed: false.
+P7NoRetry ==
+  /\ \/ thr[TPoll].pc = "p7n"
+     \/ "halt" \in BranchOutcomes /\ thr[TPoll].pc = "p6" /\ thr[TPoll].cur \in Branches
+  /\ IF Fence(TPoll)
+     THEN /\ steps' = [steps EXCEPT ![thr[TPoll].sid].st = "failed", ![thr[TPoll].sid].nra = FALSE]
+          /\ run' = "failed"
+     ELSE UNCHANGED <<steps, run>>
+  /\ SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "pRel"])
+  /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
 \* P10 checkpoint.ts:67-74 — retries exhausted: run -> failed (separate write).
 P10 ==
   /\ thr[TPoll].pc = "p10"
@@ -811,7 +878,7 @@ PRel ==
   /\ SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p2"])
   /\ UNCHANGED <<run, steps, execLive, okCount, hbLeft, crashes>>
 
-Poller == P1 \/ P2 \/ P3 \/ P4 \/ P5 \/ P5i \/ P5Unreadable \/ P6 \/ P7 \/ P8 \/ P9 \/ P10 \/ PRel \/ Walk(TPoll)
+Poller == P1 \/ P2 \/ P3 \/ P4 \/ P5 \/ P5i \/ P5Unreadable \/ P6 \/ P7 \/ P7NoRetry \/ P8 \/ P9 \/ P10 \/ PRel \/ Walk(TPoll)
 
 ----------------------------------------------------------------------------
 (* Heartbeat recoverIncompleteRuns (recovery.ts)                          *)

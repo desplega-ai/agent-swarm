@@ -38,7 +38,7 @@ const SECTIONS: Omit<BrowseSection, "packages">[] = [
   {
     key: "available",
     title: "Available",
-    note: "Not on this swarm yet. They ship with this server.",
+    note: "Not on this swarm yet. They ship with this server, or come from the registry.",
     icon: PackagePlus,
   },
 ];
@@ -48,7 +48,7 @@ const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-
 
 function matches(pkg: MarketplacePackage, query: string): boolean {
   if (!query) return true;
-  const text = [pkg.title, pkg.name, pkg.description, pkg.category, ...pkg.kinds]
+  const text = [pkg.title, pkg.name, pkg.description, pkg.category, ...pkg.kinds, ...pkg.keywords]
     .join(" ")
     .toLowerCase();
   return query
@@ -56,6 +56,13 @@ function matches(pkg: MarketplacePackage, query: string): boolean {
     .split(/\s+/)
     .every((word) => text.includes(word));
 }
+
+/** Why the list has no registry extensions. The built-in ones show in each case. */
+const REGISTRY_NOTES = {
+  loading: "Loading the extensions of the registry.",
+  unavailable: "The extension registry did not answer. The other extensions still work.",
+  disabled: "The extension registry is off on this server.",
+};
 
 /** The route: the page shows only while the `AS_FF_MARKETPLACE` feature flag is on. */
 export default function MarketplacePage() {
@@ -67,7 +74,7 @@ export default function MarketplacePage() {
 }
 
 function MarketplaceBrowse() {
-  const { packages, groups, isLoading, ready, error, retry } = useMarketplace();
+  const { packages, groups, isLoading, ready, registry, error, retry } = useMarketplace();
   // The query, the source filter and the view live in the URL (`?q=&tab=&view=`): a link
   // shows the same page, and Back from an extension returns to it.
   const { searchParams, setParam, setParams } = useUrlSearchState();
@@ -163,6 +170,10 @@ function MarketplaceBrowse() {
       <div className="flex flex-col gap-8 pt-3 pb-6">
         {featured.length > 0 ? (
           <FeaturedBanner packages={featured} onInstall={setInstalling} />
+        ) : null}
+
+        {registry !== "ok" && filter !== "installed" ? (
+          <p className="-mb-4 text-xs text-muted-foreground">{REGISTRY_NOTES[registry]}</p>
         ) : null}
 
         {sections.length === 0 ? (

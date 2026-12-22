@@ -8,7 +8,12 @@ import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { installedVersion } from "@/lib/runtime-operations";
-import { type MarketplacePackage, operationLabel } from "./marketplace-data";
+import {
+  INSTALL_NEEDS_ADMIN,
+  type MarketplacePackage,
+  operationLabel,
+  useMayInstall,
+} from "./marketplace-data";
 
 function permissionText(operations: string[] | null | undefined): string {
   if (!operations) return "Not known to this dashboard";
@@ -25,11 +30,11 @@ function useUpdatePackage(pkg: MarketplacePackage) {
 
   async function update() {
     // An update grants what the new code uses: without the list there is nothing to allow.
-    if (pending || pkg.operations === null) return;
+    if (pending || (pkg.operations === null && !pkg.permissionsAfterInstall)) return;
     setPending(true);
     setError(null);
     try {
-      const result = await install.mutateAsync({ template: pkg.name });
+      const result = await install.mutateAsync(pkg.source);
       const version = installedVersion(result);
       // The server activates the update of an extension that is on. When it is off, or when a caller
       // may not grant, the new version waits: this call activates it, or says why it cannot.
@@ -63,8 +68,10 @@ export function UpdatePanel({
   granted: string[] | undefined;
 }) {
   const { update, pending, error } = useUpdatePackage(pkg);
+  const mayInstall = useMayInstall(pkg);
   if (!pkg.update || !pkg.installed) return null;
   const { legacy } = pkg.installed;
+  const unknown = pkg.operations === null && !pkg.permissionsAfterInstall;
   const rows = [
     { label: "Version", before: pkg.update.from, after: pkg.version },
     {
@@ -75,7 +82,9 @@ export function UpdatePanel({
     {
       label: "It may",
       before: legacy ? "Do all that a Lead can do" : permissionText(granted),
-      after: permissionText(pkg.operations),
+      after: pkg.permissionsAfterInstall
+        ? "The server shows this after the update"
+        : permissionText(pkg.operations),
     },
   ];
   return (
@@ -91,16 +100,15 @@ export function UpdatePanel({
             Your settings stay. The old version stays stored, so you can go back to it in Manage.
           </p>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          disabled={pending || pkg.operations === null}
-          onClick={update}
-        >
-          {pending ? "Updating" : pkg.operations?.length ? "Allow and update" : "Update"}
-        </Button>
+        {mayInstall ? (
+          <Button type="button" size="sm" disabled={pending || unknown} onClick={update}>
+            {pending ? "Updating" : pkg.operations?.length ? "Allow and update" : "Update"}
+          </Button>
+        ) : (
+          <span className="shrink-0 text-xs text-muted-foreground">{INSTALL_NEEDS_ADMIN}</span>
+        )}
       </div>
-      {pkg.operations === null ? (
+      {unknown ? (
         <AlertCallout tone="warning">
           An update grants the permissions that the new code uses. This dashboard cannot list them
           for version {pkg.version}, so it does not update it.

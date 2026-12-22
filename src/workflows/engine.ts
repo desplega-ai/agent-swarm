@@ -772,11 +772,15 @@ export function settledRunOutcome(
   const failed = steps.filter((s) => s.status === "failed" && s.nextRetryAt == null && !isChild(s));
   if (!failed.length) return { status: "completed" };
 
-  // A completed trigger alone does not make a failed linear run a partial success.
-  const entries = new Set(findEntryNodes(def).map((node) => node.id));
-  const succeeded = steps.some(
-    (s) => s.status === "completed" && !entries.has(s.nodeId) && !isChild(s),
-  );
+  // Only a completed branch end counts. Every intermediate step on a
+  // failed chain also completed, including steps after the trigger.
+  const latest = latestStepByNode(steps);
+  const succeeded = def.nodes.some(({ id, next }) => {
+    const step = latest.get(id);
+    return (
+      step?.status === "completed" && (!next || getNextTargets(next, step.nextPort).length === 0)
+    );
+  });
   const names = failed.map((s) => s.nodeId).join(", ");
   if (!succeeded) return { status: "failed", error: `All branches failed. Failed nodes: ${names}` };
   return {
