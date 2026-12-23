@@ -381,28 +381,28 @@ describe("resolveModel — OpenRouter reroute for anthropic shortnames", () => {
   // anthropic provider only checks ANTHROPIC_OAUTH_TOKEN / ANTHROPIC_API_KEY.
   // The adapter now reroutes the shortname through the OpenRouter mirror.
 
-  test("sonnet → openrouter/anthropic/claude-sonnet-5 when only OPENROUTER_API_KEY is set", () => {
+  test("sonnet → openrouter/anthropic/claude-sonnet-5.6 when only OPENROUTER_API_KEY is set", () => {
     const env = { OPENROUTER_API_KEY: "sk-or-..." };
     const model = resolveModel("sonnet", env);
     expect(model).toBeDefined();
     expect(model?.provider).toBe("openrouter");
-    expect(model?.id).toBe("anthropic/claude-sonnet-5");
+    expect(model?.id).toBe("anthropic/claude-sonnet-5.6");
   });
 
-  test("haiku → openrouter/anthropic/claude-haiku-4.5 when only OPENROUTER_API_KEY is set", () => {
+  test("haiku → openrouter/anthropic/claude-haiku-5.5 when only OPENROUTER_API_KEY is set", () => {
     const env = { OPENROUTER_API_KEY: "sk-or-..." };
     const model = resolveModel("haiku", env);
     expect(model).toBeDefined();
     expect(model?.provider).toBe("openrouter");
-    expect(model?.id).toBe("anthropic/claude-haiku-4.5");
+    expect(model?.id).toBe("anthropic/claude-haiku-5.5");
   });
 
-  test("opus → openrouter/anthropic/claude-opus-4.8 when only OPENROUTER_API_KEY is set", () => {
+  test("opus → openrouter/anthropic/claude-opus-5.6 when only OPENROUTER_API_KEY is set", () => {
     const env = { OPENROUTER_API_KEY: "sk-or-..." };
     const model = resolveModel("opus", env);
     expect(model).toBeDefined();
     expect(model?.provider).toBe("openrouter");
-    expect(model?.id).toBe("anthropic/claude-opus-4.8");
+    expect(model?.id).toBe("anthropic/claude-opus-5.6");
   });
 
   test("anthropic native path wins when ANTHROPIC_API_KEY is set (even alongside OPENROUTER_API_KEY)", () => {
@@ -410,7 +410,7 @@ describe("resolveModel — OpenRouter reroute for anthropic shortnames", () => {
     const model = resolveModel("sonnet", env);
     expect(model).toBeDefined();
     expect(model?.provider).toBe("anthropic");
-    expect(model?.id).toBe("claude-sonnet-5");
+    expect(model?.id).toBe("claude-sonnet-5-6");
   });
 
   test("ANTHROPIC_OAUTH_TOKEN alone also wins over OPENROUTER reroute", () => {

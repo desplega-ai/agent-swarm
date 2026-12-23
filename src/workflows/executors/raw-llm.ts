@@ -24,7 +24,7 @@ export async function executeRawLlm(
   | { status: "success"; output: z.infer<typeof RawLlmOutputSchema>; error?: string }
   | { status: "failed"; error: string }
 > {
-  let modelName = config.model ?? "google/gemini-3-flash-preview";
+  let modelName = config.model ?? "google/gemini-3.8-flash";
 
   try {
     const { createOpenAI } = await import("@ai-sdk/openai");

@@ -6,7 +6,7 @@ import { getApiKey } from "../utils/api-key.ts";
 import {
   createDefaultMcpJson,
   createDefaultSettingsLocal,
-  createHooksConfig,
+  mergeSwarmHooks,
   SERVER_NAME,
 } from "./shared/client-config.ts";
 
@@ -373,8 +373,7 @@ export function Setup({ dryRun = false, restore = false, yes = false }: SetupPro
       }
 
       // Add hooks
-      const newHooks = createHooksConfig();
-      settings.hooks = { ...((settings.hooks as object) || {}), ...newHooks };
+      settings.hooks = mergeSwarmHooks(settings.hooks);
       addLog("Add hooks configuration", true);
 
       if (!dryRun) {

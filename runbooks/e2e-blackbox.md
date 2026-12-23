@@ -108,7 +108,7 @@ same machine, back to back.
 ### In CI
 
 The **E2E Contract** job uploads the merged `e2e-results.json` in the `e2e-contract-results`
-artifact. Each shard's own result is `e2e-shard-<i>.json` in one of the six
+artifact. Each shard's own result is `e2e-shard-<i>.json` in one of the five
 `e2e-contract-shard-<runner>-attempt-<n>` artifacts.
 Download two reports and compare them locally with `bun run e2e:bench`.
 Use runs from the same environment because timing depends on runner load.
@@ -153,7 +153,7 @@ Authoring details: [scripts/e2e/README.md](../scripts/e2e/README.md#commit-budge
 r/7)** jobs. Each job runs four shards side by side with `scripts/e2e/run-shards.sh`, because one
 shard keeps a runner about 30% busy: runner r of 5 takes shards r, r+5, r+10 and r+15. Every shard
 has its own API process, database, ports and mocks, and its log lines start with `[<shard>/20]`.
-SQLite runner 1 also runs `check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
+The **Repository Checks** job runs `check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
 quarantine file. It does not gate coverage: alone it covers part of the surface.
 
 The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` once per engine: on the

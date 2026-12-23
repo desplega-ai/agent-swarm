@@ -191,7 +191,7 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
   // xAI's text models as `grok models` lists them for an API key: grok-4.3
   // ($1.25/$2.50 per 1M) is the cheapest since grok-build-0.1 went away on
   // 2026-11-19, then the grok-4.6/4.7 frontier pair ($2/$6). A Grok Build plan
-  // has no grok-4.3; `grokRoute` runs grok-4.5 there.
+  // has no grok-4.3; `grokRoute` runs grok-4.7 there.
   grok: {
     smol: "grok-4.3",
     regular: "grok-4.3",

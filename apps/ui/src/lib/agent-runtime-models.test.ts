@@ -41,7 +41,7 @@ describe("Pi worker model picker", () => {
 describe("Grok picker credentials", () => {
   test.each([
     [{ XAI_API_KEY: true }, "grok-4.3", ["Grok", "xAI API"]],
-    [{ GROK_BUILD_API_KEY: true }, "grok-4.5", ["Grok", "Grok subscription"]],
+    [{ GROK_BUILD_API_KEY: true }, "grok-4.7", ["Grok", "Grok subscription"]],
     [
       { GROK_BUILD_API_KEY: true, XAI_API_KEY: true },
       "grok-4.3",
@@ -54,7 +54,7 @@ describe("Grok picker credentials", () => {
     expect(groups.filter((g) => g.enabled).map((g) => g.provider)).toEqual([...enabled]);
     // A plan serves no 4.3, so the picker names the model that runs instead.
     const label = groups.flatMap((g) => g.models).find((m) => m.id === "grok-4.3")?.label;
-    expect(label?.includes("runs as Grok 4.5")).toBe("GROK_BUILD_API_KEY" in presence);
+    expect(label?.includes("runs as Grok 4.7")).toBe("GROK_BUILD_API_KEY" in presence);
   });
 });
 

@@ -384,7 +384,7 @@ describe("AgentRuntimeSettings on a cold load of the models.dev snapshot", () =>
     await view.rerender();
     expect(view.container.textContent).not.toContain("requires a missing provider key");
     await save(view.container);
-    expect(saves.at(-1)?.model).toBe("grok-4.5");
+    expect(saves.at(-1)?.model).toBe("grok-4.7");
     await view.unmount();
   });
 
