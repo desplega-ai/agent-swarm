@@ -148,8 +148,8 @@ const topNav: NavItem[] = [
     title: MARKETPLACE_NAME,
     path: "/marketplace",
     icon: GiftIcon,
+    // No section: every role may browse. Installs and switches check their own permission.
     requires: "marketplace",
-    section: "extensions",
     newTag: {
       tooltip: "Find and install extensions: hooks, scripts, workflows, skills, agents and apps",
       minVersion: "1.82.0",

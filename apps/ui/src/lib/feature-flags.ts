@@ -1,4 +1,5 @@
 import { useConfigs } from "@/api/hooks/use-config-api";
+import { useFeatureGate, useGatePending } from "@/api/hooks/use-feature-gate";
 
 /**
  * Alpha feature flags of the dashboard.
@@ -6,18 +7,27 @@ import { useConfigs } from "@/api/hooks/use-config-api";
  * Convention: a feature that is not ready for every swarm sits behind a global configuration
  * key `AS_FF_<NAME>`. The feature shows only on a swarm that sets the key to `true`. Every
  * other swarm has no sidebar entry, no search entry and no route for it. To add a flag, add
- * its name to `FeatureFlag` and gate each entry point with `useFeatureFlag`. Remove the flag
- * when the feature ships to everyone. See "Alpha feature flags" in `apps/ui/README.md`.
+ * its name to `FeatureFlag` and gate each entry point with `useFeatureFlag`. When the feature
+ * ships to everyone, add its release to `ON_SINCE`: then the key only turns it off. See "Alpha
+ * feature flags" in `apps/ui/README.md`.
  */
 export const FEATURE_FLAG_PREFIX = "AS_FF_";
 
 /** The `<NAME>` part of each `AS_FF_<NAME>` key in use. */
 export type FeatureFlag = "MARKETPLACE";
 
-/** True for the values that turn a flag on: `true` or `1`, in any case. */
-export function isFlagOn(value: string | undefined): boolean {
+/**
+ * The API version from which a flag is on without its key. The hosted dashboard also serves older
+ * swarms: there the feature still needs the key.
+ */
+const ON_SINCE: Record<FeatureFlag, string> = { MARKETPLACE: "2.23.0" };
+
+/** What the key says, in any case. Undefined for no value and for any other one. */
+function flagValue(value: string | undefined): boolean | undefined {
   const normalized = value?.trim().toLowerCase();
-  return normalized === "true" || normalized === "1";
+  if (normalized === "true" || normalized === "1") return true;
+  if (normalized === "false" || normalized === "0") return false;
+  return undefined;
 }
 
 /** When this page load started. Stored rows from before it are not an answer of the server. */
@@ -42,9 +52,12 @@ export function useFeatureFlag(flag: FeatureFlag): FeatureFlagState {
   const key = `${FEATURE_FLAG_PREFIX}${flag}`;
   const refused = error?.message.endsWith(": 403") ?? false;
   const answered = dataUpdatedAt >= PAGE_LOADED_AT;
+  const shipped = useFeatureGate(ON_SINCE[flag]);
+  const versionPending = useGatePending(shipped);
+  const value = flagValue(data?.find((entry) => entry.key === key)?.value);
   return {
-    open: !refused && answered && isFlagOn(data?.find((entry) => entry.key === key)?.value),
-    loading: !refused && !answered && !isError,
+    open: !refused && answered && (value ?? shipped.supported),
+    loading: !refused && (answered ? value === undefined && versionPending : !isError),
     failed: !refused && !answered && isError,
     retry: () => void refetch(),
   };

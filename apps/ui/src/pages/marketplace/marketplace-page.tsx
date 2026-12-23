@@ -29,7 +29,13 @@ const FILTERS: readonly Filter[] = ["all", "installed"];
 const VIEW_KEY = "marketplace-view";
 
 /** The extensions of the banner, by name. It leaves out the installed ones. */
-const FEATURED = ["task-digest", "slack-reply-gate", "notify-on-complete", "sql-admin-only"];
+const FEATURED = [
+  "ai-visibility",
+  "competitor-radar",
+  "lead-tracker",
+  "email-health",
+  "pr-reviewer",
+];
 
 function matches(pkg: MarketplacePackage, query: string): boolean {
   if (!query) return true;
@@ -59,7 +65,16 @@ export default function MarketplacePage() {
 }
 
 function MarketplaceBrowse() {
-  const { packages, isLoading, ready, registry, error, retry } = useMarketplace();
+  const {
+    packages,
+    isLoading,
+    ready,
+    registry,
+    registryRefreshing,
+    refreshRegistry,
+    error,
+    retry,
+  } = useMarketplace();
   // The query, the source filter and the view live in the URL (`?q=&tab=&view=`): a link
   // shows the same page, and Back from an extension returns to it.
   const { searchParams, setParam, setParams } = useUrlSearchState();
@@ -101,6 +116,7 @@ function MarketplaceBrowse() {
     () => FEATURED.flatMap((name) => packages.filter((pkg) => pkg.name === name && !pkg.installed)),
     [packages],
   );
+  const noneInstalled = filter === "installed" && installed.length === 0 && !query.trim();
   const giveaway = Date.now() < GIVEAWAY_END;
 
   const browse = {
@@ -180,14 +196,31 @@ function MarketplaceBrowse() {
         ) : null}
 
         {registry !== "ok" && filter !== "installed" ? (
-          <p className="-mb-4 text-xs text-muted-foreground">{REGISTRY_NOTES[registry]}</p>
+          <p className="-mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {REGISTRY_NOTES[registry]}
+            {registry === "unavailable" ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={registryRefreshing}
+                onClick={refreshRegistry}
+              >
+                {registryRefreshing ? "Trying" : "Try again"}
+              </Button>
+            ) : null}
+          </p>
         ) : null}
 
         {shown.length + comingSoon.length === 0 ? (
           <EmptyState
             icon={PackageSearch}
-            title="No extension matches"
-            description="Try another word, or show every source."
+            title={noneInstalled ? "Nothing is installed yet" : "No extension matches"}
+            description={
+              noneInstalled
+                ? "The extensions that you install show here."
+                : "Try another word, or show all extensions."
+            }
             action={
               <Button
                 type="button"

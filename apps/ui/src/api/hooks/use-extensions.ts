@@ -106,10 +106,11 @@ export function useExtensionCatalog() {
 const REGISTRY_STALE_MS = 60_000;
 
 /** The extensions of the remote registry. A registry that is down can take 10 s to say so. */
-export function useExtensionRegistry() {
+export function useExtensionRegistry({ enabled = true }: ExtensionQueryOptions = {}) {
   return useQuery({
     queryKey: ["extension-registry"],
     queryFn: () => api.fetchExtensionRegistry(),
+    enabled,
     staleTime: REGISTRY_STALE_MS,
     retry: false,
   });

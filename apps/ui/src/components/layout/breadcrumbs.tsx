@@ -32,6 +32,7 @@ import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { shortId } from "@/lib/short-id";
 import { useCanSee } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { usePackageTitle } from "@/pages/marketplace/package-title";
 import {
   AncestorMenuItem,
   HiddenAncestorsMenu,
@@ -246,6 +247,8 @@ export function Breadcrumbs() {
   const { data: rbacRoles } = useRbacRoles({ enabled: false });
   const roleName = rbacRoles?.roles.find((role) => role.id === roleId)?.name;
 
+  const packageTitle = usePackageTitle(parent === "marketplace" ? segments[1] : undefined);
+
   // A task's ancestors go between "Tasks" and its id (`useTaskPath`, the
   // fetch the task page shares for its Session link). The desktop trail
   // folds the middle into "…" past a few crumbs or when it overflows; the
@@ -331,6 +334,7 @@ export function Breadcrumbs() {
       if (index === 3 && appPageTitle) {
         label = appPageTitle.trim();
       }
+      if (index === 1 && packageTitle) label = packageTitle;
       if (index === 1 && adapterChannel) label = adapterChannel.name;
       if (index === 2 && metricId && segment === metricId && metricMeta?.title) {
         label = metricMeta.title.trim();

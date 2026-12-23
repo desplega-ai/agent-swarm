@@ -864,21 +864,20 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: "marketplace",
-        element: guard("extensions", <MarketplacePage />),
+        element: <MarketplacePage />,
         handle: nav(
           {
             title: MARKETPLACE_NAME,
             icon: Gift,
             keywords: ["marketplace", "packages", "extensions", "install", "store"],
             requires: "marketplace",
-            section: "extensions",
           },
           { searchOptOut: "extensions are few and the page has its own search" },
         ),
       },
       {
         path: "marketplace/:name",
-        element: guard("extensions", <MarketplacePackagePage />),
+        element: <MarketplacePackagePage />,
       },
       { path: "apps/:id", element: guard("apps", <AppDetailPage />) },
       // A named page of a multi-page app. Same component as `apps/:id` (which
