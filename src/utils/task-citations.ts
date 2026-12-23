@@ -215,7 +215,11 @@ function citationUrl(citation: TaskCitation | undefined): string | null {
 }
 
 /** `text` linked to `url` (plain without one); `text` is already escaped. */
-function citationLink(url: string | null, text: string, format: "slack" | "markdown"): string {
+export function citationLink(
+  url: string | null,
+  text: string,
+  format: "slack" | "markdown",
+): string {
   if (!url) return text;
   // encodeURIComponent leaves `(` and `)` as they are, and a Markdown destination ends
   // at the first unbalanced `)`, so Markdown gets them as %28/%29. mrkdwn keeps them.

@@ -12,6 +12,7 @@ import type { AgentTask } from "@/api/types";
 import { TaskOutcome } from "@/components/sessions/task-outcome";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { Badge } from "@/components/ui/badge";
+import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { markdownPreview } from "@/lib/markdown-preview";
 import { promptTitle } from "@/lib/prompt-display";
 import { taskReason } from "@/lib/task-reason";
@@ -32,9 +33,9 @@ function fullText(task: AgentTask): string | null {
 }
 
 /** One plain line: the output, the failure, else the first line of the task. */
-function preview(task: AgentTask): string {
+function preview(task: AgentTask, format: (markdown: string) => string): string {
   const full = fullText(task);
-  if (full) return markdownPreview(full);
+  if (full) return markdownPreview(format(full));
   if (task.status === "pending" || task.status === "unassigned") return "Waiting for the lead.";
   return markdownPreview(promptTitle(task.task));
 }
@@ -47,6 +48,7 @@ function preview(task: AgentTask): string {
  */
 export function InternalLine({ task }: { task: AgentTask }) {
   const [open, setOpen] = useState(false);
+  const format = useSlackReplyFormat();
   // A superseded or skipped task is named by its status, not its type: the
   // preview is then why it never ran, so the label must say so.
   const kind =
@@ -65,7 +67,7 @@ export function InternalLine({ task }: { task: AgentTask }) {
       </Badge>
       {/* Open: the full output below takes the place of the preview. */}
       <span className="line-clamp-2 min-w-0 flex-1 leading-relaxed wrap-anywhere">
-        {open ? null : preview(task)}
+        {open ? null : preview(task, format)}
       </span>
       {expandable ? (
         <ChevronDown

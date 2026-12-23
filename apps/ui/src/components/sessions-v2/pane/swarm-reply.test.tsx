@@ -7,6 +7,7 @@ import type { AgentTask, TaskAttachment } from "../../../api/types";
 // The root-level test run cannot resolve ui's `@/` alias. Lib utils map to
 // their real modules; the live activity, outcome and file chips are stubbed.
 mock.module("@/lib/utils", () => require("../../../lib/utils"));
+mock.module("@/api/hooks/use-users", () => ({ useUsers: () => ({ data: undefined }) }));
 mock.module("@/lib/relative-time", () => require("../../../lib/relative-time"));
 mock.module("@/lib/task-activity", () => require("../../../lib/task-activity"));
 mock.module("@/components/sessions/chain-of-thought", () => ({

@@ -5,6 +5,7 @@ import type { AgentTask, SessionApproval } from "../../../api/types";
 import { localClockTime } from "../../../lib/session-turns";
 
 // Resolve the UI alias for the real turn model and pane components; stub leaf UI and data hooks.
+mock.module("@/api/hooks/use-users", () => ({ useUsers: () => ({ data: undefined }) }));
 mock.module("streamdown", () => ({
   Streamdown: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));

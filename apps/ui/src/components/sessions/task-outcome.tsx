@@ -26,18 +26,23 @@ import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { parseJsonOutput } from "@/lib/json-output";
 import { type TaskReason, taskReason } from "@/lib/task-reason";
 import { cn, normalizeNewlines } from "@/lib/utils";
 
 /**
- * The text a completed task's Copy writes: the output with citations
- * rendered, or the raw JSON. Null when there is nothing to copy.
+ * The text a completed task's Copy writes: the output with citations rendered
+ * and Slack tokens readable (`format`), or the raw JSON. Null when there is
+ * nothing to copy.
  */
-export function outcomeCopyText(task: AgentTask): string | null {
+export function outcomeCopyText(
+  task: AgentTask,
+  format: (markdown: string) => string,
+): string | null {
   if (task.status !== "completed" || !task.output?.trim()) return null;
   if (parseJsonOutput(task.output)) return task.output.trim();
-  return renderTaskCitations(task.output, task.citations ?? [], "markdown").trim();
+  return renderTaskCitations(format(task.output), task.citations ?? [], "markdown").trim();
 }
 
 export const TaskOutcome = memo(function TaskOutcome({
@@ -57,8 +62,11 @@ export const TaskOutcome = memo(function TaskOutcome({
   clamp?: boolean;
 }) {
   fallbackLines = fallbackLines ?? [];
+  const format = useSlackReplyFormat();
   const reason = taskReason(task);
-  if (reason) return <OutcomeFrame label={reason.label} text={reason.text} tone={reason.tone} />;
+  if (reason) {
+    return <OutcomeFrame label={reason.label} text={format(reason.text)} tone={reason.tone} />;
+  }
   if (task.status === "completed" && task.output && task.output.trim().length > 0) {
     const json = parseJsonOutput(task.output);
     const uiSpec = task.uiSpec ? <TaskUiSpecView task={task} /> : null;
@@ -73,9 +81,15 @@ export const TaskOutcome = memo(function TaskOutcome({
     return (
       <>
         <OutcomeProse
-          text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false, true)}
+          text={renderTaskCitations(
+            format(task.output),
+            task.citations ?? [],
+            "markdown",
+            false,
+            true,
+          )}
           citations={task.citations}
-          copyText={outcomeCopyText(task) ?? ""}
+          copyText={outcomeCopyText(task, format) ?? ""}
           sources={
             <TaskCitationSources
               text={task.output}
