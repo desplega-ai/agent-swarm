@@ -15,22 +15,25 @@ const PAGE_ID = "8b8077e8b7a94dfc89c88636889a46ac";
 let updatedAt = "2026-11-08T10:00:00.000Z";
 let metadataCalls = 0;
 let pageFails = false;
+/** Bodies of the stored JSON pages by id. Any other id is an HTML page. */
+const jsonPages = new Map<string, unknown>();
 const realClient = await import(join(SRC, "api/client.ts"));
 const fakeApi = Object.assign(Object.create(realClient.api), {
   getPage: async () => {
     if (pageFails) throw new Error("getPage: 503");
     return { id: PAGE_ID, updatedAt, title: "Demo" };
   },
-  fetchPageMetadata: async () => {
+  fetchPageMetadata: async (id: string) => {
     metadataCalls++;
+    const json = jsonPages.get(id);
     return {
-      id: PAGE_ID,
+      id,
       version: 1,
       title: "Demo",
       description: null,
-      contentType: "text/html",
+      contentType: json ? "application/json" : "text/html",
       authMode: "public",
-      body: "<h1>hi</h1>",
+      body: json ? JSON.stringify(json) : "<h1>hi</h1>",
     };
   },
 });
@@ -61,6 +64,7 @@ beforeEach(() => {
   metadataCalls = 0;
   pageFails = false;
   agentFs = null;
+  jsonPages.clear();
 });
 afterEach(async () => {
   await act(async () => {
@@ -342,6 +346,7 @@ test("a borrowed frame's exposed state comes from the $exposeRead paths", async 
 async function mountHtml(
   props: Record<string, unknown>,
   handlers: Record<string, (params: Record<string, unknown>) => void> = {},
+  appId = "app1",
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -353,7 +358,7 @@ async function mountHtml(
         <MemoryRouter>
           <StateProvider initialState={{}}>
             <ActionProvider handlers={handlers}>
-              <AppScopeProvider value="app1">
+              <AppScopeProvider value={appId}>
                 <PageFrame props={{ html: "<h1>Own page</h1>", ...next }} />
               </AppScopeProvider>
             </ActionProvider>
@@ -531,4 +536,50 @@ test("files: storage without presigned URLs is read once per file, not once per 
   expect(again!.status).toBe("ok");
   expect(reads).toBe(1);
   ports[0]!.close();
+});
+
+/** Waits for the JSON page body, which loads lazily. */
+async function jsonPageIn(host: HTMLElement) {
+  const find = () => host.querySelector('[data-testid="json-page-renderer"]');
+  for (let i = 0; i < 50 && !find(); i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+  return find()!;
+}
+
+const jsonPageWithFrame = (props: Record<string, unknown>) => ({
+  root: "frame",
+  elements: { frame: { type: "PageFrame", props } },
+});
+
+// No validator saw the spec of a stored JSON page, so the page must not act as the app around it.
+test.each([
+  ["$app names an app the viewer allowed", "appB", { $app: "app1" }, "u5"],
+  ["no $app, inside an app the viewer allowed", "app1", {}, "u6"],
+])("files: a PageFrame in a stored JSON page has no consent from an app (%s)", async (_case, hostApp, extra, userId) => {
+  agentFs = {
+    state: "ready",
+    orgId: "org1",
+    driveId: "drive1",
+    credential: { userId },
+    client: {},
+  };
+  const files = ["/private/report.pdf"];
+  const asking = await mountHtml({ files });
+  await act(async () => allowButton(asking.host)!.click());
+  expect(asking.host.querySelector("iframe")).not.toBeNull();
+
+  jsonPages.set(PAGE_ID, jsonPageWithFrame({ html: "<h1>Not the app</h1>", files, ...extra }));
+  const { host } = await mountHtml({ html: undefined, pageId: PAGE_ID }, {}, hostApp);
+  const page = await jsonPageIn(host);
+  expect(page.querySelector("iframe")).toBeNull();
+  expect(page.textContent).toContain("No page selected");
+});
+
+test("a stored HTML page in a stored JSON page gets no appContext from the app around it", async () => {
+  jsonPages.set(PAGE_ID, jsonPageWithFrame({ pageId: "0".repeat(32) }));
+  const { host } = await mountHtml({ html: undefined, pageId: PAGE_ID });
+  const src = new URL((await settle(host, updatedAt))!.getAttribute("src")!);
+  expect(src.pathname).toBe(`/p/${"0".repeat(32)}`);
+  expect(src.searchParams.has("__swarm_app")).toBe(false);
 });
