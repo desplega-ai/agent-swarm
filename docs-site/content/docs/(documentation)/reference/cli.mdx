@@ -260,6 +260,8 @@ agent-swarm worker-token status
 | `--api-url <url>` | Swarm API URL (default: `MCP_BASE_URL` or `http://localhost:3013`) |
 | `--api-key <key>` | Operator swarm API key (default: `AGENT_SWARM_API_KEY` or `API_KEY`, falling back to `123123`) |
 
+Worker containers can get this token on their own: see [Move workers to their own token](/docs/ui/configuration#move-workers-to-their-own-token).
+
 Pass exactly one of `--agent-id` or `--name` (`status` takes neither). Set the printed token as the worker's `API_KEY`, with `AGENT_ID` set to the bound agent. Revoking or rotating the token also expires the child task tokens it minted.
 
 In the dashboard, open an agent page and select the key chip next to its name. The dialog creates, rotates and revokes the same token. The chip shows to the operator and to users with the `agent.token.manage` permission. With RBAC enabled, a user without a grant-all role also needs `agent.act.any` and `config.read.secrets` to create, rotate or revoke a token. Only the operator or a user with a grant-all role can manage the token of a Lead.
@@ -282,7 +284,7 @@ worker-2  worker  idle    unknown       -
 | Credential | Meaning |
 |------------|---------|
 | `shared key` | The worker registered with the shared swarm API key |
-| `worker token` | The worker registered with its own token from `worker-token create` |
+| `worker token` | The worker registered with its own token, from `worker-token create` or `WORKER_TOKEN_EXCHANGE` |
 | `runtime token` | A runtime pool started the worker with a token of its own |
 | `unknown` | A process of this agent has not registered since the API was upgraded. Restart the worker |
 

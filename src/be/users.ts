@@ -905,6 +905,8 @@ async function insertAgentToken(
   agentId: string,
   ttlMs: number | null,
 ): Promise<AgentTokenCredential> {
+  // A worker that gets a new token at each boot must not grow the table forever.
+  const dead = await sessionsRepo().deleteDeadAgentTokens(agentId, new Date().toISOString());
   const expiresAt = storedExpiry(ttlMs);
   // Pass the expiry as the ceiling so it is stored exactly; a TTL recomputed
   // from a later clock read could step past AGENT_TOKEN_NO_EXPIRY into year 10000.
@@ -916,9 +918,10 @@ async function insertAgentToken(
     null,
     expiresAt,
   );
-  getStorage().afterCommit(() =>
-    registerVolatileSecret(token.plaintext, `agent-token:${token.tokenId}`),
-  );
+  getStorage().afterCommit(() => {
+    for (const id of dead) unregisterVolatileSecret(`agent-token:${id}`);
+    registerVolatileSecret(token.plaintext, `agent-token:${token.tokenId}`);
+  });
   return { ...token, expiresAt: publicExpiry(expiresAt) };
 }
 

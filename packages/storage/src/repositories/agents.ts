@@ -102,7 +102,11 @@ export type AgentSimpleColumn =
   | "provider"
   | "harness_provider"
   | "cred_status"
-  | "credentialMissing";
+  | "credentialMissing"
+  | "name"
+  | "description"
+  | "role"
+  | "capabilities";
 
 /** Values for `setAgentColumns`: `status` takes only the statuses the CHECK allows. */
 export type AgentColumnValues = Partial<
@@ -613,7 +617,9 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     const sets: SqlQuery[] = [];
     for (const [column, value] of Object.entries(values)) {
       if (value === undefined) continue;
-      sets.push(sql`${sqlIdent(column)} = ${value}`);
+      // A JSON column: PostgreSQL stores a bare text parameter as one JSON string.
+      const stored = column === "capabilities" ? jsonText(value as string | null) : value;
+      sets.push(sql`${sqlIdent(column)} = ${stored}`);
     }
     sets.push(sql`"lastUpdatedAt" = ${nowIso}`);
     return this.db.get<AgentRow>(

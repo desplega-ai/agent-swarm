@@ -281,7 +281,7 @@
       "scenarios": ["script-durable-objects"]
     },
     "agent-access-tokens": {
-      "description": "Mint, use, rotate and revoke worker tokens; mint and revoke task tokens; worker tokens need the route permission on swarm-wide admin routes",
+      "description": "Mint, use, rotate and revoke worker tokens; an agent created with its token equals one that registered on the shared key; mint and revoke task tokens; worker tokens need the route permission on swarm-wide admin routes",
       "scenarios": ["core-agent-access", "platform-agent-token-permissions"]
     },
     "agent-lifecycle": {

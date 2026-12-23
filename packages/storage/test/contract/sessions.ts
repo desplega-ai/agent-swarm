@@ -1583,6 +1583,15 @@ export function sessionsContract(engine: ContractEngine): void {
         "old",
         "script",
       ]);
+
+      // Only the dead agent tokens of this agent go; its children and other kinds stay.
+      await mint("live");
+      await mint("oldother", { agentId: "a2", expiresAt: "2000-01-01T00:00:00.000Z" });
+      expect((await repo.deleteDeadAgentTokens("a1", NOW)).sort()).toEqual(["agent", "old"]);
+      expect(await repo.findSessionTokenRuntime("old")).toBeNull();
+      for (const id of ["live", "script", "child", "rt", "oldother"]) {
+        expect(await repo.findSessionTokenRuntime(id)).not.toBeNull();
+      }
     });
   });
 }

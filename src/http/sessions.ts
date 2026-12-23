@@ -322,11 +322,15 @@ const mintAgentTokenRoute = route({
   operationId: "agents_mintWorkerToken",
   summary: "Mint an agent-bound worker token",
   description:
-    "Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given. Fails with 409 when the agent already holds an active token.",
+    "Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given, with the given role. An existing agent keeps its name and role. Fails with 409 when the agent already holds an active token.",
   tags: ["Sessions"],
   params: z.object({ id: z.string().min(1) }),
   body: z
-    .object({ name: z.string().min(1).optional(), ttlMs: agentTokenTtl })
+    .object({
+      name: z.string().min(1).optional(),
+      isLead: z.boolean().optional().describe("Role of a new agent. Default false."),
+      ttlMs: agentTokenTtl,
+    })
     .strict()
     .optional(),
   responses: {
@@ -389,6 +393,16 @@ const revokeAgentTokenRoute = route({
 
 const AGENT_TOKEN_ROUTES = [mintAgentTokenRoute, rotateAgentTokenRoute, revokeAgentTokenRoute];
 
+/** Whether an agent with this role may act on any agent (a lead). */
+function actsOnAnyAgent(agent: { agentId: string; isLead: boolean }): boolean {
+  return can({
+    principal: { kind: "agent", ...agent },
+    verb: "agent.act.any",
+    resource: { kind: "agent", agentId: agent.agentId },
+    source: "http",
+  }).allow;
+}
+
 /**
  * Gate the worker-token routes. Only an operator key or a user may manage
  * them, never a session token. The principal is agent-first: an operator key
@@ -411,13 +425,7 @@ async function ensureAgentTokenManager(
     const grant = await getUserGrant(userId);
     if (!grant.grantsAll) {
       const target = await getAgentHeader(agentId);
-      const targetActsOnAny = can({
-        principal: { kind: "agent", agentId, isLead: target?.isLead ?? false },
-        verb: "agent.act.any",
-        resource: { kind: "agent", agentId },
-        source: "http",
-      }).allow;
-      if (targetActsOnAny) {
+      if (actsOnAnyAgent({ agentId, isLead: target?.isLead ?? false })) {
         jsonError(res, "A lead agent's worker token requires a grant-all role", 403);
         return false;
       }
@@ -448,6 +456,17 @@ async function handleAgentTokens(
     const parsed = await mintAgentTokenRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const agentId = parsed.params.id;
+    // ensureAgentTokenManager checks the role of an agent that exists; this one may be new.
+    const userId = authUserId(getRequestAuth(req));
+    if (
+      userId &&
+      isRbacEnabled() &&
+      actsOnAnyAgent({ agentId, isLead: parsed.body?.isLead ?? false }) &&
+      !(await getUserGrant(userId)).grantsAll
+    ) {
+      jsonError(res, "A lead agent's worker token requires a grant-all role", 403);
+      return true;
+    }
     const result = await getStorage()
       .transaction(async () => {
         let agentCreated = false;
@@ -457,7 +476,7 @@ async function handleAgentTokens(
           await createAgent({
             id: agentId,
             name: parsed.body.name,
-            isLead: false,
+            isLead: parsed.body.isLead ?? false,
             status: "offline",
             capabilities: [],
             maxTasks: 1,

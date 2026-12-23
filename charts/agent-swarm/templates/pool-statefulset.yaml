@@ -105,6 +105,10 @@ spec:
           env:
             - name: AGENT_ROLE
               value: {{ $role | quote }}
+            {{- if ternary $pool.workerTokenExchange $.Values.poolDefaults.workerTokenExchange (hasKey $pool "workerTokenExchange") }}
+            - name: WORKER_TOKEN_EXCHANGE
+              value: "true"
+            {{- end }}
             - name: TEMPLATE_ID
               value: {{ $pool.templateId | quote }}
             {{- if $pool.maxConcurrentTasks }}

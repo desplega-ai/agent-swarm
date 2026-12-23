@@ -371,6 +371,7 @@ export {
 export {
   AgentDeletedError,
   buildRoutingAffinityFromAgent,
+  completePrecreatedAgent,
   createAgent,
   deleteAgent,
   EXTENSION_AGENT_ROLE,
