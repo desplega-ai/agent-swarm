@@ -18,6 +18,7 @@ import ghPrSnapshot from "../be/seed-scripts/catalog/gh-pr-snapshot";
 import swarmUpdateCheck from "../be/seed-scripts/catalog/swarm-update-check";
 import taskFailureAudit from "../be/seed-scripts/catalog/task-failure-audit";
 import waitForTask from "../be/seed-scripts/catalog/wait-for-task";
+import { ciCheckedScript } from "../be/seed-scripts/ci-checked";
 import { extractScriptSignature } from "../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
 
@@ -91,6 +92,10 @@ describe("seed-scripts catalog", () => {
       };
     }
     expect(argsSchemas as Record<string, unknown>).toEqual(fresh);
+    // An edited script does not count as checked.
+    const [script] = SEED_SCRIPTS;
+    expect(ciCheckedScript(script!.name, script!.source)).not.toBeNull();
+    expect(ciCheckedScript(script!.name, `${script!.source}\n`)).toBeNull();
   }, 60_000);
 
   test("task-failure-audit uses one bounded projection and sanitizes untrusted reason samples", async () => {
