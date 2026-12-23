@@ -36,6 +36,9 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [my-agent-info](#my-agent-info)
   - [cancel-task](#cancel-task)
   - [task-action-run](#task-action-run)
+  - [link-add](#link-add)
+  - [link-list](#link-list)
+  - [link-remove](#link-remove)
   - [submit-improvement](#submit-improvement)
   - [resolve-user](#resolve-user)
   - [manage-user](#manage-user)
@@ -459,6 +462,40 @@ Run a built-in action on a swarm task. `swarm:task.cancel` (input `{task, reason
 |-----------|------|----------|---------|-------------|
 | `action` | `unknown` | Yes | - | - |
 | `input` | `object` | Yes | - | - |
+
+### link-add
+
+**Link two things**
+
+Say how two things in or outside the swarm belong together, for example a customer row `about` a PR, or a page that `uses` an app query. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `from` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
+| `relation` | `unknown` | Yes | - | Reads from -> to, for example `customer about PR` or `page uses query`. |
+| `to` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
+
+### link-list
+
+**List links**
+
+Everything linked to one thing, in both directions, newest first: the tasks that made, changed or work on a PR, page, file or app row, and the links added by hand.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `of` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
+| `relation` | `unknown` | No | - | - |
+| `limit` | `number` | No | 50 | - |
+
+### link-remove
+
+**Remove a link**
+
+Remove a link that you added with link-add; a lead can remove any link added by hand. Links that the swarm writes itself stay.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `id` | `string` | Yes | - | Link id from link-list or link-add. |
 
 ### submit-improvement
 

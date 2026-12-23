@@ -494,6 +494,10 @@ export const PERMISSIONS = {
     description: "Delete an external script API endpoint.",
     namespace: "script",
   },
+  "link.remove.any": {
+    description: "Remove a link that another agent added by hand.",
+    namespace: "link",
+  },
   "schedule.deferral.update.any": {
     description: "Change a defer-task schedule the caller did not create.",
     namespace: "schedule",

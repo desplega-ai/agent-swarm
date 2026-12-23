@@ -273,6 +273,36 @@ Run a built-in action on a swarm task: `swarm:task.cancel` (input `{task, reason
 | `action` | `"swarm:task.cancel"` \| `"swarm:task.reopen"` | Yes | Built-in action |
 | `input` | object | Yes | The action's input |
 
+### link-add
+
+Say how two things in or outside the swarm belong together, for example a customer row `about` a pull request. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing. Scripts call it as `ctx.swarm.link_add`.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `from` | object | Yes | `{url}` for any web or dashboard address, or `{kind, ref}` |
+| `relation` | string | Yes | `about` or `uses` |
+| `to` | object | Yes | Same shape as `from` |
+
+The `ref` is the id of a record. It is `<appId>/<model>/<rowId>` for `app-row`, `<appId>/<query>` for `app-query`, a drive path for `file`, `owner/repo#N` for a GitHub `pull-request` or `issue`, and a path such as `/usage` for `ui-page`.
+
+### link-list
+
+List everything linked to one thing, in both directions, newest first. Links to private memories of another agent are left out.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `of` | object | Yes | `{url}` or `{kind, ref}` |
+| `relation` | string | No | Only this relation |
+| `limit` | number | No | 1 to 200, default 50 |
+
+### link-remove
+
+Remove a link that you added with `link-add`. A lead can remove any link added by hand. Links that the swarm writes itself stay.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | string | Yes | Link id from `link-list` or `link-add` |
+
 ### submit-improvement
 
 Draft a short product improvement for the agent-swarm team at desplega. The tool stores it as a pending draft and never sends it: a person must approve it from the Improvements button in the dashboard header. Only the text, the install id and the approver's email are sent.

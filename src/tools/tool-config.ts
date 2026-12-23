@@ -300,10 +300,13 @@ export const DEFERRED_TOOLS = new Set([
   // External command routes (1)
   "swarm_x",
 
-  // Other (5)
+  // Other (8)
   "create-task-plan",
   "cancel-task",
   "task-action-run",
+  "link-add",
+  "link-list",
+  "link-remove",
   "inject-learning",
   "get-metrics",
 ]);

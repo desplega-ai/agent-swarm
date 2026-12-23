@@ -77,8 +77,72 @@ export function linksContract(engine: ContractEngine): void {
         "works",
       ]);
       expect(await repo.listLinksFrom("task", "t2")).toHaveLength(1);
-      expect(await repo.hasLinkTo("pull-request", "y")).toBe(true);
-      expect(await repo.hasLinkTo("pull-request", "x")).toBe(false);
+      expect(await repo.hasTaskLinkTo("pull-request", "y")).toBe(false);
+      expect(await repo.hasTaskLinkTo("pull-request", "github|acme/app#1")).toBe(true);
+      expect(await repo.hasTaskLinkTo("pull-request", "x")).toBe(false);
+    });
+
+    test("a link by hand: its author, its edge, both directions, and its removal", async () => {
+      await repo.insertLinks([
+        link("rule"),
+        link("hand", {
+          fromKind: "pull-request",
+          fromRef: "github|acme/app#1",
+          relation: "about",
+          toKind: "app-row",
+          toRef: "a/b/c",
+          writer: "agent:x",
+          created_by: "u1",
+          createdAt: T1,
+        }),
+      ]);
+      const hand = await repo.findLink("hand");
+      expect(hand).toMatchObject({ writer: "agent:x", created_by: "u1", updated_by: "u1" });
+      expect(await repo.findEdge(hand!)).toEqual(hand);
+      const of = async (relation?: string, limit = 10) =>
+        (await repo.listLinksOf("a1", "pull-request", "github|acme/app#1", relation, limit)).map(
+          (row) => row.id,
+        );
+      expect(await of()).toEqual(["hand", "rule"]);
+      expect(await of("works-on")).toEqual(["rule"]);
+      expect(await of(undefined, 1)).toEqual(["hand"]);
+      // A link by hand does not prove what the target is.
+      expect(await repo.hasTaskLinkTo("app-row", "a/b/c")).toBe(false);
+      expect(await repo.deleteLink("hand")).toBe(true);
+      expect(await repo.deleteLink("hand")).toBe(false);
+      expect(await repo.findLink("hand")).toBeNull();
+    });
+
+    test("a record exists only under its own kind", async () => {
+      await storage.repos.agents.insertAgent({
+        id: "w1",
+        name: "worker",
+        isLead: false,
+        status: "offline",
+        maxTasks: 1,
+        provider: null,
+        harnessProvider: null,
+      });
+      expect(await repo.recordExists("agent", "w1")).toBe(true);
+      for (const kind of [
+        "app",
+        "approval",
+        "memory",
+        "metric",
+        "page",
+        "repo",
+        "schedule",
+        "script",
+        "script-run",
+        "skill",
+        "task",
+        "user",
+        "workflow",
+        "workflow-run",
+        "url",
+      ]) {
+        expect(await repo.recordExists(kind, "w1")).toBe(false);
+      }
     });
 
     test("an edge with a ref too long for an index row is skipped, not refused", async () => {

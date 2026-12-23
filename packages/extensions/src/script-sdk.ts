@@ -25,6 +25,11 @@ export const SDK_TOOL_NAME_MAP = {
   task_action: "task-action",
   task_actionRun: "task-action-run", // destructive
 
+  // ── links ──
+  link_add: "link-add",
+  link_list: "link-list",
+  link_remove: "link-remove", // destructive
+
   // ── kv ──
   kv_get: "kv-get",
   kv_getOrNull: "kv-get",
