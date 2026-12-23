@@ -26,6 +26,7 @@ handlers, user cancel, user retry, crash). Code map: `ACTIONS.md`. Calibration: 
 | Narrowed by #4169 (CX9 to a stale-walk residual; CX18 now revived by `E2`) | **2**, no repro test yet |
 | Closed by #4167 (CX8, CX12, CX15, CX18, CX19, CX9's residual) | **6** |
 | Open counterexamples on `main` @ `e0761bcd9` (CX20, pre-existing) | **1**, no repro test yet |
+| Open counterexamples on `main` @ `0408c96340` (CX21, pre-existing) | **1**, no repro test yet |
 | Dropped as model drift | **0** (false-positive rate 0 / 7) |
 
 CX1-CX7 each have a repro in `src/tests/workflow-tla-races.test.ts`. The tests call the
@@ -1915,3 +1916,113 @@ files (with #4348's new case in `workflow-agent-task-retry`): 200 pass / 0 fail 
 | `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
 | `Probe-child-run-unreadable.cfg`, `Probe-replay-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,217 / 943 | 18 / 18 |
 | `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the #4236 table | - | - |
+
+
+## Sync with #4387, #4392, #4397, #4404, #4406, #4445 and #4450 (`main` @ `0408c96340`)
+
+Two of the seven change modelled actions.
+
+#4406 changes how a settled run is classified (`settledRunOutcome`, `engine.ts:765-790`). A run with
+a step that failed for good used to complete when any non-trigger step had completed. It now
+completes only when a branch end completed: a node with no next target whose latest row completed
+(F17 `FixBranchEnds`). In this graph a chain fails at its end only when the join itself fails, so the
+new constant `JoinHalts` lets the join's `mustPass` validation halt. New invariant
+`CompletedRunReachedEnd` (Inv3f). `Probe-branch-end.cfg` holds with F17 on;
+`Probe-branch-end-control.cfg` turns it off and finds the bug #4406 fixed: `A` and `B` complete, `M`
+halts, and the run commits `completed` (trace 23).
+
+#4404 runs an agent-task node's `outputSchema` and `validation` on a completed task before its step
+settles. Before, only the walk and the poller ran them, on a synchronous result, so the event and
+the sweep completed the step unchecked. The claim is now two actions, because the validator is
+awaited:
+
+- `CheckStart` (`H8C`, `E2C`): `validatingTasks`, a process-local set, admits one caller per task.
+  Then the run, step, task and lineage are read outside any transaction.
+- `CheckSettle` (`H8V`, `E2V`): one transaction re-reads all of them and writes the verdict. `pass`
+  is the old claim. `error` fails the step and the run. `retry` queues the step with its task
+  detached, or fails both when the budget is spent. `halt` fails the step, leaves the run `running`
+  and always walks (`HWalk`, `EWalk`), so the walk finalizer classifies the run.
+
+The new constant `TaskChecks` holds the verdicts a node may give; `{}` is a node with no check. The
+live claim now also passes its task as owner, so `E2` is fenced on the task still being bound, as
+`H8` was. That adds no state. The same checks on a re-claimed row whose task had already completed
+are not new, but the model did not have them (`XCheckFails`, `P6Retry`).
+
+This sync also corrects one claim in `ACTIONS.md`: a claim with no successors takes no
+successor-routing hold, so fusing it with the walk that follows (`H8` on a leaf) hides a short gap.
+The checked claims model that gap and every probe below holds with it.
+
+The other five PRs add no run or step write and move no guard. #4397 (`listActiveRunTriggers`) and
+#4450 (`listApprovalsForTasks`) each add a read to `storage/workflows.ts`; #4387, #4392 and #4445
+only move `db.ts` lines. #4431, not in this batch, changed `script.ts` since the last pin: its new
+refusal of an agent-authored run is one more source of the `refuse` outcome (`XRefuse`).
+
+New configs:
+
+- `Probe-task-checks.cfg`: join graph, all four verdicts, user cancel.
+- `Probe-task-checks-sweep.cfg`: one checked leaf, the live event against two heartbeat sweeps.
+- `Probe-task-checks-halt-sweep.cfg`: two leaves, `pass` and `halt`, one sweep. A halt walks an empty
+  list, and that walk has no hold until it starts.
+- `Probe-task-checks-crash.cfg`: one checked branch and its successor, one crash, two sweeps.
+- `Probe-task-checks-user.cfg`: two leaves, `pass` and `error`, a user retry while a sibling check is in
+  flight. `CompletedRunQuiescent` is left out, as in `Probe-no-retry-user.cfg` (CX10; found without
+  the checks too).
+- `Probe-branch-end.cfg` / `-control.cfg`: see #4406 above.
+- `Probe-crash-fanout.cfg`: CX21 below.
+
+### CX21 (pre-existing, found during this sync): a crash in a fan-out drops a branch that has no row yet
+
+`T` completes and its walk starts the batch `{A, B}`. `A` dispatches its task and parks, which sets
+the run `waiting`. The process crashes before `B`'s step row is inserted. The rows then say: `T`
+completed, `A` waiting, nothing for `B`. The boot sweep re-walks only `running` runs
+(`recoverRunningRuns`, `recovery.ts:103`), and no waiting-run case looks for a routed node with no
+row. When `A`'s task completes, its claim routes only `A`'s own successors, and `finalizeOrWait` (or
+the walk finalizer, with a join) sees no live row and commits `completed`. `B` never runs, and the
+run reports no error.
+
+- Invariant: `CompletedRunRouted` (Inv3d), which until now was checked only without a crash.
+  `Probe-crash-fanout.cfg`, 1,032 distinct states, trace 18.
+  Trace: `… XCkOk (T) → WBatchEnd → WPick → XDedup (A) → XRun → XCkWait (A waiting, run waiting) → Crash → TaskFinish (A ok) → E1 → E2 (A completed, no successors) → EFin (run completed)`.
+- It needs neither #4404 nor #4406: the config sets `TaskChecks = {}`.
+- Replayed against `recoverIncompleteRuns` with a scratch test (not committed) that writes the rows
+  the crash leaves: two sweeps change nothing, and after `A`'s task completes the run is `completed`
+  with no row for `B`. No repro test in the suite yet.
+- The window is short for a plain fan-out, because the batch inserts its rows together. Reading the
+  routed nodes with no row in the waiting-run recovery, or in the finalizers, would close it.
+
+### Read from the code, not reproduced
+
+Two effects of the checks on a re-claimed row (a crash between the dispatch and the park, then the
+task completes). Neither breaks a modelled property.
+
+- A `retry` verdict keeps the completed task bound (`engine.ts:1354-1373`, `retry-poller.ts:258-276`),
+  unlike the event and sweep paths, which detach it. The next attempt reads the same output, so the
+  budget is spent with no fresh task.
+- The check reads the task's output as the stored string (`agent-task.ts`, the bound-task read),
+  while the event and sweep paths parse JSON first. A schema that expects an object can reject a
+  valid result there.
+
+Re-run with tla2tools 2026.12.16, BFS, `-workers 4 -deadlock` (`-workers 12` for
+`Probe-join-retry-sweep.cfg`); the `.tla` changed, so no verdict comes from the cache (64 configs, 8
+new; `Long.cfg` not re-run, no verdict this sync). All 56 earlier configs keep their verdicts from the
+#4236 and #4353 tables, and every one of them that holds keeps its distinct-state count, so F17 and
+the task fence on `E2` add no state to them. Counts and trace lengths at a violation vary with worker
+scheduling. The same 13 workflow test files: 207 pass / 0 fail / 0 `test.failing`;
+`extension-workflow-trigger`: 14 pass; the engine, convergence and validation files next to them
+(`workflow-engine-v2`, `workflow-convergence`, `workflow-retry-validation`,
+`workflow-validation-port-routing`): 68 pass.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Probe-branch-end.cfg` / control (new) | holds / `CompletedRunReachedEnd` violated (fixed by #4406) | 16,657 / 517 | - / 23 |
+| `Probe-crash-fanout.cfg` (new) | `CompletedRunRouted` violated (CX21) | 1,032 | 18 |
+| `Probe-task-checks.cfg` (new) | holds | 2,044,093 | - |
+| `Probe-task-checks-sweep.cfg` (new) | holds | 27,190 | - |
+| `Probe-task-checks-halt-sweep.cfg` (new) | holds | 8,653,712 | - |
+| `Probe-task-checks-crash.cfg` (new) | holds | 52,813 | - |
+| `Probe-task-checks-user.cfg` (new) | holds | 9,218,770 | - |
+| `Workflows.cfg` | `JoinWaitsForBranches` violated (CX20) | 144,835 | 29 |
+| `Probe-join-retry-user.cfg` / control | CX20 window / found | 1,644,489 / 716,553 | 34 / 31 |
+| `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
+| `Probe-child-run-unreadable.cfg`, `Probe-replay-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,544 / 1,212 | 20 / 19 |
+| `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the earlier tables | - | - |
