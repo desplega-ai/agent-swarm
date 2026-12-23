@@ -69,6 +69,7 @@ import {
   stopSutProcess,
   sutDbTarget,
   tailLog,
+  usePortSlice,
 } from "./sut";
 
 export type ScenarioContext = {
@@ -727,8 +728,13 @@ async function main(): Promise<number> {
     for (const scenario of scenarios) console.log(scenario.name);
     return 0;
   }
+  if (options.shard) usePortSlice(options.shard.index);
   const shardOf = options.shard
-    ? assignShards(scenarios, await Bun.file(TIMINGS_PATH).json())
+    ? assignShards(
+        scenarios,
+        (await Bun.file(TIMINGS_PATH).json())[options.engine],
+        options.shard.total,
+      )
     : undefined;
   const selected = scenarios.filter(
     (scenario) =>

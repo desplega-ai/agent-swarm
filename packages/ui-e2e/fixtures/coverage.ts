@@ -44,7 +44,7 @@ export function coverageReport(): CoverageReport {
   return new CoverageReport(options);
 }
 
-// The bundle's own chunks. Vendor chunks (manualChunks in apps/ui/vite.config.ts) map to
+// The bundle's own chunks. Vendor chunks (the codeSplitting groups in apps/ui/vite.config.ts) map to
 // node_modules only.
 function isDashboardChunk(url: string): boolean {
   if (!URL.canParse(url)) return false;

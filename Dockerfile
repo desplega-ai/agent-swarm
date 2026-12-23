@@ -23,15 +23,17 @@ COPY packages/model-routing/package.json ./packages/model-routing/package.json
 COPY packages/storage/package.json ./packages/storage/package.json
 COPY packages/storage-sqlite/package.json ./packages/storage-sqlite/package.json
 COPY packages/storage-postgres/package.json ./packages/storage-postgres/package.json
-# Retry transient extraction failures with a clean dependency tree.
-# The cache mount keeps downloaded packages across local rebuilds and never lands in a layer.
-RUN --mount=type=cache,id=bun-install-cache,target=/bun-install-cache,sharing=locked \
-    export BUN_INSTALL_CACHE_DIR=/bun-install-cache; \
-    for attempt in 1 2 3; do \
-        bun install --frozen-lockfile && break; \
-        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-        rm -rf node_modules && sleep 2 || exit 1; \
-    done
+# Retry with a clean dependency tree: npm answers a burst from one address with 403 for some
+# seconds, and an extraction can fail. The wait grows, about 50 s in all.
+# Without the packages of apps/*: the binary imports none, and they are 40% of the install.
+# The cache is a plain directory, removed at the end: from a cache mount, another file system,
+# Bun copies every file instead of linking it (24 s against 17 s on a hosted runner).
+RUN export BUN_INSTALL_CACHE_DIR=/tmp/bun-install-cache; \
+    for attempt in 1 2 3 4 5; do \
+        bun install --frozen-lockfile --filter '!./apps/*' && break; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        rm -rf node_modules && sleep $((attempt * 5)) || exit 1; \
+    done && rm -rf "$BUN_INSTALL_CACHE_DIR"
 # Bundles and staged files built from node_modules alone sit above the source
 # COPYs, so a src/ edit does not rebuild them. tsconfig.json is copied first
 # because bun build reads it.

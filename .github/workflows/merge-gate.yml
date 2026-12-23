@@ -46,27 +46,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Blobless: the diff below reads commits and trees only, so full
-          # history without blobs is enough and clones much faster.
-          fetch-depth: 0
-          filter: blob:none
-
-      # Here and not in the lint job: this job runs on every PR, and the lint job does not
-      # start for a CLAUDE.md-only change. Plain bash, no install.
-      - name: Check agent file sizes
-        run: bash scripts/check-agents-md-size.sh
+          # Every job waits for this one, so it gets the least it needs: the two commits to
+          # compare, without their files (`.github` stands for "almost nothing").
+          fetch-depth: 2
+          sparse-checkout: .github
 
       - name: Determine base for diff
         id: base
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "merge_group" ]; then
-            # merge_group events have no github.base_ref; diff against the
-            # merge group's base SHA (already reachable via fetch-depth: 0).
+            # The base of the group, which can be more than one commit back.
+            git fetch --depth=1 --filter=blob:none origin "${{ github.event.merge_group.base_sha }}"
             echo "ref=${{ github.event.merge_group.base_sha }}" >> "$GITHUB_OUTPUT"
           else
-            git fetch origin "${{ github.base_ref }}"
-            echo "ref=origin/${{ github.base_ref }}" >> "$GITHUB_OUTPUT"
+            # The pull_request checkout is the merge commit; its first parent is the base tip.
+            echo "ref=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Compute per-domain change flags
@@ -81,7 +76,7 @@ jobs:
           # (src/x.ts -> docs/x.ts) would hide the removal from that domain's
           # flag. Listing both sides keeps every flag honest.
           # src/tests/merge-gate-detect-changes.test.ts runs this step.
-          CHANGED=$(git diff --no-renames --name-only ${{ steps.base.outputs.ref }}...HEAD)
+          CHANGED=$(git diff --no-renames --name-only ${{ steps.base.outputs.ref }} HEAD)
           echo "Changed files:"
           echo "$CHANGED"
           echo "---"
@@ -762,16 +757,17 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  # Six shards, one runner each: its own API process, DB file, ports and mocks. Each runs
-  # consecutive scenario orders, cut by the committed past run times
+  # 20 shards on 5 runners, each shard with its own API process, DB file, ports and mocks. A
+  # shard runs consecutive scenario orders, cut by the committed past run times of its engine
   # (scripts/e2e/shard-timings.json, assignShards in scripts/e2e/shard.ts).
   e2e-contract-shard:
-    name: E2E Contract (shard ${{ matrix.shard }}/6)
+    name: E2E Contract (runner ${{ matrix.runner }}/5)
     needs: detect-changes
     # PRs skip the suite when they touch nothing it loads. merge_group (and any
     # other event) always runs it.
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
-    runs-on: ubuntu-latest
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 25
@@ -780,54 +776,45 @@ jobs:
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
+    # 4 shards side by side per runner: one shard alone leaves 70% of the 4 vCPUs idle.
+    # Runner r takes shards r, r+5, r+10 and r+15, which mixes scenarios that wait and that work.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        runner: [1, 2, 3, 4, 5]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres
-        run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
-      # Static checks run once, on the first shard.
-      - name: Check E2E boundary
-        if: matrix.shard == 1
-        run: bash scripts/check-e2e-boundary.sh
-
-      - name: Type check E2E runner
-        if: matrix.shard == 1
-        run: bun run e2e:tsc
+      # Side by side. The script starts Postgres 18 without a container and prints its bin dir.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 18 5432 >> "$GITHUB_PATH" & postgres=$!
+          bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
+          wait "$postgres"
 
       # No --strict here: a band alone covers part of the surface. The merge job gates the union.
       # --coverage writes one lcov per API process (PRs for the changed-lines comment, the merge
       # queue for the coverage-on-main trend in the tracker); a coverage problem never fails it.
-      - name: Run E2E contract shard
-        run: bun run e2e --shard ${{ matrix.shard }}/6 --coverage --json e2e-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
+      - name: Run E2E contract shards
+        run: bash scripts/e2e/run-shards.sh 20 "$(seq -s ' ' ${{ matrix.runner }} 5 20)" e2e-shard --coverage
 
       - name: Add E2E job summary
         if: always()
-        run: test ! -f e2e-summary.md || cat e2e-summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat e2e-summary-*.md >> "$GITHUB_STEP_SUMMARY" || true
 
-      - name: Upload shard result
+      - name: Upload shard results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-contract-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
-          path: e2e-shard-${{ matrix.shard }}.json
+          name: e2e-contract-shard-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
+          path: e2e-shard-*.json
           if-no-files-found: warn
           retention-days: 7
 
@@ -836,15 +823,16 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-coverage-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: e2e-coverage-shard-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
           path: e2e-coverage/
           if-no-files-found: ignore
           retention-days: 7
 
-  # Keeps the E2E Contract name: unions the shards' coverage, then applies --strict once.
+  # Keeps the E2E Contract name: for each engine, unions the coverage of its shards and applies
+  # --strict once.
   e2e-contract:
     name: E2E Contract
-    needs: [detect-changes, e2e-contract-shard]
+    needs: [detect-changes, e2e-contract-shard, e2e-postgres-shard]
     # Runs after a failed shard too, so the summary names what failed.
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
@@ -854,15 +842,14 @@ jobs:
 
     steps:
       # Depth 2: on a PR, HEAD is the merge commit and HEAD^1 its base, for the changed lines.
+      # Only the folders merge.ts imports from, because the gate waits for this job last.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
+          sparse-checkout: |
+            packages
+            scripts
 
       # Before the results of this attempt, which then replace them: only a re-run of the failed
       # jobs needs older ones, and one that is gone must not lose the new ones.
@@ -874,12 +861,22 @@ jobs:
           pattern: e2e-contract-shard-*
           path: e2e-shards
 
+      - name: Download shard results of older attempts (Postgres)
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-postgres-shard-*
+          path: e2e-pg-shards
+
       - name: Keep the newest attempt of each shard
         if: github.run_attempt > 1
-        run: bash scripts/ci-newest-attempt.sh e2e-shards
+        run: bash scripts/ci-newest-attempt.sh e2e-shards e2e-pg-shards
 
-      # A shard that wrote nothing shows up as a missing file in the merge step below.
+      # The three downloads run side by side, and beside Setup Bun. A shard that wrote nothing
+      # shows up as a missing file in its merge step below.
       - name: Download shard results
+        background: true
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -887,13 +884,43 @@ jobs:
           path: e2e-shards
           merge-multiple: true
 
+      - name: Download shard results (Postgres)
+        background: true
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-postgres-shard-*-attempt-${{ github.run_attempt }}
+          path: e2e-pg-shards
+          merge-multiple: true
+
+      - name: Download shard coverage
+        if: github.event_name == 'pull_request'
+        background: true
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-coverage-shard-*
+          path: e2e-coverage
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Wait for the downloads
+        wait-all:
+
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-1.json e2e-shards/e2e-shard-2.json e2e-shards/e2e-shard-3.json e2e-shards/e2e-shard-4.json e2e-shards/e2e-shard-5.json e2e-shards/e2e-shard-6.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-{1..20}.json
+
+      - name: Merge Postgres shards (strict coverage gate)
+        if: always()
+        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-pg-summary.md e2e-pg-shards/e2e-pg-shard-{1..28}.json
 
       - name: Add E2E job summary
         if: always()
-        run: test ! -f e2e-summary.md || cat e2e-summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat e2e-summary.md e2e-pg-summary.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Upload E2E results
         if: always()
@@ -904,14 +931,6 @@ jobs:
           if-no-files-found: warn
 
       # Rule 3, comment only: changed API lines no scenario runs. Nothing here fails the job.
-      - name: Download shard coverage
-        if: always() && github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: e2e-coverage-shard-*
-          path: e2e-coverage
-
       - name: Build changed-lines coverage comment
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true
@@ -933,14 +952,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The same black-box contract on Postgres (storage brief, check 2): same scenario list,
-  # same shards, a new database per run. The merge job applies --strict to the union.
+  # The same black-box contract on Postgres (storage brief, check 2): same scenario list, a
+  # new database per run. 28 shards, 4 per runner as above: the suite takes longer than on
+  # SQLite. The merge job applies --strict to the union.
   e2e-postgres-shard:
-    name: E2E Contract on Postgres (shard ${{ matrix.shard }}/6)
+    name: E2E Contract on Postgres (runner ${{ matrix.runner }}/7)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
-    # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
-    runs-on: ubuntu-24.04
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 40
@@ -950,91 +970,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        runner: [1, 2, 3, 4, 5, 6, 7]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres
-        run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side. The bin dir on PATH gives the recovery scenario pg_dump and pg_restore 18.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 18 5432 >> "$GITHUB_PATH" & postgres=$!
+          bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
+          wait "$postgres"
 
-      - name: Install the PostgreSQL 18 client
-        run: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
-
-      - name: Run E2E contract shard on Postgres
-        run: bun run e2e --engine postgres --shard ${{ matrix.shard }}/6 --json e2e-pg-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
+      - name: Run E2E contract shards on Postgres
+        run: bash scripts/e2e/run-shards.sh 28 "$(seq -s ' ' ${{ matrix.runner }} 7 28)" e2e-pg-shard --engine postgres
 
       - name: Add E2E job summary
         if: always()
-        run: test ! -f e2e-summary.md || cat e2e-summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat e2e-summary-*.md >> "$GITHUB_STEP_SUMMARY" || true
 
-      - name: Upload shard result
+      - name: Upload shard results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-postgres-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
-          path: e2e-pg-shard-${{ matrix.shard }}.json
+          name: e2e-postgres-shard-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
+          path: e2e-pg-shard-*.json
           if-no-files-found: warn
           retention-days: 7
-
-  e2e-postgres:
-    name: E2E Contract on Postgres
-    needs: [detect-changes, e2e-postgres-shard]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      # Before the results of this attempt, which then replace them: only a re-run of the failed
-      # jobs needs older ones, and one that is gone must not lose the new ones.
-      - name: Download shard results of older attempts
-        if: github.run_attempt > 1
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: e2e-postgres-shard-*
-          path: e2e-pg-shards
-
-      - name: Keep the newest attempt of each shard
-        if: github.run_attempt > 1
-        run: bash scripts/ci-newest-attempt.sh e2e-pg-shards
-
-      - name: Download shard results
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: e2e-postgres-shard-*-attempt-${{ github.run_attempt }}
-          path: e2e-pg-shards
-          merge-multiple: true
-
-      - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-1.json e2e-pg-shards/e2e-pg-shard-2.json e2e-pg-shards/e2e-pg-shard-3.json e2e-pg-shards/e2e-pg-shard-4.json e2e-pg-shards/e2e-pg-shard-5.json e2e-pg-shards/e2e-pg-shard-6.json
-
-      - name: Add E2E job summary
-        if: always()
-        run: test ! -f e2e-summary.md || cat e2e-summary.md >> "$GITHUB_STEP_SUMMARY"
 
   # Storage-engine gates (storage brief, check 23): schema parity (7), the storage
   # boundary and portability rules (12 to 15) and the repository contract suite on both
@@ -1042,7 +1010,8 @@ jobs:
   storage-checks:
     name: Storage Engine Checks
     needs: detect-changes
-    runs-on: ubuntu-latest
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 20
@@ -1056,21 +1025,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres (18 and 16)
-        run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg16 5433 ci-pg16
+          filter: blob:none
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 18 5432 > /dev/null & postgres=$!
+          bash scripts/ci-bun-install.sh --filter '!./apps/*'
+          wait "$postgres"
 
       - name: Schema parity (SQLite chain vs Postgres chain)
         run: bun run check:schema-parity
@@ -1098,12 +1065,39 @@ jobs:
       - name: Transaction callbacks
         run: bun run check:tx-callbacks
 
-      - name: Repository contract suite (SQLite and Postgres)
+      - name: Repository contract suites (SQLite and Postgres 18)
         run: bun run test:storage
 
-      - name: Repository contract suite on Postgres 16 (oldest supported)
-        env:
-          STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5433/postgres
+  # The same contract suite on the oldest supported version. Its own runner: each suite alone
+  # keeps 4 vCPUs busy.
+  storage-checks-postgres-16:
+    name: Storage Engine Checks on Postgres 16
+    needs: detect-changes
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    env:
+      STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # Side by side. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 16 5432 > /dev/null & postgres=$!
+          bash scripts/ci-bun-install.sh --filter '!./apps/*'
+          wait "$postgres"
+
+      - name: Repository contract suite (Postgres 16)
         run: bun run test:storage:postgres
 
   # Reports the run to the results tracker (same secrets as ui-e2e.yml). Its own job so the
@@ -1220,10 +1214,11 @@ jobs:
           fi
 
   test:
-    name: Run Tests (${{ matrix.shard }}/8)
+    name: Run Tests (${{ matrix.shard }}/6)
     needs: [detect-changes, restore-timings]
     if: needs.detect-changes.outputs.test == 'true'
-    runs-on: ubuntu-latest
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     # Checkout only. Cache + artifact steps use the runner token, and the
     # ci-timings report uses its own secret, so GITHUB_TOKEN needs nothing else.
     permissions:
@@ -1232,7 +1227,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
     # Real Postgres for the read-only checks in src/tests/script-connections-sql.test.ts.
     # Without SQL_CONNECTION_TEST_URL those tests skip, so read-only would go unverified.
 
@@ -1243,19 +1238,17 @@ jobs:
           # The merge commit plus its parents: `--changed` diffs against the first parent.
           fetch-depth: 2
 
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres
-        run: |
-          bash scripts/start-ci-postgres.sh postgres:18-alpine 5432 ci-pg18
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 18 5432 > /dev/null & postgres=$!
+          bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
+          wait "$postgres"
 
       # The per-file durations resolved once by restore-timings (see that job for
       # why every shard must read the SAME files). Each shard writes only its own
@@ -1292,7 +1285,7 @@ jobs:
         # (it's a separate bun package with its own deps + its own CI test step in
         # the lint-and-typecheck job). --parallel=4 runs each test file in its own
         # worker process (implies --isolate), 4 at a time per runner; the restored
-        # per-file durations balance files across the 8 shards by total time.
+        # per-file durations balance files across the 5 shards by total time.
         # --timeout 10000 matches ci.yml (main): 4 workers saturate the runner and
         # bunfig.toml no longer sets a global retry.
         # TEST_SCOPE=changed (pull requests, see detect-changes) adds --changed=<base>:
@@ -1319,7 +1312,7 @@ jobs:
           fi
           echo "test scope: $TEST_SCOPE ${TEST_BASE:-}"
           # shellcheck disable=SC2046
-          bun run test:root -- --timeout 10000 --parallel=4 --shard=${{ matrix.shard }}/8 "${scope_args[@]}" \
+          bun run test:root -- --timeout 10000 --parallel=4 --shard=${{ matrix.shard }}/6 "${scope_args[@]}" \
             --update-timings --timings=.bun-test-timings/next/${{ matrix.shard }}.json \
             --reporter=junit --reporter-outfile=.bun-test-results/junit-${{ matrix.shard }}.xml \
             $(ls .bun-test-timings/*.json 2>/dev/null | sed 's/^/--timings=/')
@@ -1384,7 +1377,7 @@ jobs:
           set -euo pipefail
           if [ ! -s "$REPORT" ]; then echo "no JUnit report; skipping"; exit 0; fi
           bun scripts/ci-unit-test-report.ts --junit "$REPORT" --out .bun-test-results/payload.json \
-            --shard ${{ matrix.shard }}/8 --wall-ms "${{ steps.tests.outputs.duration_ms || '0' }}" \
+            --shard ${{ matrix.shard }}/6 --wall-ms "${{ steps.tests.outputs.duration_ms || '0' }}" \
             --status "${{ steps.tests.outputs.status || 'unknown' }}"
           echo "payload=.bun-test-results/payload.json" >> "$GITHUB_OUTPUT"
 
@@ -1432,7 +1425,7 @@ jobs:
               runId:$runId, runAttempt:$attempt, runUrl:$url, workflow:$wf,
               event:$event, actor:$actor,
               actions:[{name:"test:root", group:"tests", durationMs:$dur, status:$status,
-                        shard:{index:$idx, total:8}, job:("test (\($idx)/8)")}]}')
+                        shard:{index:$idx, total:6}, job:("test (\($idx)/6)")}]}')
           curl -sSf --max-time 60 -X POST https://api.desplega.agent-swarm.dev/api/x/script/MJlLzJEoRxWG \
             -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY"
 
@@ -1461,10 +1454,19 @@ jobs:
           path: .bun-test-timings
           key: bun-test-timings-${{ github.run_id }}
 
-  pi-skills-freshness:
-    name: Pi-Skills Freshness Check
+  # The checks that rebuild or validate checked-in files, in one job so they hold one runner. Each
+  # keeps its own change flag, and runs even when an earlier one failed, so one run names every
+  # problem. The OpenAPI rebuild is last: it writes the docs that the docs index check reads.
+  generated-files:
+    name: Generated Files
     needs: detect-changes
-    if: needs.detect-changes.outputs.pi_skills == 'true'
+    if: >-
+      needs.detect-changes.outputs.pi_skills == 'true' ||
+      needs.detect-changes.outputs.seed_skills == 'true' ||
+      needs.detect-changes.outputs.script_types == 'true' ||
+      needs.detect-changes.outputs.vendored_openapi == 'true' ||
+      needs.detect-changes.outputs.templates_workflows == 'true' ||
+      needs.detect-changes.outputs.openapi == 'true'
     runs-on: ubuntu-latest
     # Checkout only; GITHUB_TOKEN needs nothing else.
     permissions:
@@ -1480,9 +1482,11 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
+        id: install
         run: bash scripts/ci-bun-install.sh
 
       - name: Rebuild pi-skills and check for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.pi_skills == 'true' }}
         run: |
           bun run build:pi-skills
           if [ -n "$(git diff --name-only plugin/pi-skills/)" ]; then
@@ -1492,92 +1496,50 @@ jobs:
           fi
           echo "pi-skills are up to date."
 
-  seed-skills:
-    name: Seeded Skills Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.seed_skills == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
       - name: Check skill source-of-truth invariants
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:skill-sources
 
       - name: Check vendored ai-toolbox skills
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:ai-toolbox-skills
 
       - name: Check generated SKILL.md freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:skill-md
 
       - name: Check bundled-file manifest freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:seed-skill-files
 
       - name: Check swarm-docs index freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:docs-index
 
       - name: Check built-in extension groups
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:builtin-extension-groups
 
       - name: Run skill seeder tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         # LINT/TEST do not match templates/, so these would not otherwise run for
         # a templates/skills-only change.
         run: bun run test:root -- src/tests/seed-skills-bundled-files.test.ts src/tests/system-default-skills.test.ts src/tests/skill-fs-writer.test.ts src/tests/skill-sync.test.ts src/tests/sync-ai-toolbox-skills.test.ts src/tests/skill-parser.test.ts
 
-  script-types-freshness:
-    name: Script SDK Types Freshness Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.script_types == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
       - name: Rebuild script SDK types and check for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.script_types == 'true' }}
         run: bun run check:script-types
 
-  openapi-freshness:
-    name: OpenAPI Spec Freshness Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.openapi == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      - name: Check vendored OpenAPI determinism
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.vendored_openapi == 'true' }}
+        run: bun run check:vendored-openapi
+
+      - name: Validate workflow templates
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.templates_workflows == 'true' }}
+        run: bun run scripts/validate-template-workflows.ts
+
       - name: Rebuild OpenAPI spec and check for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           bun run docs:openapi
           if [ -n "$(git diff --name-only openapi.json)" ]; then
@@ -1586,7 +1548,9 @@ jobs:
             exit 1
           fi
           echo "OpenAPI spec is up to date."
+
       - name: Check generated API docs for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           if [ -n "$(git diff --name-only docs-site/content/docs/api-reference/ docs-site/public/openapi.d.ts)" ]; then
             echo "::error::API reference docs are out of date! Run 'bun run docs:openapi' and commit the changes."
@@ -1594,7 +1558,9 @@ jobs:
             exit 1
           fi
           echo "API reference docs are up to date."
+
       - name: Check agent-swarm-sdk types for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           if [ -n "$(git diff --name-only packages/agent-swarm-sdk/src/openapi.gen.ts)" ]; then
             echo "::error::agent-swarm-sdk types are out of date! Run 'bun run docs:openapi' and commit the changes."
@@ -1602,12 +1568,16 @@ jobs:
             exit 1
           fi
           echo "agent-swarm-sdk types are up to date."
+
       - name: Check published extension schemas and registry OpenAPI freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           bun run check:extension-schema
           bun run check:extension-listing-schema
           bun run check:registry-openapi
+
       - name: Check for raw matchRoute usage
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           UNREGISTERED=$(grep -rn "matchRoute(" src/http/ --include="*.ts" | grep -v "route-def.ts" | grep -v "utils.ts" || true)
           if [ -n "$UNREGISTERED" ]; then
@@ -1616,26 +1586,6 @@ jobs:
             exit 1
           fi
           echo "No raw matchRoute() calls found."
-
-  vendored-openapi:
-    name: Vendored OpenAPI Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.vendored_openapi == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-      - name: Check vendored OpenAPI determinism
-        run: bun run check:vendored-openapi
 
   docker-build:
     name: Docker Build Test
@@ -1989,88 +1939,21 @@ jobs:
           curl -sSf --max-time 60 -X POST https://api.desplega.agent-swarm.dev/api/x/script/MJlLzJEoRxWG \
             -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY"
 
-  template-workflow-validation:
-    name: Validate Workflow Templates
-    needs: detect-changes
-    if: needs.detect-changes.outputs.templates_workflows == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
-      - name: Validate workflow templates
-        run: bun run scripts/validate-template-workflows.ts
-
-  operator-skill:
-    name: Operator Skill Check
+  # The short checks that run on every PR and merge queue group, in one job so they hold one
+  # runner. Each step runs even when an earlier one failed, so one run names every problem.
+  repository-checks:
+    name: Repository Checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Check operator skill
-        run: bun run check:operator-skill
-
-      - name: Check harness plugin descriptor versions
-        run: bun run check:plugin-versions
-
-      - name: Check Claude Code mod parser bundle
-        run: bun run check:claude-mod
-
-  # Run on every PR and merge queue group, even when no migration files changed.
-  # Use the event's exact base commit so the checker cannot skip checks if main moves.
-  migration-conflict-check:
-    name: Migration Conflict Check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The checker compares the candidate tree with the event's base commit.
-          # It reads commits and trees only, so blobs can stay on the server.
-          fetch-depth: 0
-          filter: blob:none
-
-      - name: Check migration numbering and immutability
-        env:
-          MIGRATION_BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-        run: bash scripts/check-migration-conflicts.sh
-
-  # Run on every PR and merge queue group, so a scenario `order` that main or a
-  # queued PR already took fails here in about a minute, not as a queue kick.
-  scenario-order-check:
-    name: Scenario Order Check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+      # The scenario order check reads the open PRs.
       pull-requests: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The check diffs the base commit against HEAD and origin/main.
+          # The migration and scenario order checks compare with the event's base commit and the
+          # secret scan needs the base branch history. Blobless: both read few blobs.
           fetch-depth: 0
           filter: blob:none
 
@@ -2079,48 +1962,50 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
-      - name: Check e2e scenario orders
+      # Also when no migration file changed. The event's exact base commit, so the checker
+      # cannot skip checks if main moves.
+      - name: Check migration numbering and immutability
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          SCENARIO_ORDER_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-        run: bun scripts/check-scenario-orders.ts ${{ github.event_name == 'pull_request' && '--open-prs' || '' }}
+          MIGRATION_BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: bash scripts/check-migration-conflicts.sh
 
-  # Run on every PR and merge queue group: any path can carry a secret, and the
-  # scan takes seconds. Only commits the event adds are scanned, so
-  # secret-shaped lines already on main never block anyone.
-  secret-scan:
-    name: Secret Scan
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The scan range needs the base branch history. Blobless: gitleaks
-          # fetches the few blobs the scanned range touches on demand.
-          fetch-depth: 0
-          filter: blob:none
+      # Here and not in the lint job: this job runs on every PR, and the lint job does not
+      # start for a CLAUDE.md-only change.
+      - name: Check agent file sizes
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-agents-md-size.sh
+
+      - name: Check operator skill
+        if: ${{ !cancelled() }}
+        run: bun run check:operator-skill
+
+      - name: Check harness plugin descriptor versions
+        if: ${{ !cancelled() }}
+        run: bun run check:plugin-versions
+
+      - name: Check Claude Code mod parser bundle
+        if: ${{ !cancelled() }}
+        run: bun run check:claude-mod
 
       # The gitleaks tarball comes from a GitHub release URL that sometimes
       # answers 504 for a minute or more. A cache hit skips the download;
       # scripts/gitleaks.sh still verifies the SHA-256 on every run. Queue refs
       # restore the entry gitleaks-cache.yml saves on main; keep both in sync.
       - name: Cache gitleaks
+        if: ${{ !cancelled() }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/agent-swarm/gitleaks
           key: gitleaks-${{ runner.os }}-${{ hashFiles('scripts/gitleaks.sh') }}
 
       - name: Self-test the scanner
+        if: ${{ !cancelled() }}
         run: bash scripts/gitleaks-selftest.sh
 
-      - name: Scan new commits
+      # Any path can carry a secret. Only commits the event adds are scanned, so
+      # secret-shaped lines already on main never block anyone.
+      - name: Scan new commits for secrets
+        if: ${{ !cancelled() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -2143,9 +2028,31 @@ jobs:
           esac
           bash scripts/gitleaks.sh "$range"
 
+      # A scenario `order` that main or a queued PR already took fails here, not as a queue kick.
+      - name: Install dependencies
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci-bun-install.sh
+
+      - name: Check E2E boundary
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-e2e-boundary.sh
+
+      - name: Type check E2E runner
+        if: ${{ !cancelled() }}
+        run: bun run e2e:tsc
+
+      - name: Check e2e scenario orders
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SCENARIO_ORDER_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: bun scripts/check-scenario-orders.ts ${{ github.event_name == 'pull_request' && '--open-prs' || '' }}
+
   gate:
     name: Merge Gate
-    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, operator-skill, migration-conflict-check, scenario-order-check, secret-scan]
+    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, storage-checks, storage-checks-postgres-16, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.

@@ -25,7 +25,7 @@ Keep `skills/agent-swarm/SKILL.md` valid and `skills/` nonempty. If priority dis
 
 Public skills use absolute GitHub blob or documentation URLs because installed copies exist outside the repository. The skill must instruct agents to re-fetch current files from `main` before acting. Place long procedures in `references/*.md`.
 
-The same skill is exposed as a harness plugin through the descriptor files at the repository root: `.claude-plugin/plugin.json` + `marketplace.json` (Claude Code), `.codex-plugin/`, `.cursor-plugin/`, `.devin-plugin/`, `.kimi-plugin/`, `gemini-extension.json`, and `.agents/plugins/marketplace.json` (Antigravity / Factory Droid). Every descriptor points at `./skills/`, so the plugin contains exactly the operator skill and nothing from `plugin/`. Their `version` fields must equal `package.json`; `bun run prepare-release` rewrites them and `bun run check:plugin-versions` gates drift in the Operator Skill Check job.
+The same skill is exposed as a harness plugin through the descriptor files at the repository root: `.claude-plugin/plugin.json` + `marketplace.json` (Claude Code), `.codex-plugin/`, `.cursor-plugin/`, `.devin-plugin/`, `.kimi-plugin/`, `gemini-extension.json`, and `.agents/plugins/marketplace.json` (Antigravity / Factory Droid). Every descriptor points at `./skills/`, so the plugin contains exactly the operator skill and nothing from `plugin/`. Their `version` fields must equal `package.json`; `bun run prepare-release` rewrites them and `bun run check:plugin-versions` gates drift in the Repository Checks job.
 
 Run `bun run check:operator-skill` after changing public skills or their referenced files. Merge Gate checks frontmatter, tracked GitHub targets, and documentation URLs through HEAD requests with two retries. It also checks bundled reference files.
 
@@ -171,7 +171,7 @@ Bundled files contribute to the skill hash, so an edited file receives the same 
 
 ## What CI enforces
 
-The **Seeded Skills Check** job runs the checks listed in [ci.md](./ci.md#merge-gate-jobs-pr--main).
+The **Generated Files** job runs the checks listed in [ci.md](./ci.md#merge-gate-jobs-pr--main).
 [check-skill-sources.ts](../scripts/check-skill-sources.ts) owns the source invariants and names each violation in its diagnostics.
 Use the [commands below](#commands) to regenerate artifacts and run the skill tests.
 

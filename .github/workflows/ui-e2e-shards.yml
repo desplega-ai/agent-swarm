@@ -1,6 +1,6 @@
 name: UI E2E Shards
 
-# The Playwright suite in 8 shards, one runner each. Merge Gate calls it on pull_request and
+# The Playwright suite in 11 shards, one runner each. Merge Gate calls it on pull_request and
 # merge_group and needs it; ui-e2e.yml calls it on main and the nightly dispatch. Results,
 # the PR comment and the tracker come from ui-e2e-report.yml, which never blocks the gate.
 on:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
     steps:
       - name: Checkout repository
@@ -49,20 +49,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+          key: ${{ runner.os }}-playwright-shell-${{ steps.playwright.outputs.version }}
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
 
       - name: Wait for the Playwright browsers
         wait: browsers
 
+      # The specs run headless, so the full browser (over half of the download) stays out.
       - name: Install Chromium
-        run: npx playwright install chromium
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --only-shell chromium
         working-directory: packages/ui-e2e
 
       # retries: 0 in playwright.config.ts: one failed spec fails the shard. boot/shard.ts packs
-      # spec files into the 8 shards by shard-weights.json. UI_E2E_COVERAGE builds with
+      # spec files into the 11 shards by shard-weights.json. UI_E2E_COVERAGE builds with
       # sourcemaps and writes packages/ui-e2e/coverage/lcov.info.
       - name: Run UI E2E shard
         id: run
@@ -78,10 +80,12 @@ jobs:
           # every shard passed without the fonts) must not turn the required gate red or slow it.
           (cd packages/ui-e2e && timeout 60 npx playwright install-deps chromium) ||
             echo "::warning::Chromium system dependencies were not installed" &
-          bun run e2e:ui -- --shard=${{ matrix.shard }}/8
+          bun run e2e:ui -- --shard=${{ matrix.shard }}/11
 
+      # The three uploads run side by side. The job waits for them before it ends.
       - name: Upload blob report
         if: always()
+        background: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-e2e-blob-${{ matrix.shard }}
@@ -90,6 +94,7 @@ jobs:
 
       - name: Upload test results
         if: always()
+        background: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-e2e-results-${{ matrix.shard }}
@@ -98,6 +103,7 @@ jobs:
 
       - name: Upload shard coverage
         if: always()
+        background: true
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

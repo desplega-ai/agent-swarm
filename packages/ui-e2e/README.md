@@ -105,7 +105,7 @@ The target API must be 2.5.1 or later, or run with `SWARM_DEV_MODE=true`, for `s
 
 ## CI
 
-`.github/workflows/ui-e2e-shards.yml` runs eight shards, one runner each. Merge Gate calls it on pull requests and merge groups that touch the UI, the API, or this package, and needs it. `.github/workflows/ui-e2e.yml` calls it on manual dispatch. An external scheduler dispatches that on `main` nightly at 03:00 UTC, and a dispatch on `main` reports to the tracker as a nightly run. A merge group reports as `main`.
+`.github/workflows/ui-e2e-shards.yml` runs eleven shards, one runner each. Merge Gate calls it on pull requests and merge groups that touch the UI, the API, or this package, and needs it. `.github/workflows/ui-e2e.yml` calls it on manual dispatch. An external scheduler dispatches that on `main` nightly at 03:00 UTC, and a dispatch on `main` reports to the tracker as a nightly run. A merge group reports as `main`.
 
 `boot/run.ts` turns `--shard=i/n` into a file list: `boot/shard.ts` packs the spec files into shards by `shard-weights.json` (seconds of test time per file from a CI run), so the shards take about the same time. Refresh the weights with `reporter/shard-weights.ts` when they drift (its header has the commands). `playwright.config.ts` sets `fullyParallel: true` (a shard's files spread over its workers by test) and `retries: 0`: a spec that fails once fails its shard. With `UI_E2E_COVERAGE=1`, `boot/run.ts` builds with `--sourcemap`, the `page` fixture records V8 JS coverage per test (`fixtures/coverage.ts`), and global teardown writes `coverage/lcov.info`. Only the test's own `page` is measured, and only files the browser loads count.
 

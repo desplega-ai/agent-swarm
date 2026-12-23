@@ -167,7 +167,7 @@ Options:
   --only name,name              Run only named contract scenarios
   --skip name,name              Skip named contract scenarios
   --group name                  Run only contract scenarios tagged with this group
-  --shard i/n                   Run one of n = 6 shards, split by past run time. Coverage
+  --shard i/n                   Run one of n shards, split by past run time. Coverage
                                 gates move to the merge step: bun scripts/e2e/merge.ts
   --coverage                    Run the API under bun test with lcov on: one
                                 ./e2e-coverage/<process>/lcov.info per API process. Report
@@ -284,6 +284,8 @@ export function parseOptions(
     else throw new Error(`Unknown option: ${arg}`);
   }
 
+  // Shards that share a runner must not delete each other's lcov.
+  if (options.shard && options.coverageDir) options.coverageDir += `/shard-${options.shard.index}`;
   // A shard alone covers a fraction of the surface; the merge step gates the union.
   if (
     options.shard &&

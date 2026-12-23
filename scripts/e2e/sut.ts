@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { basename } from "node:path";
 import {
   createMigratedPostgresDatabase,
@@ -80,11 +81,19 @@ export function minimalEnv(): Record<string, string> {
 // can take it first. For the API port that is silent: /health then hits the other server,
 // and every request lands on it. Below the range (Linux starts at 32768, macOS at 49152)
 // only an explicit bind can.
-// shortcut: probes loopback only, so two runs sharing a host can still race; upgrade to a lock.
+// shortcut: probes loopback only, so two runs sharing a host can still race unless each takes
+// its own slice (usePortSlice); upgrade to a lock.
 const reserved = new Set<number>();
+let portSlice = { from: 20_000, size: 10_000 };
+
+/** Shards of one runner run side by side: each picks its ports from its own thousand. */
+export function usePortSlice(shard: number): void {
+  portSlice = { from: 20_000 + ((shard - 1) % 10) * 1_000, size: 1_000 };
+}
+
 export async function reservedPort(): Promise<number> {
   for (let attempt = 0; attempt < 50; attempt++) {
-    const port = 20_000 + Math.floor(Math.random() * 10_000);
+    const port = portSlice.from + Math.floor(Math.random() * portSlice.size);
     if (reserved.has(port)) continue;
     const free = await new Promise<boolean>((resolve) => {
       const server = createServer();
@@ -96,7 +105,7 @@ export async function reservedPort(): Promise<number> {
       return port;
     }
   }
-  throw new Error("Failed to find a free reserved TCP port in 20000-29999");
+  throw new Error(`Failed to find a free reserved TCP port from ${portSlice.from}`);
 }
 
 function drain(stream: ReadableStream<Uint8Array>, writer: Bun.FileSink) {
@@ -292,6 +301,9 @@ export async function startSut(
   const env = {
     ...minimalEnv(),
     HOME: homeDir,
+    // Bun keeps transpiled sources under HOME. This user's cache instead of a new, empty one
+    // saves over a second of CPU per API process.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: `${homedir()}/.bun/install/cache/@t@`,
     SWARM_WORKSPACE_DIR: `${homeDir}/workspace`,
     PORT: String(port),
     API_KEY: apiKey,

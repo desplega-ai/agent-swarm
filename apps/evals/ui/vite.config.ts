@@ -7,7 +7,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     // benchmark.html is the public /benchmark page, bundled on its own (Phase 10).
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         benchmark: resolve(import.meta.dirname, "benchmark.html"),

@@ -135,6 +135,7 @@ import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
 import { resolveSeededEnabled } from "../seed/automation-toggle";
+import { ciCheckedScript } from "../seed-scripts/ci-checked";
 import { renderDialectSections } from "../seed-skills/render";
 import { getStorage } from "../storage";
 import {
@@ -541,12 +542,14 @@ export async function preflightAssets(
       diagnostics.push(`script ${script.name}: file "${script.file}" is missing from the bundle`);
       continue;
     }
-    const imports = validateScriptImports(source);
+    const checkedInCi = ciCheckedScript(script.name, source);
+    const imports = checkedInCi ? { ok: true as const } : validateScriptImports(source);
     if (!imports.ok) {
       diagnostics.push(`script ${script.name}: ${imports.diagnostic}`);
       continue;
     }
-    const checked = await scriptCheckedAtInstall(installedScripts.get(script.name), source);
+    const checked =
+      checkedInCi ?? (await scriptCheckedAtInstall(installedScripts.get(script.name), source));
     const typecheck = checked ? { ok: true as const } : await typecheckScript(source);
     if (!typecheck.ok) {
       diagnostics.push(

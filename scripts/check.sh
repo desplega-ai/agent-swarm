@@ -199,7 +199,7 @@ else
   case "$scope" in
     skip) step "e2e contract: the diff reaches neither the API nor the runner, skipped" ;;
     full)
-      # CI's six shards, side by side: each boots its own API on free ports.
+      # Six shards, side by side: each boots its own API on free ports.
       step "e2e contract (full suite, 6 shards in parallel)"
       e2e_logs=$(mktemp -d)
       pids=()
