@@ -2610,6 +2610,15 @@ class ApiClient {
     return extractExtension(res, "Failed to enable extension");
   }
 
+  async runExtensionSetup(id: string): Promise<void> {
+    const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/setup/run`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to run the setup (${res.status})`);
+    }
+  }
+
   async disableExtension(id: string): Promise<Extension> {
     const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/disable`;
     const res = await fetch(url, { method: "POST", headers: this.getHeaders() });

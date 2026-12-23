@@ -45,23 +45,34 @@ function swap(id: string, from: Extension["setupScript"], to: ExtensionSetupScri
 /**
  * Start what is left of the setup of an enabled extension. Never throws. With `retryFailed`
  * false, a failed script stays failed: the reload poll of another API process is no new enable.
+ * Returns the ID of the script run when this call started one.
  */
-export async function startExtensionSetup(id: string, retryFailed = true): Promise<void> {
+export async function startExtensionSetup(
+  id: string,
+  retryFailed = true,
+): Promise<string | undefined> {
   try {
     const record = await getExtensionById(id);
     if (!record?.enabled) return;
     const before = record.setupScript ?? null;
-    if (before?.status === "completed") return await createExtensionSetupTask(id);
+    if (before?.status === "completed") {
+      await createExtensionSetupTask(id);
+      return;
+    }
     const version = await getExtensionVersion(id, record.activeVersion);
     if (!version) return;
     const script = parseStoredExtensionManifest(record.source, JSON.parse(version.manifestJson))
       .setup?.script;
-    if (!script) return await createExtensionSetupTask(id);
+    if (!script) {
+      await createExtensionSetupTask(id);
+      return;
+    }
     if (before?.status === "running" && !isSetupScriptStale(before)) return;
     if (before?.status === "failed" && !retryFailed) return;
+    const runId: string = crypto.randomUUID();
     const claim: ExtensionSetupScript = {
       status: "running",
-      runId: crypto.randomUUID(),
+      runId,
       leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
     };
     if (!(await swap(id, before, claim))) return;
@@ -69,6 +80,7 @@ export async function startExtensionSetup(id: string, retryFailed = true): Promi
       .catch((error) => logError(record.name, error))
       .finally(() => runs.delete(run));
     runs.add(run);
+    return runId;
   } catch (error) {
     logError(id, error);
   }

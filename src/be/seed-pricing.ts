@@ -134,6 +134,28 @@ const GROK_BUILD_COMPOSER_PRICING: ModelsDevCostBlock = {
   cache_read: 0.2,
 };
 
+/**
+ * The models vibe-acp 3.2.7 offers a Vibe CLI key, at Mistral's published
+ * Standard prices in USD per 1M tokens (https://docs.mistral.ai/inference/pricing,
+ * checked 2026-12-21; regional inference, +10%, is off, as Vibe calls the
+ * global endpoint). Keys are the ids Vibe reports. models.dev lists Large 4 as
+ * `mistral-large-4` at about twice this price, and has neither Mistral 5 model
+ * nor DeepSeek V4.1 Flash, so Mistral's own page is the source.
+ * `mistral-medium-latest` (Medium 3.5) is not on that page: it is priced from
+ * models.dev's Mistral section in `buildModelsDevSeedRows`.
+ */
+const VIBE_FIRST_PARTY_PRICING: Record<string, ModelsDevCostBlock> = {
+  "mistral-large-4-0": { input: 0.7, output: 2.1, cache_read: 0.07 },
+  "mistral-5-0-flash": { input: 0.21, output: 0.6, cache_read: 0.025 },
+  "mistral-5-0-nano": { input: 0.105, output: 0.3, cache_read: 0.0125 },
+  "zai-glm-5-3": { input: 1.4, output: 4.4, cache_read: 0.14 },
+  "zai-glm-5-3-flash": { input: 0.15, output: 0.5, cache_read: 0.03 },
+  "deepseek-v4-1-flash-1017": { input: 0.3, output: 1.2, cache_read: 0.007 },
+};
+
+/** Vibe models Mistral's pricing page does not list, priced from models.dev's Mistral section. */
+const VIBE_MODELSDEV_MODELS = ["mistral-medium-latest"] as const;
+
 export interface PricingSeedRow {
   provider: PricingProvider;
   model: string;
@@ -332,6 +354,13 @@ export function buildModelsDevSeedRows(cache: ModelsDevCache): PricingSeedRow[] 
     add(id, projectCostBlock("grok", id, model.cost, { anthropicBilled: false }));
   }
 
+  // ---- Mistral Vibe: models Mistral's pricing page does not list ---------
+  // The rest are {@link VIBE_FIRST_PARTY_PRICING}, added in `buildPricingSeedRows`.
+  for (const id of VIBE_MODELSDEV_MODELS) {
+    const cost = cache.mistral?.models?.[id]?.cost;
+    if (cost) add(id, projectCostBlock("vibe", id, cost, { anthropicBilled: false }));
+  }
+
   // ---- Antigravity CLI (Google Gemini + Antigravity-hosted Claude models) --
   for (const vendor of ["google", "anthropic"] as const) {
     for (const [id, model] of Object.entries(cache[vendor]?.models ?? {})) {
@@ -446,7 +475,10 @@ export function buildPricingSeedRows(cache: ModelsDevCache | null): PricingSeedR
     tokenClass: override.tokenClass,
     pricePerMillionUsd: override.pricePerMillionUsd,
   }));
-  return [...modelsdevRows, ...cursorRows, ...manualRows];
+  const vibeRows = Object.entries(VIBE_FIRST_PARTY_PRICING).flatMap(([model, cost]) =>
+    projectCostBlock("vibe", model, cost, { anthropicBilled: false }),
+  );
+  return [...modelsdevRows, ...cursorRows, ...vibeRows, ...manualRows];
 }
 
 /**

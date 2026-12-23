@@ -7,6 +7,7 @@ import {
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
 import { extensionActorId } from "@/extensions/principal";
+import { setupApprovalNotifications } from "@/extensions/setup-task";
 import { extensionApprovalTitle } from "@/tools/extension-scope";
 import {
   createToolRegistrar,
@@ -16,6 +17,7 @@ import {
   toolOk,
 } from "@/tools/utils";
 import { getAppUrl } from "@/utils/constants";
+import { dispatchApprovalNotifications } from "@/workflows/approval-notifications";
 import { workflowEventBus } from "@/workflows/event-bus";
 
 const QuestionSchema = z.object({
@@ -72,7 +74,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         "multi-select, boolean, and config. Returns the request ID and URL for the human to respond. " +
         "config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. " +
         "The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). " +
-        "No Slack message is sent; share the URL yourself.",
+        "No Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.",
       inputSchema: z.object({
         title: z.string().min(1).describe("Title of the approval request"),
         questions: z.array(QuestionSchema).min(1).describe("Questions to ask the human"),
@@ -156,6 +158,18 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           sourceTaskId: request.sourceTaskId,
           title: request.title,
           questions: request.questions,
+        });
+      }
+
+      const notifications = await setupApprovalNotifications(sourceTaskId, requestInfo.agentId);
+      if (request.status === "pending" && notifications.length) {
+        // Fire and forget: the dispatch logs its own failures.
+        void dispatchApprovalNotifications({
+          requestId: request.id,
+          title: request.title,
+          questions: normalized.questions,
+          timeoutSeconds,
+          notifications,
         });
       }
 

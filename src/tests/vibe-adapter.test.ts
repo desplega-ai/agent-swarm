@@ -13,7 +13,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyRateLimitOutcome } from "../commands/rate-limit-outcome";
-import { vibeTargetProfile } from "../providers/acp-targets";
+import { advertisedModelId } from "../providers/acp-adapter";
+import { vibeTargetProfile, vibeUpdateCost } from "../providers/acp-targets";
 import { createProviderAdapter } from "../providers/index";
 import type { ProviderSessionConfig } from "../providers/types";
 import { buildVibeConfigToml, checkVibeCredentials, VibeAdapter } from "../providers/vibe-adapter";
@@ -107,7 +108,7 @@ const save = () => writeFileSync("capture.json", JSON.stringify(capture));
 // vibe-acp 3.2.7 advertises these two selects (plus \`thinking\`) on session/new.
 const CONFIG_OPTIONS = [
   { id: "mode", name: "Session Mode", type: "select", currentValue: "accept-edits", options: [{ value: "accept-edits", name: "Accept Edits" }, { value: "auto-approve", name: "Auto Approve" }] },
-  { id: "model", name: "Model", type: "select", currentValue: "mistral-large-4-0", options: [{ value: "mistral-large-4-0", name: "Mistral Large 4" }, { value: "devstral-2", name: "Devstral 2" }] },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "mistral-large-4-0", options: [{ value: "mistral-large-4-0", name: "Mistral Large 4" }, { value: "devstral-2", name: "Devstral 2" }] },
 ];
 class FakeVibe {
   constructor(connection) { this.connection = connection; }
@@ -142,6 +143,8 @@ class FakeVibe {
       throw new RequestError(-31001, "You're out of Vibe allowance. It resets on December 1, 2026.", { reason: "usage_limit" });
     }
     await this.connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "3 agents" } } });
+    // The session's running totals, as vibe-acp 3.2.7 sent them in a live task.
+    await this.connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: "usage_update", used: 29490, size: 400000, _meta: { steps: 6, promptTokens: 210289, completionTokens: 1434, cachedTokens: 182784, totalTokens: 211723, tokensPerSecond: 0, lastTurnDuration: 0, lastTurnTotalTokens: 29490 } } });
     return { stopReason: "end_turn" };
   }
   async cancel() {}
@@ -214,7 +217,14 @@ describe("VibeAdapter", () => {
       // The fake exits with code 3 when stdout is a file, as vibe-acp refuses to start.
       expect(result.isError).toBe(false);
       expect(result.output).toBe("3 agents");
-      expect(result.cost).toMatchObject({ provider: "vibe" });
+      // Token counts come from the last usage_update; promptTokens includes cache reads.
+      expect(result.cost).toMatchObject({
+        provider: "vibe",
+        inputTokens: 210289 - 182784,
+        cacheReadTokens: 182784,
+        outputTokens: 1434,
+        numTurns: 6,
+      });
 
       const capture = JSON.parse(readFileSync(join(config.cwd, "capture.json"), "utf8"));
       expect(capture.env).toEqual({
@@ -314,11 +324,66 @@ describe("VibeAdapter", () => {
     }
   });
 
+  test("usage_update _meta becomes the swarm's token counts; other updates carry none", () => {
+    expect(
+      vibeUpdateCost({
+        sessionUpdate: "usage_update",
+        used: 100,
+        size: 400000,
+        _meta: { steps: 2, promptTokens: 1000, completionTokens: 50, cachedTokens: 800 },
+      } as never),
+    ).toEqual({ inputTokens: 200, cacheReadTokens: 800, outputTokens: 50, numTurns: 2 });
+    expect(
+      vibeUpdateCost({ sessionUpdate: "usage_update", used: 100, size: 400000 } as never),
+    ).toBeUndefined();
+    expect(
+      vibeUpdateCost({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "hi" },
+      } as never),
+    ).toBeUndefined();
+  });
+
   test("the target profile runs vibe-acp unless VIBE_BINARY names another executable", () => {
     const config = baseConfig();
     expect(vibeTargetProfile.command(config)).toEqual(["vibe-acp"]);
     expect(
       vibeTargetProfile.command(baseConfig({ env: { VIBE_BINARY: "/opt/vibe/vibe-acp" } })),
     ).toEqual(["/opt/vibe/vibe-acp"]);
+  });
+
+  test("a run with no model configured records the model Vibe ran, so it can be priced", async () => {
+    const dir = makeTempDir();
+    const { server, apiUrl } = await startTokenStub();
+    try {
+      const session = await new VibeAdapter().createSession(
+        baseConfig({
+          apiUrl,
+          model: "",
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: makeTempDir(),
+            VIBE_BINARY: writeFakeVibe(dir, "ok"),
+            MISTRAL_API_KEY: "mistral-test-key",
+          },
+        }),
+      );
+      const result = await session.waitForCompletion();
+      expect(result.cost).toMatchObject({ provider: "vibe", model: "mistral-large-4-0" });
+    } finally {
+      server.close();
+    }
+  });
+
+  test("the cost model falls back to the model Vibe reports as current", () => {
+    const options = [
+      { id: "mode", type: "select", currentValue: "auto-approve" },
+      { id: "model", category: "model", type: "select", currentValue: "mistral-large-4-0" },
+    ];
+    expect(advertisedModelId(options)).toBe("mistral-large-4-0");
+    expect(
+      advertisedModelId([{ id: "thinking", type: "select", currentValue: "high" }]),
+    ).toBeUndefined();
+    expect(advertisedModelId(undefined)).toBeUndefined();
   });
 });
