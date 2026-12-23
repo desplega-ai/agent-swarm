@@ -2960,7 +2960,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
-                    /** @description Keep the bundle's app id instead of minting a new one (409 when it exists) */
+                    /** @description Keep the bundle's app id instead of minting a new one (400 when it does not match [A-Za-z0-9_-]{1,64}, 409 when it exists) */
                     keepId?: "0" | "1" | "true" | "false";
                 };
                 header?: never;

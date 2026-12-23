@@ -29,7 +29,7 @@ import {
   purgeAppRows,
   writeImportedAppRows,
 } from "./row-store";
-import { type AppRecord, createApp, deleteApp, getApp } from "./store";
+import { APP_ID_PATTERN, type AppRecord, createApp, deleteApp, getApp } from "./store";
 import { resolveSyncRunAs } from "./sync-run-as";
 
 export const APP_BUNDLE_FORMAT = "swarm-app-bundle/v1";
@@ -45,6 +45,8 @@ export const MAX_EXPORT_ROWS = 200_000;
  * script plus version insert, so the cap bounds the work of one request.
  */
 export const MAX_IMPORT_SCRIPTS = 100;
+
+const KEPT_APP_ID = new RegExp(`^${APP_ID_PATTERN}$`);
 
 export const AppBundleScriptSchema = z.object({
   id: z.string().min(1),
@@ -243,6 +245,19 @@ export async function importAppBundle(
   const { writer } = options;
   const overBudget = checkImportBudget(bundle);
   if (overBudget) return overBudget;
+  if (options.keepId && !KEPT_APP_ID.test(bundle.app.id)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid app id",
+      issues: [
+        {
+          path: "app.id",
+          message: `keepId needs an id that matches ${APP_ID_PATTERN}; import without it to get a new id`,
+        },
+      ],
+    };
+  }
   if (options.keepId && (await getApp(bundle.app.id))) {
     return { ok: false, status: 409, error: `app "${bundle.app.id}" already exists` };
   }

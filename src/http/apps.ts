@@ -495,7 +495,9 @@ const importAppRoute = route({
     keepId: z
       .enum(["0", "1", "true", "false"])
       .optional()
-      .describe("Keep the bundle's app id instead of minting a new one (409 when it exists)"),
+      .describe(
+        "Keep the bundle's app id instead of minting a new one (400 when it does not match [A-Za-z0-9_-]{1,64}, 409 when it exists)",
+      ),
   }),
   body: AppBundleSchema,
   maxBodyBytes: MAX_APP_BUNDLE_BODY_BYTES,
