@@ -451,8 +451,9 @@ describe("GrokAdapter", () => {
       expect(capture.configToml).toContain("[compat.codex]");
       expect(capture.configToml).not.toContain("[model.");
       expect(capture.requirementsToml).toBe("allow_managed_hooks_only = true\n");
-      // The per-session GROK_HOME is removed once the session settles.
-      await Bun.sleep(50);
+      // The per-session GROK_HOME is removed in the background once the session settles.
+      const deadline = Date.now() + 2_000;
+      while (existsSync(capture.env.GROK_HOME) && Date.now() < deadline) await Bun.sleep(10);
       expect(existsSync(capture.env.GROK_HOME)).toBe(false);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
