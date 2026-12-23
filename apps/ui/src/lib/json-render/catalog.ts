@@ -492,8 +492,10 @@ const sessionThreadProps = z.object({
 });
 
 const pageFrameProps = z.object({
-  /** Swarm Page id (32 hex characters), literal or bound. Empty renders a "No page selected" state. */
-  pageId: z.string(),
+  /** Swarm Page id (32 hex characters), literal or bound. Empty renders a "No page selected" state. Set `pageId` or `html`. */
+  pageId: z.string().optional(),
+  /** The page's HTML source, a literal (at most 512 KiB): it ships and updates with the app. Instead of `pageId`. */
+  html: z.string().optional(),
   /** `desktop` (default) fills the width; `mobile` is a 390 px wide frame, centered. */
   device: z.enum(["desktop", "mobile"]).optional(),
   /** CSS height of the frame, e.g. '640px' (default '640px'). */
@@ -507,6 +509,8 @@ const pageFrameProps = z.object({
   actions: z.array(z.string()).optional(),
   /** App state paths the page may read (`appContext.state`), e.g. `/app/window`. `/route` is always shared. */
   expose: z.array(z.string()).optional(),
+  /** agent-fs paths the page may get a URL for through `appContext.fileUrl(path)`, e.g. `[{ "$state": "/route/params/file" }]`. Read with the viewer's own agent-fs access; without it the frame shows how to connect. */
+  files: z.array(z.string()).optional(),
 });
 
 const markdownProps = z.object({
@@ -1810,7 +1814,7 @@ export const swarmCatalogSpec = {
     PageFrame: {
       props: pageFrameProps,
       description:
-        'A live swarm Page: the same body `/pages/<pageId>` shows, clickable. An HTML page runs in a sandboxed iframe (scripts, forms and popups, never top navigation); a JSON page renders inline. It checks the page every 3 s and reloads by itself when the page changes (a new version, a restore, a theme switch), with no viewer action; a reload resets scroll and any state inside the page. Bind `pageId` to a row or route param (`{ "$state": "/queries/<name>/data/0/pageId" }`). The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for the password. `device: "mobile"` narrows the frame to 390 px, so the page\'s own media queries see a phone (a JSON page follows the dashboard viewport instead). 640 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. An empty `pageId` shows "No page selected". Inside an app, an HTML page gets `window.appContext` (see the apps skill, "Pages inside an app"): it reads the route, theme, `params` and the `expose`d state, runs the `actions` listed here as the viewer, navigates the app, and sends messages that run `on.message` with the message at `/ui/<id>/message`.',
+        'A live swarm Page: the same body `/pages/<pageId>` shows, clickable. An HTML page runs in a sandboxed iframe (scripts, forms and popups, never top navigation); a JSON page renders inline. It checks the page every 3 s and reloads by itself when the page changes (a new version, a restore, a theme switch), with no viewer action; a reload resets scroll and any state inside the page. Bind `pageId` to a row or route param (`{ "$state": "/queries/<name>/data/0/pageId" }`). The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for the password. `device: "mobile"` narrows the frame to 390 px, so the page\'s own media queries see a phone (a JSON page follows the dashboard viewport instead). 640 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. An empty `pageId` shows "No page selected". Inside an app, an HTML page gets `window.appContext` (see the apps skill, "Pages inside an app"): it reads the route, theme, `params` and the `expose`d state, runs the `actions` listed here as the viewer, navigates the app, gets a short-lived URL for the `files` listed here with the viewer\'s own agent-fs access, and sends messages that run `on.message` with the message at `/ui/<id>/message`. `html` instead of `pageId` keeps the page source in the app definition: no page to create, share or keep in step, and an extension can ship it. It gets the same design system and `appContext`, in a frame with no storage, no `swarmSdk` and no `fetch`: everything goes through `appContext`.',
     },
     ElementRef: {
       props: elementRefProps,

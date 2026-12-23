@@ -4,13 +4,14 @@
  *
  * Transport (wired by `page-frame.tsx`): the page posts `swarm-app:hello` to
  * its parent; the frame answers only a message whose `source` is its own
- * iframe and whose `origin` is the API origin, with `swarm-app:init` and a
+ * iframe and whose `origin` is the API origin (an app's own `html` page has an
+ * opaque origin and names its nonce instead), with `swarm-app:init` and a
  * `MessageChannel` port. Every later request travels on that port and lands in
  * `handle` below. The page holds no credential: an action runs through the
  * app's own `app.action` handler as the viewer, so the server's `app.use` gate
  * and the script's `caller` checks apply unchanged. The page gets less than
  * the viewer, never more: only the actions the embed lists, only the state
- * paths it exposes, only this app's pages.
+ * paths it exposes, only the files it names, only this app's pages.
  *
  * Pure (no React, no DOM), so the rules are unit-testable.
  */
@@ -36,12 +37,22 @@ export type AppContextActionResult =
   | { status: "running"; taskId?: string }
   | { status: "error"; error: string };
 
+/** A short-lived URL, or the bytes when the storage has no such URLs (the page makes its own object URL). */
+export type AppContextFileResult =
+  | { status: "ok"; url: string }
+  | { status: "ok"; blob: Blob }
+  | { status: "error"; error: string };
+
 export interface AppContextHostDeps {
   /** `PageFrame.actions`: the only actions the page may run. */
   allowedActions: () => readonly string[];
+  /** `PageFrame.files`: the only agent-fs paths the page may get a URL for. */
+  allowedFiles: () => readonly string[];
   /** `PageFrame.id` (instance-namespaced); `emit` is dropped without one. */
   messageId: () => string | undefined;
   runAction: (name: string, input: unknown) => Promise<AppContextActionResult>;
+  /** Read as the viewer, with the viewer's own agent-fs access. */
+  fileUrl: (path: string) => Promise<AppContextFileResult>;
   navigate: (page: string, params: Record<string, string>) => void;
   /** Store the message at `/ui/<id>/message`, then run `on.message`. */
   deliver: (id: string, message: { name: string; data: unknown; seq: number }) => void;
@@ -49,7 +60,7 @@ export interface AppContextHostDeps {
 }
 
 export type AppContextReply =
-  | { type: "swarm-app:result"; id: number; result: AppContextActionResult }
+  | { type: "swarm-app:result"; id: number; result: AppContextActionResult | AppContextFileResult }
   | undefined;
 
 const PAGE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -83,7 +94,7 @@ function byteLength(value: unknown): number {
 
 /**
  * One host per mounted frame. `handle` takes a raw port message and returns
- * the reply to post back (actions only), or nothing.
+ * the reply to post back (actions and files only), or nothing.
  */
 export function createAppContextHost(deps: AppContextHostDeps) {
   const now = deps.now ?? (() => Date.now());
@@ -117,6 +128,18 @@ export function createAppContextHost(deps: AppContextHostDeps) {
         }
         try {
           return { type: "swarm-app:result", id, result: await deps.runAction(name, raw.input) };
+        } catch (e) {
+          return refuse(id, e instanceof Error ? e.message : String(e));
+        }
+      }
+      case "swarm-app:file": {
+        if (typeof id !== "number") return undefined;
+        const path = raw.path;
+        if (typeof path !== "string" || !deps.allowedFiles().includes(path)) {
+          return refuse(id, `appContext: file "${String(path)}" is not in this PageFrame's files`);
+        }
+        try {
+          return { type: "swarm-app:result", id, result: await deps.fileUrl(path) };
         } catch (e) {
           return refuse(id, e instanceof Error ? e.message : String(e));
         }

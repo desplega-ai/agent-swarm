@@ -35,6 +35,8 @@ const fakeApi = Object.assign(Object.create(realClient.api), {
   },
 });
 mock.module("@/api/client", () => ({ ...realClient, api: fakeApi }));
+let agentFs: unknown = null;
+mock.module("@/contexts/agent-fs-context", () => ({ useOptionalAgentFs: () => agentFs }));
 
 GlobalRegistrator.register();
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -58,6 +60,7 @@ beforeEach(() => {
   client = new QueryClient();
   metadataCalls = 0;
   pageFails = false;
+  agentFs = null;
 });
 afterEach(async () => {
   await act(async () => {
@@ -333,4 +336,99 @@ test("a borrowed frame's exposed state comes from the $exposeRead paths", async 
   const snapshot = inits[0]!.data.snapshot as Record<string, unknown>;
   expect(snapshot.state).toEqual({ "/queries/q/data": "defining" });
   inits[0]!.port.close();
+});
+
+/** An app frame with its own `html`, and a stand-in for the window of its iframe. */
+async function mountHtml(props: Record<string, unknown>) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const tree = () => (
+    <QueryClientProvider client={client}>
+      <ThemeProvider>
+        <MemoryRouter>
+          <StateProvider initialState={{}}>
+            <ActionProvider handlers={{}}>
+              <AppScopeProvider value="app1">
+                <PageFrame props={{ html: "<h1>Own page</h1>", ...props }} />
+              </AppScopeProvider>
+            </ActionProvider>
+          </StateProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+  await act(async () => root.render(tree()));
+  const frame = host.querySelector("iframe");
+  const ports: MessagePort[] = [];
+  const target = {
+    postMessage: (_data: unknown, _origin: string, sent: MessagePort[]) => ports.push(sent[0]!),
+  } as unknown as Window;
+  if (frame) {
+    Object.defineProperty(frame, "contentWindow", { value: target, configurable: true });
+  }
+  const hello = (nonce: unknown, origin = "null") =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "swarm-app:hello", appId: "app1", nonce },
+        origin,
+        source: target,
+      }),
+    );
+  return { host, frame, ports, hello };
+}
+
+const nonceOf = (frame: Element | null) =>
+  /"nonce":"([^"]+)"/.exec(frame?.getAttribute("srcdoc") ?? "")?.[1];
+
+test("html runs in a frame without the dashboard's origin, and only its own nonce gets a port", async () => {
+  const { frame, ports, hello } = await mountHtml({});
+  expect(frame!.getAttribute("srcdoc")).toContain("<h1>Own page</h1>");
+  expect(frame!.getAttribute("sandbox")!.split(" ")).not.toContain("allow-same-origin");
+  expect(frame!.getAttribute("sandbox")).not.toContain("allow-top-navigation");
+  const nonce = nonceOf(frame);
+  expect(nonce).toBeTruthy();
+  hello("guess");
+  hello(undefined);
+  hello(nonce, "https://dashboard.example");
+  expect(ports.length).toBe(0);
+  hello(nonce);
+  expect(ports.length).toBe(1);
+  ports[0]!.close();
+});
+
+test("files: the frame waits for agent-fs, then the viewer's own client mints the URL", async () => {
+  const files = ["/videos/demo.mp4"];
+  agentFs = { state: "needs-connect" };
+  const waiting = await mountHtml({ files });
+  expect(waiting.frame).toBeNull();
+  expect(waiting.host.textContent).toContain("Connect agent-fs");
+
+  const signed: unknown[] = [];
+  agentFs = {
+    state: "ready",
+    orgId: "org1",
+    driveId: "drive1",
+    client: {
+      getSignedUrl: async (...args: unknown[]) => {
+        signed.push(args.slice(0, 3));
+        return { kind: "presigned", url: "https://storage.example/demo.mp4", expiresIn: 3600 };
+      },
+    },
+  };
+  const { frame, ports, hello } = await mountHtml({ files });
+  hello(nonceOf(frame));
+  const replies: { id: number; result: { status: string; url?: string } }[] = [];
+  ports[0]!.onmessage = (event) => replies.push(event.data);
+  ports[0]!.postMessage({ type: "swarm-app:file", id: 1, path: "/videos/demo.mp4" });
+  ports[0]!.postMessage({ type: "swarm-app:file", id: 2, path: "/videos/other.mp4" });
+  for (let i = 0; i < 50 && replies.length < 2; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+  const byId = Object.fromEntries(replies.map((reply) => [reply.id, reply.result]));
+  expect(byId[1]).toEqual({ status: "ok", url: "https://storage.example/demo.mp4" });
+  expect(byId[2]!.status).toBe("error");
+  expect(signed).toEqual([["org1", "drive1", "/videos/demo.mp4"]]);
+  ports[0]!.close();
 });

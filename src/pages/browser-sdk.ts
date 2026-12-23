@@ -23,7 +23,7 @@
 // Also sets `window.appContext` (null outside an app PageFrame).
 //
 // Full HTTP API reference: https://docs.agent-swarm.dev/docs/api-reference
-export const BROWSER_SDK_JS = `
+const SWARM_SDK_JS = `
 class SwarmSDK {
   constructor() {
     let realtime;
@@ -153,15 +153,25 @@ class SwarmSDK {
 // directly without instantiating.
 window.SwarmSDK = SwarmSDK;
 window.swarmSdk = new SwarmSDK();
+`;
 
-// window.appContext: the bridge to the app embedding this page in a PageFrame
-// (apps skill, "Pages inside an app"). null unless the frame URL carries
-// __swarm_app. The app answers a hello from its own iframe on the API origin
-// with a MessageChannel port; requests travel on that port only, and the app
-// checks each one against the PageFrame allowlists and the viewer's access.
+/**
+ * `window.appContext`: the bridge to the app embedding this page in a PageFrame
+ * (apps skill, "Pages inside an app"). null unless the frame URL carries
+ * `__swarm_app`, or the frame is the app's own `html` (it sets
+ * `window.__swarmApp`, because a `srcdoc` document has no query string). The
+ * app answers a hello from its own iframe with a MessageChannel port; requests
+ * travel on that port only, and the app checks each one against the PageFrame
+ * allowlists and the viewer's access. Separate from the SDK: the dashboard
+ * injects it alone into a frame that shows an app's own `html`.
+ */
+export const APP_CONTEXT_JS = `
 (function () {
-  var appId = null;
-  try { appId = new URLSearchParams(location.search).get('__swarm_app'); } catch (e) { appId = null; }
+  var own = window.__swarmApp || null;
+  var appId = own && own.id;
+  if (!appId) {
+    try { appId = new URLSearchParams(location.search).get('__swarm_app'); } catch (e) { appId = null; }
+  }
   if (!appId || window.parent === window) { window.appContext = null; return; }
   var port = null;
   var nextId = 0;
@@ -207,6 +217,17 @@ window.swarmSdk = new SwarmSDK();
       send({ type: 'swarm-app:action', id: nextId, name: name, input: input === undefined ? null : input });
     });
   };
+  // { status: 'ok', url } or { status: 'error', error }. The URL is short-lived: ask again when it stops working.
+  ctx.fileUrl = function (path) {
+    return new Promise(function (resolve) {
+      nextId += 1;
+      pending[nextId] = function (result) {
+        if (result && result.blob) resolve({ status: 'ok', url: URL.createObjectURL(result.blob) });
+        else resolve(result);
+      };
+      send({ type: 'swarm-app:file', id: nextId, path: path });
+    });
+  };
   ctx.navigate = function (page, params) { send({ type: 'swarm-app:navigate', page: page, params: params || {} }); };
   ctx.emit = function (name, data) { send({ type: 'swarm-app:emit', name: name, data: data === undefined ? null : data }); };
   ctx.ready = new Promise(function (resolve, reject) {
@@ -235,12 +256,15 @@ window.swarmSdk = new SwarmSDK();
       resolve(ctx);
     }
     window.addEventListener('message', onInit);
-    window.parent.postMessage({ type: 'swarm-app:hello', appId: appId }, '*');
+    window.parent.postMessage({ type: 'swarm-app:hello', appId: appId, nonce: own ? own.nonce : undefined }, '*');
   });
   ctx.ready.catch(function () {});
   window.appContext = ctx;
 })();
 `;
+
+/** What every served HTML page gets: the SDK, then the app bridge. */
+export const BROWSER_SDK_JS = SWARM_SDK_JS + APP_CONTEXT_JS;
 
 // ─── UI primitives ──────────────────────────────────────────────────────────
 //
