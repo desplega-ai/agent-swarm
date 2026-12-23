@@ -505,6 +505,41 @@ declare module "swarm-sdk" {
     query(args: DataQueryArgs): Promise<DataQueryResult>;
   }
 
+  /** One end of a link: any web or dashboard address, or a kind and its ref. */
+  export type LinkEnd = { url: string } | { kind: LinkKind; ref: string };
+  export type LinkKind =
+    | "agent"
+    | "app"
+    | "app-query"
+    | "app-row"
+    | "approval"
+    | "file"
+    | "issue"
+    | "memory"
+    | "metric"
+    | "page"
+    | "pull-request"
+    | "repo"
+    | "schedule"
+    | "script"
+    | "script-run"
+    | "skill"
+    | "task"
+    | "ui-page"
+    | "url"
+    | "user"
+    | "workflow"
+    | "workflow-run";
+  export type LinkRelation =
+    | "works-on"
+    | "made"
+    | "changed"
+    | "attached"
+    | "about"
+    | "uses"
+    | "cites"
+    | "mentions";
+
   export interface SwarmSdk {
     // --- memory ---
     /** Extensions omit `scope` to search their granted read scope (`agent`, `swarm`, or `all`). */
@@ -827,6 +862,12 @@ declare module "swarm-sdk" {
             input: { task: string; agentId?: string; unassign?: boolean };
           },
     ): Promise<unknown>;
+
+    // --- links: how things in and outside the swarm belong together ---
+    /** Name each end by `url`, or by `kind` and `ref` (`<appId>/<model>/<rowId>` for an app row). */
+    link_add(args: { from: LinkEnd; relation: LinkRelation; to: LinkEnd }): Promise<unknown>;
+    link_list(args: { of: LinkEnd; relation?: LinkRelation; limit?: number }): Promise<unknown>;
+    link_remove(args: { id: string }): Promise<unknown>;
 
     // --- write: config ---
     config_set(args: {

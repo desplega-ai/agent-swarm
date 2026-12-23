@@ -139,7 +139,7 @@ export async function attachmentTarget(
 type Drive = { orgId: string; driveId: string } | null;
 export type DriveLookup = (agentId: string | null) => Promise<Drive>;
 
-const fileOnDrive = (drive: Drive, path: string) =>
+export const fileOnDrive = (drive: Drive, path: string) =>
   drive && fileRef(drive.orgId, drive.driveId, path);
 
 /** The agent's default agent-fs drive, else the swarm's. Reads each agent's setting once. */

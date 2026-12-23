@@ -79,6 +79,7 @@ import {
   registerKvListTool,
   registerKvSetTool,
 } from "./tools/kv";
+import { registerLinkTools } from "./tools/links";
 // Messaging capability
 import { registerListChannelsTool } from "./tools/list-channels";
 import { registerManageUserTool } from "./tools/manage-user";
@@ -551,6 +552,7 @@ export async function createServer(
     registerMyAgentInfoTool(server);
     registerCancelTaskTool(server);
     registerTaskActionRunTool(server);
+    registerLinkTools(server);
     registerSubmitImprovementTool(server);
 
     // User identity tools

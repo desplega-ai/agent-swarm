@@ -14,31 +14,34 @@ import {
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { repoKey, type VcsLinkRef, vcsRefFromUrl } from "../vcs/refs";
 
-export type ObjectKind =
-  | "agent"
-  | "app"
-  | "app-query"
-  | "app-row"
-  | "approval"
-  | "file"
-  | "issue"
-  | "memory"
-  | "metric"
-  | "page"
-  | "pull-request"
-  | "repo"
-  | "schedule"
-  | "script"
-  | "script-run"
-  | "skill"
-  | "task"
-  /** A dashboard page that shows no single thing, by its path. */
-  | "ui-page"
-  /** Any other address on the web. */
-  | "url"
-  | "user"
-  | "workflow"
-  | "workflow-run";
+export const OBJECT_KINDS = [
+  "agent",
+  "app",
+  "app-query",
+  "app-row",
+  "approval",
+  "file",
+  "issue",
+  "memory",
+  "metric",
+  "page",
+  "pull-request",
+  "repo",
+  "schedule",
+  "script",
+  "script-run",
+  "skill",
+  "task",
+  // A dashboard page that shows no single thing, by its path.
+  "ui-page",
+  // Any other address on the web.
+  "url",
+  "user",
+  "workflow",
+  "workflow-run",
+] as const;
+
+export type ObjectKind = (typeof OBJECT_KINDS)[number];
 
 /**
  * `joins`: the relation puts both ends into one thread of work. The others only label, or
@@ -49,11 +52,14 @@ export const RELATIONS = {
   made: { joins: true },
   changed: { joins: true },
   attached: { joins: false },
+  about: { joins: false },
+  uses: { joins: false },
   cites: { joins: false },
   mentions: { joins: false },
 } as const satisfies Record<string, { joins: boolean }>;
 
 export type Relation = keyof typeof RELATIONS;
+export const RELATION_NAMES = Object.keys(RELATIONS) as [Relation, ...Relation[]];
 
 /** `url` is set for things outside the swarm: the swarm can build the others from the ref. */
 export type ObjectRef = { kind: ObjectKind; ref: string; url?: string };

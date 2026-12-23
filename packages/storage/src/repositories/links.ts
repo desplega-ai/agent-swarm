@@ -1,5 +1,5 @@
 import type { SqlExecutor } from "../executor";
-import { sql, sqlJoin } from "../sql";
+import { sql, sqlIdent, sqlJoin } from "../sql";
 
 /** One edge of `links`. The kinds, relations and ref formats are defined in src/links/refs.ts. */
 export type LinkRow = {
@@ -16,10 +16,15 @@ export type LinkRow = {
   updated_by: string | null;
 };
 
-export type NewLink = Omit<LinkRow, "created_by" | "updated_by">;
+export type NewLink = Omit<LinkRow, "created_by" | "updated_by"> & {
+  /** The person a link by hand was made for; null for a rule. */
+  created_by?: string | null;
+};
 
-/** 9 parameters per row keep a statement under SQLite's 999. */
-const LINK_BATCH_ROWS = 100;
+export type LinkEdge = Pick<LinkRow, "fromKind" | "fromRef" | "relation" | "toKind" | "toRef">;
+
+/** 11 parameters per row keep a statement under SQLite's 999. */
+const LINK_BATCH_ROWS = 90;
 
 /**
  * A Postgres index row holds about 2,700 bytes. Both engines skip an edge with longer refs, or
@@ -29,6 +34,24 @@ const MAX_REF_BYTES = 2_000;
 
 const fitsIndex = (link: NewLink) =>
   Buffer.byteLength(link.fromRef) + Buffer.byteLength(link.toRef) <= MAX_REF_BYTES;
+
+const RECORD_TABLES: Record<string, string> = {
+  agent: "agents",
+  app: "apps",
+  approval: "approval_requests",
+  memory: "agent_memory",
+  metric: "metrics",
+  page: "pages",
+  repo: "swarm_repos",
+  schedule: "scheduled_tasks",
+  script: "scripts",
+  "script-run": "script_runs",
+  skill: "skills",
+  task: "agent_tasks",
+  user: "users",
+  workflow: "workflows",
+  "workflow-run": "workflow_runs",
+};
 
 export class LinksRepository {
   constructor(private readonly db: SqlExecutor) {}
@@ -41,11 +64,13 @@ export class LinksRepository {
       const values = links.slice(start, start + LINK_BATCH_ROWS).map(
         (link) =>
           sql`(${link.id}, ${link.fromKind}, ${link.fromRef}, ${link.relation}, ${link.toKind},
-              ${link.toRef}, ${link.toUrl}, ${link.writer}, ${link.createdAt})`,
+              ${link.toRef}, ${link.toUrl}, ${link.writer}, ${link.createdAt},
+              ${link.created_by ?? null}, ${link.created_by ?? null})`,
       );
       const result = await this.db.run(sql`
         INSERT INTO links (
-          id, "fromKind", "fromRef", relation, "toKind", "toRef", "toUrl", writer, "createdAt"
+          id, "fromKind", "fromRef", relation, "toKind", "toRef", "toUrl", writer, "createdAt",
+          created_by, updated_by
         ) VALUES ${sqlJoin(values, sql`, `)}
         ON CONFLICT DO NOTHING`);
       inserted += result.changes;
@@ -57,6 +82,43 @@ export class LinksRepository {
   listLinksTo(kind: string, ref: string): Promise<LinkRow[]> {
     return this.db.query<LinkRow>(sql`
       SELECT * FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref} ORDER BY "createdAt", id`);
+  }
+
+  findLink(id: string): Promise<LinkRow | null> {
+    return this.db.get<LinkRow>(sql`SELECT * FROM links WHERE id = ${id}`);
+  }
+
+  findEdge(edge: LinkEdge): Promise<LinkRow | null> {
+    return this.db.get<LinkRow>(sql`
+      SELECT * FROM links WHERE "fromKind" = ${edge.fromKind} AND "fromRef" = ${edge.fromRef}
+        AND relation = ${edge.relation} AND "toKind" = ${edge.toKind} AND "toRef" = ${edge.toRef}`);
+  }
+
+  async deleteLink(id: string): Promise<boolean> {
+    return (await this.db.run(sql`DELETE FROM links WHERE id = ${id}`)).changes > 0;
+  }
+
+  /** Edges from or to the object, newest first. */
+  listLinksOf(
+    kind: string,
+    ref: string,
+    relation: string | undefined,
+    limit: number,
+  ): Promise<LinkRow[]> {
+    const only = relation ? sql`AND relation = ${relation}` : sql``;
+    return this.db.query<LinkRow>(sql`
+      SELECT * FROM links WHERE "fromKind" = ${kind} AND "fromRef" = ${ref} ${only}
+      UNION
+      SELECT * FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref} ${only}
+      ORDER BY "createdAt" DESC, id LIMIT ${limit}`);
+  }
+
+  /** Whether the swarm stores a record of this kind under the id. False for a kind it does not store. */
+  async recordExists(kind: string, id: string): Promise<boolean> {
+    const table = Object.hasOwn(RECORD_TABLES, kind) ? RECORD_TABLES[kind] : undefined;
+    if (!table) return false;
+    const row = await this.db.get(sql`SELECT id FROM ${sqlIdent(table)} WHERE id = ${id}`);
+    return row !== null;
   }
 
   async hasLinkTo(kind: string, ref: string): Promise<boolean> {
