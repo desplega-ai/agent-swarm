@@ -24,6 +24,13 @@ import {
   type PackageNeed,
   type PackageSetting,
 } from "./package-listings";
+import { titleOf } from "./package-title";
+
+/** Built-in extensions that the registry replaces, by the name of the registry one. */
+const REPLACED_BY: Record<string, string> = {
+  "notify-on-complete": "slack-done-notifier",
+  "require-ticket-ref": "ticket-ref-guard",
+};
 
 /**
  * `built-in` ships with this server. `registry` comes from the remote extension registry.
@@ -92,12 +99,6 @@ export interface MarketplacePackage {
     | null;
   installed: InstalledPackage | null;
   update: PackageUpdate | null;
-}
-
-/** "comms-adherence-gate" to "Comms adherence gate", for an extension with no listing. */
-function titleOf(name: string): string {
-  const words = name.replace(/[-_]+/g, " ").trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -307,7 +308,7 @@ export function useMarketplace() {
   // It never holds the page back: a registry that is down can take 10 s to answer.
   const registry = useExtensionRegistry();
 
-  const packages = useMemo(() => {
+  const { packages, replaced } = useMemo(() => {
     const rows = new Map((extensions.data ?? []).map((row) => [row.name, row]));
     const builtIn: MarketplacePackage[] = [];
     for (const item of catalog.data ?? []) {
@@ -325,12 +326,24 @@ export function useMarketplace() {
       rows.delete(item.name);
       remote.push(registryPackage(item, row));
     }
-    return [...remote, ...builtIn, ...[...rows.values()].map(customPackage)];
+    const listed = new Set(remote.map((pkg) => pkg.name));
+    const isReplaced = (pkg: MarketplacePackage) =>
+      !pkg.installed && listed.has(REPLACED_BY[pkg.name] ?? "");
+    return {
+      packages: [
+        ...remote,
+        ...builtIn.filter((pkg) => !isReplaced(pkg)),
+        ...[...rows.values()].map(customPackage),
+      ],
+      replaced: builtIn.filter(isReplaced),
+    };
   }, [catalog.data, extensions.data, registry.data]);
 
   return {
     /** The registry extensions first, then the built-in ones, then what is on this swarm only. */
     packages,
+    /** Built-in ones that the list leaves out: a link to their page still works. */
+    replaced,
     isLoading: catalog.isLoading || extensions.isLoading,
     /**
      * Both lists are here. Until then the pages offer no action: an install over an
@@ -346,6 +359,8 @@ export function useMarketplace() {
     registry: registry.isPending
       ? ("loading" as const)
       : (registry.data?.status ?? ("unavailable" as const)),
+    registryRefreshing: registry.isFetching,
+    refreshRegistry: () => void registry.refetch(),
     error: catalog.error ?? extensions.error,
     retry: () => {
       void catalog.refetch();
@@ -361,7 +376,9 @@ export function useMarketplace() {
 export function useMarketplacePackage(name: string | undefined) {
   const marketplace = useMarketplace();
   const { data: rows } = useExtensions();
-  const listed = marketplace.packages.find((entry) => entry.name === name);
+  const listed = [...marketplace.packages, ...marketplace.replaced].find(
+    (entry) => entry.name === name,
+  );
   const remote = useRegistryExtension(name, {
     enabled: marketplace.ready && (!listed || listed.origin === "registry"),
   });
@@ -388,15 +405,16 @@ export function useMarketplacePackage(name: string | undefined) {
 
 export const INSTALL_NEEDS_ADMIN = "An admin can install it";
 
-/** Only an admin may install from the registry. The server refuses every other caller. */
+/** The server refuses every other caller. The registry also needs the right to grant. */
 export function useMayInstall(pkg: MarketplacePackage | undefined): boolean {
-  const admin = useCan("extension.grant");
-  return admin || pkg?.origin !== "registry";
+  const mayWrite = useCan("extension.write");
+  const mayGrant = useCan("extension.grant");
+  return mayWrite && (mayGrant || pkg?.origin !== "registry");
 }
 
 export function accessSummary(pkg: MarketplacePackage): string {
   if (pkg.installed?.legacy) return "Runs with Lead rights";
-  if (pkg.permissionsAfterInstall && !pkg.installed) return "Permissions show after install";
+  if (pkg.permissionsAfterInstall && !pkg.installed) return "Permissions after install";
   // The listing describes the catalog content. Nothing proves that this install is that content.
   if (!pkg.operations || (pkg.installed && !pkg.installed.confirmed)) return "See its permissions";
   const count = pkg.operations.length;

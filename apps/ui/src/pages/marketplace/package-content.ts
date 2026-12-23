@@ -6,6 +6,8 @@ import type {
   ExtensionLiveAsset,
   ExtensionManifest,
   WorkflowDefinition,
+  WorkflowEdge,
+  WorkflowNode,
 } from "@/api/types";
 import type { MarketplacePackage } from "./marketplace-data";
 
@@ -125,6 +127,22 @@ export function packageHooks(
   }));
 }
 
+/** The edges of a workflow file, which holds only the `next` of each node (`generateEdges`). */
+function edgesOf(nodes: WorkflowNode[]): WorkflowEdge[] {
+  return nodes.flatMap(({ id: source, next }) => {
+    const targets =
+      typeof next === "string" || Array.isArray(next)
+        ? [next].flat().map((target) => ["default", target] as const)
+        : Object.entries(next ?? {});
+    return targets.map(([sourcePort, target]) => ({
+      id: `${source}→${target}:${sourcePort}`,
+      source,
+      target,
+      sourcePort,
+    }));
+  });
+}
+
 /** What the extension adds to the swarm, read from its manifest and its files. */
 export function packageItems({ manifest, files }: ExtensionContent): PackageItem[] {
   const assets: ManifestAssets = manifest.assets;
@@ -160,7 +178,7 @@ export function packageItems({ manifest, files }: ExtensionContent): PackageItem
         definition: {
           ...definition,
           nodes: definition?.nodes ?? [],
-          edges: definition?.edges ?? [],
+          edges: definition?.edges ?? edgesOf(definition?.nodes ?? []),
         },
       };
     }),

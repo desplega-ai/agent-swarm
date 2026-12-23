@@ -185,6 +185,8 @@ function AccessPanel({
   onInstall: () => void;
 }) {
   const mayInstall = useMayInstall(pkg);
+  const canSeeHref = useCanSeeHref();
+  const manageHref = `/settings/extensions/${pkg.installed?.id}`;
   return (
     <Card className="gap-0 overflow-hidden p-0 lg:sticky lg:top-[5.5rem] lg:h-[calc(100cqh-6.5rem)]">
       <div className="border-b border-border px-4 py-3">
@@ -229,12 +231,18 @@ function AccessPanel({
         {pkg.installed ? (
           <>
             <EnableSwitch pkg={pkg} id={pkg.installed.id} enabled={pkg.installed.enabled} />
-            <Button type="button" variant="outline" className="flex-1" asChild>
-              <Link to={`/settings/extensions/${pkg.installed.id}`}>
-                <Settings2 />
-                Manage
-              </Link>
-            </Button>
+            {canSeeHref(manageHref) ? (
+              <Button type="button" variant="outline" className="flex-1" asChild>
+                <Link to={manageHref}>
+                  <Settings2 />
+                  Manage
+                </Link>
+              </Button>
+            ) : (
+              <p className="w-full py-1.5 text-center text-sm text-muted-foreground">
+                An admin can change it.
+              </p>
+            )}
           </>
         ) : mayInstall ? (
           <InstallButton className="w-full" onClick={onInstall} />

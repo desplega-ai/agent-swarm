@@ -44,10 +44,11 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { getPresenceKeys, INTEGRATIONS } from "@/lib/integrations-catalog";
 import { deriveIntegrationStatus, findConfigForKey } from "@/lib/integrations-status";
 import { describeRuntimeOperation, installGrantsNotice } from "@/lib/runtime-operations";
-import { useGrantsState } from "@/lib/use-can";
+import { useCan, useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { OperatorKeyNote } from "@/pages/settings/extension-runtime-access";
 import {
@@ -65,13 +66,11 @@ import { SetupNote, usePackageSetup } from "./setup-note";
 /** The logo next to the name. A name alone proves nothing: the registry must vouch for it. */
 function publisherLogo({ origin, publisher }: MarketplacePackage): string | null {
   if (origin === "built-in") return "/logo.png";
-  if (origin === "registry" && publisher?.verified && publisher.name === "Desplega Labs") {
-    return "/desplega-labs.png";
-  }
-  return null;
+  const ours = origin === "registry" && publisher?.verified && publisher.name === "Agent Swarm";
+  return ours ? "/logo.png" : null;
 }
 
-/** Who made the extension, with a logo for our own two publishers. */
+/** Who made the extension, with our logo for our own ones. */
 export function PublisherMark({
   pkg,
   check = false,
@@ -392,6 +391,7 @@ function useNeedChecks(needs: PackageNeed[]): NeedCheck[] {
 const NEED_PILL = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium";
 
 function NeedStatus({ need, state }: { need: PackageNeed; state: NeedState }) {
+  const canSeeHref = useCanSeeHref();
   if (state === "unknown") {
     return <span className={cn(NEED_PILL, "bg-muted text-muted-foreground")}>Not checked</span>;
   }
@@ -404,6 +404,13 @@ function NeedStatus({ need, state }: { need: PackageNeed; state: NeedState }) {
     );
   }
   const to = integrationOf(need) ? `/integrations/${need.integration}` : "/settings/secrets";
+  if (!canSeeHref(to)) {
+    return (
+      <span className={cn(NEED_PILL, "bg-status-warning/10 text-status-warning-strong")}>
+        Missing
+      </span>
+    );
+  }
   return (
     <Link
       to={to}
@@ -422,6 +429,19 @@ function NeedStatus({ need, state }: { need: PackageNeed; state: NeedState }) {
 export function NeedsList({ pkg }: { pkg: MarketplacePackage }) {
   const { needs } = pkg;
   const checks = useNeedChecks(needs);
+  if (needs.length === 0 && pkg.enableWarning) {
+    // The listing names no need, and its warning can still ask for one.
+    return (
+      <p className="text-sm text-muted-foreground">
+        {pkg.installed?.enabled
+          ? pkg.enableWarning
+          : "See the note on this page before you turn it on."}
+      </p>
+    );
+  }
+  if (needs.length === 0 && pkg.origin !== "built-in" && !pkg.listed) {
+    return <p className="text-sm text-muted-foreground">Not known: it has no listing here.</p>;
+  }
   if (needs.length === 0) {
     return <p className="text-sm text-muted-foreground">Nothing. It works right after install.</p>;
   }
@@ -471,7 +491,7 @@ function settingValue(setting: PackageSetting, raw: string): unknown {
   return raw;
 }
 
-/** Turn an installed extension on or off. */
+/** Turns an installed extension on or off, for a person who may. The status badge shows the state to all. */
 export function EnableSwitch({
   pkg,
   id,
@@ -481,11 +501,13 @@ export function EnableSwitch({
   id: string;
   enabled: boolean;
 }) {
+  const mayChange = useCan("extension.activate");
   const enable = useEnableExtension(id);
   const disable = useDisableExtension(id);
   const { setup } = usePackageSetup(pkg);
   // The note about the setup shows before the switch works.
   const pending = enable.isPending || disable.isPending || (!enabled && setup === undefined);
+  if (!mayChange) return null;
   const control = (
     <Switch
       checked={enabled}
