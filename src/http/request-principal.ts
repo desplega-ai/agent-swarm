@@ -231,6 +231,35 @@ export function requireAuthKind<const K extends HttpRequestAuth["kind"]>(
 }
 
 /**
+ * Require an operator key or a user with `agent.token.manage`, and return its auth. The
+ * principal is agent-first: an operator key sent with X-Agent-ID acts as that agent and is
+ * refused. Writes a 403 and returns null on refusal.
+ */
+export async function requireWorkerTokenManager(
+  req: IncomingMessage,
+  res: ServerResponse,
+  resource: RbacResource,
+): Promise<Extract<HttpRequestAuth, { kind: "operator" | "user" }> | null> {
+  const auth = requireAuthKind(
+    req,
+    res,
+    ["operator", "user"],
+    "Worker tokens require operator or user credentials",
+  );
+  if (!auth) return null;
+  const header = req.headers["x-agent-id"];
+  const decision = can({
+    principal: await agentFirstPrincipal(req, Array.isArray(header) ? header[0] : header),
+    verb: "agent.token.manage",
+    resource,
+    source: "http",
+  });
+  if (decision.allow) return auth;
+  jsonError(res, decision.reason, 403);
+  return null;
+}
+
+/**
  * Refuse a guest page session on a handler that has no per-route guest rule.
  * Writes a 403 and returns true when the request is a guest's.
  */

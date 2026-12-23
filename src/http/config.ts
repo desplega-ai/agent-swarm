@@ -61,15 +61,15 @@ function singleHeader(req: IncomingMessage, name: string): string | undefined {
 
 /**
  * Whether this caller's `/api/config/resolved` carries secret repo rows (the
- * `includeRepoSecrets` of {@link resolveSecretsRead}): a runtime-token agent
- * gets them only with `config.read.secrets`. Claim uses it so an agent's
- * default profile yields only to repo rows that worker's env really gets.
+ * `includeRepoSecrets` of {@link resolveSecretsRead}): an agent on a worker or
+ * runtime token gets them only with `config.read.secrets`. Claim uses it so an
+ * agent's default profile yields only to repo rows that worker's env really gets.
  */
 export function readsRepoSecrets(
   auth: HttpRequestAuth | null,
   agent: { isLead?: boolean } | null | undefined,
 ): boolean {
-  if (auth?.kind !== "agent" || !auth.runtimeId) return true;
+  if (auth?.kind !== "agent" || auth.tokenKind === "task") return true;
   return runtimeReadsRepoSecrets({ id: auth.agentId, isLead: agent?.isLead });
 }
 

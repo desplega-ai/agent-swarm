@@ -401,9 +401,9 @@ const COMMAND_HELP: Record<
     ].join("\n"),
   },
   "worker-token": {
-    usage: `${binName} worker-token <create|rotate|revoke> (--agent-id <id> | --name <name>) [options]`,
+    usage: `${binName} worker-token <create|rotate|revoke|status> (--agent-id <id> | --name <name>) [options]`,
     description:
-      "Manage the agent-bound token a worker runs on in place of the swarm API key. The token acts only as its agent. create and rotate print the new token to stdout once; messages go to stderr. Uses your operator swarm API key.",
+      "Manage the agent-bound token a worker runs on in place of the swarm API key. The token acts only as its agent. create and rotate print the new token to stdout once; messages go to stderr. status takes no agent: it lists the credential each agent registered with, so you can check that none still uses the swarm API key before you change it. Uses your operator swarm API key.",
     options: [
       "  --agent-id <id>    Agent the token is bound to",
       "  --name <name>      Agent name; create makes the agent when no agent has this name",
@@ -417,6 +417,7 @@ const COMMAND_HELP: Record<
       `  ${binName} worker-token create --name worker-1`,
       `  ${binName} worker-token rotate --agent-id <agent-id> --grace-sec 600`,
       `  ${binName} worker-token revoke --agent-id <agent-id>`,
+      `  ${binName} worker-token status`,
     ].join("\n"),
   },
   e2b: {
@@ -506,7 +507,7 @@ function printHelp(command?: string) {
     ["codex-login", "Authenticate Codex via ChatGPT OAuth"],
     ["antigravity-login", "Authenticate Google Antigravity via OAuth"],
     ["claude-managed-setup", "Bootstrap Anthropic Managed Agents (agent + env + skills)"],
-    ["worker-token", "Mint, rotate, or revoke an agent-bound worker token"],
+    ["worker-token", "Manage agent-bound worker tokens and see who uses the shared key"],
     ["ui-dev", "Open a swarm app or page in a pre-connected dashboard"],
     ["e2b", "Build templates and start E2B API/worker sandboxes"],
     ["version", "Show version number"],
