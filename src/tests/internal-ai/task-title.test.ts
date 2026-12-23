@@ -132,7 +132,7 @@ describe("generateTaskTitle", () => {
   test("falls through models, then providers, on null results and thrown errors", async () => {
     const { resolve } = resolver(["openrouter", "openai"]);
     const { complete, models } = completer({
-      "openrouter/deepseek/deepseek-v4.1-flash": new Error("429 rate limited"),
+      "openrouter/deepseek/deepseek-v4.1-flash-1214": new Error("429 rate limited"),
       // claude-haiku-5.5 absent → null
       "openrouter/openai/gpt-6-luna": "   ",
       "openai/gpt-6-luna": "Sessions page Playwright flake",
@@ -140,7 +140,7 @@ describe("generateTaskTitle", () => {
     const result = await generateTaskTitle({
       task: LONG_TASK,
       // Pinning the first OpenRouter model opts in to OpenRouter ahead of the auto order.
-      env: { [TASK_TITLE_MODEL_ENV]: "openrouter/deepseek/deepseek-v4.1-flash" },
+      env: { [TASK_TITLE_MODEL_ENV]: "openrouter/deepseek/deepseek-v4.1-flash-1214" },
       _resolveCredentials: resolve,
       _completeStructured: complete,
     });
@@ -151,7 +151,7 @@ describe("generateTaskTitle", () => {
       kind: "openai",
     });
     expect(models).toEqual([
-      "openrouter/deepseek/deepseek-v4.1-flash",
+      "openrouter/deepseek/deepseek-v4.1-flash-1214",
       "openrouter/anthropic/claude-haiku-5.5",
       "openrouter/openai/gpt-6-luna",
       "openai/gpt-6-luna",
@@ -219,7 +219,7 @@ describe("generateTaskTitle", () => {
 
   test("INTERNAL_LLM_PROVIDER=openrouter titles through OpenRouter even with a claude token", async () => {
     const { resolve, calls } = resolver(["openrouter", "claude-cli"]);
-    const { complete } = completer({ "openrouter/deepseek/deepseek-v4.1-flash": "A title" });
+    const { complete } = completer({ "openrouter/deepseek/deepseek-v4.1-flash-1214": "A title" });
     const result = await generateTaskTitle({
       task: LONG_TASK,
       env: {

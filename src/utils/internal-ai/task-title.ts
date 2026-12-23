@@ -44,7 +44,7 @@ export interface TaskTitleCandidateGroup {
  * `openrouter/…` model.
  *
  * Model prices (input / output, USD per million tokens, models.dev snapshot):
- *   deepseek-v4.1-flash 0.034 / 0.137 · claude-haiku-5.5 0.10 / 0.50 ·
+ *   deepseek-v4.1-flash-1214 0.034 / 0.60 · claude-haiku-5.5 0.10 / 0.50 ·
  *   gpt-6-luna 0.10 / 0.50 ·
  *   fireworks deepseek-v4p1-flash 0.30 / 1.20 ·
  *   bedrock global claude-haiku-5-5 0.10 / 0.50 · nova-micro 0.035 / 0.14
@@ -53,7 +53,7 @@ export const TASK_TITLE_MODEL_CANDIDATES: readonly TaskTitleCandidateGroup[] = [
   {
     kind: "openrouter",
     models: [
-      "openrouter/deepseek/deepseek-v4.1-flash",
+      "openrouter/deepseek/deepseek-v4.1-flash-1214",
       "openrouter/anthropic/claude-haiku-5.5",
       "openrouter/openai/gpt-6-luna",
     ],

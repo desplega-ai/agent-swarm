@@ -587,10 +587,10 @@ export function mcpToolsToDefinitions(
  * (`anthropic/claude-{opus,sonnet,haiku}-*`).
  */
 const ANTHROPIC_SHORTNAME_OPENROUTER_MIRROR: Record<string, string> = {
-  fable: "anthropic/claude-fable-5",
-  opus: "anthropic/claude-opus-4.8",
-  sonnet: "anthropic/claude-sonnet-5",
-  haiku: "anthropic/claude-haiku-4.5",
+  fable: "anthropic/claude-fable-5.2",
+  opus: "anthropic/claude-opus-5.6",
+  sonnet: "anthropic/claude-sonnet-5.6",
+  haiku: "anthropic/claude-haiku-5.5",
 };
 
 function envHasAnthropicCred(env: Record<string, string | undefined>): boolean {
@@ -994,7 +994,7 @@ export function resolveModel(
     lower === "opus" || lower === "sonnet" || lower === "haiku" || lower === "fable";
 
   // Reroute anthropic shortnames through OpenRouter when no anthropic cred
-  // is available. The OpenRouter mirror IDs (`anthropic/claude-sonnet-5`,
+  // is available. The OpenRouter mirror IDs (`anthropic/claude-sonnet-5.6`,
   // etc.) are present in pi-ai's model catalog.
   if (isAnthropicShortname && !envHasAnthropicCred(env) && env.OPENROUTER_API_KEY) {
     const orModelId = ANTHROPIC_SHORTNAME_OPENROUTER_MIRROR[lower];
@@ -1012,10 +1012,10 @@ export function resolveModel(
 
   // Map common shortnames to provider/model pairs (native anthropic path).
   const shortnames: Record<string, [string, string]> = {
-    fable: ["anthropic", "claude-fable-5"],
-    opus: ["anthropic", "claude-opus-4-8"],
-    sonnet: ["anthropic", "claude-sonnet-5"],
-    haiku: ["anthropic", "claude-haiku-4-5-20251001"],
+    fable: ["anthropic", "claude-fable-5-2"],
+    opus: ["anthropic", "claude-opus-5-6"],
+    sonnet: ["anthropic", "claude-sonnet-5-6"],
+    haiku: ["anthropic", "claude-haiku-5-5"],
   };
 
   const mapping = shortnames[lower];

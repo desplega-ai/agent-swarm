@@ -12,7 +12,7 @@ describe("resolveWorkflowLlmConfig", () => {
       apiKey: "sk-or-test",
       baseURL: "https://gateway.example.test/v1",
       headers: {},
-      model: "deepseek/deepseek-v4.1-flash",
+      model: "deepseek/deepseek-v4.1-flash-1214",
     });
   });
 

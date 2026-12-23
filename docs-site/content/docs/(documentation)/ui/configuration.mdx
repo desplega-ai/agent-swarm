@@ -642,7 +642,7 @@ Task titles, session summaries and LLM memory ratings share one provider policy,
 | 5 | `FIREWORKS_API_KEY` | `fireworks deepseek-v4p1-flash`, `glm-5p3-flash` |
 | 6 | AWS credential chain + `AWS_REGION` | `global.anthropic.claude-haiku-5-5`, `amazon.nova-micro-v1:0` |
 
-`OPENROUTER_API_KEY` is not in the `auto` list. A key that exists for a workflow node or a harness does not send internal traffic to OpenRouter. OpenRouter serves these calls only when you set `INTERNAL_LLM_PROVIDER=openrouter`, pin an `openrouter/…` model, or run a `pi` or `opencode` harness. Its title models are `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5` and `openai/gpt-6-luna`.
+`OPENROUTER_API_KEY` is not in the `auto` list. A key that exists for a workflow node or a harness does not send internal traffic to OpenRouter. OpenRouter serves these calls only when you set `INTERNAL_LLM_PROVIDER=openrouter`, pin an `openrouter/…` model, or run a `pi` or `opencode` harness. Its title models are `deepseek/deepseek-v4.1-flash-1214`, `anthropic/claude-haiku-5.5` and `openai/gpt-6-luna`.
 
 `INTERNAL_LLM_PROVIDER` also takes one credential kind: `claude-cli`, `anthropic`, `openai`, `openai-codex`, `openrouter`, `fireworks` or `amazon-bedrock`. Then only that kind is tried. `GET /status` reports the policy under `internal_ai`: `provider`, the credential kinds in `order`, and the `task_title_model` and `memory_rater_model` pins.
 

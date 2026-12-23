@@ -93,9 +93,9 @@ const GROK_API_ONLY_MODEL = /^grok-(4\.3|4\.20|build)(-|$)/;
 /** The grok tier defaults a Grok Build plan does not serve, and the plan model that runs instead. */
 const GROK_PLAN_MODEL: Record<string, string> = {
   // No model set: the regular tier.
-  "": "grok-4.5",
+  "": "grok-4.7",
   "grok-build-0.1": "composer-2.5",
-  "grok-4.3": "grok-4.5",
+  "grok-4.3": "grok-4.7",
 };
 
 /** Grok Build's own Composer models: a plan runs them, no API key does. */
