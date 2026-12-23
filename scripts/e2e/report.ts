@@ -167,7 +167,7 @@ Options:
   --only name,name              Run only named contract scenarios
   --skip name,name              Skip named contract scenarios
   --group name                  Run only contract scenarios tagged with this group
-  --shard i/n                   Run one of n = 6 shards, split by past run time. Coverage
+  --shard i/n                   Run one of n shards, split by past run time. Coverage
                                 gates move to the merge step: bun scripts/e2e/merge.ts
   --coverage                    Run the API under bun test with lcov on: one
                                 ./e2e-coverage/<process>/lcov.info per API process. Report
