@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { ChevronRight, FileCode2, MessageSquareText } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
 import {
   useExtension,
   useExtensionCatalog,
@@ -52,7 +53,10 @@ function settled(
   return query.isError ? "unknown" : undefined;
 }
 
-/** Says, before the enable, that it runs a script, sends instructions to the Lead, or both. */
+/**
+ * Says, before the enable, that it runs a script, sends instructions to the Lead, or both. One
+ * quiet row, like the hooks and the items: a click opens the full text of the instructions.
+ */
 export function SetupNote({ setup, onRetry }: { setup: SetupState; onRetry: () => void }) {
   if (!setup) return null;
   if (setup === "unknown") {
@@ -70,67 +74,85 @@ export function SetupNote({ setup, onRetry }: { setup: SetupState; onRetry: () =
   const { script, task } = setup;
   const sendsTask = task !== undefined;
   const prompt = task?.trim();
+  const summary = (
+    <>
+      <span
+        aria-hidden="true"
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+      >
+        {sendsTask ? (
+          <MessageSquareText strokeWidth={1.75} className="size-4" />
+        ) : (
+          <FileCode2 strokeWidth={1.75} className="size-4" />
+        )}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium leading-5">
+          {`Enabling it ${[script && "runs a setup script", sendsTask && "sends instructions to the Lead"].filter(Boolean).join(" and ")}`}
+        </span>
+        {script ? (
+          <span className="text-sm leading-5 text-muted-foreground">
+            The script <code className="font-mono text-xs break-all">{script.name}</code> runs once,
+            the first time. It has only the permissions of the extension.
+          </span>
+        ) : null}
+        {sendsTask ? (
+          <span className="text-sm leading-5 text-muted-foreground">
+            {script ? "When it succeeds, the Lead gets " : "The first time, the Lead gets "}
+            {prompt
+              ? "one task. Open it to read the full text."
+              : "a task. Its prompt could not be shown."}
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
   return (
-    <AlertCallout
-      tone="warning"
-      role="note"
-      title={`Enabling it ${[script && "runs a setup script", sendsTask && "sends instructions to the Lead"].filter(Boolean).join(" and ")}`}
-      action={sendsTask && !prompt ? <RetryButton onClick={onRetry} /> : undefined}
-    >
-      {script ? (
-        <p>
-          The script <code className="font-mono break-all">{script.name}</code> runs once, the first
-          time the extension is enabled. It has only the permissions of the extension.
-        </p>
-      ) : null}
-      {sendsTask ? (
-        <p>
-          {script
-            ? "When the script succeeds, the Lead gets "
-            : "The first time the extension is enabled, the Lead gets "}
-          {prompt ? "this text as a task:" : "a task. Its prompt could not be shown."}
-        </p>
-      ) : null}
-      {prompt ? <SetupPrompt prompt={prompt} /> : null}
-    </AlertCallout>
+    <div role="note" className="shrink-0 rounded-lg border border-border">
+      {prompt ? (
+        <SetupPrompt prompt={prompt} summary={summary} />
+      ) : (
+        <div className="flex flex-wrap items-center gap-3.5 p-3">
+          {summary}
+          {sendsTask ? <RetryButton onClick={onRetry} /> : null}
+        </div>
+      )}
+    </div>
   );
 }
 
-/** A longer prompt starts folded, so that it does not push the rest of the page away. */
-const LONG_PROMPT = 500;
-
 /** Third-party text: all of it, as plain text. Markdown would hide its comments and load its images. */
-function SetupPrompt({ prompt }: { prompt: string }) {
+function SetupPrompt({ prompt, summary }: { prompt: string; summary: ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const long = prompt.length > LONG_PROMPT || prompt.split("\n").length > 8;
-  const folded = long && !open;
   return (
-    <div className="mt-2 rounded-md border border-border bg-background">
-      <section
-        id={id}
-        aria-label="Setup prompt"
-        className={cn(
-          "p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground",
-          folded && "max-h-32 overflow-hidden [mask-image:linear-gradient(black_60%,transparent)]",
-        )}
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+        className="group flex w-full items-center gap-3.5 rounded-lg p-3 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {prompt}
-      </section>
-      {long ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-expanded={open}
-          aria-controls={id}
-          className="w-full rounded-t-none border-t border-border text-foreground"
-          onClick={() => setOpen(!open)}
+        {summary}
+        <ChevronRight
+          aria-hidden="true"
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:text-foreground",
+            open && "rotate-90",
+          )}
+        />
+      </button>
+      {open ? (
+        <section
+          id={id}
+          aria-label="Setup prompt"
+          className="border-t border-border p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words"
         >
-          {open ? "Show less" : "Show the full text"}
-        </Button>
+          {prompt}
+        </section>
       ) : null}
-    </div>
+    </>
   );
 }
 
