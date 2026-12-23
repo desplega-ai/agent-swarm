@@ -251,6 +251,8 @@ export function savingsContract(engine: ContractEngine): void {
       expect(await repo.sumSessionCostUsd("2026-01-01", "2027-01-01")).toBe(0);
       expect(await repo.sumScheduleSpend("2026-01-01", "2027-01-01")).toEqual([]);
       expect(await repo.sumScheduleSpend("2026-01-01", "2027-01-01", "s1")).toEqual([]);
+      expect(await repo.findFirstRunStart("workflow")).toBeNull();
+      expect(await repo.findFirstRunStart("script")).toBeNull();
     });
 
     // ---- live scans with rows (unordered unless stated: compared sorted) ----
@@ -645,6 +647,18 @@ export function savingsContract(engine: ContractEngine): void {
         { id: "s2b", sa: T("10:00:32.000"), fa: T("10:00:32.000"), output: '"one"' },
       ]);
       expect(await repo.listDispatchSteps("w1", span, [])).toEqual([]);
+    });
+
+    test("first run start: the oldest run over all workflows, or of the scripts, as ISO text", async () => {
+      await addAgent();
+      await addWorkflow("w1");
+      await addWorkflow("w2");
+      await addWorkflow("no-runs");
+      await addRun("r1", "w1", T("10:00:00.000"), "manual", "completed");
+      await addRun("r2", "w2", T("09:00:00.000"), "manual", "completed");
+      await addScriptRun("sr1", "fetcher", T("08:00:00.000"), null);
+      expect(await repo.findFirstRunStart("workflow")).toBe(T("09:00:00.000"));
+      expect(await repo.findFirstRunStart("script")).toBe(T("08:00:00.000"));
     });
 
     test("script scans: await counts, dispatchers, runs by name, effect runs", async () => {
