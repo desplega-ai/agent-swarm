@@ -1,5 +1,5 @@
 /**
- * Writes `links`: which task made, changed, works on, attached or mentions an object.
+ * Writes `links`: which task made, changed, works on, attached, cites or mentions an object.
  * A link is extra information: an error here is one log line, never the caller's error. Only a
  * Postgres conflict that the client retries reaches the caller, as a retry of its transaction.
  */
@@ -9,11 +9,13 @@ import {
   objectRefFromUrl,
   objectRefsInText,
   type Relation,
+  vcsRefOfUrl,
 } from "../../links/refs";
 import { SERVER_GENERATED_ATTACHMENT_CAPABILITY, type TaskAttachment } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
-import { getSwarmConfigs } from "../db";
+import { getResolvedConfig } from "../db";
 import { getStorage } from "../storage";
+import { githubCitationUrl } from "../task-citations";
 
 const MAX_OUTPUT_LINKS = 50;
 
@@ -55,7 +57,7 @@ export async function linkTask(
 export async function linkTaskVcs(taskId: string, vcsUrl: string | null | undefined) {
   if (!vcsUrl) return;
   await linkTask(taskId, "rule:task-vcs", () => {
-    const to = objectRefFromUrl(vcsUrl);
+    const to = vcsRefOfUrl(vcsUrl);
     return to ? [{ relation: "works-on", to }] : [];
   });
 }
@@ -81,8 +83,44 @@ export async function linkTaskAttachment(taskId: string, attachment: TaskAttachm
   });
 }
 
+/** The sources of a claim in the task's output. */
+export async function linkTaskCitations(
+  taskId: string,
+  agentId: string | null,
+  citations: Citation[],
+) {
+  if (citations.length === 0) return;
+  await linkTask(taskId, "rule:citation", async () => {
+    const targets = await Promise.all(citations.map((entry) => citationTarget(entry, agentId)));
+    return targets.filter((to) => to !== null).map((to) => ({ relation: "cites", to }));
+  });
+}
+
+type Citation = { kind: string; ref: string };
+
+export async function citationTarget(
+  { kind, ref }: Citation,
+  agentId: string | null,
+): Promise<ObjectRef | null> {
+  if (kind === "task" || kind === "memory" || kind === "page" || kind === "script-run") {
+    return { kind, ref: scrubSecrets(ref) };
+  }
+  if (kind === "agent-fs") return defaultDriveFile(ref, agentId);
+  if (kind === "url") return objectRefFromUrl(ref);
+  if (kind !== "github") return null;
+  const url = githubCitationUrl(ref);
+  const to = url ? objectRefFromUrl(url) : null;
+  // `owner/repo#N` does not say if it is a PR. It is one when a task already worked on it.
+  if (to?.kind !== "issue" || ref.includes("://")) return to;
+  const known = await getStorage().repos.links.listLinksTo("pull-request", to.ref);
+  return known.length > 0 ? { ...to, kind: "pull-request", url: undefined } : to;
+}
+
 export async function attachmentTarget(
-  attachment: Pick<TaskAttachment, "kind" | "url" | "pageId" | "path" | "orgId" | "driveId">,
+  attachment: Pick<
+    TaskAttachment,
+    "kind" | "url" | "pageId" | "path" | "orgId" | "driveId" | "agentId"
+  >,
 ): Promise<ObjectRef | null> {
   if (attachment.kind === "url") return attachment.url ? objectRefFromUrl(attachment.url) : null;
   if (attachment.kind === "page") {
@@ -91,17 +129,15 @@ export async function attachmentTarget(
   if (attachment.kind !== "agent-fs" || !attachment.path) return null;
   return attachment.orgId && attachment.driveId
     ? fileRef(attachment.orgId, attachment.driveId, attachment.path)
-    : defaultDriveFile(attachment.path);
+    : defaultDriveFile(attachment.path, attachment.agentId ?? null);
 }
 
-/** A file on the swarm's default agent-fs drive, or null when none is configured. */
-async function defaultDriveFile(path: string): Promise<ObjectRef | null> {
-  const orgId = await globalSetting("AGENT_FS_DEFAULT_ORG_ID");
-  const driveId = await globalSetting("AGENT_FS_DEFAULT_DRIVE_ID");
+/** A file on the agent's default agent-fs drive, else the swarm's. Null when none is set. */
+async function defaultDriveFile(path: string, agentId: string | null): Promise<ObjectRef | null> {
+  const configs = await getResolvedConfig(agentId ?? undefined);
+  const setting = (key: string) =>
+    configs.find((config) => config.key === key)?.value.trim() || process.env[key]?.trim();
+  const orgId = setting("AGENT_FS_DEFAULT_ORG_ID");
+  const driveId = setting("AGENT_FS_DEFAULT_DRIVE_ID");
   return orgId && driveId ? fileRef(orgId, driveId, path) : null;
-}
-
-async function globalSetting(key: string): Promise<string | undefined> {
-  const [config] = await getSwarmConfigs({ scope: "global", key });
-  return config?.value.trim() || process.env[key]?.trim();
 }
