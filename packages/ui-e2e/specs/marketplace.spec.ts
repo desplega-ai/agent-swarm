@@ -1525,7 +1525,7 @@ test("a built-in and an inline extension show their setup prompt before the enab
     // No extension of this release has a setup yet: the catalog answer gets one, with both parts.
     await removeIfInstalled(api, "task-digest");
     await page.route("**/api/extensions/catalog", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { extensions: { name: string; setup: unknown }[] };
       for (const item of body.extensions) {
         if (item.name === "task-digest") {
@@ -1555,7 +1555,7 @@ test("a built-in and an inline extension show their setup prompt before the enab
     // The extension page in Settings, first with a prompt that the server could not read.
     const detail = `**/api/extensions/${extension.id}`;
     await page.route(detail, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       await route.fulfill({
         response,
         json: { ...(await response.json()), setup: { task: null } },
