@@ -2433,6 +2433,7 @@ export interface paths {
                                     orgId?: string;
                                     driveId?: string;
                                 };
+                                title?: string;
                                 createdAt: string;
                                 updatedAt: string;
                                 favorite: boolean;

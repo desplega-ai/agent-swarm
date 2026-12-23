@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { appTitle } from "@/lib/app-title";
 import { chatSdkPageChannel } from "@/lib/channel-cards";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { connectPageHref, connectPageTitle, INTEGRATIONS } from "@/lib/integrations-catalog";
@@ -268,7 +269,7 @@ export function Breadcrumbs() {
   // to `undefined` (→ truncated-id display) while the entity is still loading.
   const contextualName: string | undefined = detailId
     ? parent === "apps"
-      ? appMeta?.app.name
+      ? appMeta && appTitle(appMeta.app)
       : parent === "pages"
         ? pageMeta?.title
         : parent === "people"

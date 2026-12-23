@@ -155,6 +155,8 @@ An optional top-level `"icon"` sets the app's icon on the dashboard Apps page. I
 
 The server validates shape only. The dashboard shows the grid glyph while an image loads, when it fails to load, and when the viewer has no agent-fs connected, so omitting `icon` is always safe. `app-patch` replaces `icon` whole, so switching shapes leaves no keys from the old one.
 
+An optional top-level `"title"` (at most 80 characters) is the name that the dashboard shows instead of the app name. Set it when the name is a slug, as in an extension (`"name": "ai-visibility-tracker"`, `"title": "AI Visibility"`). `app-list` and prompts still find the app by its name.
+
 
 Distinguish the two rollback 400s. A lossy-migration 400 is fixable: copy the required `migration` entries from the message and retry. A target-snapshot validation 400 explicitly says that directives cannot repair that historical definition; use `app-history` and choose a different version.
 
