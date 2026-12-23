@@ -205,7 +205,7 @@
     "seed:scripts": "bun scripts/seed-scripts.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.3.10",
     "@desplega.ai/slack-mock": "^0.8.0",
     "@desplega/extensions": "workspace:*",
     "@desplega/model-catalog": "workspace:*",
@@ -293,7 +293,7 @@
     "sqlite-vec": "^0.1.9",
     "svix": "^1.99.1",
     "viem": "^2.58.13",
-    "ws": "8.23.3",
+    "ws": "8.23.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33",
