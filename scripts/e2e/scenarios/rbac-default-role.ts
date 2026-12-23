@@ -794,17 +794,44 @@ export const rbacDefaultRole: Scenario = {
         );
       }
     }
-
-    await checkFreshInstallDefault(ctx);
-    await checkUpgradedInstall(ctx);
-    await checkUpgradedInstall(ctx, "viewer");
-    await checkRequesterCreationPaths(ctx);
-    await checkStoredDefault(ctx, "requester");
-    await checkStoredDefault(ctx, "auditor");
-    await checkEnvAndLockout(ctx);
-    await checkEnvDefaultDelete(ctx);
-    await checkProtectedDefault(ctx);
-    await checkBootHeal(ctx);
-    await checkBootHealNeverGrantsAdminToExtraRoleless(ctx);
   },
 };
+
+// Every check below boots its own API, so none depends on another. Several scenarios, not one:
+// a shard runs a scenario whole, and all eleven boots together were the slowest one by far.
+function bootChecks(
+  name: string,
+  order: number,
+  ...checks: ((ctx: ScenarioContext) => Promise<void>)[]
+): Scenario {
+  return {
+    name: `rbac-default-role-${name}`,
+    order,
+    async run(ctx) {
+      for (const check of checks) await check(ctx);
+    },
+  };
+}
+
+export const rbacDefaultRoleInstall = bootChecks(
+  "install",
+  611,
+  checkFreshInstallDefault,
+  checkUpgradedInstall,
+  (ctx) => checkUpgradedInstall(ctx, "viewer"),
+);
+export const rbacDefaultRoleStored = bootChecks(
+  "stored",
+  614,
+  checkRequesterCreationPaths,
+  (ctx) => checkStoredDefault(ctx, "requester"),
+  (ctx) => checkStoredDefault(ctx, "auditor"),
+);
+export const rbacDefaultRoleEnv = bootChecks("env", 619, checkEnvAndLockout, checkEnvDefaultDelete);
+export const rbacDefaultRoleBootHeal = bootChecks(
+  "boot-heal",
+  622,
+  checkProtectedDefault,
+  checkBootHeal,
+  checkBootHealNeverGrantsAdminToExtraRoleless,
+);
