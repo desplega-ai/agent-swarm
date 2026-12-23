@@ -439,7 +439,7 @@ export const inboxLinksBroken: Scenario = {
       await seedOfflineDb(sutDbTarget(sut), [sql`ALTER TABLE links RENAME TO links_gone`]);
       const pr = "https://github.com/acme/broken/pull/1";
       const worker = await registerWorker(ctx, "links-broken");
-      const taskId = await createAssignedTask(ctx, worker, "links broken");
+      const taskId = await createAssignedTask(ctx, worker, `links broken ${pr}`);
       expectStatus(
         await ctx.api("PATCH", `/api/tasks/${taskId}/vcs`, {
           body: { vcsProvider: "github", vcsRepo: "acme/broken", vcsNumber: 1, vcsUrl: pr },
@@ -487,7 +487,7 @@ export const inboxLinksBroken: Scenario = {
         db.get(sql`SELECT kind FROM task_citations WHERE task_id = ${taskId}`) !== null,
         "the source is stored",
       );
-      for (const rule of ["task-vcs", "tool", "attachment", "output", "citation"]) {
+      for (const rule of ["request", "task-vcs", "tool", "attachment", "output", "citation"]) {
         const logged = await pollUntil(async () => {
           sut.flushLog();
           const log = await Bun.file(sut.logPath).text();

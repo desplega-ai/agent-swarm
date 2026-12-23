@@ -17,7 +17,12 @@ import { getSwarmConfigs } from "../db";
 import { getStorage } from "../storage";
 import { githubCitationUrl } from "../task-citations";
 
-const MAX_OUTPUT_LINKS = 50;
+const MAX_TEXT_LINKS = 50;
+
+/** The writer of the links that the text of a task gives. */
+export const REQUEST_RULE = "rule:request";
+
+const PAGE_ID_RE = /\b[0-9a-f]{32}\b/g;
 
 export type TaskLink = { relation: Relation; to: ObjectRef };
 
@@ -71,21 +76,39 @@ async function isOther(taskId: string, { kind, ref }: ObjectRef): Promise<boolea
   return getStorage().repos.links.recordExists(kind, ref);
 }
 
+/** The things in `named` that exist and are not the task, as mentions. */
+async function mentionsOf(taskId: string, named: ObjectRef[]): Promise<TaskLink[]> {
+  if (named.length > MAX_TEXT_LINKS) {
+    console.log(`[links] task ${taskId} names ${named.length} items; read ${MAX_TEXT_LINKS}`);
+  }
+  const mentions: TaskLink[] = [];
+  // The cap comes first: each record of the swarm costs one lookup.
+  for (const to of named.slice(0, MAX_TEXT_LINKS)) {
+    if (await isOther(taskId, to)) mentions.push({ relation: "mentions", to });
+  }
+  return mentions;
+}
+
 /** PRs, issues and things in the dashboard that the task's final output names. */
 export async function linkTaskOutput(taskId: string, output: string | null | undefined) {
   if (!output?.includes("://")) return;
-  await linkTask(taskId, "rule:output", async () => {
-    const named = objectRefsInText(output);
-    if (named.length > MAX_OUTPUT_LINKS) {
-      console.log(`[links] task ${taskId} names ${named.length} items; read ${MAX_OUTPUT_LINKS}`);
-    }
-    const refs: ObjectRef[] = [];
-    // The cap comes first: each record of the swarm costs one lookup.
-    for (const ref of named.slice(0, MAX_OUTPUT_LINKS)) {
-      if (await isOther(taskId, ref)) refs.push(ref);
-    }
-    return refs.map((to) => ({ relation: "mentions", to }));
-  });
+  await linkTask(taskId, "rule:output", () => mentionsOf(taskId, objectRefsInText(output)));
+}
+
+/**
+ * The same for the text of a new task, and the pages that it names by id. Not for a text that
+ * the swarm wrote itself: a follow-up or a heartbeat repeats what other tasks already say.
+ */
+export async function linkTaskRequest(taskId: string, source: string, request: string) {
+  if (source === "system") return;
+  const pages = new Set(request.match(PAGE_ID_RE));
+  if (pages.size === 0 && !request.includes("://")) return;
+  await linkTask(taskId, REQUEST_RULE, () =>
+    mentionsOf(taskId, [
+      ...objectRefsInText(request),
+      ...[...pages].map((ref) => ({ kind: "page" as const, ref })),
+    ]),
+  );
 }
 
 export async function linkTaskAttachment(taskId: string, attachment: TaskAttachment) {
