@@ -50,11 +50,11 @@ const EndSchema = z
   });
 type End = z.infer<typeof EndSchema>;
 
-const LinkSchema = z.object({
+const LinkSchema = z.looseObject({
   id: z.string(),
-  from: z.object({ kind: z.string(), ref: z.string() }),
+  from: z.looseObject({ kind: z.string(), ref: z.string() }),
   relation: z.string(),
-  to: z.object({ kind: z.string(), ref: z.string(), url: z.string().optional() }),
+  to: z.looseObject({ kind: z.string(), ref: z.string(), url: z.string().optional() }),
   writer: z.string().describe("`agent:<id>` for a link by hand, else the rule that wrote it."),
   createdAt: z.string(),
 });
