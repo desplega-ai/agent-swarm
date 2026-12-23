@@ -47,7 +47,8 @@ export async function linkProgress(call: {
     }
     // After the completion, so a PR that the output names is known by then.
     if (call.hasCitations && isOwner) await linkTaskCitations(taskId, agentId);
-    if (call.completed) {
+    if (call.completed && isOwner) {
+      // Its own agent only: a link can name a memory that is private to that agent.
       const links = await getStorage().repos.links.listLinksFrom("task", taskId);
       if (links.length > 0) answer.linked = summary(links);
     } else if (call.mayNudge && isOwner && about.length === 0 && (await isFirstUpdate(taskId))) {
@@ -122,7 +123,7 @@ async function linkAbout(
   }
   if (about.length > MAX_ABOUT) rejected.push(`Only the first ${MAX_ABOUT} entries were read.`);
   if (found.length > 0) {
-    const person = await resolveTaskAuditUserId(call.auditSourceTaskId, agent.id);
+    const person = await resolveTaskAuditUserId(call.auditSourceTaskId ?? call.taskId, agent.id);
     const links = found.map((to) => ({ relation: "about" as const, to }));
     await linkTask(call.taskId, `agent:${agent.id}`, () => links, person);
   }

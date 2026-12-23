@@ -143,6 +143,28 @@ export const linksInProgress: Scenario = {
       });
       expect(links(long).length === 0, `links past the cap: ${links(long)}`);
 
+      // ── A lead that completes the task of a worker does not get its links. ──
+      const led = await asked(`finished by the lead ${ctx.nonce}`);
+      const bare = await ctx.connectMcp(worker);
+      await expectToolOk(bare, "store-progress", {
+        taskId: led,
+        progress: "x",
+        about: [{ url: pr }],
+      });
+      await bare.close();
+      expect(
+        ctx.db.get<{ created_by: string | null }>(
+          sql`SELECT created_by FROM links WHERE "fromRef" = ${led}`,
+        )?.created_by === user,
+        "a call without a task header records the person who asked",
+      );
+      const byTheLead = await expectToolOk(leadMcp, "store-progress", {
+        taskId: led,
+        status: "completed",
+        output: "Done",
+      });
+      expect(byTheLead.data.linked === undefined, `the lead got the links: ${byTheLead.text}`);
+
       // ── No nudge without a person, or when the first update has `about`. Another agent adds none. ──
       const own = await createAssignedTask(ctx, worker, `no person ${ctx.nonce}`);
       const quiet = await expectToolOk(mcp, "store-progress", { taskId: own, progress: "x" });
