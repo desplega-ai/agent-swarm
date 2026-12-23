@@ -754,7 +754,7 @@ An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. 
 
 ### Pages
 
-An extension can ship HTML pages and SVG images:
+An extension can ship HTML pages and SVG images. Use one for a page that needs its own URL. For HTML that only an app shows, use the [`html` prop](#apps) of a `PageFrame`: its frame has no session.
 
 ```yaml
 assets:
