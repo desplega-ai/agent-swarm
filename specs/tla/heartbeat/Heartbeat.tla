@@ -1,7 +1,7 @@
 ---------------------------- MODULE Heartbeat ----------------------------
 (***************************************************************************)
 (* Server-side heartbeat + the task lifecycle it races with, as the code   *)
-(* behaves on main @ afcefca6. Every action maps to file:line and the SQL  *)
+(* behaves on main @ 0408c963. Every action maps to file:line and the SQL  *)
 (* guard it models in ACTIONS.md. Time is abstracted: `stale[t]` means     *)
 (* "lastUpdatedAt older than the stall threshold", and `Age` sets it.     *)
 (*                                                                         *)
@@ -66,9 +66,11 @@ VARIABLES
     badAcc,   \* history: an accept took a task offered to someone else
     cut,      \* workflow-step state of the row: "none" (not a step task) | "step"
               \* (bound to its step) | "cut" (failed, failureReason
-              \* superseded_workflow_task) | "queued" (detached, relabelled
-              \* superseded, step retry queued) | "retried" (the retry's task
-              \* exists) | "absorbed" (relabelled superseded, still bound, no retry)
+              \* superseded_workflow_task) | "queued" (detached, step retry
+              \* queued: a cut relabelled superseded, or a completed task whose
+              \* result failed the node's validation, #4404) | "retried" (the
+              \* retry's task exists) | "absorbed" (relabelled superseded, still
+              \* bound, no retry)
     bt,       \* boot-triage gate for the current API boot: armed (90 s timer
               \* pending), hit (runRebootSweep failed a task: the in-memory
               \* rebootAffectedTasks), and history of the gate step: fired,
@@ -257,8 +259,8 @@ Complete(w, t) ==
                    hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* The runner aborts any task the server holds as terminal (#1820,
-\* reconcileActiveTasks, runner.ts:5807): cancelled on every poll via
-\* /cancelled-tasks (core.ts:701), failed/superseded on a 30 s status read.
+\* reconcileActiveTasks, runner.ts:6760): cancelled on every poll via
+\* /cancelled-tasks (core.ts:801), failed/superseded on a 30 s status read.
 \* The 30 s interval and the 10 s abort grace are abstracted away.
 AbortTerminal(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ st[t] \in Terminal
@@ -519,7 +521,8 @@ RuntimeRecover(t) ==
 
 ---------------------------------------------------------------------------
 (* Workflow agent-task steps (WORKFLOW_STEP): the engine's side of a      *)
-(* supersede cut. A cut whose step ends failed keeps its `failed` row.     *)
+(* supersede cut and of a result the node's validation rejects. A cut     *)
+(* whose step ends failed keeps its `failed` row.                         *)
 
 \* scheduleTaskStepRetry (#2262), from task.failed or the workflow recovery
 \* sweep. One transaction: detach the cut task from its step, queue the step's
@@ -534,9 +537,23 @@ StepRetryQueue(t) ==
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
                    cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, ro>>
 
+\* completeTaskStepAndResolveSuccessors on a completed task (#4404): the node's
+\* validation asks for a retry. The validator runs outside the transaction;
+\* one transaction then re-checks that the step is still `waiting`, bound to
+\* this task and the task still `completed`, detaches the task and queues the
+\* step's retry. The task row keeps its status. A `skipped` task is never
+\* checked. The step's retryCount (bounded by validation.retry.maxRetries) is
+\* carried in `gen`, as for a cut. A pass, a halt, an error or spent retries
+\* start no new task for the step: no action.
+StepCheckRetry(t) ==
+    /\ WORKFLOW_STEP /\ apiUp /\ st[t] = "completed" /\ cut[t] = "step" /\ gen[t] < MaxGen
+    /\ cut' = [cut EXCEPT ![t] = "queued"]
+    /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, ro>>
+
 \* Retry poller, about 30 s later: the agent-task executor inserts one fresh
 \* task bound to the step, for the node's agent or the pool. It is not a child
-\* of the cut task (no parentTaskId, not taskType 'resume').
+\* of the old task (no parentTaskId, not taskType 'resume').
 StepRetryTask(t) ==
     /\ WORKFLOW_STEP /\ apiUp /\ cut[t] = "queued"
     /\ \E s \in Free, o \in Workers \cup {None} :
@@ -665,7 +682,7 @@ Next ==
     \/ \E t \in Tasks : Reject(t) \/ Age(t) \/ HbRead(t) \/ HbRepair(t) \/ Reaper(t)
          \/ CleanupSession(t) \/ RebootFail(t)
          \/ WakeRelease(t) \/ ProvisionFail(t) \/ RuntimeRecover(t)
-         \/ StepRetryQueue(t) \/ StepRetryTask(t) \/ StepAbsorb(t) \/ Reopen(t)
+         \/ StepRetryQueue(t) \/ StepCheckRetry(t) \/ StepRetryTask(t) \/ StepAbsorb(t) \/ Reopen(t)
     \/ HbWrite \/ HbResume \/ RebootRetry \/ ApiCrash \/ ApiBoot \/ BootTriage
 
 Fairness ==
