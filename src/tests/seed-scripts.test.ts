@@ -2,12 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cp, mkdir, readdir, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { closeDb, getDbClient, initDb } from "../be/db";
+import { closeDb, computeContentHash, getDbClient, initDb } from "../be/db";
 import { getScript, listScripts, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import { extractArgsJsonSchema } from "../be/scripts/extract-schema";
 import { typecheckScript } from "../be/scripts/typecheck";
 import { runSeeder } from "../be/seed";
 import { SEED_SCRIPTS, scriptsSeeder } from "../be/seed-scripts";
+import argsSchemas from "../be/seed-scripts/args-schemas.generated.json";
 import dreamingApply from "../be/seed-scripts/catalog/dreaming-apply";
 import dreamingHeartbeat from "../be/seed-scripts/catalog/dreaming-heartbeat";
 import dreamingMemtaxCreate from "../be/seed-scripts/catalog/dreaming-memtax-create";
@@ -77,6 +79,18 @@ describe("seed-scripts catalog", () => {
       if (!tc.ok) failures.push(`${s.name}: typecheck — ${tc.diagnostics.join(" | ")}`);
     }
     expect(failures).toEqual([]);
+  }, 60_000);
+
+  // The seeder trusts these at boot. A stale file: `bun run build:seed-script-schemas`.
+  test("the generated args schemas match a fresh extraction of every catalog script", async () => {
+    const fresh: Record<string, unknown> = {};
+    for (const s of SEED_SCRIPTS) {
+      fresh[s.name] = {
+        contentHash: computeContentHash(s.source),
+        argsJsonSchema: await extractArgsJsonSchema(s.source),
+      };
+    }
+    expect(argsSchemas as Record<string, unknown>).toEqual(fresh);
   }, 60_000);
 
   test("task-failure-audit uses one bounded projection and sanitizes untrusted reason samples", async () => {
@@ -185,7 +199,7 @@ describe("seed-scripts catalog", () => {
       expect(row?.isScratch).toBe(false);
       expect(row?.typeChecked).toBe(true);
     }
-  }, 30_000); // typechecks every seed script with tsc; slow under --parallel load
+  }, 30_000);
 
   test("re-seeding is idempotent — pristine, unchanged scripts are skipped", async () => {
     const result = await runSeeder(scriptsSeeder, { quiet: true });
