@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { type DbFixture, editDbFixture, sql } from "../db";
-import { type ApiClient, asRecord, asString, expect, expectStatus, pollUntil } from "../http";
+import {
+  type ApiClient,
+  asRecord,
+  asRecords,
+  asString,
+  expect,
+  expectStatus,
+  pollUntil,
+} from "../http";
 import type { FixtureSut, Scenario, ScenarioContext } from "../run";
 import { cancelQuietly, createAssignedTask } from "./core-helpers";
 import { adminToken, grantActiveVersion, legacyExtensionsFixture } from "./extension-helpers";
@@ -341,8 +349,19 @@ async function installInline(ctx: ScenarioContext, body: Json) {
   return installed;
 }
 
+/** The Lead that gets the swarm's own tasks: the first one online, maybe from an earlier scenario. */
+async function routedLead(ctx: ScenarioContext): Promise<string> {
+  await getLead(ctx);
+  const listed = await ctx.api("GET", "/api/agents");
+  expectStatus(listed, [200], "list agents");
+  const lead = asRecords(listed.json, "agents").find(
+    (agent) => agent.isLead === true && agent.status !== "offline",
+  );
+  return asString(lead?.id, "online Lead id");
+}
+
 async function newInstall(ctx: ScenarioContext, mark: string) {
-  const leadId = await getLead(ctx);
+  const leadId = await routedLead(ctx);
   const name = `e2e-principal-${mark}`;
   const installed = await installInline(ctx, {
     manifest: manifest(name, "1.0.0"),

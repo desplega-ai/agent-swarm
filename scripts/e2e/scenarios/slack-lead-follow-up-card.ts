@@ -10,6 +10,7 @@ import {
   findSlackTask,
   findWorkerFollowUp,
   finish,
+  overlappingChecks,
   registerLead,
   registerWorker,
   slackAbsenceWindowMs,
@@ -90,7 +91,9 @@ async function expectFinalizedCard(
 
 /** The prompt the Lead reads for follow-up `taskId`. */
 function followUpPrompt(ctx: ScenarioContext, taskId: string): string {
-  return ctx.db.get<{ task: string }>(sql`SELECT task FROM agent_tasks WHERE id = ${taskId}`)?.task ?? "";
+  return (
+    ctx.db.get<{ task: string }>(sql`SELECT task FROM agent_tasks WHERE id = ${taskId}`)?.task ?? ""
+  );
 }
 
 /** Lets `leadId` hold several tasks at once, through agent re-registration. */
@@ -186,6 +189,7 @@ export const slackLeadFollowUpCard: Scenario = {
     await registerLead(ctx, "e2e-lead-follow-up-card");
     const workerId = await registerWorker(ctx, "e2e-specialist-follow-up-card");
     const asker = askerPool(ctx);
+    const { during, settled } = overlappingChecks();
 
     // 1. The follow-up's output posts once in the ask's thread, with the
     // worker's deliverables under it: worker cards do not post while
@@ -274,9 +278,12 @@ export const slackLeadFollowUpCard: Scenario = {
       `The answer does not link its bare URL and keep its code span as written: ${answer}`,
     );
     // Watch several ticks: the card must not repeat.
-    await pollUntil(() => false, slackAbsenceWindowMs(ctx));
-    const copies = threadMessages(ctx, GENERAL, posted.threadTs, postedOutput).length;
-    expect(copies === 1, `The Lead follow-up's outcome posted ${copies} times, expected 1`);
+    const postedOnce = async () => {
+      await pollUntil(() => false, slackAbsenceWindowMs(ctx));
+      const copies = threadMessages(ctx, GENERAL, posted.threadTs, postedOutput).length;
+      expect(copies === 1, `The Lead follow-up's outcome posted ${copies} times, expected 1`);
+    };
+    during(postedOnce());
     await expectFinalizedCard(ctx, posted.followUpId, posted.threadTs, "worker follow-up");
 
     // 1b. A Lead follow-up pinned to the thread by hand, with no Slack ask in
@@ -300,7 +307,10 @@ export const slackLeadFollowUpCard: Scenario = {
       await pinConn.close();
     }
     await claim(ctx, workerId, pinnedId);
-    await finish(ctx, workerId, pinnedId, { status: "completed", output: "pinned worker finished" });
+    await finish(ctx, workerId, pinnedId, {
+      status: "completed",
+      output: "pinned worker finished",
+    });
     const pinnedFollowUpId = await findWorkerFollowUp(ctx, posted.leadId, pinnedId);
     await claim(ctx, posted.leadId, pinnedFollowUpId);
     const pinnedOutput = `pinned follow-up review ${ctx.nonce}`;
@@ -416,7 +426,12 @@ export const slackLeadFollowUpCard: Scenario = {
         ),
       )}`,
     );
-    await expectFinalizedCard(ctx, dispatchedFollowUpId, dispatchMessage.ts, "dispatched follow-up");
+    await expectFinalizedCard(
+      ctx,
+      dispatchedFollowUpId,
+      dispatchMessage.ts,
+      "dispatched follow-up",
+    );
 
     // 2. A graceful-shutdown resume of the ask posts its output the same way.
     const resumeAsk = await ctx.slack.postMessage({
@@ -480,15 +495,18 @@ export const slackLeadFollowUpCard: Scenario = {
     await claim(ctx, plain.agentId, plain.id);
     const plainOutput = `plain follow-up review ${ctx.nonce}`;
     await finish(ctx, plain.agentId, plain.id, { status: "completed", output: plainOutput });
-    const plainPosted = await pollUntil(
-      () => JSON.stringify(ctx.slack.messages(GENERAL)).includes(plainOutput),
-      slackAbsenceWindowMs(ctx),
-    );
-    expect(!plainPosted, "A follow-up with no Slack context posted to Slack");
-    expect(
-      !ctx.db.get(sql`SELECT 1 FROM slack_messages WHERE task_id = ${plain.id}`),
-      "A follow-up with no Slack context got a slack_messages row",
-    );
+    const plainStaysSilent = async () => {
+      const plainPosted = await pollUntil(
+        () => JSON.stringify(ctx.slack.messages(GENERAL)).includes(plainOutput),
+        slackAbsenceWindowMs(ctx),
+      );
+      expect(!plainPosted, "A follow-up with no Slack context posted to Slack");
+      expect(
+        !ctx.db.get(sql`SELECT 1 FROM slack_messages WHERE task_id = ${plain.id}`),
+        "A follow-up with no Slack context got a slack_messages row",
+      );
+    };
+    during(plainStaysSilent());
 
     // 4. No card when the Lead already answered with slack-reply.
     const replied = await delegatedAsk(ctx, asker(), GENERAL, workerId, "replied");
@@ -507,13 +525,16 @@ export const slackLeadFollowUpCard: Scenario = {
       status: "completed",
       output: repliedOutput,
     });
-    const doubled = await pollUntil(
-      () => threadMessages(ctx, GENERAL, replied.threadTs, repliedOutput).length > 0,
-      slackAbsenceWindowMs(ctx),
-    );
-    expect(!doubled, "The Lead follow-up posted a card after it already sent slack-reply");
-    const replies = threadMessages(ctx, GENERAL, replied.threadTs, replyText).length;
-    expect(replies === 1, `The Lead's slack-reply landed ${replies} times, expected 1`);
+    const noCardAfterReply = async () => {
+      const doubled = await pollUntil(
+        () => threadMessages(ctx, GENERAL, replied.threadTs, repliedOutput).length > 0,
+        slackAbsenceWindowMs(ctx),
+      );
+      expect(!doubled, "The Lead follow-up posted a card after it already sent slack-reply");
+      const replies = threadMessages(ctx, GENERAL, replied.threadTs, replyText).length;
+      expect(replies === 1, `The Lead's slack-reply landed ${replies} times, expected 1`);
+    };
+    during(noCardAfterReply());
 
     // 4b. No card either when the Lead, working on its follow-up, replies
     // under another task of the thread. In production the Lead passed the
@@ -548,24 +569,27 @@ export const slackLeadFollowUpCard: Scenario = {
       status: "completed",
       output: misattributedOutput,
     });
-    const misattributedPosted = await pollUntil(
-      () => threadMessages(ctx, GENERAL, misattributed.threadTs, misattributedOutput).length > 0,
-      slackAbsenceWindowMs(ctx),
-    );
-    expect(
-      !misattributedPosted,
-      "The Lead follow-up posted a card after a Lead reply under another task",
-    );
-    const misattributedReplies = threadMessages(
-      ctx,
-      GENERAL,
-      misattributed.threadTs,
-      misattributedReply,
-    ).length;
-    expect(
-      misattributedReplies === 1,
-      `The Lead's reply under the ask task landed ${misattributedReplies} times, expected 1`,
-    );
+    const noCardAfterMisattributedReply = async () => {
+      const misattributedPosted = await pollUntil(
+        () => threadMessages(ctx, GENERAL, misattributed.threadTs, misattributedOutput).length > 0,
+        slackAbsenceWindowMs(ctx),
+      );
+      expect(
+        !misattributedPosted,
+        "The Lead follow-up posted a card after a Lead reply under another task",
+      );
+      const misattributedReplies = threadMessages(
+        ctx,
+        GENERAL,
+        misattributed.threadTs,
+        misattributedReply,
+      ).length;
+      expect(
+        misattributedReplies === 1,
+        `The Lead's reply under the ask task landed ${misattributedReplies} times, expected 1`,
+      );
+    };
+    during(noCardAfterMisattributedReply());
 
     // 4c. A reply under an unrelated Lead task of the same thread does not
     // count: the follow-up still posts its card. A person mentions the bot in
@@ -674,6 +698,8 @@ export const slackLeadFollowUpCard: Scenario = {
     expect(postedA, "Follow-up A's card was suppressed by follow-up B's reply on the ask");
     const postedB = threadMessages(ctx, GENERAL, fanAsk.ts, outputB).length;
     expect(postedB === 0, "Follow-up B posted a card after its own slack-reply");
+
+    await settled();
 
     // 5. A Slack Connect channel gets the follow-up card too, like the ask's
     // own card, while SLACK_BLOCK_EXTERNAL_CHANNELS is off (the default).

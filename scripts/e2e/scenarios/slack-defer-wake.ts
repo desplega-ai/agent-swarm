@@ -9,6 +9,7 @@ import {
   expectNoChannelWakeTime,
   findSlackTask,
   finish,
+  overlappingChecks,
   registerLead,
   registerWorker,
   settleWorkerFollowUp,
@@ -198,13 +199,17 @@ async function deferOnChildAndWake(ctx: ScenarioContext): Promise<void> {
   const threadMessages = () => threadMessagesOf(ctx, message.ts);
   const answerCardsNow = () =>
     threadMessages().filter((entry) => JSON.stringify(entry).includes(answer));
+  const { during, settled } = overlappingChecks();
   // The answer lands once. Give a duplicate card the window a render tick needs.
-  await pollUntil(() => answerCardsNow().length > 1, 10_000);
-  const answerCards = answerCardsNow();
-  expect(
-    answerCards.length === 1,
-    `The wake-up answer landed ${answerCards.length} times in the thread`,
-  );
+  const answeredOnce = async () => {
+    await pollUntil(() => answerCardsNow().length > 1, 10_000);
+    const answerCards = answerCardsNow();
+    expect(
+      answerCards.length === 1,
+      `The wake-up answer landed ${answerCards.length} times in the thread`,
+    );
+  };
+  during(answeredOnce());
   // Resolved: the ask is answered, so it and the tree now read done.
   await waitForReaction(ctx, message.ts, "white_check_mark");
   const tree = await waitForTreeHeader(ctx, message.ts, "🧵 ✅ done");
@@ -233,16 +238,20 @@ async function deferOnChildAndWake(ctx: ScenarioContext): Promise<void> {
       ...(status === "failed" ? { failureReason: result } : { output: result }),
     });
     await settleWorkerFollowUp(ctx, leadId, workerWakeId);
-    const leaked = await pollUntil(
-      () =>
-        threadMessagesOf(ctx, message.ts).some(
-          (entry) =>
-            !String(entry.text ?? "").startsWith("🧵") && JSON.stringify(entry).includes(result),
-        ),
-      10_000,
-    );
-    expect(!leaked, `Worker deferred ${status} wake posted an outcome card`);
+    const staysInternal = async () => {
+      const leaked = await pollUntil(
+        () =>
+          threadMessagesOf(ctx, message.ts).some(
+            (entry) =>
+              !String(entry.text ?? "").startsWith("🧵") && JSON.stringify(entry).includes(result),
+          ),
+        10_000,
+      );
+      expect(!leaked, `Worker deferred ${status} wake posted an outcome card`);
+    };
+    during(staysInternal());
   }
+  await settled();
   await slackPace("resolved");
 }
 
