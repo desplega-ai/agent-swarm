@@ -284,6 +284,8 @@ export function parseOptions(
     else throw new Error(`Unknown option: ${arg}`);
   }
 
+  // Shards that share a runner must not delete each other's lcov.
+  if (options.shard && options.coverageDir) options.coverageDir += `/shard-${options.shard.index}`;
   // A shard alone covers a fraction of the surface; the merge step gates the union.
   if (
     options.shard &&
