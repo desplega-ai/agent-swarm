@@ -42097,6 +42097,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        id: string;
                         name: string;
                         version: number;
                         contentDeduped: boolean;

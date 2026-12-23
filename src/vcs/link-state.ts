@@ -14,21 +14,11 @@ import { getWorkerInstallationToken } from "../github/app";
 import { fetchPullRequestState, githubGet } from "../github/pull-request-state";
 import { getGitLabToken, getGitLabUrl } from "../gitlab/auth";
 import { createIpRateLimiter } from "../http/ip-rate-limit";
-import { canonicalAzureDevOpsRepoUrl, parseAzureDevOpsRepoUrl } from "./azure-devops";
+import { parseAzureDevOpsRepoUrl } from "./azure-devops";
+import { repoKey, type VcsLinkRef } from "./refs";
 import type { VcsProvider } from "./types";
 
-/**
- * `repo` per provider: GitHub and Bitbucket `owner/repo`, GitLab the project
- * URL (`https://gitlab.com/group/project`), Azure DevOps the repo URL
- * (`https://dev.azure.com/org/project/_git/repo`). `ref` is a GitHub
- * `owner/repo#N`, which may be a PR or an issue.
- */
-export interface VcsLinkRef {
-  provider: VcsProvider;
-  repo: string;
-  kind: "pull" | "issue" | "ref";
-  number: number;
-}
+export type { VcsLinkRef } from "./refs";
 
 export type VcsItemState = "open" | "draft" | "merged" | "closed" | "unknown";
 export type VcsCiState = "pending" | "pass" | "fail" | "none" | "unknown";
@@ -293,12 +283,6 @@ const LOOKUPS: Record<VcsProvider, (ref: VcsLinkRef) => Promise<VcsLinkState | n
 /** Read one ref from its provider: null when the provider has no token or support for it. */
 export async function lookupVcsLinkState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   return LOOKUPS[ref.provider](ref);
-}
-
-/** The repo part of a cache key: one spelling per repo, so a webhook finds it. */
-export function repoKey(provider: VcsProvider, repo: string): string {
-  const spelled = provider === "azure-devops" ? canonicalAzureDevOpsRepoUrl(repo) : repo;
-  return `${provider}|${spelled.trim().replace(/\/+$/, "").toLowerCase()}`;
 }
 
 const MINUTE = 60_000;

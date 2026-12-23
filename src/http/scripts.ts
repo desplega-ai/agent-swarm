@@ -302,6 +302,7 @@ const upsertRoute = route({
     200: {
       description: "Script upserted",
       schema: z.object({
+        id: z.string(),
         name: z.string(),
         version: z.number(),
         contentDeduped: z.boolean(),
@@ -812,6 +813,7 @@ export async function handleScripts(
       ...(typecheck.warnings ?? []),
     ];
     upsertRoute.respond(res, 200, {
+      id: result.script.id,
       name: result.script.name,
       version: result.script.version,
       contentDeduped: result.contentDeduped,
