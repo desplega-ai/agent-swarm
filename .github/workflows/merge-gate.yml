@@ -871,8 +871,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      # A shard that wrote nothing shows up as a missing file in the merge step below.
-      - name: Download shard results
+      # Before the results of this attempt, which then replace them: only a re-run of the failed
+      # jobs needs older ones, and one that is gone must not lose the new ones.
+      - name: Download shard results of older attempts
+        if: github.run_attempt > 1
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -880,7 +882,17 @@ jobs:
           path: e2e-shards
 
       - name: Keep the newest attempt of each shard
+        if: github.run_attempt > 1
         run: bash scripts/ci-newest-attempt.sh e2e-shards
+
+      # A shard that wrote nothing shows up as a missing file in the merge step below.
+      - name: Download shard results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-contract-shard-*-attempt-${{ github.run_attempt }}
+          path: e2e-shards
+          merge-multiple: true
 
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)
@@ -1002,7 +1014,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Download shard results
+      # Before the results of this attempt, which then replace them: only a re-run of the failed
+      # jobs needs older ones, and one that is gone must not lose the new ones.
+      - name: Download shard results of older attempts
+        if: github.run_attempt > 1
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1010,7 +1025,16 @@ jobs:
           path: e2e-pg-shards
 
       - name: Keep the newest attempt of each shard
+        if: github.run_attempt > 1
         run: bash scripts/ci-newest-attempt.sh e2e-pg-shards
+
+      - name: Download shard results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-postgres-shard-*-attempt-${{ github.run_attempt }}
+          path: e2e-pg-shards
+          merge-multiple: true
 
       - name: Merge shards (strict coverage gate)
         run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-1.json e2e-pg-shards/e2e-pg-shard-2.json e2e-pg-shards/e2e-pg-shard-3.json e2e-pg-shards/e2e-pg-shard-4.json e2e-pg-shards/e2e-pg-shard-5.json e2e-pg-shards/e2e-pg-shard-6.json
