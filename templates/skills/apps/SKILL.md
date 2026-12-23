@@ -13,7 +13,7 @@ Swarm Apps are persistent, agent-authored internal applications: a schema-backed
 
 ## Gotchas
 
-- Inline video: the catalog has no Video component, and `File` plays a video only for a viewer who has connected agent-fs. For a video every viewer can play, put a `<video>` in an HTML page, mount it with `PageFrame`, and use a public agent-fs share link as its `src`.
+- Inline video: the catalog has no Video component, and `File` plays a video only for a viewer who has connected agent-fs. For a video every viewer can play, put a `<video>` in an HTML page, mount it with `PageFrame`, and use a public agent-fs share link as its `src`. For a private video with your own player, use `PageFrame` with `files` and `appContext.fileUrl` (see "Pages inside an app").
 - `visible` binds only `$state` (combined with `$and`/`$or`); the validator rejects an `$item` binding, so a node inside a `repeat` cannot hide per item. Split the list into one query or state path per variant, or render it in a `PageFrame` page.
 - An HTML page in a `PageFrame` measures the iframe, not the dashboard: `vw` and media queries see the frame width, and `appContext` carries no viewport width. Size with container query units, and check the preview inside the app at the frame's width, not only as a standalone page.
 
@@ -721,6 +721,7 @@ PageFrame details — a live swarm Page inside the app, for a preview pane next 
 - It renders the body `/pages/<pageId>` shows: an HTML page in a sandboxed iframe (scripts, forms and popups; never top navigation), a JSON page inline. The viewer can click and scroll it.
 - It checks the page every 3 s and reloads by itself when the page's `updatedAt` moves: a new version, a restore, a theme switch. A reload resets scroll and any state inside the page.
 - `pageId` is a page id (32 hex characters), usually bound: `{ "$state": "/queries/project/data/0/pageId" }`. A literal slug is rejected; an empty id shows "No page selected".
+- `html` instead of `pageId` keeps the page source in the app definition (a literal, at most 512 KiB). There is no page to create or share, it changes with the app, and an extension can ship it. See "A page that ships with the app" below.
 - The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for its password.
 - `device: "mobile"` centers a 390 px wide frame, so the page's own media queries see a phone. A JSON page follows the dashboard viewport instead. Switch devices with two `PageFrame`s in `Tabs`, or bind `device` to a `Select`.
 
@@ -736,10 +737,20 @@ PageFrame details — a live swarm Page inside the app, for a preview pane next 
 
 An HTML page in an app `PageFrame` talks to the app through `window.appContext`. Outside an app (a page opened on its own, or embedded by another page) it is `null`, so one page serves both.
 
-- **App side**, on the `PageFrame`: `params` (scalars, usually bound) reach the page as its query string and as `appContext.params`; a change reloads the frame. `actions` lists the app actions the page may run (script actions only; task actions stay on app buttons). `expose` lists the app state paths the page may read (`/app/<name>`, `/ui/<id>/...`). `id` plus `on.message` receive the page's messages: each one is stored at `/ui/<id>/message` (`{ name, data, seq }`) before the chain runs. The frame also follows the app's theme preset, not the dashboard's.
-- **Page side**: `await appContext.ready` (rejects after 5 s with no app), then read `appContext.route` (`{ page, params }`), `.params`, `.theme` (`{ mode, preset }`) and `.state` (keyed by exposed path). `appContext.on("change" | "route" | "params" | "theme" | "state", fn)` returns an unsubscribe. `await appContext.action(name, input)` returns `{ status: "ok", result }` or `{ status: "error", error }`. `appContext.navigate(page, params)` opens another page of this app. `appContext.emit(name, data)` runs `on.message`.
+- **App side**, on the `PageFrame`: `params` (scalars, usually bound) reach the page as its query string and as `appContext.params`; a change reloads the frame. `actions` lists the app actions the page may run (script actions only; task actions stay on app buttons). `expose` lists the app state paths the page may read (`/app/<name>`, `/ui/<id>/...`). `id` plus `on.message` receive the page's messages: each one is stored at `/ui/<id>/message` (`{ name, data, seq }`) before the chain runs. The frame also follows the app's theme preset, not the dashboard's. `files` lists the agent-fs paths the page may load, e.g. `[{ "$state": "/route/params/file" }]`; a viewer without agent-fs then sees how to connect in place of the frame. A connected viewer sees a prompt with the paths and allows them, once per app and file.
+- **Page side**: `await appContext.ready` (rejects after 5 s with no app), then read `appContext.route` (`{ page, params }`), `.params`, `.theme` (`{ mode, preset }`) and `.state` (keyed by exposed path). `appContext.on("change" | "route" | "params" | "theme" | "state", fn)` returns an unsubscribe. `await appContext.action(name, input)` returns `{ status: "ok", result }` or `{ status: "error", error }`. `appContext.navigate(page, params)` opens another page of this app. `appContext.emit(name, data)` runs `on.message`. `await appContext.fileUrl(path)` returns `{ status: "ok", url }` or `{ status: "error", error }` for a path in `files`.
 - **Security**: the page holds no credential. The app runs each action with its own `app.action` step as the viewer, so the server's `app.use` gate and the script's `caller` checks apply. A page never gets more than the viewer: an action outside `actions` and a path outside `expose` are refused, and navigation stays inside this app. The frame answers only its own iframe on the API origin, and caps requests at 20 per second and 64 KiB each.
+- **Files**: `fileUrl` reads the path as the viewer, with the viewer's own agent-fs key, which never reaches the page. The URL is short-lived (one hour), so ask again when a `<video>` or `<img>` stops loading. On storage without presigned URLs the page gets the whole file, up to 100 MB. A path outside `files`, or one that the viewer did not allow, is refused. List only the files that the page needs now: a new path in `files` shows the prompt again and reloads the page.
 - JSON pages render inline and get no `appContext`. Keep one static page per view and feed it with `params` and `appContext.action`, instead of writing a page per viewer.
+
+#### A page that ships with the app (`PageFrame.html`)
+
+`{ "type": "PageFrame", "props": { "html": "<h1>…</h1><script>…</script>", "actions": ["save"], "files": [{ "$state": "/route/params/file" }], "fill": true } }` needs no page in the pages store. The source is a whole document or a fragment, and it must be a literal: a binding would run row data as code.
+
+- It gets the pages design system (tokens, `swarm-*` classes, Tailwind) in the app's theme preset, and `appContext`. The org design system does not apply. A theme switch reloads the frame.
+- The frame has an opaque origin: no `localStorage`, no cookies, no `swarmSdk` and no `fetch`. Read data with `expose` and `appContext.action`, and files with `appContext.fileUrl`. Inline scripts run; other files load only as images, video or audio.
+- Keep the source as its own `.html` file and write it into the definition with a script, so you can edit and test it.
+- An older release refuses `html` and `files`, so an extension that ships such an app needs a release that has them.
 
 ### Example: Page inside an app
 

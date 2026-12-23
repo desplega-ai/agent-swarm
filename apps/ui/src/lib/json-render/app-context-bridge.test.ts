@@ -7,14 +7,24 @@ import {
 } from "./app-context-bridge";
 
 function host(overrides: Partial<Parameters<typeof createAppContextHost>[0]> = {}) {
-  const calls = { actions: [] as unknown[], navigate: [] as unknown[], deliver: [] as unknown[] };
+  const calls = {
+    actions: [] as unknown[],
+    files: [] as string[],
+    navigate: [] as unknown[],
+    deliver: [] as unknown[],
+  };
   let t = 0;
   const h = createAppContextHost({
     allowedActions: () => ["traceDetail"],
+    allowedFiles: () => ["/videos/demo.mp4"],
     messageId: () => "waterfall",
     runAction: async (name, input) => {
       calls.actions.push([name, input]);
       return { status: "ok", result: { spans: 3 } };
+    },
+    fileUrl: async (path) => {
+      calls.files.push(path);
+      return { status: "ok", url: "https://storage.example/demo.mp4" };
     },
     navigate: (page, params) => calls.navigate.push([page, params]),
     deliver: (id, message) => calls.deliver.push([id, message]),
@@ -39,6 +49,25 @@ test("runs only allowlisted actions and replies with the result", async () => {
     error: 'appContext: action "deleteAll" is not in this PageFrame\'s actions',
   });
   expect(calls.actions).toEqual([["traceDetail", { a: 1 }]]);
+});
+
+test("gives a URL for the listed files only, and answers a failed read", async () => {
+  const { h, calls } = host();
+  expect(await h.handle({ type: "swarm-app:file", id: 1, path: "/videos/demo.mp4" })).toEqual({
+    type: "swarm-app:result",
+    id: 1,
+    result: { status: "ok", url: "https://storage.example/demo.mp4" },
+  });
+  for (const path of ["/videos/other.mp4", "/videos/../videos/demo.mp4", undefined]) {
+    const refused = await h.handle({ type: "swarm-app:file", id: 2, path });
+    expect(refused?.result.status).toBe("error");
+  }
+  expect(calls.files).toEqual(["/videos/demo.mp4"]);
+
+  const failing = host({ fileUrl: () => Promise.reject(new Error("File not found")) });
+  expect(
+    (await failing.h.handle({ type: "swarm-app:file", id: 3, path: "/videos/demo.mp4" }))?.result,
+  ).toEqual({ status: "error", error: "File not found" });
 });
 
 test("caps requests per second and per size", async () => {
