@@ -151,12 +151,16 @@ describe("acquireProcessLock", () => {
       (err: unknown) => err as Error,
     );
     try {
-      // The new owner holds the process lock and polls the fence.
+      // The new owner holds the process lock and polls the fence. The lock is
+      // granted before the statement that takes it returns, so wait for a later
+      // statement: the one that reads the backend pid is then over.
       let holder = 0;
       for (let i = 0; i < 100 && holder === 0; i++) {
         const rows = await admin.unsafe(
-          `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND mode = 'ExclusiveLock'
-             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+          `SELECT l.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+            WHERE l.locktype = 'advisory' AND l.granted AND l.mode = 'ExclusiveLock'
+              AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND a.query NOT LIKE '%pg_backend_pid%'`,
         );
         holder = Number(rows[0]?.pid ?? 0);
         if (holder === 0) await Bun.sleep(20);
