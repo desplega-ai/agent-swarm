@@ -26,8 +26,9 @@ import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
-import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
+import { useSlackPerson, useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { parseJsonOutput } from "@/lib/json-output";
+import { linkSlackPeople } from "@/lib/slack-text";
 import { type TaskReason, taskReason } from "@/lib/task-reason";
 import { cn, normalizeNewlines } from "@/lib/utils";
 
@@ -63,9 +64,19 @@ export const TaskOutcome = memo(function TaskOutcome({
 }) {
   fallbackLines = fallbackLines ?? [];
   const format = useSlackReplyFormat();
+  const personOf = useSlackPerson();
+  // The shown text has person chips. Copied text keeps plain names.
+  const formatShown = (markdown: string) => format(linkSlackPeople(markdown, personOf));
   const reason = taskReason(task);
   if (reason) {
-    return <OutcomeFrame label={reason.label} text={format(reason.text)} tone={reason.tone} />;
+    return (
+      <OutcomeFrame
+        label={reason.label}
+        text={formatShown(reason.text)}
+        copyText={format(reason.text).trim()}
+        tone={reason.tone}
+      />
+    );
   }
   if (task.status === "completed" && task.output && task.output.trim().length > 0) {
     const json = parseJsonOutput(task.output);
@@ -82,7 +93,7 @@ export const TaskOutcome = memo(function TaskOutcome({
       <>
         <OutcomeProse
           text={renderTaskCitations(
-            format(task.output),
+            formatShown(task.output),
             task.citations ?? [],
             "markdown",
             false,
@@ -272,13 +283,15 @@ const FRAME_TONE: Record<TaskReason["tone"], { frame: string; label: string; bod
 function OutcomeFrame({
   label,
   text,
+  copyText,
   tone,
 }: {
   label: string;
   text: string;
+  copyText: string;
   tone: TaskReason["tone"];
 }) {
-  const trimmed = text.trim();
+  const rehypePlugins = useSwarmLinkPlugins();
   const { copied, copy } = useCopyToClipboard();
   return (
     <div
@@ -296,7 +309,7 @@ function OutcomeFrame({
             <Button
               size="icon"
               variant="ghost"
-              onClick={() => copy(trimmed)}
+              onClick={() => copy(copyText)}
               className="h-6 w-6 -mr-1 opacity-60 hover:opacity-100"
               aria-label={copied ? "Copied" : "Copy to clipboard"}
             >
@@ -313,8 +326,8 @@ function OutcomeFrame({
           FRAME_TONE[tone].body,
         )}
       >
-        <Streamdown mode="static" components={STREAMDOWN_COMPONENTS}>
-          {normalizeNewlines(trimmed)}
+        <Streamdown mode="static" components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
+          {normalizeNewlines(text.trim())}
         </Streamdown>
       </div>
     </div>

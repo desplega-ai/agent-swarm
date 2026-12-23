@@ -90,8 +90,11 @@ describe("TaskOutcome", () => {
         />
       </>,
     );
-    expect(html).toContain("@Eze Yes, ask @someone.");
-    expect(html).toContain("Stopped from Slack by @Eze");
+    // A link to the person, which `SwarmLinkChip` (stubbed here) draws as a chip.
+    expect(html.match(/data-href="\/people\/u1"/g)).toHaveLength(2);
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain("@Eze Yes, ask @someone.");
+    expect(text).toContain("Stopped from Slack by @Eze");
     expect(html).not.toContain("U0EZE");
   });
 
