@@ -156,11 +156,11 @@ has its own API process, database, ports and mocks, and its log lines start with
 SQLite runner 1 also runs `check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
 quarantine file. It does not gate coverage: alone it covers part of the surface.
 
-The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` on the 20 shard
-results. It unions their calls, tools, node types and state values and computes coverage
-once, so a surface covered in any shard counts. It applies `--strict` and the minimums,
-carries `flaky` and quarantined rows into its summary, and fails when a shard result is
-missing, duplicated or red. It needs no `bun install`. The Merge Gate needs both jobs.
+The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` once per engine: on the
+20 shard results of SQLite and on the 28 of Postgres. It unions their calls, tools, node types and
+state values and computes coverage once, so a surface covered in any shard counts. It applies
+`--strict` and the minimums, carries `flaky` and quarantined rows into its summary, and fails when
+a shard result is missing, duplicated or red. It needs no `bun install`. The Merge Gate needs it.
 
 To reproduce a red merge locally, download the five `e2e-contract-shard-<runner>` artifacts and
 run the same `merge.ts` command on them. The nightly workflow runs unsharded, plus real
