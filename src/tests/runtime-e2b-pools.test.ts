@@ -497,6 +497,49 @@ test("an image changed during a build cannot cache a stale template", async () =
   expect((await getRuntimePool(pool.id))?.resolvedImage).toBeNull();
 });
 
+test("an always-on sandbox stays up while the template of a new image builds, and when it fails", async () => {
+  const { pool, agent, task, runtime } = await wake({
+    image: "docker://ghcr.io/acme/worker:1.2",
+    minRuntimes: 1,
+    maxRuntimes: 1,
+  });
+  await completeTask(task.id, "done");
+  let failBuild!: (error: Error) => void;
+  buildSpy.mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        failBuild = reject;
+      }),
+  );
+  await updateRuntimePool(pool.id, { image: "docker://ghcr.io/acme/worker:1.3" });
+  for (let i = 0; i < 3; i++) await tick(5);
+  expect(buildSpy).toHaveBeenCalledTimes(2);
+  expect(fake.requests).toHaveLength(1);
+  failBuild(new Error("Registry image missing"));
+  await waitUntil(async () => {
+    await tick();
+    return !!(await getRuntimePool(pool.id))?.lastError?.includes("Registry image missing");
+  });
+  expect(await getRuntimeInstanceById(runtime.id)).toMatchObject({
+    status: "active",
+    draining: false,
+  });
+  buildSpy.mockResolvedValue({ exitCode: 0, stdout: "Built template", stderr: "" });
+  await tick(30);
+  const template = await builtImage(pool.id);
+  await tick(5);
+  expect(fake.requests.at(-1)?.image).toBe(template);
+  expect(fake.terminated).toHaveLength(0);
+  await upsertRuntimeInstance({
+    id: fake.requests.at(-1)!.runtimeId,
+    agentId: agent.id,
+    reportedSlots: 1,
+  });
+  for (let i = 0; i < 2; i++) await tick(5);
+  expect(fake.terminated).toEqual([runtime.externalHandle!.externalId]);
+  expect(fake.requests).toHaveLength(2);
+});
+
 test("template keys include CPU and memory, and resource PATCH invalidates the cache", async () => {
   const { pool } = await setup({ image: "docker://same-image" });
   const differentCpu = await setup({ image: pool.image!, resources: { cpu: 2 } });

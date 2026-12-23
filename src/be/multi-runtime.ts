@@ -149,6 +149,7 @@ function rowToRuntimeInstance(row: RuntimeInstanceRow): RuntimeInstance {
     leaseExpiresAt: row.lease_expires_at ?? null,
     taskId: row.task_id ?? null,
     workspaceSlot: row.workspace_slot ?? null,
+    image: row.image ?? null,
     status: row.status as RuntimeInstanceStatus,
     reportedSlots: row.reported_slots,
     credentialReady: row.credential_ready === null ? null : row.credential_ready === 1,
@@ -227,6 +228,7 @@ export async function insertProvisioningRuntime(instance: {
   controllerId: string;
   reportedSlots?: number;
   workspaceSlot?: number | null;
+  image?: string | null;
 }): Promise<RuntimeInstance> {
   const row = await runtimes().insertProvisioningRuntime({
     id: instance.id,
@@ -235,6 +237,7 @@ export async function insertProvisioningRuntime(instance: {
     controllerId: instance.controllerId,
     reportedSlots: instance.reportedSlots ?? 1,
     workspaceSlot: instance.workspaceSlot ?? null,
+    image: instance.image ?? null,
     now: new Date().toISOString(),
   });
   return rowToRuntimeInstance(row!);

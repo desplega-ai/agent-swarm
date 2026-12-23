@@ -725,6 +725,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "468_approval_request_actor.sql");
       // 469 alters api_key_status, which this fixture does not create.
       markMigrationApplied(database, "469_api_key_expiry.sql");
+      // 474 alters runtime_instances, which this fixture does not create.
+      markMigrationApplied(database, "474_runtime_instance_image.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
