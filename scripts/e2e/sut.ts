@@ -191,7 +191,7 @@ async function waitForHealth(sut: Sut, keep: boolean): Promise<void> {
       const response = await fetch(`${sut.baseUrl}/health`);
       if (response.status === 200) return;
     } catch {}
-    await Bun.sleep(250);
+    await Bun.sleep(100);
   }
   sut.flushLog();
   const tail = await tailLog(sut.logPath, 40);
