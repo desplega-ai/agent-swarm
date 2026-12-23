@@ -33,7 +33,10 @@ const changed = (argv.length > 0 ? argv : (await Bun.stdin.text()).split("\n"))
 // Same file set as a root `bun test`, minus bunfig.toml's pathIgnorePatterns.
 const TEST_RE = /(\.test|_test|\.spec|_spec)\.[cm]?[jt]sx?$/;
 const IGNORED_RE = /^(apps\/evals|packages\/ui-e2e)\//;
-const isTest = (f: string) => TEST_RE.test(f) && !IGNORED_RE.test(f);
+// Postgres tests need a server and run under `test:storage:postgres`; their
+// sources stay in the import graph.
+const POSTGRES_RE = /^packages\/storage-postgres\//;
+const isTest = (f: string) => TEST_RE.test(f) && !IGNORED_RE.test(f) && !POSTGRES_RE.test(f);
 const tracked = (await Bun.$`git -C ${root} ls-files -- '*.ts' '*.tsx' '*.js' '*.mjs'`.text())
   .split("\n")
   .filter((f) => f && !f.includes("node_modules/") && !IGNORED_RE.test(f));
