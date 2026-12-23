@@ -1353,6 +1353,35 @@ export function applyQuery(
   return selected.slice(0, query.limit ?? 200);
 }
 
+/**
+ * The filters `listAppRows` can narrow by. It matches them loosely, so callers
+ * re-check the returned rows with `===`. A NUL byte is left to that re-check:
+ * Postgres rejects it in a query parameter.
+ */
+function sqlEquals(filters: Array<[string, unknown]>) {
+  return filters.flatMap(([column, value]) =>
+    (typeof value === "string" && !value.includes("\0")) ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+      ? [{ column, value }]
+      : [],
+  );
+}
+
+/** Run a named query, reading only the rows its filters can narrow to. */
+export async function selectQueryRows(
+  appId: string,
+  query: AppQueryDef,
+  model: ModelDef,
+  params: AppQueryParams = {},
+  queryName = "<unnamed>",
+): Promise<AppRow[]> {
+  // Resolved first so a bad parameter fails before any row is read.
+  const filters = resolveQueryFilters(query, model, params, queryName);
+  const rows = await listAppRows(appId, query.model, sqlEquals(filters), model.columns);
+  return applyQuery(rows, query, model, params, queryName);
+}
+
 export async function selectAppRows(
   appId: string,
   modelName: string,
@@ -1376,13 +1405,7 @@ export async function selectAppRows(
     await listAppRows(
       appId,
       modelName,
-      filters.flatMap((filter) =>
-        typeof filter.value === "string" ||
-        typeof filter.value === "number" ||
-        typeof filter.value === "boolean"
-          ? [{ column: filter.column, value: filter.value }]
-          : [],
-      ),
+      sqlEquals(filters.map((filter) => [filter.column, filter.value])),
       model.columns,
     )
   ).filter((row) => rowMatchesFilters(row, filters));
@@ -1857,8 +1880,8 @@ export async function handleApps(
     }
     const model = app.definition.models[query.model]!;
     try {
-      const rows = applyQuery(
-        await listAppRows(app.id, query.model),
+      const rows = await selectQueryRows(
+        app.id,
         query,
         model,
         appQueryParamsFromRequest(queryParams),

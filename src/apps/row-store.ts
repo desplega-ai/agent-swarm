@@ -527,7 +527,12 @@ async function indexedRowIds(
   equals: Array<{ column: string; value: string | number | boolean }>,
 ): Promise<string[] | null> {
   let best: string[] | null = null;
-  for (const { column, value } of equals) {
+  // Enum and boolean buckets hold a large share of a model: list them last, and
+  // only far enough to know they are not smaller than the best one.
+  const isCoarse = (column: string) => ["enum", "boolean"].includes(columns[column]?.kind ?? "");
+  for (const { column, value } of equals.toSorted(
+    (a, b) => Number(isCoarse(a.column)) - Number(isCoarse(b.column)),
+  )) {
     if (typeof value === "number" || column.includes("/")) continue;
     const definition = Object.hasOwn(columns, column) ? columns[column] : undefined;
     if (!definition || !isIndexed(definition)) continue;
@@ -537,7 +542,7 @@ async function indexedRowIds(
       prefix,
       kvPrefixUpperBound(prefix)!,
       Date.now(),
-      APP_ROW_LIST_LIMITS.indexMaxKeys + 1,
+      Math.min(APP_ROW_LIST_LIMITS.indexMaxKeys, best?.length ?? Number.POSITIVE_INFINITY) + 1,
     );
     if (keys.length > APP_ROW_LIST_LIMITS.indexMaxKeys) continue;
     if (best === null || keys.length < best.length) {

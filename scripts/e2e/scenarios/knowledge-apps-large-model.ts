@@ -25,7 +25,9 @@ export const knowledgeAppsLargeModel: Scenario = {
           models: {
             item: { columns: { n: { kind: "number" }, bucket: { kind: "string", index: true } } },
           },
-          queries: {},
+          queries: {
+            bucketRow: { model: "item", filter: { bucket: { $param: "bucket" }, n: 10 } },
+          },
           actions: {},
           pages: { main: { root: "root", elements: { root: { type: "Container", props: {} } } } },
           defaultPage: "main",
@@ -74,6 +76,20 @@ export const knowledgeAppsLargeModel: Scenario = {
           .sort();
       };
       expect((await idsOf("filter.bucket=nope")).length === 0, "an unused indexed value is empty");
+
+      // A named query narrows by its indexed `$param` and still applies the other filter.
+      response = await ctx.api("GET", `/api/apps/${appId}/queries/bucketRow?param.bucket=b3`);
+      expectStatus(response, [200], "run a named query");
+      expect(
+        asRecords(response.json, "rows")
+          .map((row) => row.n)
+          .join() === "10",
+        "a named query returns only the row matching both filters",
+      );
+
+      response = await ctx.api("GET", `/api/apps/${appId}/queries/bucketRow?param.bucket=%00`);
+      expectStatus(response, [200], "a NUL byte parameter matches nothing");
+      expect(asRecords(response.json, "rows").length === 0, "no row has a NUL bucket");
 
       // Values past 128 chars share one index bucket; the exact re-check splits them.
       const longA = `${"x".repeat(130)}a`;
