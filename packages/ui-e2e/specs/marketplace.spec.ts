@@ -31,6 +31,13 @@ async function setFlag(api: Api, value: string) {
   await api.put("/api/config", { scope: "global", key: FLAG, value, isSecret: false });
 }
 
+async function clearFlag(api: Api) {
+  const { configs } = await api.get<{ configs: { id: string; key: string }[] }>(
+    "/api/config?scope=global",
+  );
+  for (const row of configs) if (row.key === FLAG) await api.delete(`/api/config/${row.id}`);
+}
+
 async function installedRow(api: Api, name: string) {
   const { extensions } = await api.get<{ extensions: Row[] }>("/api/extensions");
   return extensions.find((row) => row.name === name);
@@ -435,7 +442,42 @@ async function paletteEntry(page: Page): Promise<Locator> {
 // The flag is one global row of the worker's API, so these tests run in order.
 test.describe.configure({ mode: "serial" });
 
-test("the marketplace is hidden until its feature flag is on", async ({ page, api, seed }) => {
+test("the marketplace shows by default from API 2.23.0, and an older API needs the flag", async ({
+  page,
+  api,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await clearFlag(api);
+  let version = "2.23.0";
+  // The suite's API runs in dev mode, which bypasses the version gate.
+  await page.route("**/api/stats", async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
+  });
+  await page.route(/\/health$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), version } });
+  });
+  try {
+    await page.goto("/marketplace");
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
+    await expect(sidebarLink(page).first()).toBeVisible();
+
+    version = "2.22.0";
+    await page.goto("/marketplace");
+    await expect(page).not.toHaveURL(/marketplace/);
+    await expect(sidebarLink(page)).toHaveCount(0);
+
+    await setFlag(api, "true");
+    await page.goto("/marketplace");
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
+  } finally {
+    await setFlag(api, "false");
+  }
+});
+
+test("the marketplace is hidden while its feature flag is off", async ({ page, api, seed }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "false");
   await page.goto("/marketplace");
@@ -503,25 +545,29 @@ test("the page offers a retry when the configuration does not load", async ({
 test("the browse page searches, filters, resets and keeps its state on return", async ({
   page,
   api,
+  asUser,
   seed,
 }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  registry.state.alsoLists = ["email-health"];
   try {
     await removeIfInstalled(api, "task-digest");
     await page.goto("/marketplace");
     const banner = page.getByRole("region", { name: "Featured extensions" });
-    await banner.getByRole("button", { name: "Show Task digest" }).click();
-    await expect(banner.getByRole("heading", { name: "Task digest" })).toBeVisible();
+    await banner.getByRole("button", { name: "Show Real email-health" }).click();
+    const featured = banner.getByRole("heading", { name: "Real email-health" });
+    await expect(featured).toBeVisible();
 
     // The banner changes its extension each seven seconds. With the keyboard focus in it, it
     // holds: Enter installs the extension that the user sees.
     await banner.getByRole("button", { name: "Install" }).focus();
     await page.waitForTimeout(7500);
-    await expect(banner.getByRole("heading", { name: "Task digest" })).toBeVisible();
+    await expect(featured).toBeVisible();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("heading", { name: "Install Task digest?" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Install Real email-health?" })).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
 
@@ -585,6 +631,7 @@ test("the browse page searches, filters, resets and keeps its state on return", 
     await expect(page.getByLabel("Search extensions")).toHaveValue("digest");
   } finally {
     await removeIfInstalled(api, "task-digest");
+    await registry.stop();
     await setFlag(api, "false");
   }
 });
@@ -592,18 +639,19 @@ test("the browse page searches, filters, resets and keeps its state on return", 
 test("the browse page shows the Giveaway until January 7, and examples on hover", async ({
   page,
   api,
+  asUser,
   seed,
 }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  registry.state.alsoLists = ["email-health", "competitor-radar"];
   try {
-    await api.post("/api/extensions/install", { template: "task-digest" });
     await page.clock.setFixedTime(new Date(2027, 0, 7, 12));
     await page.goto("/marketplace");
     const banner = page.getByRole("region", { name: "Featured extensions" });
     await expect(banner.getByRole("heading", { name: "The Agent Swarm Giveaway" })).toBeVisible();
-    await expect(banner.getByRole("button", { name: "Show Slack reply gate" })).toBeVisible();
-    await expect(banner.getByRole("button", { name: "Show Task digest" })).toHaveCount(0);
+    await expect(banner.getByRole("button", { name: "Show Real email-health" })).toBeVisible();
 
     // Both views show the extension at work on hover.
     const flow = page.getByRole("figure", { name: "Example flow for Deploy awareness" });
@@ -617,10 +665,41 @@ test("the browse page shows the Giveaway until January 7, and examples on hover"
 
     await page.clock.setFixedTime(new Date(2027, 0, 8, 12));
     await page.reload();
-    await expect(banner.getByRole("heading", { name: "Slack reply gate" })).toBeVisible();
+    await expect(banner.getByRole("heading", { name: "Real competitor-radar" })).toBeVisible();
     await expect(banner.getByRole("button", { name: "Show the Giveaway" })).toHaveCount(0);
   } finally {
-    await removeIfInstalled(api, "task-digest");
+    await registry.stop();
+    await setFlag(api, "false");
+  }
+});
+
+test("a built-in extension gives way to its registry one, and its page still works", async ({
+  page,
+  api,
+  asUser,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  registry.state.alsoLists = ["slack-done-notifier"];
+  try {
+    await removeIfInstalled(api, "notify-on-complete");
+    await page.goto("/marketplace?view=list");
+    const builtIn = page.getByRole("link", { name: "Notify on complete" });
+    await expect(page.getByRole("link", { name: "Real slack-done-notifier" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Require ticket reference" })).toBeVisible();
+    await expect(builtIn).toHaveCount(0);
+    await page.goto("/marketplace/notify-on-complete");
+    await expect(page.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+
+    // A swarm that has it still sees it.
+    await api.post("/api/extensions/install", { template: "notify-on-complete" });
+    await page.goto("/marketplace?view=list");
+    await expect(builtIn).toBeVisible();
+  } finally {
+    await removeIfInstalled(api, "notify-on-complete");
+    await registry.stop();
     await setFlag(api, "false");
   }
 });
@@ -638,7 +717,7 @@ test("the Giveaway takes an email once, and remembers it", async ({ page, api, s
     await dialog.getByLabel("Email").fill("me@acme.example");
     // A failed send keeps the form and the text.
     await dialog.getByRole("button", { name: "Keep me posted" }).click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText("Your email was not sent");
     await expect(dialog.getByLabel("Email")).toHaveValue("me@acme.example");
     mail.accept();
     await dialog.getByRole("button", { name: "Keep me posted" }).click();
@@ -1000,7 +1079,7 @@ test("an update keeps an extension off, and needs the list of its permissions", 
   }
 });
 
-test("only a verified Desplega Labs extension shows the Desplega Labs logo", async ({
+test("only a verified Agent Swarm extension shows the Agent Swarm logo", async ({
   api,
   asUser,
   seed,
@@ -1021,14 +1100,14 @@ test("only a verified Desplega Labs extension shows the Desplega Labs logo", asy
       await route.fulfill({ response, json: body });
     });
     for (const { publisher, verified, logos } of [
-      { publisher: "Desplega Labs", verified: true, logos: 1 },
-      { publisher: "Desplega Labs", verified: false, logos: 0 },
+      { publisher: "Agent Swarm", verified: true, logos: 1 },
+      { publisher: "Agent Swarm", verified: false, logos: 0 },
       { publisher: "Probe Labs", verified: true, logos: 0 },
     ]) {
       listing = { publisher, verified };
       const expectPublisher = async (place: Locator) => {
         await expect(place).toContainText(publisher);
-        const logo = place.locator('img[src="/desplega-labs.png"]');
+        const logo = place.locator('img[src="/logo.png"]');
         await expect(logo).toHaveCount(logos);
         if (logos === 0) return;
         await expect
@@ -1248,9 +1327,31 @@ test("a person who is not an admin sees a registry extension, and no install", a
     await reader.keyboard.press("Escape");
     await expect(reader.getByText("It has no hooks.")).toBeVisible();
     await expect(reader.getByText("Its hooks run inside the API server")).toHaveCount(0);
+
+    // An installed extension: the state shows, and nothing to change it.
+    await api.post("/api/extensions/install", { template: "task-digest" });
+    await reader.goto("/marketplace/task-digest");
+    await expect(reader.getByRole("link", { name: "Manage" })).toBeVisible();
+    await expect(reader.getByRole("switch")).toHaveCount(0);
+    await reader.goto("/marketplace/slack-reply-gate");
+    await expect(reader.getByText("An admin can install it")).toBeVisible();
     await reader.close();
+
+    // The role that most people have: the same view, with no link to a page outside the role.
+    await api.put(`/api/users/${viewer.id}/roles`, { roles: ["requester"] });
+    const requester = await (await asUser(viewer.id)).open();
+    await requester.goto("/");
+    await sidebarLink(requester).first().click();
+    const card = requester.getByRole("listitem").filter({ hasText: "Registry probe" });
+    await expect(card).toContainText("An admin can install it");
+    await requester.getByRole("link", { name: "Task digest" }).click();
+    await expect(requester.getByText("An admin can change it.")).toBeVisible();
+    await expect(requester.getByRole("link", { name: "Manage" })).toHaveCount(0);
+    await expect(requester.getByRole("switch")).toHaveCount(0);
+    await requester.close();
     await clean.assertClean();
   } finally {
+    await removeIfInstalled(api, "task-digest");
     await registry.stop();
     await api.put(`/api/users/${viewer.id}/roles`, { roles: [] }).catch(() => undefined);
     await api.delete(`/api/rbac/roles/${role.id}`).catch(() => undefined);
@@ -1346,7 +1447,7 @@ test("a coming app takes an email, and gives way to the real one", async ({
   mail.accept();
   try {
     await page.goto("/marketplace?view=grid");
-    await expect(page.getByText("Coming soon")).toHaveCount(3);
+    await expect(page.getByText("Coming soon")).toHaveCount(4);
     await page.getByRole("button", { name: "Tell me when AI Visibility is ready" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Email").fill("me@acme.example");
@@ -1370,7 +1471,7 @@ test("a coming app takes an email, and gives way to the real one", async ({
     registry.state.alsoLists = ["ai-visibility"];
     await page.goto("/marketplace?view=list");
     await expect(page.getByRole("link", { name: "Real ai-visibility" })).toBeVisible();
-    await expect(page.getByText("Coming soon")).toHaveCount(2);
+    await expect(page.getByText("Coming soon")).toHaveCount(3);
     // The count of All holds each card of the page.
     const cards = await page.locator("main").getByRole("listitem").count();
     await expect(page.getByRole("radio", { name: `All ${cards}` })).toBeVisible();
@@ -1400,6 +1501,7 @@ test("the built-in extensions show when the registry is off or down", async ({
   try {
     await page.reload();
     await expect(page.getByText("The extension registry did not answer")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Task digest" })).toBeVisible();
     // A link to a registry extension: the page cannot know it, so it does not say "not found".
     await page.goto(`/marketplace/${PROBE}`);

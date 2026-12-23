@@ -757,7 +757,7 @@ describe("getBasePrompt: lead extension pointer", () => {
   };
 
   beforeEach(() => {
-    process.env.AS_FF_MARKETPLACE = "true";
+    delete process.env.AS_FF_MARKETPLACE;
   });
 
   test("a lead gets one line under 70 words, also while its skill list is unknown", async () => {
@@ -780,9 +780,8 @@ describe("getBasePrompt: lead extension pointer", () => {
     expect(await getBasePrompt({ ...lead, ...args })).not.toContain(POINTER);
   });
 
-  test.each([undefined, "false"])("AS_FF_MARKETPLACE %s: no line", async (value) => {
-    if (value === undefined) delete process.env.AS_FF_MARKETPLACE;
-    else process.env.AS_FF_MARKETPLACE = value;
+  test("AS_FF_MARKETPLACE false: no line", async () => {
+    process.env.AS_FF_MARKETPLACE = "false";
     expect(await getBasePrompt(lead)).not.toContain(POINTER);
   });
 });

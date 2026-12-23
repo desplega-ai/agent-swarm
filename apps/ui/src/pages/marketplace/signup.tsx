@@ -48,8 +48,8 @@ function SignupForm({ signup, onDone }: { signup: Signup; onDone: () => void }) 
     const value = email.trim();
     try {
       await notifyUs(signup.key, signup.note, value);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The request failed. Try again.");
+    } catch {
+      setError("Your email was not sent. Check the connection of this swarm, then try again.");
       setSending(false);
       return;
     }

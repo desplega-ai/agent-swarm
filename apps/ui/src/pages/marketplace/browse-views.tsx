@@ -1,4 +1,4 @@
-import { ChevronRight, Download, ShieldCheck } from "lucide-react";
+import { ChevronRight, ShieldCheck } from "lucide-react";
 import { lazy, type ReactElement, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -244,7 +244,7 @@ function ListRow({
             <VerifiedMark pkg={pkg} />
             {pkg.installed ? null : <OriginBadge pkg={pkg} />}
           </div>
-          <p className="truncate text-sm leading-5 text-muted-foreground">{pkg.description}</p>
+          <p className="line-clamp-2 text-sm leading-5 text-muted-foreground">{pkg.description}</p>
           <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground/80" />
         </div>
         <div className="relative z-10 shrink-0 self-center">
@@ -309,6 +309,11 @@ function GridCard({
       onBlur={() => setActive(false)}
     >
       <Cover pkg={pkg} active={active} />
+      {pkg.installed ? null : (
+        <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-background">
+          <OriginBadge pkg={pkg} />
+        </span>
+      )}
       <div className="flex flex-1 items-start gap-3 p-3">
         <PackageIcon pkg={pkg} size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
@@ -324,7 +329,8 @@ function GridCard({
             </h2>
             <VerifiedMark pkg={pkg} />
           </div>
-          <MetaLine pkg={pkg} className="text-xs leading-5 text-muted-foreground/80" />
+          <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{pkg.description}</p>
+          <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground/80" />
         </div>
       </div>
       <div className="flex min-h-11 items-center justify-between gap-2 border-t border-border px-3 py-2">
@@ -344,12 +350,10 @@ function GridCard({
           </span>
         </span>
         <span className="relative z-10 flex shrink-0 items-center gap-1.5">
-          {pkg.installed ? null : <OriginBadge pkg={pkg} />}
           {pkg.installed ? (
             <StatusBadge pkg={pkg} />
           ) : !mayInstall ? null : (
             <Button type="button" size="xs" variant="outline" onClick={() => onInstall(pkg)}>
-              <Download />
               Install
             </Button>
           )}
