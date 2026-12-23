@@ -633,7 +633,7 @@ assets:
 
 The first time you enable the extension, the Lead gets one task with that prompt. Disable and enable, an upgrade and an API restart do not send it again. You can run it again from the extension page when nobody finished it (see below). The extension needs no hook code and no grant for it.
 
-Before you enable it, the extension's page in the dashboard says that it sends instructions to the Lead and shows the full prompt. If a [setup script](#setup-script) runs, the page names it. Read this first, above all for an extension from the registry.
+Before you enable it, the extension's page in the dashboard says that it sends instructions to the Lead. Open that row to read the full prompt. If a [setup script](#setup-script) runs, the page names it. Read it before you enable, above all for an extension from the registry.
 
 The prompt can tell the Lead to draft values, ask a person with `request-human-input`, and then save them with `update-schedule` (`params` and `enabled: true`). The schedule stays managed by the extension.
 

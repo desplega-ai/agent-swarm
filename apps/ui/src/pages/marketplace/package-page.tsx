@@ -339,14 +339,10 @@ function PackageDetail() {
     .filter((app) => canSeeHref(app.href));
   const { example } = pkg;
   const Icon = pkg.icon;
-  const beforeEnable = (
-    <>
-      {pkg.enableWarning && !pkg.installed?.enabled ? (
-        <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
-      ) : null}
-      <SetupNote setup={setup} onRetry={retrySetup} />
-    </>
-  );
+  const enableWarning =
+    pkg.enableWarning && !pkg.installed?.enabled ? (
+      <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
+    ) : null;
   const showCover = heroImage !== undefined && heroImage !== failedCover;
 
   return (
@@ -398,7 +394,7 @@ function PackageDetail() {
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-1">
           {/* Once it is installed, the next step comes first, next to what a person must know for it. */}
           {pkg.installed ? <NextStep pkg={pkg} installed={pkg.installed} /> : null}
-          {pkg.installed ? beforeEnable : null}
+          {pkg.installed ? enableWarning : null}
           {/* The hero: what the extension does, next to its cover image. */}
           {pkg.highlights.length > 0 ? (
             <div
@@ -454,7 +450,7 @@ function PackageDetail() {
               ))}
             </div>
           ) : null}
-          {pkg.installed ? null : beforeEnable}
+          {pkg.installed ? null : enableWarning}
           {pkg.installed?.pendingVersion ? (
             <AlertCallout tone="neutral" role="note">
               A stored version above the active one exists. Manage shows the versions and activates
@@ -478,6 +474,11 @@ function PackageDetail() {
           {example ? (
             <Block title="Example">
               <ExampleFlow pkg={pkg} graph={example} />
+            </Block>
+          ) : null}
+          {setup ? (
+            <Block title="Setup">
+              <SetupNote setup={setup} onRetry={retrySetup} />
             </Block>
           ) : null}
 

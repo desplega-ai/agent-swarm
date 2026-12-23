@@ -1611,11 +1611,14 @@ test("the built-in extensions show when the registry is off or down", async ({
 const SENDS_SETUP = /^Enabling it .*sends instructions to the Lead$/;
 const RUNS_SCRIPT = "Enabling it runs a setup script";
 
-/** The note about the setup task: the page or the dialog shows the prompt as text, and runs none of it. */
+/** The note about the setup task: folded at first. Open, it shows the prompt as text, and runs none of it. */
 async function expectSetupPrompt(page: Page, scope: Page | Locator, prompt = SETUP_PROMPT) {
   const note = scope.getByRole("note").filter({ has: page.getByText(SENDS_SETUP) });
   await expect(note).toBeVisible();
   const shown = note.getByRole("region", { name: "Setup prompt" });
+  await expect(shown).toHaveCount(0);
+  await note.getByRole("button", { expanded: false }).click();
+  await expect(shown).toBeVisible();
   expect(await shown.textContent()).toBe(prompt);
   await expect(shown.locator("*")).toHaveCount(0);
   expect(await page.evaluate(() => "setupRan" in window)).toBe(false);
