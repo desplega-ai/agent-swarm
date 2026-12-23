@@ -11,6 +11,7 @@ import { TaskPromptAttachments } from "@/components/shared/task-attachments-sect
 import { TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { formatRelative } from "@/lib/relative-time";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 
@@ -70,6 +71,7 @@ export const SwarmReply = memo(function SwarmReply({
   earlier?: AgentTask[];
   waits?: ReactNode;
 }) {
+  const format = useSlackReplyFormat();
   const files = (
     <TaskPromptAttachments
       taskId={task.id}
@@ -88,7 +90,7 @@ export const SwarmReply = memo(function SwarmReply({
       </div>
     );
   }
-  const copyText = outcomeCopyText(task);
+  const copyText = outcomeCopyText(task, format);
   return (
     <div data-slot="swarm-reply" className="flex min-w-0 flex-col gap-1.5">
       <ChainOfThought

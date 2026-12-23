@@ -114,15 +114,17 @@ const SHA = /\b([0-9a-f]{8})(?:[0-9a-f]{56}|[0-9a-f]{32})\b/gi;
  * The row's one plain line: the outcome, else the progress (an empty
  * structured output can leave the result there), else the task's first line.
  * An open row shows the task's first line: the outcome is in full below it.
- * Capped, so the button's accessible name stays short.
+ * `format` makes Slack tokens readable; `markdownPreview` would drop them as
+ * HTML. Capped, so the button's accessible name stays short.
  */
 export function outcomePreview(
   task: PreviewSource,
   open: boolean,
+  format: (markdown: string) => string,
   githubWebUrl: string = DEFAULT_GITHUB_WEB_URL,
 ): string {
   const line = open
     ? promptTitle(task.task)
     : outcomeLine(task, githubWebUrl) || head(task.progress) || promptTitle(task.task);
-  return markdownPreview(line).replace(SHA, "$1").slice(0, 300);
+  return markdownPreview(format(line)).replace(SHA, "$1").slice(0, 300);
 }

@@ -40,6 +40,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { parseJsonOutput } from "@/lib/json-output";
 import { taskReason } from "@/lib/task-reason";
 import { taskListTitle } from "@/lib/task-title";
@@ -86,6 +87,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
     enabled: activeOpen,
   });
 
+  const format = useSlackReplyFormat();
   const citations = task?.citations;
   const checkComponents = useMemo(() => verifiedCheckComponents(citations ?? []), [citations]);
 
@@ -105,7 +107,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
           <div className="text-sm leading-relaxed text-foreground/90 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
             <Streamdown components={checkComponents} rehypePlugins={OUTCOME_REHYPE_PLUGINS}>
               {renderTaskCitations(
-                normalizeNewlines(output),
+                normalizeNewlines(format(output)),
                 task?.citations ?? [],
                 "markdown",
                 false,
@@ -137,7 +139,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
             reason.tone === "error" ? "text-status-error-strong" : "text-foreground/90",
           )}
         >
-          <Streamdown>{normalizeNewlines(reason.text)}</Streamdown>
+          <Streamdown>{normalizeNewlines(format(reason.text))}</Streamdown>
         </div>
       </ShowMore>
     </div>

@@ -1,3 +1,5 @@
+import { citationLink, replaceCode } from "../../../../src/utils/task-citations";
+
 /**
  * Slack text as people read it. Slack-sourced task prompts keep Slack's wire
  * tokens (`<@U123|Taras>`, `<#C1|general>`, `<https://x|label>`) plus the
@@ -25,9 +27,9 @@ export interface SlackPrompt {
 }
 
 const SELF_MENTION = /<@[A-Z0-9]+(?:\|[^>]*)?>\s*\(that['’]s you\)[ \t]?/g;
-const UNKNOWN_MENTION = /<@[A-Z0-9]+>\s*\(unknown user\)/g;
+const UNKNOWN_MENTION = /<@([A-Z0-9]+)>\s*\(unknown user\)/g;
 const NAMED_MENTION = /<@[A-Z0-9]+\|([^>]+)>/g;
-const BARE_MENTION = /<@[A-Z0-9]+>/g;
+const BARE_MENTION = /<@([A-Z0-9]+)>/g;
 const NAMED_CHANNEL = /<#[A-Z0-9]+\|([^>]+)>/g;
 const BARE_CHANNEL = /<#[A-Z0-9]+>/g;
 const SPECIAL_MENTION = /<!(here|channel|everyone)(?:\|[^>]*)?>/g;
@@ -35,29 +37,55 @@ const GROUP_MENTION = /<!subteam\^[A-Z0-9]+\|([^>]+)>/g;
 const LABELED_LINK = /<((?:https?|mailto):[^|>\s]+)\|([^>]+)>/g;
 const BARE_LINK = /<((?:https?|mailto):[^|>\s]+)>/g;
 
+/** The display name for a Slack user ID. `undefined` when no person has it. */
+export type SlackNameLookup = (slackId: string) => string | undefined;
+
 /**
  * Turn Slack tokens into readable text:
  * - `<@ID|Name>` becomes `@Name`.
  * - `<@ID> (that's you)` (the swarm's own bot) is removed.
- * - `<@ID> (unknown user)` and a bare `<@ID>` become `@someone`.
+ * - `<@ID> (unknown user)` and a bare `<@ID>` become the name `nameOf` finds, else `@someone`.
  * - `<#ID|name>` becomes `#name`, and a bare `<#ID>` becomes `#channel`.
  * - `<url|label>` becomes `label`, and a bare `<url>` becomes `url`.
  * - `<!here>`, `<!channel>` and `<!everyone>` become `@here`, `@channel` and `@everyone`.
  *
  * Text with no Slack tokens comes back unchanged.
  */
-export function formatSlackMentions(text: string): string {
+export function formatSlackMentions(text: string, nameOf?: SlackNameLookup): string {
+  const mention = (_match: string, id: string) => `@${nameOf?.(id) ?? "someone"}`;
   return text
     .replace(SELF_MENTION, "")
-    .replace(UNKNOWN_MENTION, "@someone")
+    .replace(UNKNOWN_MENTION, mention)
     .replace(NAMED_MENTION, (_match, name: string) => `@${name.trim()}`)
-    .replace(BARE_MENTION, "@someone")
+    .replace(BARE_MENTION, mention)
     .replace(NAMED_CHANNEL, (_match, name: string) => `#${name.trim()}`)
     .replace(BARE_CHANNEL, "#channel")
     .replace(SPECIAL_MENTION, (_match, name: string) => `@${name}`)
     .replace(GROUP_MENTION, (_match, label: string) => label.trim())
     .replace(LABELED_LINK, (_match, _url: string, label: string) => label.trim())
     .replace(BARE_LINK, (_match, url: string) => url);
+}
+
+/** Angle brackets that are already markdown: a link destination `](<...>)` or an autolink `<url>`. */
+const MARKDOWN_ANGLE = /\]\(<[^<>\n]*>|<(?:https?|mailto):[^|>\s]+>/g;
+const HELD = /\uE001(\d+)\uE001/g;
+
+/**
+ * An agent's reply (markdown) with its Slack tokens readable. As
+ * `formatSlackMentions`, but links stay links: `<url|label>` becomes
+ * `[label](url)`. Code, markdown links and citation markers keep their text.
+ */
+export function formatSlackReply(markdown: string, nameOf: SlackNameLookup): string {
+  if (!markdown.includes("<")) return markdown;
+  const held: string[] = [];
+  const restore = (text: string) => text.replace(HELD, (slot, i) => held[Number(i)] ?? slot);
+  const hold = (part: string) => `\uE001${held.push(restore(part)) - 1}\uE001`;
+  const prose = replaceCode(markdown, hold)
+    .replace(MARKDOWN_ANGLE, hold)
+    .replace(LABELED_LINK, (_match, url: string, label: string) =>
+      citationLink(url, label.trim().replace(/[\\[\]]/g, "\\$&"), "markdown"),
+    );
+  return restore(formatSlackMentions(prose, nameOf));
 }
 
 const THREAD_CONTEXT = /<thread_context>([\s\S]*?)<\/thread_context>/g;
