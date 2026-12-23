@@ -86,13 +86,14 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
   {
     id: "claude-family",
     label: "Claude Family",
-    description: "Same-family tier ladder — haiku up through fable 5.",
+    description: "Same-family tier ladder — haiku up through fable 5.2.",
     configIds: [
       "claude-haiku",
       "claude-sonnet",
       "claude-opus-4.7",
       "claude-opus-4.8",
       "claude-fable",
+      "claude-fable-5.2",
     ],
   },
   {

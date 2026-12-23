@@ -874,6 +874,13 @@ export const configs: HarnessConfig[] = [
     provider: "pi",
     model: "openrouter/deepseek/deepseek-v4.1-flash-1214",
   },
+  // 2026-12-22: the claude and cursor `ultra` tier defaults moved to Fable 5.2.
+  {
+    id: "claude-fable-5.2",
+    label: "Claude Code / fable 5.2",
+    provider: "claude",
+    model: "claude-fable-5-2",
+  },
 ];
 
 export const DEFAULT_CONFIG_IDS = ["claude-haiku", "pi-deepseek-flash", "opencode-gemini-flash"];

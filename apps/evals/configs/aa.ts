@@ -473,6 +473,7 @@ export const AA_UNMATCHED_CONFIG_IDS: Record<string, string> = {
   "claude-opus-5.6": "released after the 2026-06-12 AA snapshot",
   "claude-sonnet-5.6": "released after the 2026-06-12 AA snapshot",
   "pi-deepseek-v4.1-flash-1214": "released after the 2026-06-12 AA snapshot",
+  "claude-fable-5.2": "released after the 2026-06-12 AA snapshot",
 };
 
 /** Joined blocks, built eagerly so a mapping → missing-row typo fails at import. */
