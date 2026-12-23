@@ -636,7 +636,7 @@
     },
     "model-catalog-and-pricing": {
       "description": "Model profiles, catalog overlay, harness support, refresh and the append-only price book with audit rows",
-      "scenarios": ["platformb-models"]
+      "scenarios": ["platformb-models", "vibe-pricing"]
     },
     "model-groups": {
       "description": "Model groups CRUD, the seeded tier groups, the shared name space with profiles and the delete guards; groups resolve at create, claim, pool and fallback hops",
