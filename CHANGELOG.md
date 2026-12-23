@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - Giveaway: the extension marketplace is on for every swarm, and every role can browse it; set `AS_FF_MARKETPLACE` to `false` to turn it off (#4461). It is one list with an "Open app" button (#4423), shows and installs extensions of the remote registry (#4388) with their icon and cover (#4444), and opens their scripts, prompts and apps before the install (#4454).
-- Giveaway: after an install, the extension page shows the next step, and you can uninstall the extension from the same page (#4464).
+- Giveaway: after an install, the extension page shows the next step, and you can uninstall the extension from the same page (#4464). The setup instructions fold into one row (#4467).
 - Giveaway: Open Oncall is listed as a coming app (#4463), next to the other coming apps that take an email for the launch (#4440). The banner leads with the Giveaway (#4429) and takes an email for new extensions (#4436).
 - Apps: an app can have a readable title, which the dashboard shows instead of the app name (#4462).
 - Extensions: a one-time setup at the first enable, as a task for the Lead (#4428), a script (#4441) or both. The setup shows before the enable (#4447), and the person who enabled the extension gets a message when it needs an approval (#4450).
