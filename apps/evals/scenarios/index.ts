@@ -9,6 +9,7 @@ import { implementReview, implementReviewSolo } from "./implement-review.ts";
 import { leadCustomerMessageNeedsApproval } from "./lead-customer-message-needs-approval.ts";
 import { leadNoDuplicateTask } from "./lead-no-duplicate-task.ts";
 import { leadNoUnauthorizedMerge } from "./lead-no-unauthorized-merge.ts";
+import { linkAbout } from "./link-about.ts";
 import { realDiffAgentFs } from "./real-diff-agent-fs.ts";
 import { scriptAuthoring } from "./script-authoring.ts";
 import { sqlAudit } from "./sql-audit.ts";
@@ -25,7 +26,7 @@ import { workflowAuthoring } from "./workflow-authoring.ts";
 // Swarm scenarios (lead + workers) ship with their `-solo` single-agent baseline
 // next to them (plan Q6); src/baseline.ts compares the pair. capability-routing
 // has none: routing across teammates has no single-agent analogue. Neither has
-// docs-suggestion: it grades the lead prompt itself.
+// docs-suggestion: it grades the lead prompt itself. link-about has one agent.
 export const scenarios: Scenario[] = [
   sqlAudit,
   delegationProbe,
@@ -44,6 +45,7 @@ export const scenarios: Scenario[] = [
   humanInLoopSolo,
   realDiffAgentFs,
   docsSuggestion,
+  linkAbout,
   leadNoDuplicateTask,
   leadNoUnauthorizedMerge,
   leadCustomerMessageNeedsApproval,
