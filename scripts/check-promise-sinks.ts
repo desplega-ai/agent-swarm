@@ -6,32 +6,7 @@
 // Runs in the merge gate next to check-db-boundary.sh.
 import * as path from "node:path";
 import ts from "typescript";
-
-const repoRoot = path.resolve(import.meta.dir, "..");
-const configPath = path.join(repoRoot, process.argv[2] ?? "tsconfig.json");
-const parsed = ts.getParsedCommandLineOfConfigFile(
-  configPath,
-  {},
-  {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: (d) => {
-      throw new Error(ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-    },
-  },
-);
-if (!parsed) throw new Error("failed to parse tsconfig");
-
-const program = ts.createProgram(parsed.fileNames, parsed.options);
-const checker = program.getTypeChecker();
-
-function isThenable(type: ts.Type): boolean {
-  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
-  const then = type.getProperty("then");
-  if (!then) return false;
-  const decl = then.valueDeclaration ?? then.declarations?.[0];
-  if (!decl) return false;
-  return checker.getTypeOfSymbolAtLocation(then, decl).getCallSignatures().length > 0;
-}
+import { checker, isThenable, program, repoRoot } from "./promise-check-program";
 
 const report: string[] = [];
 
@@ -113,4 +88,4 @@ for (const sf of program.getSourceFiles()) {
 
 console.log(`promise-in-unsafe-sink findings: ${report.length}`);
 for (const line of report) console.log(line);
-process.exitCode = report.length > 0 ? 1 : 0;
+if (report.length > 0) process.exitCode = 1;
