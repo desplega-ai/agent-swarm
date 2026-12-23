@@ -453,19 +453,6 @@ export class SqliteSessionsRepository extends BaseSessionsRepository {
 
   // ---- budget_refusal_notifications ----
 
-  async insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean> {
-    const result = await this.db.run(sql`
-      INSERT OR IGNORE INTO pricing
-        (provider, model, token_class, effective_from, price_per_million_usd, "createdAt", "lastUpdatedAt")
-      VALUES (${provider}, ${model}, ${tokenClass}, 0, ${pricePerMillionUsd}, 0, 0)`);
-    return result.changes > 0;
-  }
-
   async insertBudgetRefusalNotification(row: NewBudgetRefusalNotification): Promise<number> {
     const result = await this.db.run(sql`
       INSERT OR IGNORE INTO budget_refusal_notifications

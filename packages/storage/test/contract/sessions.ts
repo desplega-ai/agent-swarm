@@ -439,10 +439,25 @@ export function sessionsContract(engine: ContractEngine): void {
         row(`batch${i}`, "input", 100, i),
       );
       await repo.insertPricingRows(many);
-      expect(
-        (await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length,
-      ).toBe(many.length);
+      expect((await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length).toBe(
+        many.length,
+      );
       await expect(repo.insertPricingRows([row("batch0", "input", 100, 1)])).rejects.toThrow();
+      // Seed rates sit at effective_from 0 and never replace a row already there.
+      const seeds = many.map(({ provider, model, token_class }) => ({
+        provider,
+        model,
+        token_class,
+        price_per_million_usd: 4,
+      }));
+      expect(await repo.insertPricingSeedRows(seeds.slice(0, 1))).toBe(1);
+      expect(
+        await repo.insertPricingSeedRows(seeds.map((r) => ({ ...r, price_per_million_usd: 5 }))),
+      ).toBe(seeds.length - 1);
+      expect(await repo.findActivePricingRow("contract", "batch0", "input", 50)).toMatchObject({
+        effective_from: 0,
+        price_per_million_usd: 4,
+      });
     });
 
     test("findActiveSessionIdentity reads the active session by runner or row id", async () => {
@@ -738,7 +753,11 @@ export function sessionsContract(engine: ContractEngine): void {
         sql`UPDATE agent_tasks SET output = 'out', progress = 'prog' WHERE id = 'p1'`,
       );
       const page = { snoozeFirst: false, limit: 10, offset: 0 };
-      const [full] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), page);
+      const [full] = await repo.listSessionPage<Record<string, unknown>>(
+        RULES,
+        summary(null),
+        page,
+      );
       const [slim] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), {
         ...page,
         slim: true,

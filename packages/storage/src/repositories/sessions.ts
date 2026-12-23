@@ -682,15 +682,15 @@ export interface SessionsRepository {
   /** Plain multi-row insert, `PRICING_BATCH_ROWS` rows per statement: a primary key collision throws. */
   insertPricingRows(rows: readonly PricingRowDb[]): Promise<void>;
   /**
-   * Inserts one boot-seed rate at `effective_from` 0 (createdAt and
-   * lastUpdatedAt 0); a row already there is kept. Returns true when inserted.
+   * Inserts boot-seed rates at `effective_from` 0 (createdAt and lastUpdatedAt 0),
+   * `PRICING_BATCH_ROWS` per statement; a row already there is kept. Returns the rows inserted.
    */
-  insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean>;
+  insertPricingSeedRows(
+    rows: readonly Pick<
+      PricingRowDb,
+      "provider" | "model" | "token_class" | "price_per_million_usd"
+    >[],
+  ): Promise<number>;
   /** Keeps the newest `keepLatest` rows of each triple; returns the rows deleted. */
   prunePricingHistory(keepLatest: number): Promise<number>;
   deletePricingRow(
@@ -1186,12 +1186,6 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   /** `INSERT OR IGNORE` also ignores CHECK and NOT NULL failures: kept per engine. */
   abstract insertBudgetRefusalNotification(row: NewBudgetRefusalNotification): Promise<number>;
-  abstract insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean>;
 
   findBudgetRefusalNotification(
     taskId: string,
@@ -1265,6 +1259,28 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
       await this.db.run(sql`
         INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
     }
+  }
+
+  async insertPricingSeedRows(
+    rows: readonly Pick<
+      PricingRowDb,
+      "provider" | "model" | "token_class" | "price_per_million_usd"
+    >[],
+  ): Promise<number> {
+    let inserted = 0;
+    for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
+      const values = rows
+        .slice(start, start + PRICING_BATCH_ROWS)
+        .map(
+          (row) =>
+            sql`(${row.provider}, ${row.model}, ${row.token_class}, 0, ${row.price_per_million_usd}, 0, 0)`,
+        );
+      const result = await this.db.run(sql`
+        INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}
+        ON CONFLICT DO NOTHING`);
+      inserted += result.changes;
+    }
+    return inserted;
   }
 
   async prunePricingHistory(keepLatest: number): Promise<number> {

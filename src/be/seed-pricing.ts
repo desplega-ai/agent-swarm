@@ -494,19 +494,16 @@ export async function seedPricingFromModelsDev(opts?: { quiet?: boolean }): Prom
 
   // One write transaction (BEGIN IMMEDIATE) around every insert, as before.
   const storage = getStorage();
-  const inserted = await storage.transaction(async () => {
-    let count = 0;
-    for (const row of allRows) {
-      const added = await storage.repos.sessions.insertPricingSeedRow(
-        row.provider,
-        row.model,
-        row.tokenClass,
-        row.pricePerMillionUsd,
-      );
-      if (added) count += 1;
-    }
-    return count;
-  });
+  const inserted = await storage.transaction(() =>
+    storage.repos.sessions.insertPricingSeedRows(
+      allRows.map((row) => ({
+        provider: row.provider,
+        model: row.model,
+        token_class: row.tokenClass,
+        price_per_million_usd: row.pricePerMillionUsd,
+      })),
+    ),
+  );
 
   if (!opts?.quiet) {
     console.log(
