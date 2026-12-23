@@ -9,7 +9,7 @@ import {
   removeNote,
   resolveNotesFile,
   updateNote,
-} from "./store";
+} from "./store.ts";
 
 const ROUTE = "/__dev-notes/notes";
 const CHANGED_EVENT = "dev-notes:changed";
