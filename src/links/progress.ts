@@ -3,7 +3,7 @@
 import type { LinkRow } from "@desplega/storage";
 import { resolveCallerTask, resolveTaskAuditUserId } from "../be/audit-user";
 import { getAgentById, getKv, upsertKv } from "../be/db";
-import { linkTask, linkTaskCitations } from "../be/db/links";
+import { linkTask, linkTaskCitations, REQUEST_RULE } from "../be/db/links";
 import { getStorage } from "../be/storage";
 import { isExtensionAgentId } from "../extensions/dispatcher";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -53,7 +53,8 @@ export async function linkProgress(call: {
       if (links.length > 0) answer.linked = summary(links);
     } else if (call.mayNudge && isOwner && about.length === 0 && (await isFirstUpdate(taskId))) {
       const links = await getStorage().repos.links.listLinksFrom("task", taskId);
-      if (links.length === 0) answer.nothingLinked = true;
+      // What the request names is no answer yet: "reply to Acme about <PR>" is also about Acme.
+      if (links.every((row) => row.writer === REQUEST_RULE)) answer.nothingLinked = true;
     }
   } catch (error) {
     logFailure(taskId, error);

@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, expect, expectStatus } from "../http";
+import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import {
   callTool,
@@ -164,6 +164,37 @@ export const linksInProgress: Scenario = {
         output: "Done",
       });
       expect(byTheLead.data.linked === undefined, `the lead got the links: ${byTheLead.text}`);
+
+      // ── The text of a new task: what it names is linked at once, and the nudge still comes. ──
+      const page = await expectToolOk(leadMcp, "create_page", {
+        title: "Refunds",
+        slug: `links-request-${ctx.nonce}`,
+        body: "<html><body>x</body></html>",
+        contentType: "text/html",
+      });
+      const pageId = asString(page.data.id, "page id");
+      const text = `Reply about ${pr}, the page ${pageId} and ${app}/agents/${other}. Not a page: ${"0".repeat(32)}. Not a record: ${app}/tasks/none. Elsewhere: https://example.com/x`;
+      const named = [
+        `mentions agent ${other} rule:request`,
+        `mentions page ${pageId} rule:request`,
+        `mentions pull-request ${prRef} rule:request`,
+      ].join();
+      const request = await asked(text);
+      expect(links(request).join() === named, `links of a request: ${links(request)}`);
+      await claimTask(ctx, worker, request);
+      const reply = await expectToolOk(mcp, "store-progress", {
+        taskId: request,
+        progress: "Reading",
+      });
+      expect(reply.text.includes(NUDGE), `no nudge next to a request's links: ${reply.text}`);
+      const byAgent = await expectToolOk(leadMcp, "send-task", {
+        task: text,
+        agentId: other,
+        routingReason: "human_pinned",
+        routingNote: "The links scenario needs this worker.",
+      });
+      const sentId = asString(asRecord(byAgent.data.task).id, "sent task id");
+      expect(links(sentId).join() === named, `links of a delegated task: ${links(sentId)}`);
 
       // ── No nudge without a person, or when the first update has `about`. Another agent adds none. ──
       const own = await createAssignedTask(ctx, worker, `no person ${ctx.nonce}`);

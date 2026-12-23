@@ -266,7 +266,7 @@ import {
   getLatestContextVersion,
 } from "./db/context-versions";
 import { decodeKvRow, encodeKvValue, type KvRow } from "./db/kv";
-import { linkTaskAttachment, linkTaskVcs } from "./db/links";
+import { linkTaskAttachment, linkTaskRequest, linkTaskVcs } from "./db/links";
 import { clearAgentModelProfileOnOverrideChange } from "./db/model-profiles";
 import { pageFilter } from "./db/page-search";
 import { parsePageThemeTokens } from "./db/page-theme-tokens";
@@ -2471,6 +2471,7 @@ export async function createTaskExtended(
       });
       if (!inserted) throw new Error("Failed to create task");
       await linkTaskVcs(id, inserted.vcsUrl);
+      await linkTaskRequest(id, inserted.source, inserted.task);
 
       if (routingDecisionSnapshot) {
         try {

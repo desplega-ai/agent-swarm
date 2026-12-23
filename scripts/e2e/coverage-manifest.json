@@ -1044,7 +1044,7 @@
       "scenarios": ["links-by-hand"]
     },
     "links-in-progress": {
-      "description": "store-progress links the task to what `about` names, rejects a wrong entry without blocking the update, nudges once on the first update of a task a person asked for, and lists the links of the task when it completes",
+      "description": "store-progress links the task to what `about` names, rejects a wrong entry without blocking the update, nudges once on the first update of a task a person asked for, lists the links of the task when it completes, and a new task mentions what its text names",
       "scenarios": ["links-in-progress"]
     },
     "task-metadata": {
