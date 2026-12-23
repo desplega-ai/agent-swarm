@@ -1189,6 +1189,8 @@ class ApiClient {
        * caller must follow up with `promoteDraftTask` once the batch settles.
        */
       draft?: boolean;
+      /** People who get edit access to the session with this message (≥2.24.1). */
+      shareWithUserIds?: string[];
     },
     opts?: {
       /**
@@ -1303,6 +1305,8 @@ class ApiClient {
       source?: SteeringSource;
       /** Attachments already uploaded to this task. */
       attachmentIds?: string[];
+      /** People who get edit access to the session with this message (≥2.24.1). */
+      shareWithUserIds?: string[];
     },
   ): Promise<SteerResult> {
     const url = `${this.getBaseUrl()}/api/tasks/${id}/steer`;

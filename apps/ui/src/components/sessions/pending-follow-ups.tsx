@@ -36,6 +36,7 @@ import { MessageText } from "@/components/shared/transcript/message-text";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
+import { addComposerPicks } from "@/lib/composer-people";
 import { cn } from "@/lib/utils";
 
 export interface FollowUpVariables {
@@ -44,6 +45,7 @@ export interface FollowUpVariables {
   agentId?: string;
   routingReason?: "continuity";
   requestedByUserId?: string;
+  shareWithUserIds?: string[];
   /** One per bubble: a Retry reuses it. */
   idempotencyKey: string;
 }
@@ -180,6 +182,7 @@ export function PendingFollowUps({
       key,
       current.trim() ? `${item.variables.task}\n\n${current}` : item.variables.task,
     );
+    addComposerPicks(draftKey, item.variables.shareWithUserIds);
     drop(item.mutationId);
   };
 

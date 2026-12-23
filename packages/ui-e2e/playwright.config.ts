@@ -48,7 +48,8 @@ export default defineConfig({
       // `pointer: coarse`, the same signal a real iOS Safari/Chrome tab reports.
       name: "mobile-iphone",
       use: { ...devices["iPhone 13"], browserName: "chromium" },
-      testMatch: /(composer-enter-key|sessions-v2|citation-verifies|session-person-chip)\.spec\.ts/,
+      testMatch:
+        /(composer-enter-key|sessions-v2|citation-verifies|session-person-chip|session-mention-share)\.spec\.ts/,
     },
   ],
 });

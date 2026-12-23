@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   composerDocToText,
   composerTextToDoc,
+  mentionedPeople,
   mentionMarkdown,
   parseMentions,
 } from "./composer-mentions";
@@ -36,5 +37,17 @@ describe("mention serializer", () => {
       attrs: { id: AGENT, label: "Researcher", mentionSuggestionChar: "@" },
     });
     expect(composerDocToText(doc)).toBe(text);
+  });
+
+  test("names each mentioned person once, and nobody else", () => {
+    const text = [
+      `[@Ana](/people/u1) and [@Researcher](${AGENT})`,
+      "[@Sam](/people/u2) [@Ana again](/people/u1)",
+      "[Ana](/people/u3) [/Ana](/people/u4) [@Tab](/people/u5/activity) [@All](/people)",
+    ].join("\n");
+    expect(mentionedPeople(text)).toEqual([
+      { id: "u1", name: "Ana" },
+      { id: "u2", name: "Sam" },
+    ]);
   });
 });

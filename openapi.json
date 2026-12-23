@@ -48044,6 +48044,15 @@
                     "type": "string",
                     "minLength": 1,
                     "description": "Slack thread ts in `slackChannelId` the task posts into."
+                  },
+                  "shareWithUserIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 50,
+                    "description": "Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text."
                   }
                 },
                 "required": [
@@ -48065,7 +48074,7 @@
             }
           },
           "400": {
-            "description": "Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, or a malformed Idempotency-Key",
+            "description": "Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, an unknown user in `shareWithUserIds`, or a malformed Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -48075,7 +48084,7 @@
             }
           },
           "403": {
-            "description": "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+            "description": "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, `shareWithUserIds` from anyone but the session owner, or an Idempotency-Key replay of a task whose session the caller can no longer read",
             "content": {
               "application/json": {
                 "schema": {
@@ -49076,6 +49085,15 @@
                       "minLength": 1
                     },
                     "maxItems": 20
+                  },
+                  "shareWithUserIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 50,
+                    "description": "Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text."
                   }
                 },
                 "required": [
@@ -49097,7 +49115,7 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "Validation error, or an unknown user in `shareWithUserIds`",
             "content": {
               "application/json": {
                 "schema": {
@@ -49107,7 +49125,7 @@
             }
           },
           "403": {
-            "description": "Caller cannot steer this task",
+            "description": "Caller cannot steer this task, or cannot share its session (`shareWithUserIds`)",
             "content": {
               "application/json": {
                 "schema": {

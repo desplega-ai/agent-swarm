@@ -770,6 +770,14 @@ export const SessionSharesUpdateSchema = z.object({
     .max(500),
 });
 
+/** `shareWithUserIds` on `POST /api/tasks` and `POST /api/tasks/{id}/steer`. */
+export const ShareWithUserIdsSchema = z
+  .array(z.string().min(1))
+  .max(50)
+  .describe(
+    "Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text.",
+  );
+
 // ============================================================================
 // Task Steering Messages
 // ============================================================================

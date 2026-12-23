@@ -7,11 +7,12 @@ export interface ComposerCitations {
   clear: () => void;
 }
 
-function readQuotes(text: string): string[] {
+/** A stored JSON list of strings; anything else reads as empty. */
+export function readStoredStrings(text: string): string[] {
   if (!text) return [];
   try {
     const value: unknown = JSON.parse(text);
-    return Array.isArray(value) && value.every((quote) => typeof quote === "string") ? value : [];
+    return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : [];
   } catch {
     return [];
   }
@@ -19,7 +20,7 @@ function readQuotes(text: string): string[] {
 
 export function useComposerCitations(sessionId: string | undefined) {
   const { text, setText, clear } = useComposerDraft(sessionId && `session-citations:${sessionId}`);
-  const quotes = useMemo(() => readQuotes(text), [text]);
+  const quotes = useMemo(() => readStoredStrings(text), [text]);
   const add = useCallback(
     (quote: string) => setText(JSON.stringify([...quotes, quote])),
     [quotes, setText],
