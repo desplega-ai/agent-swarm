@@ -15116,6 +15116,9 @@
                               }
                             ]
                           },
+                          "title": {
+                            "type": "string"
+                          },
                           "createdAt": {
                             "type": "string"
                           },

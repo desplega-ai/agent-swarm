@@ -56,6 +56,11 @@ export function pagesContract(engine: ContractEngine): void {
       // Escaped wildcards match literally.
       expect((await repo.listApps({ pattern: "%50\\%\\_%" })).map((row) => row.id)).toEqual(["b"]);
       expect((await repo.listApps({ pattern: "%5_\\%%" })).map((row) => row.id)).toEqual(["b"]);
+      // The slug of an extension app is found by the words of its title.
+      await app("d", "ai-visibility-tracker", T0);
+      expect((await repo.listApps({ pattern: "%ai vis%" })).map((row) => row.id)).toEqual(["d"]);
+      expect((await repo.listApps({ pattern: "%ai-vis%" })).map((row) => row.id)).toEqual(["d"]);
+      await repo.deleteApp("d");
       expect(
         (await repo.listOtherAppDefinitions("b")).map((row) => `${row.id}:${row.name}`),
       ).toEqual(["c:Gamma", "a:alpha"]);

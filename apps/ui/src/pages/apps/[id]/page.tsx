@@ -14,6 +14,7 @@ import { ManagedNotice } from "@/components/shared/managed-notice";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { PageHeader } from "@/components/ui/page-header";
+import { appTitle } from "@/lib/app-title";
 
 export default function AppDetailPage() {
   const { id, page } = useParams<{ id: string; page?: string }>();
@@ -58,7 +59,7 @@ export default function AppDetailPage() {
           compact
           kind="app"
           id={data.app.id}
-          name={data.app.name}
+          name={appTitle(data.app)}
           managedBy={data.app.managedBy}
         />
       }

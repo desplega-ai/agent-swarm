@@ -155,7 +155,8 @@ export interface PagesRepository {
   findApp(id: string): Promise<AppRow | null>;
   /**
    * Newest first, then id. `pattern` is a LIKE pattern with `\` escapes,
-   * matched against name or description, folding ASCII case.
+   * matched against name (as stored, and with its dashes as spaces) or description, folding
+   * ASCII case.
    */
   listApps(filter: { pattern?: string; limit?: number }): Promise<AppRow[]>;
   /** Oldest first, then id. */
@@ -327,14 +328,12 @@ export abstract class BasePagesRepository implements PagesRepository {
   }
 
   listApps(filter: { pattern?: string; limit?: number }): Promise<AppRow[]> {
+    const { pattern } = filter;
+    const matches = (column: SqlQuery) => sql`${likeAsciiCi(column, sql`${pattern ?? ""}`, "\\")}`;
     const where =
-      filter.pattern === undefined
+      pattern === undefined
         ? sql``
-        : sql` WHERE ${likeAsciiCi(sql`name`, sql`${filter.pattern}`, "\\")} OR ${likeAsciiCi(
-            sql`description`,
-            sql`${filter.pattern}`,
-            "\\",
-          )}`;
+        : sql` WHERE ${matches(sql`name`)} OR ${matches(sql`replace(name, '-', ' ')`)} OR ${matches(sql`description`)}`;
     const limit = filter.limit === undefined ? sql`` : sql` LIMIT ${filter.limit}`;
     return this.db.query<AppRow>(
       sql`SELECT ${APP_COLUMNS} FROM apps${where} ORDER BY created_at DESC, id${limit}`,
