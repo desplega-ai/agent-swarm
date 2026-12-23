@@ -13,6 +13,8 @@ on:
 # A new push to a PR cancels that PR's superseded gate run. merge_group runs are
 # never cancelled: each queue entry has its own gh-readonly-queue ref, and
 # cancelling one would drop the PR from the queue.
+# The new run starts when every job of the cancelled one has stopped. A job with `if: always()`
+# ignores the cancel: it waits for a runner and runs to its end. Use `!cancelled()` instead.
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -811,7 +813,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-contract-shard-${{ matrix.runner }}
+          name: e2e-contract-shard-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
           path: e2e-shard-*.json
           if-no-files-found: warn
           retention-days: 7
@@ -821,7 +823,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-coverage-shard-${{ matrix.runner }}
+          name: e2e-coverage-shard-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
           path: e2e-coverage/
           if-no-files-found: ignore
           retention-days: 7
@@ -832,7 +834,7 @@ jobs:
     name: E2E Contract
     needs: [detect-changes, e2e-contract-shard, e2e-postgres-shard]
     # Runs after a failed shard too, so the summary names what failed.
-    if: always() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true')
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -858,7 +860,6 @@ jobs:
         with:
           pattern: e2e-contract-shard-*
           path: e2e-shards
-          merge-multiple: true
 
       - name: Download shard results (Postgres)
         background: true
@@ -867,7 +868,6 @@ jobs:
         with:
           pattern: e2e-postgres-shard-*
           path: e2e-pg-shards
-          merge-multiple: true
 
       - name: Download shard coverage
         if: github.event_name == 'pull_request'
@@ -877,7 +877,6 @@ jobs:
         with:
           pattern: e2e-coverage-shard-*
           path: e2e-coverage
-          merge-multiple: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -886,6 +885,9 @@ jobs:
 
       - name: Wait for the downloads
         wait-all:
+
+      - name: Keep the newest attempt of each shard
+        run: bash scripts/ci-newest-attempt.sh e2e-shards e2e-pg-shards e2e-coverage
 
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)
@@ -975,7 +977,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-postgres-shard-${{ matrix.runner }}
+          name: e2e-postgres-shard-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
           path: e2e-pg-shard-*.json
           if-no-files-found: warn
           retention-days: 7
@@ -1085,7 +1087,7 @@ jobs:
   e2e-tracker-report:
     name: E2E Tracker Report
     needs: [e2e-contract-shard, e2e-contract]
-    if: always() && needs.e2e-contract.result != 'skipped' && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ !cancelled() && needs.e2e-contract.result != 'skipped' && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1110,7 +1112,6 @@ jobs:
         with:
           pattern: e2e-contract-shard-*
           path: e2e-shards
-          merge-multiple: true
 
       - name: Download shard coverage
         continue-on-error: true
@@ -1118,7 +1119,6 @@ jobs:
         with:
           pattern: e2e-coverage-shard-*
           path: e2e-coverage
-          merge-multiple: true
 
       - name: Download changed-lines result
         if: github.event_name == 'pull_request'
@@ -1126,6 +1126,10 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-coverage-comment
+
+      - name: Keep the newest attempt of each shard
+        continue-on-error: true
+        run: bash scripts/ci-newest-attempt.sh e2e-shards e2e-coverage
 
       # The base of the first merge group after this lands has no tracker-ingest.ts yet: skip.
       - name: Report to the results tracker
@@ -1160,7 +1164,7 @@ jobs:
   e2e-coverage-comment:
     name: E2E Coverage Comment
     needs: e2e-contract
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.e2e-contract.result != 'skipped'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.e2e-contract.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -1788,7 +1792,7 @@ jobs:
   ui-e2e-report:
     name: UI E2E Report
     needs: ui-e2e
-    if: always() && needs.ui-e2e.result != 'skipped'
+    if: ${{ !cancelled() && needs.ui-e2e.result != 'skipped' }}
     permissions:
       contents: read
       pull-requests: write
@@ -2027,7 +2031,7 @@ jobs:
   gate:
     name: Merge Gate
     needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, storage-checks, storage-checks-postgres-16, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.
     permissions:
