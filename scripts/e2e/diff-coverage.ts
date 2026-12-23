@@ -285,16 +285,22 @@ async function compute(options: ReturnType<typeof parseArgs>) {
       new Bun.Glob("**/*.plain").scan({ cwd: options.lcovDir, onlyFiles: true }),
     )
   ).length;
-  const lcov: LineHits = new Map();
-  for (const path of lcovPaths)
-    parseLcov(await Bun.file(`${options.lcovDir}/${path}`).text(), lcov);
   const git =
     await Bun.$`git diff -U0 -M --no-color --no-ext-diff ${`${options.base}...HEAD`} -- src/`
       .quiet()
       .nothrow();
   if (git.exitCode !== 0)
     throw new Error(`git diff ${options.base}...HEAD: ${git.stderr.toString().trim()}`);
-  const diff = git.stdout.toString();
+  const added = parseDiff(git.stdout.toString());
+  // Only the records of changed files: a run writes about 400 MB of lcov, 10 s to parse in full.
+  const lcov: LineHits = new Map();
+  for (const path of lcovPaths) {
+    const text = await Bun.file(`${options.lcovDir}/${path}`).text();
+    for (const record of text.split("end_of_record")) {
+      const file = /^SF:(?:\.\/)?(.*\S)/m.exec(record)?.[1];
+      if (file && added.has(file)) parseLcov(record, lcov);
+    }
+  }
   const exemptionsFile = Bun.file(`${import.meta.dir}/coverage-exemptions.txt`);
   const exemptions = (await exemptionsFile.exists())
     ? parseExemptions(await exemptionsFile.text())
@@ -302,7 +308,7 @@ async function compute(options: ReturnType<typeof parseArgs>) {
   const root = (await Bun.$`git rev-parse --show-toplevel`.quiet().text()).trim();
   const readSource = (path: string) => readFileSync(resolve(root, path), "utf8");
   return {
-    report: diffCoverage(parseDiff(diff), lcov, exemptions, readSource),
+    report: diffCoverage(added, lcov, exemptions, readSource),
     lcovFiles: lcovPaths.length,
     plainBoots,
   };
