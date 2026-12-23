@@ -47,6 +47,7 @@
     "x402-payments",
     "multi-runtime-agents",
     "runtime-pools",
+    "kosa8-runtime-provider",
     "boxd-runtime-provider"
   ]
 }

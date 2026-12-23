@@ -146,6 +146,7 @@ export async function getRuntimeControllerTarget(
           BOXD_TEARDOWN_TIMEOUT_SEC: env.BOXD_TEARDOWN_TIMEOUT_SEC,
         }
       : {}),
+    ...(controller.kind === "kosa8" && controller.placement === "builtin"
     ...controller.config,
     ...secrets,
     KUBERNETES_SERVICE_HOST: env.KUBERNETES_SERVICE_HOST,

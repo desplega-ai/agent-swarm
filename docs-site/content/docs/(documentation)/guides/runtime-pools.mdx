@@ -3,6 +3,18 @@ title: Runtime pools (beta)
 description: Start worker runtimes on demand with pools, controllers, and push delivery
 ---
 
+## kosa8 pools
+
+Choose `kind: "kosa8"` with a kosa8 controller and an HTTPS API URL reachable by the sandbox.
+Each runtime is one [kosa8](https://kosa8.com) Cloud sandbox, a microVM booted from the pool `image` itself, with no Docker daemon in between.
+Set `KOSA8_API_KEY` on the API and restart it to seed an online `builtin-kosa8` controller. Other controllers store the key in their encrypted secret configuration.
+For setup, snapshots, and limits, see [kosa8 runtime provider](/docs/guides/kosa8-runtime-provider).
+
+| `KOSA8_API_URL` | Another kosa8 API endpoint. Default `https://api.kosa8.com`. |
+| `KOSA8_TEARDOWN_TIMEOUT_SEC` | Seconds terminate waits for kosa8 to confirm the sandbox is gone. Default 30. |
+
+
+Static, E2B, boxd and kosa8 pools currently reject this setting. Controllers declare
 Runtime pools let the API start workers when tasks need capacity and stop workers when their lifecycle ends.
 The feature is **BETA** and defaults to off. Set `RUNTIME_POOLS_ENABLED=true` and keep `MULTI_RUNTIME_ENABLED=true` on the API.
 Restart the API after enabling pools so it can seed built-in controllers.
@@ -15,6 +27,7 @@ With pools disabled, existing workers keep their registration and poll behavior.
 | --- | --- |
 | Agent | Durable identity, profile, credentials, task queue, and logical `maxTasks` limit. |
 | Pool | Infrastructure kind, controller placement, worker image, delivery mode, lifecycle, and capacity limits. |
+| Controller | Starts and stops runtimes through Docker, E2B, boxd, or kosa8. A built-in controller runs inside the API. A remote controller runs elsewhere. |
 | Controller | Starts and stops runtimes through Docker, E2B, or boxd. A built-in controller runs inside the API. A remote controller runs elsewhere. |
 | Runtime | One worker process serving an agent. It has its own identity, slots, liveness record, and scoped credential. |
 
@@ -25,6 +38,7 @@ Workspace files remain local to each runtime unless the pool sets a [persistent 
 ## Recommended topology
 
 Keep one Lead on a `static` pool with `delivery: "poll"`. Operators manage static workers themselves.
+Put coding agents on a `docker`, `e2b`, `boxd`, or `kosa8` pool with `delivery: "push"` and on-demand capacity.
 Put coding agents on a `docker`, `e2b`, or `boxd` pool with `delivery: "push"` and on-demand capacity.
 Use `minRuntimes: 0` to permit an agent to sleep when no work remains.
 
@@ -153,6 +167,7 @@ the size a new claim gets.
 | `k8s` | Yes, a `ReadWriteOncePod` PersistentVolumeClaim per workspace, `sizeGb` (default 20) Gi. Needs Kubernetes 1.29+ and a CSI driver that supports the access mode. Set `K8S_STORAGE_CLASS` on the controller to pick the storage class, and grant the API `get` and `create` on `persistentvolumeclaims`. |
 | `e2b` | No. E2B volumes are in private beta and E2B advises against Git and package installs on them. Pause and resume already keep the sandbox disk. |
 | `boxd` | Not yet. |
+| `kosa8` | Not yet. |
 | `static` | Not applicable. The operator owns the worker's disk. |
 
 The API rejects a workspace on an unsupported kind.
@@ -402,6 +417,7 @@ docker compose logs -f swarm-controller
 ```
 
 For an E2B controller, set `--kind e2b`, remove the Docker flags and the socket volume, and add `E2B_API_KEY` to `environment`.
+For a boxd controller, set `--kind boxd` and add `BOXD_API_KEY` instead; for a kosa8 controller, set `--kind kosa8` and add `KOSA8_API_KEY`. Like E2B, the controller checks for an HTTPS worker URL in its own environment, so also set `MCP_BASE_URL` to the public API URL.
 For a boxd controller, set `--kind boxd` and add `BOXD_API_KEY` instead. Like E2B, the controller checks for an HTTPS worker URL in its own environment, so also set `MCP_BASE_URL` to the public API URL.
 
 **systemd.** Run the CLI with Bun under a dedicated user in the `docker` group.
