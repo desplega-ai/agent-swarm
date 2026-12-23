@@ -55,16 +55,6 @@ jobs:
         run: npx playwright install chromium
         working-directory: packages/ui-e2e
 
-      # Best effort: the runner image already has Chromium's libraries, and this adds only
-      # fonts. A hung apt mirror (all shards, Nov 11: 190 s each, then every shard passed
-      # without the fonts) must not turn the required gate red or slow it for long. A library
-      # that is really missing still fails the shard in the next step.
-      - name: Install Chromium system dependencies
-        continue-on-error: true
-        timeout-minutes: 1
-        run: npx playwright install-deps chromium
-        working-directory: packages/ui-e2e
-
       # retries: 0 in playwright.config.ts: one failed spec fails the shard. boot/shard.ts packs
       # spec files into the 8 shards by shard-weights.json. UI_E2E_COVERAGE builds with
       # sourcemaps and writes packages/ui-e2e/coverage/lcov.info.
@@ -76,7 +66,13 @@ jobs:
         env:
           UI_E2E_COVERAGE: "1"
           UI_E2E_SKIP_TYPECHECK: "1"
-        run: bun run e2e:ui -- --shard=${{ matrix.shard }}/8
+        run: |
+          # Fonts for Chromium, installed while the bundle builds. Best effort: the runner image
+          # already has the libraries. A hung apt mirror (all shards, Nov 11: 190 s each, then
+          # every shard passed without the fonts) must not turn the required gate red or slow it.
+          (cd packages/ui-e2e && timeout 60 npx playwright install-deps chromium) ||
+            echo "::warning::Chromium system dependencies were not installed" &
+          bun run e2e:ui -- --shard=${{ matrix.shard }}/8
 
       - name: Upload blob report
         if: always()

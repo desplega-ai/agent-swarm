@@ -494,29 +494,37 @@ test.describe("role sections @local", () => {
     await expect(page).toHaveURL(/\/sessions$/, { timeout: POLL_TIMEOUT });
   });
 
-  test("every page a preset lists loads with no 403", async ({ api, asUser }) => {
-    test.setTimeout(360_000);
-    // Open the runtime pools gate, so its page is part of the walk.
-    await api.put("/api/config", { scope: "global", key: "RUNTIME_POOLS_ENABLED", value: "true" });
-    try {
-      await expect
-        .poll(
-          async () =>
-            (await api.get<{ runtime_pools: { enabled: boolean } }>("/status")).runtime_pools
-              .enabled,
-        )
-        .toBe(true);
-      const { areas } = await api.get<RolesResponse>("/api/rbac/roles");
-      const everyPage = areas.flatMap((area) => area.pages);
-      const page = await (await asUser(userId)).open();
-      const refused: string[] = [];
-      page.on("response", (response) => {
-        if (response.status() === 403 && new URL(response.url()).pathname.startsWith("/api")) {
-          refused.push(`${response.request().method()} ${new URL(response.url()).pathname}`);
-        }
+  // A test per preset, so the walks spread over the workers.
+  for (const preset of PRESETS) {
+    test(`every page the ${preset.name} preset lists loads with no 403`, async ({
+      api,
+      asUser,
+    }) => {
+      test.setTimeout(360_000);
+      // Open the runtime pools gate, so its page is part of the walk.
+      await api.put("/api/config", {
+        scope: "global",
+        key: "RUNTIME_POOLS_ENABLED",
+        value: "true",
       });
+      try {
+        await expect
+          .poll(
+            async () =>
+              (await api.get<{ runtime_pools: { enabled: boolean } }>("/status")).runtime_pools
+                .enabled,
+          )
+          .toBe(true);
+        const { areas } = await api.get<RolesResponse>("/api/rbac/roles");
+        const everyPage = areas.flatMap((area) => area.pages);
+        const page = await (await asUser(userId)).open();
+        const refused: string[] = [];
+        page.on("response", (response) => {
+          if (response.status() === 403 && new URL(response.url()).pathname.startsWith("/api")) {
+            refused.push(`${response.request().method()} ${new URL(response.url()).pathname}`);
+          }
+        });
 
-      for (const preset of PRESETS) {
         const name = `${PREFIX}${preset.name}`;
         const sections = preset.sections === "all" ? everyPage : preset.sections;
         await api.post<Role>("/api/rbac/roles", { name, areas: preset.areas, sections });
@@ -548,15 +556,15 @@ test.describe("role sections @local", () => {
           expect(new URL(page.url()).pathname, `${preset.name} stays on ${path}`).toBe(path);
           expect(refused, `${preset.name} on ${path}`).toEqual([]);
         }
+      } finally {
+        const { configs } = await api.get<{ configs: { id: string; key: string }[] }>(
+          "/api/config?scope=global",
+        );
+        const flag = configs.find((config) => config.key === "RUNTIME_POOLS_ENABLED");
+        if (flag) await api.delete(`/api/config/${flag.id}`);
       }
-    } finally {
-      const { configs } = await api.get<{ configs: { id: string; key: string }[] }>(
-        "/api/config?scope=global",
-      );
-      const flag = configs.find((config) => config.key === "RUNTIME_POOLS_ENABLED");
-      if (flag) await api.delete(`/api/config/${flag.id}`);
-    }
-  });
+    });
+  }
 
   test("an admission 403 refetches whoami, and a demoted tab follows without a reload", async ({
     api,
