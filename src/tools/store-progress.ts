@@ -34,7 +34,6 @@ import {
 } from "@/be/task-citations";
 import { hasTaskUiSpecCheckRefusal, upsertTaskUiSpec } from "@/be/task-ui-spec";
 import { AgentFsProvider } from "@/fs/agent-fs-provider";
-import { LinkEndSchema } from "@/links/ends";
 import { linkProgress } from "@/links/progress";
 import { can } from "@/rbac";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "@/tasks/task-skip";
@@ -207,6 +206,13 @@ function learningSentence(result: TaskLearningResult): string {
   return `Learning not stored: ${result.error}.`;
 }
 
+/** Loose, so every session carries a small schema. `linkProgress` checks each entry. */
+const AboutWireSchema = z.looseObject({
+  url: z.string().optional(),
+  kind: z.string().optional(),
+  ref: z.string().optional(),
+});
+
 /**
  * Flat MCP input shape for attachments. Its JSON schema is about a third of the
  * size of the discriminated union, and every API call carries it. The handler
@@ -285,11 +291,12 @@ export const registerStoreProgressTool = (server: McpServer) => {
             "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). An agent-fs ref is a drive path that must exist (never a worker-disk path) or the call is refused. A refused completion lists the problems.",
           ),
         about: z
-          .array(LinkEndSchema)
-          .max(10)
+          .array(AboutWireSchema)
+          // An invalid entry is reported, and never rejects the task update.
+          .catch([])
           .optional()
           .describe(
-            "What this work is about, when the swarm cannot see it: a customer row, a PR, a page. What you make, change, attach or cite is linked for you. See the links skill.",
+            "What this work is about, when the swarm cannot see it, as {url} or {kind, ref}: a PR url, or a customer row as kind app-row, ref <appId>/<model>/<rowId>. What you make, change, attach or cite is linked for you. More in the links skill.",
           ),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
           "Optional rich card next to output. See the ui-spec skill.",

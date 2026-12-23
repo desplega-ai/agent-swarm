@@ -37,6 +37,8 @@ export const LinkEndSchema = z
   });
 export type LinkEnd = z.infer<typeof LinkEndSchema>;
 
+export const LINK_END_HELP = `Give {url}, or {kind, ref} with a kind of: ${OBJECT_KINDS.join(", ")}.`;
+
 /** A bad end of a link: the message tells the caller how to name it. */
 export class LinkEndError extends Error {}
 

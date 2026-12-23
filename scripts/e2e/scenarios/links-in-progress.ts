@@ -51,11 +51,13 @@ export const linksInProgress: Scenario = {
           { kind: "task", ref: crypto.randomUUID() },
           { kind: "task", ref: taskId },
           { kind: "pull-request", ref: "gitlab|group/app#7" },
+          { kind: "planet", ref: "mars" },
         ],
       });
       const rejected = about.data.aboutRejected as string[];
       expect(
-        rejected.length === 3 &&
+        rejected.length === 4 &&
+          rejected[3]?.startsWith("Not a link: ") === true &&
           rejected[0]?.startsWith("Not found: task") === true &&
           rejected[1]?.endsWith("is this task.") === true &&
           rejected[2] === "Name the pull-request by its url.",

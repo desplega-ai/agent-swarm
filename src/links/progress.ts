@@ -4,10 +4,11 @@ import { getAgentById } from "../be/db";
 import { linkTask, linkTaskCitations } from "../be/db/links";
 import { getStorage } from "../be/storage";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { type LinkEnd, LinkEndError, label, resolveEnd } from "./ends";
+import { LINK_END_HELP, LinkEndError, LinkEndSchema, label, resolveEnd } from "./ends";
 import type { ObjectKind, ObjectRef } from "./refs";
 
 const MAX_LISTED = 10;
+const MAX_ABOUT = 10;
 
 export type ProgressLinks = {
   linked?: { total: number; links: string[] };
@@ -20,7 +21,7 @@ export async function linkProgress(call: {
   taskId: string;
   agentId: string;
   auditSourceTaskId: string | undefined;
-  about: LinkEnd[] | undefined;
+  about: unknown[] | undefined;
   hasCitations: boolean;
   completed: boolean;
   /** The first update of a task that a person asked for. */
@@ -67,14 +68,17 @@ export async function linkProgress(call: {
 
 async function linkAbout(
   call: { taskId: string; agentId: string; auditSourceTaskId: string | undefined },
-  about: LinkEnd[],
+  about: unknown[],
   agent: { id: string; isLead: boolean },
   rejected: string[],
 ): Promise<void> {
   const found: ObjectRef[] = [];
-  for (const end of about) {
+  for (const entry of about.slice(0, MAX_ABOUT)) {
     try {
-      const ref = await resolveEnd(end, agent);
+      const end = LinkEndSchema.safeParse(entry);
+      if (!end.success)
+        throw new LinkEndError(`Not a link: ${JSON.stringify(entry)}. ${LINK_END_HELP}`);
+      const ref = await resolveEnd(end.data, agent);
       if (ref.kind === ("task" satisfies ObjectKind) && ref.ref === call.taskId) {
         rejected.push(`${label(ref)} is this task.`);
       } else found.push(ref);
@@ -83,6 +87,7 @@ async function linkAbout(
       rejected.push(error.message);
     }
   }
+  if (about.length > MAX_ABOUT) rejected.push(`Only the first ${MAX_ABOUT} entries were read.`);
   if (found.length === 0) return;
   const person = await resolveTaskAuditUserId(call.auditSourceTaskId, agent.id);
   const links = found.map((to) => ({ relation: "about" as const, to }));
