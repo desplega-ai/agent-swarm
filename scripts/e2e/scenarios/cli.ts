@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { type CliResult, runCli } from "../cli";
 import {
   createMigratedPostgresDatabase,
@@ -197,6 +198,31 @@ export const cliConnect: Scenario = {
       !(await Bun.file(`${connected.cwd}/.mcp.json.bak`).exists()),
       "connect --restore left the .mcp.json backup",
     );
+
+    // Connect a project that already runs a formatter, then reconnect it.
+    const settingsPath = `${dry.cwd}/.claude/settings.local.json`;
+    const formatter = { matcher: "Edit", hooks: [{ type: "command", command: "format-file" }] };
+    const projectHooks = { PostToolUse: [formatter], SessionEnd: [formatter] };
+    await Bun.write(settingsPath, JSON.stringify({ hooks: projectHooks }));
+    for (const attempt of [1, 2]) {
+      const result = await runCli(["connect", "-y"], { cwd: dry.cwd, env });
+      expectExit(result, 0, `connect attempt ${attempt}`);
+      const hooks = asRecord((await readJson(settingsPath)).hooks);
+      expect(
+        isDeepStrictEqual(hooks.SessionEnd, projectHooks.SessionEnd),
+        "unrelated hooks changed",
+      );
+      expect(
+        isDeepStrictEqual(hooks.PostToolUse, [
+          formatter,
+          {
+            matcher: "*",
+            hooks: [{ type: "command", command: "bunx @desplega.ai/agent-swarm@latest hook" }],
+          },
+        ]),
+        `connect attempt ${attempt} should keep the formatter and install the swarm hook once`,
+      );
+    }
   },
 };
 
