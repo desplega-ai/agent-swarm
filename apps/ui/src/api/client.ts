@@ -229,6 +229,7 @@ import type {
   UsersResponse,
   VcsLinkState,
   WhoamiResponse,
+  WorkerToken,
   Workflow,
   WorkflowRun,
   WorkflowRunParent,
@@ -634,6 +635,15 @@ export class RuntimeGrantsMissingError extends Error {
   }
 }
 
+/** Parse a worker token route response, or throw the server's own error text. */
+async function workerTokenResponse<T>(res: Response, label: string): Promise<T> {
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || `${label} (${res.status})`);
+  }
+  return (await res.json()) as T;
+}
+
 /** Unwrap the `{ extension }` envelope every extension lifecycle route answers with. */
 async function extractExtension(res: Response, label: string): Promise<Extension> {
   if (!res.ok) {
@@ -887,6 +897,49 @@ class ApiClient {
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to fetch agent: ${res.status}`);
     return res.json();
+  }
+
+  /**
+   * An agent route with `include=credential`. Null when this API does not serve it (400, an
+   * older release) or this viewer may not read it (403): a normal answer, not a failure.
+   */
+  private async fetchWithCredential<T>(path: string): Promise<T | null> {
+    const url = `${this.getBaseUrl()}${path}?include=credential`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (res.status === 400 || res.status === 403) return null;
+    if (!res.ok) throw new Error(`Failed to fetch worker credentials: ${res.status}`);
+    return res.json();
+  }
+
+  async fetchAgentsWithCredential(): Promise<Agent[] | null> {
+    return (await this.fetchWithCredential<AgentsResponse>("/api/agents"))?.agents ?? null;
+  }
+
+  fetchAgentWithCredential(id: string): Promise<Agent | null> {
+    return this.fetchWithCredential(`/api/agents/${encodeURIComponent(id)}`);
+  }
+
+  /** Create the agent's own token. The plaintext comes back once. Null: it already has one. */
+  async createWorkerToken(agentId: string): Promise<WorkerToken | null> {
+    const url = `${this.getBaseUrl()}/api/agents/${encodeURIComponent(agentId)}/token`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (res.status === 409) return null;
+    return workerTokenResponse<WorkerToken>(res, "Failed to create the token");
+  }
+
+  /** Replace the agent's own token. The plaintext comes back once. Null: it has none. */
+  async rotateWorkerToken(agentId: string): Promise<WorkerToken | null> {
+    const url = `${this.getBaseUrl()}/api/agents/${encodeURIComponent(agentId)}/token/rotate`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (res.status === 404) return null;
+    return workerTokenResponse<WorkerToken>(res, "Failed to rotate the token");
+  }
+
+  /** Revoke every active token of the agent. `revoked` is 0 when it had none. */
+  async revokeWorkerToken(agentId: string): Promise<{ revoked: number }> {
+    const url = `${this.getBaseUrl()}/api/agents/${encodeURIComponent(agentId)}/token`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return workerTokenResponse<{ revoked: number }>(res, "Failed to revoke the token");
   }
 
   async fetchAgentRuntimeInstances(id: string): Promise<AgentRuntimeInstancesResponse> {
