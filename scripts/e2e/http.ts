@@ -92,7 +92,7 @@ export function createApiClient(baseUrl: string, runKey: string): ApiClient {
 export async function pollUntil(
   fn: () => boolean | Promise<boolean>,
   timeoutMs: number,
-  intervalMs = 500,
+  intervalMs = 200,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

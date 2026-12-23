@@ -155,11 +155,8 @@ export const slackSessionAutoShare: Scenario = {
     expect(shareRows(ctx, outsideRoot).length === 0, "An ownerless session got share rows");
 
     // A post while the Lead works steers its task and creates none: still shared.
-    // The base SUT turns thread steering off, so this leg restarts with it on, and
-    // with a short thread buffer for the plain (non-mention) replies below.
-    await ctx.restartSut({
-      env: { SLACK_THREAD_STEERING: "lead", ADDITIVE_SLACK_BUFFER_MS: "1500" },
-    });
+    // The base SUT turns thread steering off, so this leg restarts with it on.
+    await ctx.restartSut({ env: { SLACK_THREAD_STEERING: "lead" } });
     try {
       const steerer = await teammate(ctx, "steerer");
       const buffered = await teammate(ctx, "buffered");

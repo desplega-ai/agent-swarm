@@ -183,7 +183,7 @@ async function waitForHealth(sut: Sut, keep: boolean): Promise<void> {
       const response = await fetch(`${sut.baseUrl}/health`);
       if (response.status === 200) return;
     } catch {}
-    await Bun.sleep(250);
+    await Bun.sleep(100);
   }
   sut.flushLog();
   const tail = await tailLog(sut.logPath, 40);
@@ -316,8 +316,10 @@ export async function startSut(
     // Every tool group registers, so the MCP coverage denominator is the whole surface.
     CAPABILITIES: ALL_CAPABILITIES.join(","),
     CHAT_SDK_ENABLED: "true",
-    // Short buffer: a chat mention becomes a task in half a second, not ten.
+    // Short buffers: a chat mention becomes a task in half a second, not ten, and a buffered
+    // Slack thread message is flushed after 1.5 s, the value slack-session-auto-share uses.
     CHAT_SDK_BUFFER_MS: "500",
+    ADDITIVE_SLACK_BUFFER_MS: "1500",
     CHAT_SDK_ADAPTERS: "{}",
     CHAT_SDK_API_URL_OVERRIDES: JSON.stringify({
       telegram: `http://127.0.0.1:${chatSdkPort}`,

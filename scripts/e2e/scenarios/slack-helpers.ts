@@ -284,6 +284,25 @@ export function slackAbsenceWindowMs(ctx: ScenarioContext): number {
 }
 
 /**
+ * Lets absence windows overlap: `during` starts a check and the scenario goes on, `settled` awaits
+ * them all. Each window keeps its full length. Call `settled` before a step that changes what the
+ * open checks watch: a mode, a restart, an injected failure.
+ */
+export function overlappingChecks() {
+  const checks: Promise<void>[] = [];
+  return {
+    during(check: Promise<void>): void {
+      // Reported by `settled`; a step that fails first must not leave an unhandled rejection.
+      check.catch(() => {});
+      checks.push(check);
+    },
+    async settled(): Promise<void> {
+      await Promise.all(checks.splice(0));
+    },
+  };
+}
+
+/**
  * Asserts a message matching `needle` never lands in the thread within
  * `timeoutMs`. The default window spans several watcher ticks
  * (`slackAbsenceWindowMs`), so absence is a real assertion bounded by the
