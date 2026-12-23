@@ -143,7 +143,7 @@ routes only it would have reached uncovered, so the strict gate can still name t
 
 ### Shards
 
-CI splits the run into 24 shards on SQLite and 32 on Postgres and runs four of them side by
+CI splits the run into 16 shards on SQLite and 24 on Postgres and runs four of them side by
 side on each runner (`run-shards.sh`). A shard is a run of
 consecutive `order`, cut where the slowest shard is fastest by the past run time of each
 scenario on that engine in `shard-timings.json` (`assignShards` in `shard.ts`). A scenario

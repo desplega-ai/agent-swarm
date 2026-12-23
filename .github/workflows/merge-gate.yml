@@ -769,11 +769,11 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  # Six shards, one runner each: its own API process, DB file, ports and mocks. Each runs
-  # consecutive scenario orders, cut by the committed past run times of its engine
+  # 16 shards on 4 runners, each shard with its own API process, DB file, ports and mocks. A
+  # shard runs consecutive scenario orders, cut by the committed past run times of its engine
   # (scripts/e2e/shard-timings.json, assignShards in scripts/e2e/shard.ts).
   e2e-contract-shard:
-    name: E2E Contract (runner ${{ matrix.runner }}/6)
+    name: E2E Contract (runner ${{ matrix.runner }}/4)
     needs: detect-changes
     # PRs skip the suite when they touch nothing it loads. merge_group (and any
     # other event) always runs it.
@@ -787,12 +787,12 @@ jobs:
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
-    # 24 shards, 4 side by side per runner: one shard alone leaves 70% of the 4 vCPUs idle.
-    # Runner r takes shards r, r+6, r+12 and r+18, which mixes scenarios that wait and that work.
+    # 4 shards side by side per runner: one shard alone leaves 70% of the 4 vCPUs idle.
+    # Runner r takes shards r, r+4, r+8 and r+12, which mixes scenarios that wait and that work.
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6]
+        runner: [1, 2, 3, 4]
 
     steps:
       - name: Checkout repository
@@ -824,7 +824,7 @@ jobs:
       # --coverage writes one lcov per API process (PRs for the changed-lines comment, the merge
       # queue for the coverage-on-main trend in the tracker); a coverage problem never fails it.
       - name: Run E2E contract shards
-        run: bash scripts/e2e/run-shards.sh 24 "$(seq -s ' ' ${{ matrix.runner }} 6 24)" e2e-shard --coverage
+        run: bash scripts/e2e/run-shards.sh 16 "$(seq -s ' ' ${{ matrix.runner }} 4 16)" e2e-shard --coverage
 
       - name: Add E2E job summary
         if: always()
@@ -883,7 +883,7 @@ jobs:
 
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-{1..24}.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-{1..16}.json
 
       - name: Add E2E job summary
         if: always()
@@ -928,10 +928,10 @@ jobs:
           retention-days: 7
 
   # The same black-box contract on Postgres (storage brief, check 2): same scenario list, a
-  # new database per run. 32 shards, 4 per runner as above: the suite takes longer than on
+  # new database per run. 24 shards, 4 per runner as above: the suite takes longer than on
   # SQLite. The merge job applies --strict to the union.
   e2e-postgres-shard:
-    name: E2E Contract on Postgres (runner ${{ matrix.runner }}/8)
+    name: E2E Contract on Postgres (runner ${{ matrix.runner }}/6)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
     # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
@@ -945,7 +945,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6, 7, 8]
+        runner: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout repository
@@ -967,7 +967,7 @@ jobs:
           wait "$client"
 
       - name: Run E2E contract shards on Postgres
-        run: bash scripts/e2e/run-shards.sh 32 "$(seq -s ' ' ${{ matrix.runner }} 8 32)" e2e-pg-shard --engine postgres
+        run: bash scripts/e2e/run-shards.sh 24 "$(seq -s ' ' ${{ matrix.runner }} 6 24)" e2e-pg-shard --engine postgres
 
       - name: Add E2E job summary
         if: always()
@@ -1009,7 +1009,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-{1..32}.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-{1..24}.json
 
       - name: Add E2E job summary
         if: always()
