@@ -133,6 +133,7 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
     keyType: "GROK_BUILD_API_KEY",
     monthlyUsd: 200,
   },
+  { id: "mistral_free", label: "Mistral Free", keyType: "MISTRAL_API_KEY", monthlyUsd: 0 },
   { id: "mistral_pro", label: "Mistral Pro", keyType: "MISTRAL_API_KEY", monthlyUsd: 14.99 },
   { id: "mistral_max", label: "Mistral Max", keyType: "MISTRAL_API_KEY", monthlyUsd: 74.99 },
   {

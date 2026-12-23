@@ -123,6 +123,11 @@ export type SessionCostSummaryFilter = {
   user?: { kind: "user"; userId: string } | { kind: "unattributed" };
   /** Credential types billed as a flat subscription. Never empty. */
   subscriptionKeyTypes: readonly string[];
+  /**
+   * Single credentials billed as a subscription because of the plan set on
+   * them (a Mistral key with a Mistral plan), on top of `subscriptionKeyTypes`.
+   */
+  subscriptionCredentials?: readonly { keyType: string; keySuffix: string }[];
 };
 
 export type SessionCostTotalsRow = {
