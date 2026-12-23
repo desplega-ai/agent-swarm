@@ -16,7 +16,7 @@ import type { PageSpec } from "@desplega/extensions/specs";
 import { snapshotPage } from "../../pages/version";
 import { pageContextKey } from "../../tasks/context-key";
 import type { Page } from "../../types";
-import { createPage, deletePage, getPageBySlug, updatePage } from "../db";
+import { createPage, deletePage, getPage, getPageBySlug, updatePage } from "../db";
 import { getStorage } from "../storage";
 import { lockManagedAsset, lockPackageFields } from "./gates";
 
@@ -107,12 +107,15 @@ export async function deleteManagedPage(pageId: string): Promise<void> {
 }
 
 /**
- * Give a page that leaves its extension to `agentId`, so that agent can edit it. A page of a
- * legacy installation keeps its `ext:` agent. A slug that the agent already uses keeps the
- * page where it is: slugs are unique for each owner.
+ * Give a page that `agentId` detaches to that agent. It can then edit the page, and the page code
+ * gets the normal access (src/http/page-proxy.ts). So only an explicit detach calls this, never an
+ * upgrade or an uninstall that releases a page: its code is still the package's. A page of a
+ * legacy installation keeps its `ext:` agent. A slug that the agent already uses keeps the page
+ * where it is: slugs are unique for each owner.
  */
-export async function takeOverPage(page: Page, agentId: string): Promise<void> {
-  if (!claimsExtensionActor(page.agentId)) return;
+export async function takeOverPage(pageId: string, agentId: string): Promise<void> {
+  const page = await getPage(pageId);
+  if (!page || !claimsExtensionActor(page.agentId)) return;
   if (await getPageBySlug(agentId, page.slug)) return;
   await getStorage().repos.pages.setPageOwner(page.id, agentId);
 }

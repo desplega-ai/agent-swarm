@@ -56,6 +56,7 @@ import {
   settingFields,
   TIMING_FIELDS,
 } from "@desplega/extensions/operator-fields";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import {
   EXTENSION_TASK_TYPES,
   type ExtensionScheduleAsset,
@@ -147,7 +148,6 @@ import {
   deleteManagedPage,
   extensionPageOwner,
   managedPageHoldsUserData,
-  takeOverPage,
   updateManagedPage,
 } from "../resources/pages";
 import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../scripts/db";
@@ -1164,8 +1164,8 @@ type Adapter<P extends Plan> = {
    */
   holdsUserData?(row: ExtensionAssetRow): Promise<boolean>;
   /**
-   * Schedules and workflows: give the asset `agentId` as its creator when it has none. Pages:
-   * give it to `agentId` when the extension owns it (`takeOverAsset`).
+   * Schedules and workflows: give the asset `agentId` as its creator when it has none
+   * (`takeOverAsset`).
    */
   takeOver?(id: string, agentId: string): Promise<void>;
   /** Kinds that run on their own; scripts have no enabled state. */
@@ -1599,11 +1599,36 @@ const pageAdapter: Adapter<PagePlan> = {
   async holdsUserData(row) {
     return await managedPageHoldsUserData(row.assetId);
   },
-  async takeOver(id, agentId) {
-    const page = await getPage(id);
-    if (page) await takeOverPage(page, agentId);
-  },
 };
+
+/**
+ * Track a page again that an extension released: a version dropped it, or an uninstall kept it for
+ * its user data. A rollback or a reinstall that ships the same content then keeps the stored
+ * values. Without this the slug stays taken, because no route renames a page. Edited content is
+ * a collision, as for every kind.
+ */
+async function readoptReleasedPage(
+  plan: PagePlan,
+  extensionId: string,
+  actor: Actor,
+): Promise<void> {
+  const page = await getLatestPageBySlug(plan.name);
+  if (!page || !claimsExtensionActor(page.agentId)) return;
+  if (pageHash(livePageSpec(page)) !== plan.hash) return;
+  const { extensions, pages } = getStorage().repos;
+  if (await extensions.findAssetOwner("page", page.id, page.slug)) return;
+  await pages.setPageOwner(page.id, extensionPageOwner(extensionId));
+  await upsertAssetRow({
+    extensionId,
+    kind: "page",
+    name: plan.name,
+    assetId: page.id,
+    seededHash: plan.hash,
+    state: "managed",
+    enabledBefore: null,
+    actor,
+  });
+}
 
 /**
  * The definition with each bundle script ID bound to the script that this extension manages
@@ -1828,8 +1853,7 @@ export async function markAssetReplaced(row: ExtensionAssetRow, actor: Actor): P
 }
 
 /**
- * Give a schedule, workflow or page that leaves extension management to the agent that takes it
- * over.
+ * Give a schedule or workflow that leaves extension management to the agent that takes it over.
  *
  * A principal-mode installation writes its schedules and workflows with no creator. While they
  * are managed, they run as the extension (src/extensions/managed-run.ts). After a detach, an
@@ -1839,9 +1863,9 @@ export async function markAssetReplaced(row: ExtensionAssetRow, actor: Actor): P
  * as its creator, and from then on it runs as that agent. With no agent (a person or the operator
  * key), it stays creator-less: it is then the same as an asset that a person makes in the
  * dashboard. An asset that has a creator (the `ext:` agent of a legacy installation) keeps it.
- * Scripts and skills have no run identity of their own, so nothing changes for them. A page gets
- * the agent as its owner, so that agent can edit it. Call it in the transaction that ends the
- * management.
+ * Scripts and skills have no run identity of their own, so nothing changes for them. A page
+ * changes owner only in an explicit detach (`takeOverPage`): its owner decides what its code may
+ * call. Call it in the transaction that ends the management.
  */
 export async function takeOverAsset(
   kind: ExtensionAssetKind,
@@ -2217,6 +2241,9 @@ export async function reconcileAssets(args: {
     detached: [],
   };
   const enabled = (kind: ExtensionAssetKind) => kindEnabled(policy, builtinMeta, kind);
+  for (const page of enabled("page") ? args.plan.pages : []) {
+    await readoptReleasedPage(page, args.extensionId, actor);
+  }
   // Omit disabled kinds from `tracked` so prior tracking stays intact without detaching or deleting.
   const rows = await listAssetRows(args.extensionId);
   const tracked = new Map(
@@ -2263,8 +2290,11 @@ export async function reconcileAssets(args: {
         }
         continue;
       }
+      const taken = `${item.kind} "${item.name}" already exists and does not belong to this extension`;
       conflicts.push(
-        `${item.kind} "${item.name}" already exists and does not belong to this extension`,
+        item.kind === "page"
+          ? `${taken}. A page keeps its slug, so delete page ${live.id} first`
+          : taken,
       );
     } else if (
       live &&

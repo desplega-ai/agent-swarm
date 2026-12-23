@@ -536,7 +536,7 @@ A body with `manifest` or `files` returns 400 `inline_install_disabled` unless [
 An unknown template returns 404 `extension_template_not_found`.
 The install response includes `assets` with the `created`, `updated`, `skipped`, `deleted`, and `detached` assets.
 `assets` is `null` when the installed version is staged, not active.
-If a script, schedule, workflow, or skill with the same name already exists outside this extension, install fails and writes nothing.
+If a script, schedule, workflow, skill, app, or page with the same name already exists outside this extension, install fails and writes nothing.
 The skill check covers skills in every scope.
 
 The Settings page provides install, edit, activation, version, and run-log controls.
@@ -771,7 +771,8 @@ The `name` is the slug of the page and starts with `<extension name>-`. The file
 - To give a page data and actions, show it in a Swarm App of the same extension: a `PageFrame` with `pageId: "page:digest-board"`. The install binds that name to the installed page, and the page talks to the app through `window.appContext`.
 - An upgrade changes the content of the page and keeps its ID, its stored values and its links.
 - While the extension manages the page, a content change or a delete is refused with 409 `managed_by_extension`. Detach the page to edit it: `POST /api/assets/page/{id}/detach`, or **Detach** on the page. An agent that detaches the page becomes its owner, and the limit on its code ends. When a person detaches it, the limit stays.
-- Uninstall, or a version that drops the page, deletes the page only when it is unchanged, has no stored values and is nobody's favorite. Any other page stays, and the result lists it under `detached`.
+- Uninstall, or a version that drops the page, deletes the page only when it is unchanged, has no stored values and is nobody's favorite. Any other page stays, and the result lists it under `detached`. The limit on its code stays too.
+- When you roll back or install the extension again with the same page content, it takes that page back with its stored values. If you edited the page, or the new version has other content, the install fails: delete the page first with `DELETE /api/pages/{id}`.
 - The page stays visible while the extension is disabled.
 
 A JSON page is refused, because its actions use the key of the viewer. Ship a Swarm App instead.

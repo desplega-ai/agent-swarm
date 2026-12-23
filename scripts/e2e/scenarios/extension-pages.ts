@@ -29,7 +29,9 @@ import { callTool } from "./platformb-helpers";
  *   skip it. A detach by a person, or by an agent that has a page with the slug, changes no owner,
  *   so the code keeps the limit.
  * - A version that drops pages deletes an unused one. It releases one with stored values and one
- *   with a favorite: they are editable, and their code keeps the limit. Uninstall deletes the rest.
+ *   with a favorite: their code keeps the limit, also when a lead installs the version. A rollback
+ *   and a reinstall take an unedited released page back with its values, and refuse an edited one.
+ *   Uninstall deletes the rest.
  */
 
 type Json = Record<string, unknown>;
@@ -87,8 +89,8 @@ function bundle(name: string, version: string, pages: Record<string, string>, fr
   };
 }
 
-async function install(api: ApiClient, body: Json, label: string, status = 200) {
-  const response = await api("POST", "/api/extensions/install", { body });
+async function install(api: ApiClient, body: Json, label: string, status = 200, agentId?: string) {
+  const response = await api("POST", "/api/extensions/install", { body, agentId });
   expectStatus(response, [status], label);
   return asRecord(response.json);
 }
@@ -429,7 +431,9 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
       "clash.html": html("clash three"),
       "person.html": html("person three"),
     }),
-    "a version that drops three pages and the app",
+    "a lead installs a version that drops three pages and the app",
+    200,
+    leadId,
   );
   expect(
     names(dropped.assets, "deleted") === [`app:${name}-home`, `page:${name}-empty`].join() &&
@@ -438,14 +442,41 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
         ["clash", "memo", "person"].map((page) => `page:${name}-${page}`).join(),
     `drop result: ${JSON.stringify(dropped.assets)}`,
   );
-  const released = await api("PUT", `/api/pages/${boardId}`, { body: { title: "Mine now" } });
-  expectStatus(released, [200], "a released page is editable");
+  // The release came from the package, not from a detach: the lead does not become the owner.
+  for (const id of [boardId, starId]) {
+    const page = await readPage(api, id);
+    expect(
+      page.managedBy === undefined && page.agentId === `extension:${extensionId}`,
+      `a released page: ${JSON.stringify(page).slice(0, 400)}`,
+    );
+    const code = await openPage(api, id, admin.token);
+    expectLimited(await code.call("GET", "tasks"), "the code of a released page");
+  }
+
+  // ---------------------------------------------------------------- a released page comes back
+  const activate = (version: number) =>
+    api("POST", `/api/extensions/${extensionId}/activate-version`, { body: { version } });
+  expectStatus(await activate(2), [200], "roll back to the version with the pages");
   expect(
-    (await readPage(api, boardId)).managedBy === undefined,
-    "no extension manages a released page",
+    JSON.stringify((await readPage(api, boardId)).managedBy) === managedBy &&
+      JSON.stringify((await readPage(api, starId)).managedBy) === managedBy,
+    "the rollback manages the released pages again",
   );
-  expectLimited(await session.call("GET", "tasks"), "the code of a released page");
-  expectStatus(await session.call("GET", "kv/note"), [200], "a released page keeps its values");
+  const back = await session.call("GET", "kv/note");
+  expect(asRecord(back.json).value === "kept", "the rollback kept the stored values of the page");
+  expectStatus(await activate(3), [200], "drop the pages again");
+  expectStatus(
+    await api("PUT", `/api/pages/${boardId}`, { body: { title: "Mine now" } }),
+    [200],
+    "a released page is editable",
+  );
+  const blocked = await activate(2);
+  expectStatus(blocked, [400], "a rollback over an edited page");
+  expect(
+    blocked.text.includes(`delete page ${boardId} first`) &&
+      (await readPage(api, boardId)).title === "Mine now",
+    `edited page conflict: ${blocked.text.slice(0, 400)}`,
+  );
 
   // ---------------------------------------------------------------- uninstall
   const logoId = pageId("logo");
@@ -460,6 +491,21 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
   );
   expectStatus(await api("GET", `/api/pages/${logoId}`), [404], "the unused page is deleted");
   expectStatus(await api("GET", `/api/pages/${memoId}`), [200], "the detached page stays");
+
+  // A reinstall takes back the unedited page that the first installation left.
+  const again = await install(
+    api,
+    bundle(name, "1.0.0", { "star.html": v1["star.html"] }),
+    "install the extension again",
+  );
+  const newId = asString(asRecord(again.extension).id, "new extension id");
+  const star = await readPage(api, starId);
+  expect(
+    newId !== extensionId &&
+      asRecord(star.managedBy).extensionId === newId &&
+      star.agentId === `extension:${newId}`,
+    `the page of the second installation: ${JSON.stringify(star).slice(0, 400)}`,
+  );
 }
 
 export const extensionPages: Scenario = {

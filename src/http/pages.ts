@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import {
@@ -586,6 +587,13 @@ function withShareUrls<T extends { id: string; slug: string }>(
   };
 }
 
+/** Why an agent gets no access to a page with the owner `ownerId`. */
+function notOwnerMessage(ownerId: string): string {
+  return claimsExtensionActor(ownerId)
+    ? "Page belongs to an extension. A lead or the agent that installed the extension can take it over with extension-asset-detach (kind page)"
+    : "Page belongs to another agent";
+}
+
 /** Decorate a page row with share-URL pointers and the extension that owns it, if any. */
 async function pageResponse<T extends { id: string; slug: string }>(page: T) {
   const { managedBy } = await oneWithManagedBy("page", pageAsset(page));
@@ -818,7 +826,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, notOwnerMessage(page.agentId), 403);
       return true;
     }
     const version = await getPageVersion(parsed.params.id, parsed.params.version);
@@ -842,7 +850,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, notOwnerMessage(page.agentId), 403);
       return true;
     }
     const versions = await getPageVersions(parsed.params.id);
@@ -870,7 +878,7 @@ export async function handlePages(
     } = full;
     // Same object-level rule as GET /api/pages/:id.
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, notOwnerMessage(page.agentId), 403);
       return true;
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
@@ -896,13 +904,14 @@ export async function handlePages(
     // its own pages. Operator/dashboard callers (no X-Agent-ID) keep full
     // access, matching the convention in src/http/tasks.ts.
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, notOwnerMessage(page.agentId), 403);
       return true;
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
     const body = await pageResponse(decorated ?? page);
-    if (getRequestAuth(req)?.kind === "guest") delete body.passwordHash;
+    // A page session runs the page's own code, which must not read the hash.
+    if (getRequestAuth(req)?.page) delete body.passwordHash;
     getPageRoute.respond(res, 200, body);
     return true;
   }
@@ -921,7 +930,7 @@ export async function handlePages(
     }
 
     if (myAgentId && existing.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, notOwnerMessage(existing.agentId), 403);
       return true;
     }
 
@@ -1002,7 +1011,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && existing.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, notOwnerMessage(existing.agentId), 403);
       return true;
     }
     let ok: boolean;
