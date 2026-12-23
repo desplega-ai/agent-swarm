@@ -356,6 +356,63 @@ describe("registerVolatileSecret", () => {
     expect(scrubSecrets("http://127.0.0.1:9/v1")).toBe("http://127.0.0.1:9/v1");
   });
 
+  test("an env secret is redacted whatever its name ends in, and ordinary env values stay readable", () => {
+    const hex = (length: number) =>
+      new Bun.CryptoHasher("sha256").update("x").digest("hex").slice(0, length);
+    const urlPassword = `pw${randomToken(16)}/9`;
+    const secrets: Record<string, string> = {
+      DEMO_INGEST_BEARER: `demo_${randomToken(20)}1`,
+      DEMO_APP_KEY: Array(4).fill("ab2d").join("-"),
+      DEMO_GIT_PAT: `${randomToken(20)}1a`,
+      DEMO_SECRETS_ENCRYPTION_KEY: hex(64),
+      DEMO_SECRET_KEY_STAGING: `${randomToken(20)}2b`,
+      DEMO_API_KEY_OLD: `${randomToken(20)}3c`,
+      DEMO_API_KEY_2: `${randomToken(20)}4d`,
+    };
+    const readable: Record<string, string> = {
+      COMMIT_SHA: hex(40),
+      DEMO_PROVISION_HASH: hex(64).split("").reverse().join(""),
+      DEMO_DB_URL: "libsql://demo-org1.region-1.example.io",
+      DEMO_CREDENTIAL_STRATEGY: "least-recently-used",
+      DEMO_TOKEN_FILE: "/run/secrets/demo-token-1",
+      DEMO_TOKEN_REPO: "org1/repo-name-2",
+      DEMO_TOKEN_EXPIRES_AT: "2026-01-01T00:00:00Z",
+      DEMO_PUBLIC_POSTHOG_KEY: "phc-public-id-1234",
+      GIT_CONFIG_KEY_0: "credential.https://git1.example.com.helper",
+    };
+    const databaseUrl = `postgres://app:${encodeURIComponent(urlPassword)}@db.example:5432/app`;
+
+    const check = () => {
+      for (const [name, value] of Object.entries(secrets)) {
+        const redacted = `[REDACTED:${name}]`;
+        expect(scrubSecrets(`${name}=${value}`)).toBe(`${name}=${redacted}`);
+        expect(scrubSecrets(`echo ${value} end`)).toBe(`echo ${redacted} end`);
+      }
+      for (const [name, value] of Object.entries(readable)) {
+        expect(scrubSecrets(`${name}=${value}`)).toBe(`${name}=${value}`);
+      }
+      // Only the password of a URL is a secret, in the URL and on its own.
+      expect(scrubSecrets(databaseUrl)).toBe(
+        "postgres://app:[REDACTED:DEMO_DATABASE_URL]@db.example:5432/app",
+      );
+      expect(scrubSecrets(`psql password ${urlPassword}`)).toBe(
+        "psql password [REDACTED:DEMO_DATABASE_URL]",
+      );
+    };
+
+    const env = { ...secrets, ...readable, DEMO_DATABASE_URL: databaseUrl };
+    registerEnvSecrets(env);
+    check();
+    clearVolatileSecretsForTesting();
+    // The same through process.env: each new var is seen without a cache refresh.
+    for (const [name, value] of Object.entries(env)) {
+      scrubSecrets("build the cache");
+      process.env[name] = value;
+      if (name in secrets) expect(scrubSecrets(value)).toBe(`[REDACTED:${name}]`);
+    }
+    check();
+  });
+
   test("padded singleton values redact their trimmed form", () => {
     const fromEnv = `opaque${randomToken(20)}`;
     const fromMap = `opaque${randomToken(20)}`;
@@ -768,6 +825,8 @@ describe("scrubSecrets — structured credentials (audit probe)", () => {
       "secretAccessKey",
       "SENTRY_DSN",
       "DEPLOY_CREDENTIALS",
+      "ingestBearer",
+      "OTHER_SECRETS_ENCRYPTION_KEY",
       "passwd",
     ]) {
       expect(isSensitiveKey(key)).toBe(true);
@@ -777,6 +836,7 @@ describe("scrubSecrets — structured credentials (audit probe)", () => {
       "SORT_KEY",
       "primaryKey",
       "contextKey",
+      "contentHash",
       "max_tokens",
       "token_count",
       "nextPageToken",

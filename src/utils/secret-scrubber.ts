@@ -10,8 +10,9 @@
  *
  * Two sources are combined:
  *   1. `process.env` values of known-sensitive keys (either exact names or
- *      suffix-matched like *_API_KEY, *_TOKEN, *_SECRET). These are the
- *      concrete strings the worker actually holds.
+ *      suffix-matched like *_API_KEY, *_TOKEN, *_SECRET), plus credential-shaped
+ *      values whose name holds a secret word elsewhere and passwords inside
+ *      URLs (`envSecrets`). These are the concrete strings the worker holds.
  *   2. Structural regex patterns for well-known token shapes (GitHub PATs,
  *      OpenAI keys, Slack tokens, JWTs, …). Covers cases where a secret
  *      arrived via a tool result without ever being in our env.
@@ -64,6 +65,9 @@ import { GITLEAKS_RULES } from "./secret-rules.generated";
  * overlapping hits into one marker, so a value that overlaps another one no
  * longer leaves the other's tail behind.
  * v18 = pass 2 redacts extension run credentials (`aseext_` and 64 hex).
+ * Forward-only, on purpose without a bump: `envSecrets` and the `_BEARER` and
+ * `_ENCRYPTION_KEY` suffixes apply to new writes. The next bump also re-scrubs
+ * stored rows with them.
  */
 export const SCRUBBER_RULES_VERSION = 18;
 
@@ -153,7 +157,22 @@ const SENSITIVE_KEY_SUFFIXES = [
   "_CREDENTIALS",
   "_DSN",
   "_DEPLOY_KEY",
+  "_BEARER",
+  "_ENCRYPTION_KEY",
 ];
+
+/**
+ * Env-var names that hold a secret word before their end (`FOO_API_KEY_OLD`) or
+ * end in a bare `_KEY`, `_PAT` or `_JWT`. Too broad for keys in log text
+ * (`token_count`, `SORT_KEY`), so it only selects env values, and only those
+ * that `ENV_SECRET_VALUE_RE` accepts. There is no `_HASH`: a hash is an
+ * identifier (`contentHash`, a commit), and redacting it breaks its readers.
+ */
+const ENV_SECRET_NAME_RE =
+  /(?:^|_)(?:API_?KEY|ACCESS_KEY|PRIVATE_KEY|SECRETS?|TOKEN|PASSWORD|PASS|BEARER|CREDENTIALS?)_(?!(?:\w+_)?(?:ID|NAME|REPO|AT)$)|^(?!.*PUBLIC).*_(?:KEY|PAT|JWT)$/;
+
+/** One word with a letter and a digit that is not a path or a URL. */
+const ENV_SECRET_VALUE_RE = /^(?=.*[a-z])(?=.*\d)(?!\/|[a-z][\w+.-]*:\/\/)\S+$/i;
 
 /** Keys that match the sensitive suffix heuristic but are actually safe URLs/configs. */
 const NON_SECRET_EXCEPTIONS = new Set<string>([
@@ -1121,11 +1140,13 @@ let volatileGeneration = 0;
 /** Key names marked secret at runtime (swarm_config rows with isSecret=1). */
 const registeredSensitiveKeys = new Set<string>();
 
-/** Fingerprint current env so we can invalidate cache cheaply when it changes. */
+/**
+ * Fingerprint current env so we can invalidate cache cheaply when it changes.
+ * It covers every key, because `envSecrets` can find a secret under any name.
+ */
 function snapshotEnv(): string {
   const parts: string[] = [];
   for (const key of Object.keys(process.env).sort()) {
-    if (!isSensitiveKey(key)) continue;
     const v = process.env[key];
     if (!v) continue;
     parts.push(`${key}=${v.length}`);
@@ -1180,15 +1201,30 @@ function credentialCandidates(value: string): string[] {
   return [...candidates];
 }
 
+/**
+ * The credentials one env var holds: its value when the name marks it secret,
+ * otherwise the password of a URL value (`FOO_DATABASE_URL`), so the host stays
+ * readable. A caller drops candidates shorter than MIN_VALUE_LENGTH.
+ */
+function envSecrets(key: string, value: string): string[] {
+  if (
+    isSensitiveKey(key) ||
+    (ENV_SECRET_NAME_RE.test(normalizeKey(key)) && ENV_SECRET_VALUE_RE.test(value.trim()))
+  ) {
+    return credentialCandidates(value);
+  }
+  const password = value.includes("://") && URL.canParse(value) ? new URL(value).password : "";
+  return password ? [password] : [];
+}
+
 function buildCache(): ScrubCache {
   const entries: EnvValueEntry[] = [];
   const seen = new Set<string>();
 
   for (const [key, rawValue] of Object.entries(process.env)) {
     if (!rawValue) continue;
-    if (!isSensitiveKey(key)) continue;
 
-    for (const candidate of credentialCandidates(rawValue)) {
+    for (const candidate of envSecrets(key, rawValue)) {
       if (candidate.length < MIN_VALUE_LENGTH) continue;
       for (const form of escapedForms(candidate)) {
         if (seen.has(form)) continue;
@@ -1785,8 +1821,8 @@ export function registerVolatileSecret(value: string, name: string): void {
  */
 export function registerEnvSecrets(env: Record<string, string | undefined>): void {
   for (const [key, value] of Object.entries(env)) {
-    if (!value || !isSensitiveKey(key)) continue;
-    for (const candidate of credentialCandidates(value)) registerVolatileSecret(candidate, key);
+    if (!value) continue;
+    for (const candidate of envSecrets(key, value)) registerVolatileSecret(candidate, key);
   }
 }
 
