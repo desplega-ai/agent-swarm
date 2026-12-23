@@ -483,6 +483,7 @@ export async function reapPoolRuntimes(
   // Until an image change settles, the idle timeout must not stop the runtime that still serves.
   const outdated = runtimes.filter((r) => isOutdated(pool, r));
   for (const runtime of outdated) remaining.set(runtime.agentId, 0);
+  let stoppedReplaced = false;
   // Outdated runtimes go last: whether one can stop depends on what the sweep finds on the others.
   for (const candidate of [...runtimes.filter((r) => !outdated.includes(r)), ...outdated]) {
     try {
@@ -607,6 +608,13 @@ export async function reapPoolRuntimes(
           if (!runtime.draining) {
             await repo().setRuntimeDraining(runtime.id, true);
           } else {
+            // The agents of a limited pool share its one spare place. Two old runtimes that stop
+            // together would leave it a runtime short until the next replacement boots.
+            if (replaced && pool.maxRuntimes !== null && !rotations.has(runtime.id)) {
+              const live = await listRuntimeInstancesForPool(pool.id);
+              if (stoppedReplaced || live.some((r) => r.status === "provisioning")) return;
+              stoppedReplaced = true;
+            }
             await terminateRuntime(
               runtime,
               controller,

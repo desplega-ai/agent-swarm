@@ -1338,6 +1338,31 @@ test.each([
   expect(fake.requests).toHaveLength(size * 2);
 });
 
+test("old runtimes of two agents that drain together stop one by one in a pool at its limit", async () => {
+  const { pool, agent } = await setup({ image: "a", minRuntimes: 1, maxRuntimes: 3 });
+  const agents = [agent, await createPoolAgent(pool.id, { name: "extra", maxTasks: 4 })];
+  const register = async () => {
+    for (const runtime of await liveRuntimes(pool.id))
+      if (runtime.status === "provisioning") await activate(runtime.id, runtime.agentId);
+  };
+  await reconcileOnce();
+  await register();
+  const changed = await updateRuntimePool(pool.id, { image: "b", minRuntimes: 2 });
+  const controller = await getControllerCommands(controllerId);
+  for (const a of agents)
+    await provisionRuntime(changed, a, controller, await ensureRuntimeOwnerId());
+  await register();
+  await getDbClient().run("UPDATE runtime_instances SET draining = 1 WHERE image = 'a'");
+  for (let i = 0; i < 8; i++) {
+    await reconcileOnce();
+    const active = (await liveRuntimes(pool.id)).filter((r) => r.status === "active");
+    expect(active.length).toBeGreaterThanOrEqual(3);
+    // A replacement registers one sweep after its start.
+    if (i % 2) await register();
+  }
+  expect(await imagesOf(pool.id)).toEqual(["b", "b", "b"]);
+});
+
 test("one broken image is tried for one agent of a pool at a time", async () => {
   const { pool } = await setup({ image: "a", minRuntimes: 1 });
   for (let i = 0; i < 3; i++) await createPoolAgent(pool.id, { name: `extra-${i}`, maxTasks: 1 });

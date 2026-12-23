@@ -671,6 +671,7 @@ An idle lifecycle with no `idleMinutes` keeps runtimes indefinitely.
 An idle timeout first drains the runtime. The next reconcile terminates it if it remains idle above its warm floor.
 `runtime_instances.image` holds the pool image a runtime was started from. When it differs from the pool's image, an always-on pool (`lifecycle: "idle"` with a warm floor or without `idleMinutes`) replaces the runtime.
 The supervisor starts one replacement per pool at a time, up to one runtime above `maxRuntimes`. The old runtime drains once a runtime on the new image is live, not draining, and has not reported missing credentials.
+A pool with `maxRuntimes` stops one drained old runtime per sweep, and none while a runtime of the pool is provisioning: its agents share the one spare place.
 A replacement that boots from an image the pool has left again is terminated. The idle timeout pauses for an agent until its image change settles.
 Failed replacements use provision backoff and the circuit breaker, also without pending work, and fail no task while an old runtime is live.
 Runtimes with a NULL `image` (started before the column existed) or with a workspace slot stay as they are.

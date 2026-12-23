@@ -2391,7 +2391,10 @@
     "external_handle": {
       "exempt": "provider handle must round trip byte exact"
     },
-    "provision_error": "scrubbed"
+    "provision_error": "scrubbed",
+    "image": {
+      "exempt": "provider image reference"
+    }
   },
   "scheduled_tasks": {
     "id": {

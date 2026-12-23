@@ -286,6 +286,7 @@ Save a new `image` on the pool to move it. What happens next depends on the pool
   replace their runtimes. For each agent, the supervisor starts a runtime from the new image
   first. After it registers, the old runtime stops taking work, finishes its running tasks, and
   stops. An agent with several runtimes gives up one old runtime at a time.
+  A pool with `maxRuntimes` also stops them one at a time, while none of its runtimes is starting.
 - **Other pools** use the new image from the next start. Their running runtimes end as usual.
 
 During the change the pool can run one runtime above `maxRuntimes`. Leave room for it on the host
