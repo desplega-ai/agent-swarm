@@ -439,9 +439,6 @@ async function paletteEntry(page: Page): Promise<Locator> {
   return palette.getByRole("option", { name: /^Giveaway/ });
 }
 
-// The flag is one global row of the worker's API, so these tests run in order.
-test.describe.configure({ mode: "serial" });
-
 test("the marketplace shows by default from API 2.23.0, and an older API needs the flag", async ({
   page,
   api,
