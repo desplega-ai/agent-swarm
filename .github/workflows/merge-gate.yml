@@ -13,6 +13,8 @@ on:
 # A new push to a PR cancels that PR's superseded gate run. merge_group runs are
 # never cancelled: each queue entry has its own gh-readonly-queue ref, and
 # cancelling one would drop the PR from the queue.
+# The new run starts when every job of the cancelled one has stopped. A job with `if: always()`
+# ignores the cancel: it waits for a runner and runs to its end. Use `!cancelled()` instead.
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -853,7 +855,7 @@ jobs:
     name: E2E Contract
     needs: [detect-changes, e2e-contract-shard]
     # Runs after a failed shard too, so the summary names what failed.
-    if: always() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true')
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -999,7 +1001,7 @@ jobs:
   e2e-postgres:
     name: E2E Contract on Postgres
     needs: [detect-changes, e2e-postgres-shard]
-    if: always() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true')
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1122,7 +1124,7 @@ jobs:
   e2e-tracker-report:
     name: E2E Tracker Report
     needs: [e2e-contract-shard, e2e-contract]
-    if: always() && needs.e2e-contract.result != 'skipped' && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ !cancelled() && needs.e2e-contract.result != 'skipped' && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1199,7 +1201,7 @@ jobs:
   e2e-coverage-comment:
     name: E2E Coverage Comment
     needs: e2e-contract
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.e2e-contract.result != 'skipped'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.e2e-contract.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -1858,7 +1860,7 @@ jobs:
   ui-e2e-report:
     name: UI E2E Report
     needs: ui-e2e
-    if: always() && needs.ui-e2e.result != 'skipped'
+    if: ${{ !cancelled() && needs.ui-e2e.result != 'skipped' }}
     permissions:
       contents: read
       pull-requests: write
@@ -2140,7 +2142,7 @@ jobs:
   gate:
     name: Merge Gate
     needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, operator-skill, migration-conflict-check, scenario-order-check, secret-scan]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.
     permissions:
