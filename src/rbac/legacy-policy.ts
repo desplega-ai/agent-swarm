@@ -414,6 +414,7 @@ export const LEGACY_POLICY = {
   "script.api.update": leadOnly,
   "script.api.rotate": leadOnly,
   "script.api.delete": leadOnly,
+  "link.remove.any": leadOrResourceOwner,
   "schedule.deferral.update.any": leadOrResourceOwner,
   // A schedule fires as its creator, so only the creator or a lead picks what it runs.
   "schedule.target.update.any": leadOrResourceOwner,

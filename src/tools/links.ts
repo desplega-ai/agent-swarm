@@ -253,7 +253,7 @@ export function registerLinkTools(server: McpServer) {
       description:
         "Remove a link that you added with link-add; a lead can remove any link added by hand. Links that the swarm writes itself stay.",
       annotations: { destructiveHint: true, idempotentHint: true },
-      rbac: { permission: "app.use" },
+      rbac: { permission: "link.remove.any" },
       inputSchema: z.object({
         id: z.string().min(1).describe("Link id from link-list or link-add."),
       }),
@@ -267,7 +267,13 @@ export function registerLinkTools(server: McpServer) {
         if (!row.writer.startsWith("agent:")) {
           return toolErr("The swarm wrote this link from what a task did, so it stays.");
         }
-        if (row.writer !== `agent:${agent.id}` && !agent.isLead) {
+        const decision = can({
+          principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead },
+          verb: "link.remove.any",
+          resource: { kind: "owned", ownerAgentId: row.writer.slice("agent:".length) },
+          source: "mcp",
+        });
+        if (!decision.allow) {
           return toolErr("Another agent added this link. Only that agent or a lead can remove it.");
         }
         return toolOk("Link removed.", { data: { removed: await links.deleteLink(id) } });

@@ -190,6 +190,7 @@ export const PERMISSION_AREA_MAP = {
   "credential-binding.manage": { excluded: "no effect for a user" },
   "checklist.write.agent": { excluded: "no effect for a user" },
   "skill.promote.swarm": { excluded: "no effect for a user" },
+  "link.remove.any": { excluded: "no effect for a user" },
   "schedule.deferral.update.any": { excluded: "no effect for a user" },
   "schedule.target.update.any": { excluded: "no effect for a user" },
   "task.parent.attach": { excluded: "no effect for a user" },
