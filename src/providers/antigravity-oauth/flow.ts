@@ -1,13 +1,13 @@
 /**
- * Antigravity Google OAuth flows (CLI-backed via `agy acp --login` and
+ * Antigravity Google OAuth flows (CLI-backed and
  * direct Google OAuth2 PKCE HTTP flow).
  *
  * Security invariants:
  * - Zero hardcoded Google OAuth client secrets in source code.
- * - By default, spawns the official `agy acp --login` binary inside an isolated
+ * - Spawns the official `agy` binary inside an isolated
  *   temp `$HOME` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so `agy` performs
  *   the OAuth exchange with its own built-in client and writes
- *   `antigravity-oauth-token`.
+ *   a legacy or unified token file.
  * - When `ANTIGRAVITY_OAUTH_CLIENT_SECRET` (or a loopback
  *   `ANTIGRAVITY_OAUTH_BASE_URL` for tests / Vercel `emulate`) is configured,
  *   supports a direct HTTP PKCE exchange with no `agy` binary required on the
@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   detachedProcessGroup,
   registerProcessGroup,
@@ -50,7 +51,7 @@ const AUTH_URL_STARTUP_TIMEOUT_MS = 15_000;
 const CLI_COMPLETE_TIMEOUT_MS = 30_000;
 
 /**
- * Env vars safe to pass from the API server (or CLI host) to `agy acp --login`.
+ * Env vars safe to pass from the API server or CLI host to `agy` sign-in.
  * Never inherit the full parent `process.env` so API secrets (DB URLs,
  * encryption keys, webhook secrets, OAuth client secrets) stay isolated.
  */
@@ -141,7 +142,7 @@ export function parseAntigravityAuthorizationInput(input: string): {
   return { code: value };
 }
 
-/** Extract the Google OAuth authorization URL printed by `agy acp --login`. */
+/** Extract the Google OAuth authorization URL printed by `agy`. */
 export function extractAntigravityAuthUrl(text: string): string | null {
   const match = text.match(/https:\/\/accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth\?[^\s"'<>]+/);
   if (match) return match[0].replace(/[).,;]+$/, "");
@@ -305,6 +306,55 @@ export async function exchangeDirectGoogleAuthCode(params: {
   };
 }
 
+const AGY_OUTPUT_LIMIT = 16_384;
+const AT_SIGN = String.raw`(?:@|%(?:25)*40|\\u0040)`;
+const HAS_AT_SIGN = new RegExp(AT_SIGN, "i");
+const STARTS_WITH_AT_SIGN = new RegExp(`^${AT_SIGN}`, "i");
+const ENDS_WITH_AT_SIGN = new RegExp(`${AT_SIGN}$`, "i");
+
+/**
+ * Remove account emails from `agy` output, also when the output wraps them.
+ *
+ * A wrapped address looks the same as an address next to another word. So this
+ * does not match the address itself: words that only a line break separates
+ * count as one word, and a word with an at sign goes away as a whole. That can
+ * hide a harmless word at a line edge, but never leaves a part of the address.
+ */
+function redactAccountEmails(output: string): string {
+  const text = stripVTControlCharacters(output)
+    // Invisible characters. The line breaks and tabs stay.
+    .replace(/\uFEFF|(?![\s\u0085])[\p{Cc}\p{Cf}]/gu, "")
+    // Box borders around a wrapped line.
+    .replace(/[\u2500-\u257F]/g, " ")
+    .replace(/\s*[\r\n\v\f\u0085\u2028\u2029][\s\u0085]*/g, "\n")
+    .trim()
+    .replace(/Select\s+a\s+plan\s+for\s[^:]*:?/gi, "Select a plan for [REDACTED:account]: ");
+  const words = text.split(/[^\S\n]+/);
+  // A full buffer can start in the middle of an address.
+  if (output.length >= AGY_OUTPUT_LIMIT) words[0] = "";
+  const joined = words.map((word) => word.replaceAll("\n", ""));
+  return words
+    .map((word, i) =>
+      HAS_AT_SIGN.test(joined[i] ?? "") ||
+      ENDS_WITH_AT_SIGN.test(joined[i - 1] ?? "") ||
+      STARTS_WITH_AT_SIGN.test(joined[i + 1] ?? "")
+        ? "[REDACTED:account]"
+        : word,
+    )
+    .join(" ")
+    .trim();
+}
+
+/** The end of the `agy` output for an error text, without secrets or account names. */
+function cliErrorSnippet(captured: { stdout: string; stderr: string }): string {
+  // Redact each stream alone: the other stream can write in the middle of an address.
+  const text = [captured.stdout, captured.stderr]
+    .map(redactAccountEmails)
+    .filter(Boolean)
+    .join("\n");
+  return scrubSecrets(text).slice(-400);
+}
+
 export interface AgyCliOAuthSession {
   readonly authorizationUrl: string;
   /** True when the CLI waits for a pasted authorization code or redirect URL on stdin. */
@@ -313,12 +363,14 @@ export interface AgyCliOAuthSession {
   complete(codeOrUrl: string): Promise<AntigravityOAuthCredentials>;
   /** Wait for local browser callback completion (when started with `remote: false`). */
   waitForCompletion(timeoutMs?: number): Promise<AntigravityOAuthCredentials>;
-  /** Cancel the running `agy acp --login` process and delete the temp HOME. */
+  /** Submit the code, or the plan number after a plan prompt. */
+  advance(input: string | number): Promise<AntigravityOAuthCredentials | { plans: string[] }>;
+  /** Cancel the running `agy` process and delete the temp HOME. */
   cancel(): Promise<void>;
 }
 
 /**
- * Spawn `agy acp --login` inside an isolated temp `$HOME` with
+ * Spawn `agy` sign-in inside an isolated temp `$HOME` with
  * `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, capture the printed Google OAuth URL,
  * and return a handle to complete or cancel the login.
  */
@@ -326,6 +378,7 @@ export async function startAgyCliOAuthSession(
   opts: {
     binary?: string;
     remote?: boolean;
+    unified?: boolean;
     env?: Record<string, string | undefined>;
     startupTimeoutMs?: number;
   } = {},
@@ -354,8 +407,9 @@ export async function startAgyCliOAuthSession(
     spawnEnv.SSH_CONNECTION = baseEnv.SSH_CONNECTION || "agent-swarm 1 2 3";
   }
 
+  const args = opts.unified ? ["login", "--no-browser"] : ["acp", "--login"];
   const proc = registerProcessGroup(
-    Bun.spawn([binary, "acp", "--login"], {
+    Bun.spawn([binary, ...args], {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -364,8 +418,12 @@ export async function startAgyCliOAuthSession(
     }),
   );
 
-  let closed = false;
-  let capturedOutput = "";
+  let cleanupPromise: Promise<void> | undefined;
+  const captured = { stdout: "", stderr: "" };
+  let resolvePlans: ((plans: string[]) => void) | undefined;
+  const planPrompt = new Promise<string[]>((resolve) => {
+    resolvePlans = resolve;
+  });
   let resolveUrl: ((url: string) => void) | null = null;
   let rejectUrl: ((err: Error) => void) | null = null;
 
@@ -374,19 +432,20 @@ export async function startAgyCliOAuthSession(
     rejectUrl = reject;
   });
 
-  const cleanup = async () => {
-    if (closed) return;
-    closed = true;
-    try {
-      await terminateProcessGroup(proc.pid);
-    } catch {
+  const cleanup = () => {
+    cleanupPromise ??= (async () => {
       try {
-        proc.kill("SIGKILL");
+        await terminateProcessGroup(proc.pid);
       } catch {
-        // already exited
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // already exited
+        }
       }
-    }
-    await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+    })();
+    return cleanupPromise;
   };
 
   const tryExtractUrl = (text: string) => {
@@ -400,7 +459,24 @@ export async function startAgyCliOAuthSession(
     }
   };
 
-  const readStream = async (stream: ReadableStream<Uint8Array> | null) => {
+  const tryExtractPlans = (output: string) => {
+    if (!opts.unified || !resolvePlans) return;
+    const menu = output.match(
+      /(?:^|\n)Select a plan for [^\n]+:\r?\n([\s\S]*?)Enter plan number \(1-(\d+), or q to cancel\):/,
+    );
+    if (!menu?.[1]) return;
+    const plans = [...menu[1].matchAll(/^\s*(\d+)\. ([^\r\n]+)\r?$/gm)];
+    if (
+      plans.length !== Number(menu[2]) ||
+      plans.some((plan, index) => Number(plan[1]) !== index + 1)
+    )
+      return;
+    resolvePlans(plans.map((plan) => redactAccountEmails(plan[2] ?? "")));
+    resolvePlans = undefined;
+  };
+
+  const readStream = async (name: "stdout" | "stderr") => {
+    const stream = proc[name];
     if (!stream) return;
     const reader = stream.getReader();
     const decoder = new TextDecoder();
@@ -410,7 +486,8 @@ export async function startAgyCliOAuthSession(
         const { done, value } = await reader.read();
         if (done) break;
         const text = decoder.decode(value, { stream: true });
-        capturedOutput += text;
+        captured[name] = (captured[name] + text).slice(-AGY_OUTPUT_LIMIT);
+        tryExtractPlans(captured[name]);
         lineBuffer += text;
         let idx = lineBuffer.indexOf("\n");
         while (idx !== -1) {
@@ -422,7 +499,7 @@ export async function startAgyCliOAuthSession(
       }
       const tail = decoder.decode();
       if (tail) {
-        capturedOutput += tail;
+        captured[name] += tail;
         lineBuffer += tail;
       }
       if (lineBuffer.trim()) {
@@ -433,8 +510,8 @@ export async function startAgyCliOAuthSession(
     }
   };
 
-  const stdoutDone = readStream(proc.stdout);
-  const stderrDone = readStream(proc.stderr);
+  const stdoutDone = readStream("stdout");
+  const stderrDone = readStream("stderr");
 
   const exitPromise = proc.exited.then(async (code) => {
     await Promise.allSettled([stdoutDone, stderrDone]);
@@ -442,7 +519,7 @@ export async function startAgyCliOAuthSession(
       const cb = rejectUrl;
       resolveUrl = null;
       rejectUrl = null;
-      const snippet = scrubSecrets(capturedOutput.trim()).slice(-400);
+      const snippet = cliErrorSnippet(captured);
       cb(
         new Error(`Antigravity login exited early (code ${code})${snippet ? `: ${snippet}` : ""}`),
       );
@@ -483,7 +560,7 @@ export async function startAgyCliOAuthSession(
         }),
       ]);
       if (code !== 0) {
-        const snippet = scrubSecrets(capturedOutput.trim()).slice(-400);
+        const snippet = cliErrorSnippet(captured);
         throw new Error(`Antigravity login failed (exit ${code})${snippet ? `: ${snippet}` : ""}`);
       }
       const creds = await readAntigravityTokenFile(tempHome);
@@ -497,23 +574,51 @@ export async function startAgyCliOAuthSession(
     }
   };
 
+  const sendLine = async (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) {
+      throw new Error("Enter one authorization code, callback URL, or plan number.");
+    }
+    proc.stdin.write(`${trimmed}\n`);
+    await proc.stdin.flush();
+  };
+
   return {
     authorizationUrl,
     requiresCodePaste: remote || !isLoopbackOAuthRedirect(authorizationUrl),
     async complete(codeOrUrl: string): Promise<AntigravityOAuthCredentials> {
       try {
-        const trimmed = codeOrUrl.trim();
-        if (!trimmed) {
-          throw new Error("Authorization code or redirect URL is required.");
-        }
-        // `agy acp --login` accepts either the raw code or full redirect URL on stdin.
-        proc.stdin.write(`${trimmed}\n`);
-        await proc.stdin.flush();
+        await sendLine(codeOrUrl);
         proc.stdin.end();
         return await finishAndReadToken(CLI_COMPLETE_TIMEOUT_MS);
       } catch (err) {
         await cleanup();
         throw err;
+      }
+    },
+    async advance(input) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await sendLine(String(input));
+        if (typeof input === "number") return await finishAndReadToken(CLI_COMPLETE_TIMEOUT_MS);
+        const next = await Promise.race([
+          exitPromise,
+          planPrompt,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("Timed out waiting for Antigravity sign-in.")),
+              CLI_COMPLETE_TIMEOUT_MS,
+            );
+          }),
+        ]);
+        return Array.isArray(next)
+          ? { plans: next }
+          : await finishAndReadToken(CLI_COMPLETE_TIMEOUT_MS);
+      } catch (error) {
+        await cleanup();
+        throw error;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     },
     async waitForCompletion(timeoutMs = 300_000): Promise<AntigravityOAuthCredentials> {

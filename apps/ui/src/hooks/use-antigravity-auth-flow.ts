@@ -9,6 +9,12 @@ export type AntigravityFlow =
   | { phase: "idle" }
   | { phase: "starting" }
   | { phase: "awaiting_code"; flow: AntigravityAuthStartResponse }
+  | {
+      phase: "awaiting_plan";
+      flow: AntigravityAuthStartResponse;
+      plans: string[];
+      submitting?: boolean;
+    }
   | { phase: "completing"; flow: AntigravityAuthStartResponse }
   | { phase: "complete"; slot?: number; email?: string | null }
   | { phase: "error"; error: string };
@@ -68,14 +74,26 @@ export function useAntigravityAuthFlow(onComplete?: () => void) {
     }
   }
 
-  async function complete(code: string): Promise<boolean> {
-    if (flow.phase !== "awaiting_code") return false;
+  async function complete(input: string | number): Promise<boolean> {
+    const choosing = flow.phase === "awaiting_plan";
+    if (
+      choosing
+        ? flow.submitting || typeof input !== "number"
+        : flow.phase !== "awaiting_code" || typeof input !== "string" || !input.trim()
+    ) {
+      return false;
+    }
+    if (flow.phase !== "awaiting_code" && flow.phase !== "awaiting_plan") return false;
     const current = flow.flow;
-    const trimmed = code.trim();
-    if (!trimmed) return false;
-    setFlow({ phase: "completing", flow: current });
+    const seq = startSeqRef.current;
+    setFlow(choosing ? { ...flow, submitting: true } : { phase: "completing", flow: current });
     try {
-      const result = await api.completeAntigravityAuth(current.flowId, trimmed);
+      const result = await api.completeAntigravityAuth(current.flowId, input);
+      if (!mountedRef.current || startSeqRef.current !== seq) return false;
+      if (result.status === "select_plan" && result.plans?.length) {
+        setFlow({ phase: "awaiting_plan", flow: current, plans: result.plans });
+        return true;
+      }
       activeFlowIdRef.current = null;
       if (result.status === "complete") {
         setFlow({ phase: "complete", slot: result.slot, email: result.email });
@@ -88,6 +106,8 @@ export function useAntigravityAuthFlow(onComplete?: () => void) {
       setFlow({ phase: "error", error: result.error || "Antigravity sign-in failed." });
       return false;
     } catch (err) {
+      if (!mountedRef.current || startSeqRef.current !== seq) return false;
+      void api.cancelAntigravityAuth(current.flowId);
       activeFlowIdRef.current = null;
       setFlow({
         phase: "error",

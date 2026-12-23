@@ -102,7 +102,10 @@ export function checkAntigravityCredentials(
   }
   const home = opts.homeDir ?? env.HOME;
   const checkExists = opts.fs?.existsSync ?? existsSync;
-  if (home && checkExists(antigravityTokenFilePath(home))) {
+  if (
+    home &&
+    [false, true].some((unified) => checkExists(antigravityTokenFilePath(home, unified)))
+  ) {
     return { ready: true, missing: [], satisfiedBy: "file" };
   }
   return {
@@ -1072,7 +1075,17 @@ export class AntigravityAdapter implements ProviderAdapter {
 
       if (oauthCreds) {
         registerAntigravityCredentialSecrets(oauthCreds);
-        await materializeAntigravityTokenFile(sessionHome, oauthCreds);
+        const tokenPath = await materializeAntigravityTokenFile(sessionHome, oauthCreds);
+        if (oauthCreds.auth_method === "gcp") {
+          const gcp = {
+            project: oauthCreds.gcp?.project ?? oauthCreds.project_id,
+            location: oauthCreds.gcp?.location ?? oauthCreds.region ?? oauthCreds.location,
+          };
+          await Bun.write(
+            join(dirname(tokenPath), "settings.json"),
+            `${JSON.stringify({ gcp }, null, 2)}\n`,
+          );
+        }
       } else if (geminiApiKey) {
         registerVolatileSecret(geminiApiKey, "GEMINI_API_KEY");
         const cliDir = join(sessionHome, ".gemini", "antigravity-cli");
