@@ -139,7 +139,7 @@ test.describe("connection switch @local", () => {
     // A: a hidden page lands on Sessions.
     await page.goto("/workflows");
     await expect(page).toHaveURL(/\/sessions$/, { timeout: POLL_TIMEOUT });
-    await expect(productLinks(nav)).toHaveText([/^Sessions$/, /^Settings$/]);
+    await expect(productLinks(nav)).toHaveText([/^Giveaway/, /^Sessions$/, /^Settings$/]);
     // The Sessions view mounts after its lazy chunk and only then folds the sidebar to
     // its icon rail. A switcher click before the fold waits forever on a hidden button.
     await expect(nav).toHaveAttribute("data-state", "collapsed");
