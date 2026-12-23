@@ -264,9 +264,10 @@ export interface ExtensionsRepository {
   findByName(name: string): Promise<ExtensionRow | null>;
   /**
    * Take the one-time setup task of an enabled installation. True for one caller only. Call it
-   * in the transaction that creates the task and calls `setSetupTaskId`.
+   * in the transaction that creates the task and calls `setSetupTaskId`. `replaces` is the
+   * setup task the row holds now: null for the first one.
    */
-  claimSetupTask(id: string): Promise<boolean>;
+  claimSetupTask(id: string, replaces: string | null): Promise<boolean>;
   setSetupTaskId(id: string, taskId: string): Promise<void>;
   /** Compare-and-set of the setup script state. True for one caller only. */
   swapSetupScript(id: string, from: string | null, to: string | null): Promise<boolean>;
@@ -435,10 +436,11 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     return this.db.get<ExtensionRow>(sql`SELECT * FROM extensions WHERE name = ${name}`);
   }
 
-  async claimSetupTask(id: string): Promise<boolean> {
+  async claimSetupTask(id: string, replaces: string | null): Promise<boolean> {
     const row = await this.db.get<{ id: string }>(sql`
       UPDATE extensions SET "setupTaskId" = ''
-      WHERE id = ${id} AND enabled = ${true} AND "setupTaskId" IS NULL
+      WHERE id = ${id} AND enabled = ${true}
+        AND ${replaces === null ? sql`"setupTaskId" IS NULL` : sql`"setupTaskId" = ${replaces}`}
       RETURNING id`);
     return row !== null;
   }

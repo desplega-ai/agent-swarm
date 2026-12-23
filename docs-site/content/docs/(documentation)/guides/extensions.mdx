@@ -631,11 +631,15 @@ assets:
       args: { product: "{{PRODUCT}}", competitors: "{{COMPETITORS}}" }
 ```
 
-The first time you enable the extension, the Lead gets one task with that prompt. Disable and enable, an upgrade and an API restart do not send it again. The extension needs no hook code and no grant for it.
+The first time you enable the extension, the Lead gets one task with that prompt. Disable and enable, an upgrade and an API restart do not send it again. You can run it again from the extension page when nobody finished it (see below). The extension needs no hook code and no grant for it.
 
 Before you enable it, the extension's page in the dashboard says that it sends instructions to the Lead and shows the full prompt. If a [setup script](#setup-script) runs, the page names it. Read this first, above all for an extension from the registry.
 
-The prompt can tell the Lead to draft values, ask a person with `request-human-input`, and then save them with `update-schedule` (`params` and `enabled: true`). The schedule stays managed by the extension. The approval request waits on the dashboard. No chat message is sent for it.
+The prompt can tell the Lead to draft values, ask a person with `request-human-input`, and then save them with `update-schedule` (`params` and `enabled: true`). The schedule stays managed by the extension.
+
+If you enabled the extension with your own user token, the approval request sends you a Slack DM with the link (Telegram if you have no linked Slack account). The task gets none of your rights. With an API key, an agent, or no linked chat account, no message is sent. In every case the request is on the extension page and the dashboard. It is cancelled after 7 days without an answer, unless it sets its own timeout.
+
+The extension page shows the setup script, the setup task and its approval request. **Run setup again** appears when the script failed, the approval was cancelled or timed out, or the task failed or was cancelled. It needs the right to enable the extension. A failed script runs again, and the Lead gets the task after it succeeds. Else the Lead gets a new task. A running script cannot be started again. A rejected approval does not offer it: your answer reached the Lead.
 
 The task has no requester. If it cannot be created (for example, no Lead is registered), the enable still succeeds and the extension's run log shows a `lifecycle.setup-task` error. Enable the extension again to retry.
 

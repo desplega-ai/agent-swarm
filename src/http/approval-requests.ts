@@ -33,6 +33,7 @@ import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
+import { setupApprovalNotifications } from "../extensions/setup-task";
 import { can, isRbacEnabled, type RbacPrincipal } from "../rbac";
 import type { User } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
@@ -1043,8 +1044,11 @@ export async function handleApprovalRequests(
 
     // Fire-and-forget: Slack must not delay or fail the 201. Workflow HITL
     // requests are created by the executor directly, so they never post here.
-    const notifications = parsed.body.notifications;
-    if (notifications?.length && request.status === "pending") {
+    const notifications = [
+      ...(parsed.body.notifications ?? []),
+      ...(await setupApprovalNotifications(parsed.body.sourceTaskId, callerAgentId)),
+    ];
+    if (notifications.length && request.status === "pending") {
       dispatchApprovalNotifications({
         requestId: request.id,
         title: request.title,

@@ -754,6 +754,10 @@ export interface WorkflowsRepository {
   listPendingApprovalsForTasks(
     taskIds: readonly string[],
   ): Promise<{ id: string; status: "pending"; sourceTaskId: string; title: string }[]>;
+  /** Every request of the tasks, in any status, oldest first. */
+  listApprovalsForTasks(
+    taskIds: readonly string[],
+  ): Promise<{ id: string; status: string; title: string }[]>;
   /** Cancelled requests of the runs that have notification channels, in insertion order. */
   listCancelledNotifiedApprovals(
     runIds: readonly string[],
@@ -1738,6 +1742,15 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     }>(sql`
       SELECT id, status, "sourceTaskId", title FROM approval_requests
        WHERE "sourceTaskId" IN (${sqlList(taskIds)}) AND status = 'pending'
+       ORDER BY "createdAt", id`);
+  }
+
+  listApprovalsForTasks(
+    taskIds: readonly string[],
+  ): Promise<{ id: string; status: string; title: string }[]> {
+    return this.db.query<{ id: string; status: string; title: string }>(sql`
+      SELECT id, status, title FROM approval_requests
+       WHERE "sourceTaskId" IN (${sqlList(taskIds)})
        ORDER BY "createdAt", id`);
   }
 

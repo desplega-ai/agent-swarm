@@ -63,6 +63,7 @@ import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
 import { SetupNote } from "@/pages/marketplace/setup-note";
 import { GrantsMissingDialog, RuntimeAccessCard } from "./extension-runtime-access";
+import { ExtensionSetupCard } from "./extension-setup-card";
 
 /** Status to badge variant. `error` and `auto-disabled` both need attention. */
 export function statusBadgeVariant(
@@ -760,6 +761,10 @@ export function ExtensionDetail({
       )}
 
       {extension.enabled ? null : <SetupNote setup={bundle.setup} onRetry={() => void refetch()} />}
+
+      {bundle.setupState && (
+        <ExtensionSetupCard extension={extension} setupState={bundle.setupState} />
+      )}
 
       {bundle.runtimeOperations && (
         <RuntimeAccessCard
