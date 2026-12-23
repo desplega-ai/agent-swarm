@@ -77,8 +77,9 @@ export function linksContract(engine: ContractEngine): void {
         "works",
       ]);
       expect(await repo.listLinksFrom("task", "t2")).toHaveLength(1);
-      expect(await repo.hasLinkTo("pull-request", "y")).toBe(true);
-      expect(await repo.hasLinkTo("pull-request", "x")).toBe(false);
+      expect(await repo.hasTaskLinkTo("pull-request", "y")).toBe(false);
+      expect(await repo.hasTaskLinkTo("pull-request", "github|acme/app#1")).toBe(true);
+      expect(await repo.hasTaskLinkTo("pull-request", "x")).toBe(false);
     });
 
     test("a link by hand: its author, its edge, both directions, and its removal", async () => {
@@ -99,12 +100,14 @@ export function linksContract(engine: ContractEngine): void {
       expect(hand).toMatchObject({ writer: "agent:x", created_by: "u1", updated_by: "u1" });
       expect(await repo.findEdge(hand!)).toEqual(hand);
       const of = async (relation?: string, limit = 10) =>
-        (await repo.listLinksOf("pull-request", "github|acme/app#1", relation, limit)).map(
+        (await repo.listLinksOf("a1", "pull-request", "github|acme/app#1", relation, limit)).map(
           (row) => row.id,
         );
       expect(await of()).toEqual(["hand", "rule"]);
       expect(await of("works-on")).toEqual(["rule"]);
       expect(await of(undefined, 1)).toEqual(["hand"]);
+      // A link by hand does not prove what the target is.
+      expect(await repo.hasTaskLinkTo("app-row", "a/b/c")).toBe(false);
       expect(await repo.deleteLink("hand")).toBe(true);
       expect(await repo.deleteLink("hand")).toBe(false);
       expect(await repo.findLink("hand")).toBeNull();

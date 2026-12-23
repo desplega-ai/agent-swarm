@@ -68,6 +68,27 @@ export const linksByHand: Scenario = {
         again.data.created === false && asRecord(again.data.link).id === linkId,
         `the same link by another name: ${again.text}`,
       );
+      for (const same of [
+        { kind: "pull-request", ref: prRef.toUpperCase().replace("GITHUB|", "github|") },
+      ]) {
+        const named = await expectToolOk(mcp, "link-add", {
+          from: acme,
+          relation: "about",
+          to: same,
+        });
+        expect(asRecord(named.data.link).id === linkId, `another name: ${JSON.stringify(same)}`);
+      }
+      const usage = [
+        { kind: "ui-page", ref: "/usage" },
+        { kind: "ui-page", ref: "/usage/" },
+      ];
+      const pages = [];
+      for (const to of usage) {
+        const page = await expectToolOk(mcp, "link-add", { from: acme, relation: "about", to });
+        pages.push(asRecord(page.data.link).id);
+      }
+      expect(pages[0] === pages[1], "one page has one name");
+      await expectToolOk(mcp, "link-remove", { id: pages[0] });
       const stored = ctx.db.get<{ writer: string; toRef: string; toUrl: string }>(
         sql`SELECT writer, "toRef", "toUrl" FROM links WHERE id = ${linkId}`,
       );
@@ -133,8 +154,14 @@ export const linksByHand: Scenario = {
       await refuse(acme, { kind: "issue", ref: "7" }, "Name the issue by its url");
       await refuse(acme, { url: "file:///etc/passwd" }, "not a web address");
       await refuse(acme, { kind: "ui-page", ref: "usage" }, "by its path");
+      await refuse(acme, { kind: "ui-page", ref: `/tasks/${taskId}` }, "That address is a task");
+      await refuse(acme, { kind: "app-row", ref: `${acme.ref}/x` }, "Not found");
+      await refuse(acme, { kind: "app-query", ref: `${crm}/all/x` }, "Not found");
       for (const bad of [
         { from: acme, relation: "is-friend-of", to: { url: pr } },
+        // Facts that only the swarm records: one by hand could fake or replace the real one.
+        { from: { kind: "task", ref: taskId }, relation: "works-on", to: { url: pr } },
+        { from: { kind: "task", ref: taskId }, relation: "made", to: acme },
         { from: acme, relation: "about", to: { kind: "planet", ref: "x" } },
         { from: acme, relation: "about", to: {} },
       ]) {
@@ -161,6 +188,10 @@ export const linksByHand: Scenario = {
       const secretLink = asString(asRecord(about.data.link).id, "memory link id");
       expect((await list(acme)).includes("memory about app-row"), "its owner sees the link");
       expect(!(await list(acme, otherMcp)).includes("memory about app-row"), "others do not");
+      expect(
+        (await list(acme, otherMcp, { limit: 1 })).length === 1,
+        "a hidden link takes no place",
+      );
       await expectToolError(
         otherMcp,
         "link-add",

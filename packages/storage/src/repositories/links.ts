@@ -98,14 +98,19 @@ export class LinksRepository {
     return (await this.db.run(sql`DELETE FROM links WHERE id = ${id}`)).changes > 0;
   }
 
-  /** Edges from or to the object, newest first. */
+  /** Edges from or to the object that the agent may see, newest first: none to a private memory of another agent. */
   listLinksOf(
+    agentId: string,
     kind: string,
     ref: string,
     relation: string | undefined,
     limit: number,
   ): Promise<LinkRow[]> {
-    const only = relation ? sql`AND relation = ${relation}` : sql``;
+    const readable = (end: "from" | "to") => sql`(${sqlIdent(`${end}Kind`)} <> 'memory' OR EXISTS (
+        SELECT 1 FROM agent_memory m WHERE m.id = ${sqlIdent(`${end}Ref`)}
+          AND (m.scope = 'swarm' OR m."agentId" = ${agentId})))`;
+    const only = sql`${relation ? sql`AND relation = ${relation}` : sql``}
+        AND ${readable("from")} AND ${readable("to")}`;
     return this.db.query<LinkRow>(sql`
       SELECT * FROM links WHERE "fromKind" = ${kind} AND "fromRef" = ${ref} ${only}
       UNION
@@ -121,9 +126,11 @@ export class LinksRepository {
     return row !== null;
   }
 
-  async hasLinkTo(kind: string, ref: string): Promise<boolean> {
+  /** Whether the swarm itself linked a task to the object. */
+  async hasTaskLinkTo(kind: string, ref: string): Promise<boolean> {
     const row = await this.db.get(sql`
-      SELECT id FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref} LIMIT 1`);
+      SELECT id FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref} AND "fromKind" = 'task'
+        AND writer NOT LIKE 'agent:%' LIMIT 1`);
     return row !== null;
   }
 

@@ -11,6 +11,7 @@ import { canReadMemory } from "../be/memory/access";
 import { getStorage } from "../be/storage";
 import {
   fileRef,
+  HAND_RELATIONS,
   OBJECT_KINDS,
   type ObjectKind,
   type ObjectRef,
@@ -19,11 +20,12 @@ import {
   vcsObjectRef,
 } from "../links/refs";
 import { can, decide, type RbacCheck } from "../rbac";
+import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import type { VcsProvider } from "../vcs/types";
 import {
   createToolRegistrar,
   type RequestInfo,
-  requestExtension,
   type SwarmToolResult,
   swarmToolOutputSchema,
   toolErr,
@@ -71,12 +73,19 @@ class LinkEndError extends Error {}
 
 type Agent = { id: string; isLead: boolean };
 
-const GITHUB_NUMBER = /^([\w.-]+\/[\w.-]+)#(\d{1,9})$/;
+/** `owner/repo#7` on GitHub, or a stored ref such as `gitlab|https://gitlab.com/group/app#7`. */
+const VCS_NUMBER = /^(?:([a-z-]+)\|)?([^\s#|]+\/[^\s#|]+)#(\d{1,9})$/;
+const isVcsProvider = (name: string): name is VcsProvider =>
+  ["github", "gitlab", "bitbucket", "azure-devops"].includes(name);
 
 /** The one ref of what the caller names, as the automatic links write it. */
 async function refOf(end: End, agentId: string): Promise<ObjectRef> {
   const { kind, ref = "" } = end;
-  const url = end.url ?? (/^https?:\/\//.test(ref) ? ref : undefined);
+  let url = end.url ?? (/^https?:\/\//.test(ref) ? ref : undefined);
+  if (kind === "ui-page" && !url) {
+    if (!ref.startsWith("/")) throw new LinkEndError("Name a ui-page by its path, such as /usage.");
+    url = `${getAppUrl()}${ref}`;
+  }
   if (url) {
     const found = objectRefFromUrl(url);
     if (!found) throw new LinkEndError(`"${url}" is not a web address.`);
@@ -85,17 +94,14 @@ async function refOf(end: End, agentId: string): Promise<ObjectRef> {
     }
     return found;
   }
-  const named = { kind: kind!, ref: scrubSecrets(ref) };
   if (kind === "url") throw new LinkEndError(`"${ref}" is not a web address.`);
   if (kind === "pull-request" || kind === "issue") {
-    const short = GITHUB_NUMBER.exec(ref);
-    if (short) {
-      const [, repo, number] = short;
-      const type = kind === "issue" ? "issue" : "pull";
-      return vcsObjectRef({ provider: "github", repo: repo!, kind: type, number: Number(number) });
+    const [, provider = "github", repo, number] = VCS_NUMBER.exec(ref) ?? [];
+    if (!repo || !number || !isVcsProvider(provider)) {
+      throw new LinkEndError(`Name the ${kind} by its url.`);
     }
-    if (!/^[a-z-]+\|.+#\d+$/.test(ref)) throw new LinkEndError(`Name the ${kind} by its url.`);
-    return named;
+    const type = kind === "issue" ? "issue" : "pull";
+    return vcsObjectRef({ provider, repo, kind: type, number: Number(number) });
   }
   if (kind === "file") {
     const stored = /^agent-fs\|([^/]+)\/([^/]+)\/(.+)$/.exec(ref);
@@ -105,10 +111,7 @@ async function refOf(end: End, agentId: string): Promise<ObjectRef> {
       throw new LinkEndError("No default agent-fs drive is set. Name the file by its url.");
     return file;
   }
-  if (kind === "ui-page" && !ref.startsWith("/")) {
-    throw new LinkEndError("Name a ui-page by its path, such as /usage.");
-  }
-  return named;
+  return { kind: kind!, ref: scrubSecrets(ref) };
 }
 
 /** Whether the swarm stores it and the agent may read it. */
@@ -117,7 +120,8 @@ async function readable(end: ObjectRef, agentId: string): Promise<boolean> {
     return !OUTSIDE.has(end.kind) && getStorage().repos.links.recordExists(end.kind, end.ref);
   }
   if (end.kind === "memory") return mayReadMemory(end.ref, agentId);
-  const [appId = "", name = "", rowId = ""] = end.ref.split("/");
+  const [appId = "", name = "", rowId = "", ...rest] = end.ref.split("/");
+  if (rest.length > 0 || (end.kind === "app-query" && rowId)) return false;
   const app = await getApp(appId);
   if (!app) return false;
   if (end.kind === "app-query") return Object.hasOwn(app.definition.queries ?? {}, name);
@@ -156,16 +160,14 @@ export function registerLinkTools(server: McpServer) {
     {
       title: "Link two things",
       description:
-        "Say how two things in or outside the swarm belong together, for example a customer row `about` a PR, or a page that `uses` an app query. The swarm already links a task to what it makes, changes, attaches, cites and works on; do not repeat those. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing.",
+        "Say how two things in or outside the swarm belong together, for example a customer row `about` a PR, or a page that `uses` an app query. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing.",
       annotations: { destructiveHint: false, idempotentHint: true },
       rbac: { permission: "app.use" },
       inputSchema: z.object({
         from: EndSchema,
         relation: z
-          .enum(RELATION_NAMES)
-          .describe(
-            "Reads from -> to. `about` and `uses` only label. `works-on`, `made` and `changed` put both into one thread of work.",
-          ),
+          .enum(HAND_RELATIONS)
+          .describe("Reads from -> to, for example `customer about PR` or `page uses query`."),
         to: EndSchema,
       }),
       outputSchema: swarmToolOutputSchema({
@@ -231,7 +233,13 @@ export function registerLinkTools(server: McpServer) {
     async ({ of, relation, limit }, info) =>
       asAgent(info, async (agent) => {
         const end = await refOf(of, agent.id);
-        const rows = await getStorage().repos.links.listLinksOf(end.kind, end.ref, relation, limit);
+        const rows = await getStorage().repos.links.listLinksOf(
+          agent.id,
+          end.kind,
+          end.ref,
+          relation,
+          limit,
+        );
         const links = [];
         for (const row of rows) if (await mayList(row, agent)) links.push(toLink(row));
         return toolOk(`${links.length} link(s) of ${label(end)}.`, { data: { links } });
@@ -285,7 +293,7 @@ async function asAgent(
   info: RequestInfo,
   run: (agent: Agent) => Promise<SwarmToolResult>,
 ): Promise<SwarmToolResult> {
-  if (requestExtension(info)) {
+  if (info.callOrigin === "extension") {
     return toolErr("Extensions cannot use links.", { data: { code: "forbidden" } });
   }
   const agent = info.agentId ? await getAgentById(info.agentId) : null;

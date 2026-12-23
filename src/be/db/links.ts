@@ -114,7 +114,7 @@ export async function citationTarget(
   const to = url ? objectRefFromUrl(url) : null;
   // `owner/repo#N` does not say if it is a PR. It is one when a task has a link to that PR.
   if (to?.kind !== "issue" || ref.includes("://")) return to;
-  return (await getStorage().repos.links.hasLinkTo("pull-request", to.ref))
+  return (await getStorage().repos.links.hasTaskLinkTo("pull-request", to.ref))
     ? { ...to, kind: "pull-request", url: undefined }
     : to;
 }

@@ -907,7 +907,7 @@ declare module "swarm-sdk" {
 
     // --- links: how things in and outside the swarm belong together ---
     /** Name each end by `url`, or by `kind` and `ref` (`<appId>/<model>/<rowId>` for an app row). */
-    link_add(args: { from: LinkEnd; relation: LinkRelation; to: LinkEnd }): Promise<unknown>;
+    link_add(args: { from: LinkEnd; relation: "about" | "uses"; to: LinkEnd }): Promise<unknown>;
     link_list(args: { of: LinkEnd; relation?: LinkRelation; limit?: number }): Promise<unknown>;
     link_remove(args: { id: string }): Promise<unknown>;
 

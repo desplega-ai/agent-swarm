@@ -219,7 +219,11 @@ const extension: SwarmExtension = (api) => {
       channelId,
       message: "legacy extension post ${mark}",
     })) as { success?: boolean; status?: number; data?: Record<string, unknown> };
-    return block(JSON.stringify({ success: res?.success, status: res?.status, messageTs: res?.data?.messageTs }));
+    // No extension may use links, also one that acts through its own agent.
+    const links = await ctx.swarm
+      .link_list({ of: { kind: "ui-page", ref: "/usage" } })
+      .then((answer) => JSON.stringify(answer), (error) => String(error));
+    return block(JSON.stringify({ success: res?.success, status: res?.status, messageTs: res?.data?.messageTs, links }));
   });
 };
 
@@ -233,6 +237,8 @@ type Report = {
   message?: unknown;
   code?: unknown;
   threw?: unknown;
+  /** What link-list answered. */
+  links?: unknown;
   channelId?: string;
   ts?: string;
   messageTs?: string;
@@ -1291,6 +1297,10 @@ export const extensionChatOps: Scenario = {
       expect(
         legacyReport.success === true && typeof legacyReport.messageTs === "string",
         `legacy-mode extension slack_post regressed: ${JSON.stringify(legacyReport)}`,
+      );
+      expect(
+        String(legacyReport.links).includes("Extensions cannot use links"),
+        `a legacy extension used link-list: ${legacyReport.links}`,
       );
 
       // ----------------------------------------------------------- 8. Chat SDK Slack: external channel & MPIM guards

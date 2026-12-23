@@ -61,6 +61,12 @@ export const RELATIONS = {
 export type Relation = keyof typeof RELATIONS;
 export const RELATION_NAMES = Object.keys(RELATIONS) as [Relation, ...Relation[]];
 
+/**
+ * What an agent may say by hand. The others are facts that the swarm records itself: a link by
+ * hand could fake one, or take the place of the real one.
+ */
+export const HAND_RELATIONS = ["about", "uses"] as const satisfies readonly Relation[];
+
 /** `url` is set for things outside the swarm: the swarm can build the others from the ref. */
 export type ObjectRef = { kind: ObjectKind; ref: string; url?: string };
 

@@ -467,12 +467,12 @@ Run a built-in action on a swarm task. `swarm:task.cancel` (input `{task, reason
 
 **Link two things**
 
-Say how two things in or outside the swarm belong together, for example a customer row `about` a PR, or a page that `uses` an app query. The swarm already links a task to what it makes, changes, attaches, cites and works on; do not repeat those. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing.
+Say how two things in or outside the swarm belong together, for example a customer row `about` a PR, or a page that `uses` an app query. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `from` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
-| `relation` | `unknown` | Yes | - | Reads from -> to. `about` and `uses` only label. `works-on`, `made` and `changed` put both into one thread of work. |
+| `relation` | `unknown` | Yes | - | Reads from -> to, for example `customer about PR` or `page uses query`. |
 | `to` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
 
 ### link-list

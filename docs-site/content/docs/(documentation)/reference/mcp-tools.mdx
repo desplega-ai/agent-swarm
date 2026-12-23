@@ -275,12 +275,12 @@ Run a built-in action on a swarm task: `swarm:task.cancel` (input `{task, reason
 
 ### link-add
 
-Say how two things in or outside the swarm belong together, for example a customer row `about` a pull request. The swarm already links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing. Scripts call it as `ctx.swarm.link_add`.
+Say how two things in or outside the swarm belong together, for example a customer row `about` a pull request. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing. Scripts call it as `ctx.swarm.link_add`.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `from` | object | Yes | `{url}` for any web or dashboard address, or `{kind, ref}` |
-| `relation` | string | Yes | `about` or `uses` label. `works-on`, `made` and `changed` put both ends into one thread of work. Also `attached`, `cites`, `mentions` |
+| `relation` | string | Yes | `about` or `uses` |
 | `to` | object | Yes | Same shape as `from` |
 
 The `ref` is the id of a record. It is `<appId>/<model>/<rowId>` for `app-row`, `<appId>/<query>` for `app-query`, a drive path for `file`, `owner/repo#N` for a GitHub `pull-request` or `issue`, and a path such as `/usage` for `ui-page`.
