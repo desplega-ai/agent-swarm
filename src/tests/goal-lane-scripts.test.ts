@@ -137,6 +137,10 @@ function fakeSwarm(
         return answer(["id", "status", "resolvedBy"], [["req-1", a.status, a.resolvedBy]]);
       }
       if (/FROM session_costs/i.test(args.sql)) return answer(["usd"], [[p.length]]);
+      if (/^SELECT tags FROM agent_tasks/i.test(args.sql)) {
+        const at = tasks.findIndex((_, i) => taskId(i + 1) === p[0]);
+        return answer(["tags"], at < 0 ? [] : [[tasks[at]!.tags]]);
+      }
       if (opts.tasksDone && /FROM agent_tasks WHERE id IN/i.test(args.sql))
         return answer(
           ["id", "agentId", "status", "finishedAt", "output", "failureReason"],
@@ -657,6 +661,34 @@ describe("goal-tick resumes an rpi dispatch cut between phases", () => {
     expect(research()).toHaveLength(1);
     expect(f.tasks).toHaveLength(3);
     expect(f.tables.goal[0]!.spentUsd).toBe(3);
+  });
+
+  test("a switch to rpi with a counted task in flight sends no phase past maxIterations", async () => {
+    const opts: FakeOpts = {
+      goals: [
+        activeGoal({
+          workMode: "task",
+          maxIterations: 1,
+          iterCap: "1",
+          checkKind: "script",
+          checkSpec: { scriptName: "goal-check-p95" },
+        }),
+      ],
+      scripts: [{ id: "check", name: "goal-check-p95", scope: "global", scopeId: null }],
+    };
+    const f = fakeSwarm(opts);
+    const tick = () => goalTick({ lane: { appId: APP } }, f.ctx);
+    await tick();
+    expect(f.tasks).toHaveLength(1);
+    expect(f.tables.goal[0]).toMatchObject({ iterations: 1, inflightTaskIds: [taskId(1)] });
+    f.tables.goal[0]!.workMode = "rpi";
+    await tick(); // the whole task is still in flight: nothing to resume
+    expect(f.tasks).toHaveLength(1);
+    expect(f.tables.goal[0]).toMatchObject({ iterations: 1, inflightTaskIds: [taskId(1)] });
+    opts.tasksDone = true;
+    await tick(); // settles, then maxIterations=1 is used up
+    expect(f.tasks).toHaveLength(1);
+    expect(f.tables.goal[0]!.iterations).toBe(1);
   });
 });
 

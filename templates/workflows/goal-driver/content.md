@@ -6,7 +6,7 @@ The `goal-driver-10min` schedule starts a run every 10 minutes. Both seed **off*
 
 The Goals app seeds with them, empty: the `goal`, `goal_event` and `hitl` tables the scripts read and write, the board, the goal page and the needs-a-human tab. `appId` defaults to it. It has no rows and no sync source, so it creates nothing and runs nothing until a goal is added and the lane is on. A new goal starts paused unless it is created with `start`. If an app named Goals already exists, the seeder leaves it alone and creates no second one: point `appId` at yours.
 
-The app's buttons run `goal-actions` and `goal-tick` as the script's owning agent. The seeded scripts are global and have no owner, so on a fresh install the buttons answer `no owning agent to run as`. Until then, create and answer goals by running `goal-actions` with `lane.appId` (an agent's `script-run`). As a button, a script takes the app id from the app and ignores any `lane` in the button input, so a button never turns on `checkScripts` or `sqlChecks`.
+The app's buttons run `goal-actions` and `goal-tick` as the script's owning agent. The seeded scripts are global and have no owner, so the seeded buttons run as the lead (`runAs: "lead"`) and need a registered lead. An agent can also create and answer goals by running `goal-actions` with `lane.appId` (its `script-run`). As a button, a script takes the app id from the app and ignores any `lane` in the button input, so a button never turns on `checkScripts` or `sqlChecks`; `goal-tick` reads only `goalId` and `force` from a button.
 
 How a person is asked:
 

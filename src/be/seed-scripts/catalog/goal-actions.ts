@@ -82,6 +82,18 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     if (!Array.isArray(r?.rows)) throw new Error(`${model} list failed: ${JSON.stringify(r).slice(0, 300)}`);
     return r.rows;
   }
+  // Any app user can write the goal row and this script cancels as its agent, so an id on the row counts
+  // only when the task, or a superseded task it resumes, carries the goal's tag (goal-tick sets it).
+  async function startedBy(g: any, taskId: string): Promise<boolean> {
+    const r = un(await sw.db_query({
+      sql: `WITH RECURSIVE chain(tags, "parentTaskId", n) AS (
+        SELECT tags, "parentTaskId", 0 FROM agent_tasks WHERE id = $1
+        UNION ALL SELECT p.tags, p."parentTaskId", c.n + 1 FROM chain c JOIN agent_tasks p ON p.id = c."parentTaskId" WHERE p.status = 'superseded' AND c.n < 10
+      ) SELECT tags FROM chain`,
+      params: [taskId],
+    }));
+    return (r?.rows ?? []).some((row: any[]) => (js(row[0]) ?? []).includes(`goal:${g.id}`));
+  }
   async function kids(id: string): Promise<any[]> {
     return list("goal", { parentGoalId: id }, 200);
   }
@@ -339,7 +351,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       return { ok: true, goalId: g.id, status: "active" };
     }
     const ids: string[] = Array.isArray(g.inflightTaskIds) ? g.inflightTaskIds : [];
-    for (const t of ids) { try { await sw.task_cancel({ taskId: t, reason: "goal cancelled" }); } catch { /* may be finished */ } }
+    for (const t of ids) { try { if (await startedBy(g, t)) await sw.task_cancel({ taskId: t, reason: "goal cancelled" }); } catch { /* may be finished */ } }
     await patch("goal", g.id, { status: "cancelled", ...CLEAR });
     await event(g, "stop", `cancelled by ${who}. Goal stopped, not met: ${leftText(g)}`);
     if (g.status !== "met") await stopNotice(g);

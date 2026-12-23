@@ -414,11 +414,13 @@
         "tickAll": {
           "kind": "script",
           "scriptId": "goal-tick",
+          "runAs": "lead",
           "args": {}
         },
         "checkNow": {
           "kind": "script",
           "scriptId": "goal-tick",
+          "runAs": "lead",
           "args": {
             "force": true
           }
@@ -426,6 +428,7 @@
         "pauseGoal": {
           "kind": "script",
           "scriptId": "goal-actions",
+          "runAs": "lead",
           "args": {
             "op": "pause"
           }
@@ -433,6 +436,7 @@
         "answerHitl": {
           "kind": "script",
           "scriptId": "goal-actions",
+          "runAs": "lead",
           "args": {
             "op": "answer"
           }
@@ -440,6 +444,7 @@
         "cancelGoal": {
           "kind": "script",
           "scriptId": "goal-actions",
+          "runAs": "lead",
           "args": {
             "op": "cancel"
           }
@@ -447,6 +452,7 @@
         "createGoal": {
           "kind": "script",
           "scriptId": "goal-actions",
+          "runAs": "lead",
           "args": {
             "op": "create"
           }
@@ -454,6 +460,7 @@
         "resumeGoal": {
           "kind": "script",
           "scriptId": "goal-actions",
+          "runAs": "lead",
           "args": {
             "op": "resume"
           }
@@ -461,6 +468,7 @@
         "updateGoal": {
           "kind": "script",
           "scriptId": "goal-actions",
+          "runAs": "lead",
           "args": {
             "op": "update"
           }

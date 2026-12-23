@@ -369,10 +369,13 @@ function stars(s: string): string {
 }
 
 export default async function (args: z.infer<typeof argsSchema> | undefined, ctx: ScriptContext) {
-  const a = args ?? {};
-  // As an app action (Run tick now, Check now) the caller's input may carry a lane that turns on
-  // check scripts or SQL checks: only the runner-set app.id counts, with every lane option off.
-  const lane: typeof a.lane = a.app?.id ? { appId: String(a.app.id) } : a.lane;
+  // As an app action (Run tick now, Check now) any app user picks the input, and the run acts as this
+  // script's agent. Only goalId and force count: the preview args read any task's output, and a lane
+  // turns on check scripts or SQL checks. The lane is the runner-set app.id, with every option off.
+  const a: NonNullable<typeof args> = args?.app?.id
+    ? { app: args.app, goalId: args.goalId, force: args.force, lane: { appId: String(args.app.id) } }
+    : (args ?? {});
+  const lane = a.lane;
   if (!lane?.appId) return { ok: false, error: "lane.appId missing: set the goal-driver workflow's appId input to the Goals app id" };
   APP = lane.appId;
   const appUrl = String(lane.appUrl ?? "").trim().replace(/\/+$/, "");
@@ -681,7 +684,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
         if (req.status === "pending") {
           if (!closed) { r.action = "waiting"; continue; }
           if (dry) { r.action = "would-cancel"; continue; }
-          try { await sw.workflow_cancelRun({ id: na.runId, reason: "the goal's wait closed another way" }); } catch (e: any) { r.cancelError = String(e?.message ?? e).slice(0, 200); }
+          try { if (await ownsRun(g, String(na.runId))) await sw.workflow_cancelRun({ id: na.runId, reason: "the goal's wait closed another way" }); } catch (e: any) { r.cancelError = String(e?.message ?? e).slice(0, 200); }
           await done("closed", `request ${REQ_URL(na.requestId) || na.requestId} withdrawn: the wait ended another way (goal ${g.status}${g.needsKey ? "" : ", answered or moved on"})`);
           continue;
         }
@@ -1166,7 +1169,8 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const s = spec(g);
     const req: any = {
       task,
-      tags: ["goal", `goal:${g.id}`],
+      // goal-rpi marks a phase task: processGoal resumes a cut dispatch only from one of these.
+      tags: ["goal", `goal:${g.id}`, ...(g.workMode === "rpi" ? ["goal-rpi"] : [])],
       taskType: "goal-iteration",
       followUpConfig: { disabled: true },
       allowDuplicate: true,
@@ -1244,6 +1248,18 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       chain.push(String(c.pid));
     }
     return chain;
+  }
+  // Any app user can write the goal row, and this script reads and cancels as its agent. So an id on
+  // the row counts only when this goal started that work: a task by its goal tag (a resume child has
+  // none, so its superseded ancestors count), a workflow run by the goal id in its trigger data.
+  async function workTags(id: string): Promise<string[]> {
+    const tags: string[] = [];
+    for (const t of await chainOf(id)) tags.push(...(jsv((await q("SELECT tags FROM agent_tasks WHERE id = $1", [t]))[0]?.tags) ?? []));
+    return tags;
+  }
+  async function ownsRun(g: any, runId: string): Promise<boolean> {
+    const r = (await q(`SELECT "triggerData" FROM workflow_runs WHERE id = $1`, [runId]))[0];
+    return jsv(r?.triggerData)?.goalId === g.id;
   }
   // v21: defer-task completes a task with statusKind "deferred"; a one-time schedule later wakes a child
   // (parentTaskId = that task) that carries the work on. The work ends only when that chain ends.
@@ -1413,10 +1429,27 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     // iterCap is the app's display cap (N/5 or N/∞); keep it in sync with forever/maxIterations.
     if (g.iterCap !== capLabel(g)) g = await patch(g, { iterCap: capLabel(g) });
 
+    let have = arr(g.inflightTaskIds);
+    let cutRpi = false;
+    // simulate is an operator preview: it settles the ids it was given.
+    if (!a.simulate && (have.length || g.inflightRunId)) {
+      const tags = new Map<string, string[]>();
+      for (const id of have) tags.set(id, await workTags(id));
+      const own = have.filter((id) => tags.get(id)!.includes(`goal:${g.id}`));
+      const foreign = have.filter((id) => !own.includes(id));
+      const foreignRun = g.inflightRunId && !(await ownsRun(g, String(g.inflightRunId))) ? String(g.inflightRunId) : "";
+      if (foreign.length || foreignRun) {
+        g = await patch(g, { inflightTaskIds: own, ...(foreignRun ? { inflightRunId: "" } : {}) });
+        await event(g, "error", { reason: `dropped work this goal did not start: ${[...foreign, foreignRun].filter(Boolean).join(", ")}`.slice(0, 500) });
+        have = own;
+      }
+      cutRpi = have.length > 0 && tags.get(have[0]!)!.includes("goal-rpi");
+    }
+
     // An rpi dispatch cut between phases (a failed send) left 1-2 saved ids and no counted iteration:
     // send only the missing phases and count the iteration now, so research never runs twice.
-    const have = arr(g.inflightTaskIds);
-    if (g.workMode === "rpi" && !g.inflightRunId && have.length > 0 && have.length < 3) {
+    // A task from another work mode is a whole, counted dispatch: a switch to rpi settles it first.
+    if (cutRpi && g.workMode === "rpi" && !g.inflightRunId && have.length < 3) {
       if (dry) { writes.push({ goalId: g.id, dispatch: "rpi", resume: have }); return { id: g.id, action: "dispatch", resumed: have }; }
       const ids = await rpi(g, have);
       g = await patch(g, { iterations: num(g.iterations, 0) + 1, inflightTaskIds: ids, inflightRunId: "", status: "active", nextCheckAt: null, ...clr(g) });

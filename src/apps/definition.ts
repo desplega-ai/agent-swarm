@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { getLeadAgent } from "../be/db";
 import { isScriptConnectionReachable } from "../be/script-connections";
 import { getScriptById } from "../be/scripts/db";
 import { getSavedScriptOwnerAgentId } from "../be/scripts/run-saved";
@@ -533,6 +534,8 @@ const AppActionDefSchema = z.discriminatedUnion("kind", [
     kind: z.literal("script"),
     scriptId: z.string().uuid(),
     args: z.record(z.string(), z.unknown()).optional(),
+    /** Who runs a script that has no owning agent. An owned script always runs as its owner. */
+    runAs: z.literal("lead").optional(),
     ...actionInputFields,
   }),
   z.object({
@@ -1004,14 +1007,24 @@ function foreignScriptForWriter(
 
 /**
  * Canonical form of everything security-relevant about a script reference:
- * which script runs, with what arguments, over which connection. Grandfathering
+ * which script runs, with what arguments, over which connection, and as whom. Grandfathering
  * compares THIS, not the bare id — an id-only match would let a non-owner keep
  * a stored foreign reference while swapping in attacker-chosen args or a
  * different connection, all executed under the owner's credentials.
  */
-function scriptRefKey(scriptId: unknown, args: unknown, connection: unknown): string | null {
+function scriptRefKey(
+  scriptId: unknown,
+  args: unknown,
+  connection: unknown,
+  runAs?: unknown,
+): string | null {
   if (typeof scriptId !== "string" || scriptId.length === 0) return null;
-  return JSON.stringify({ scriptId, args: args ?? null, connection: connection ?? null });
+  return JSON.stringify({
+    scriptId,
+    args: args ?? null,
+    connection: connection ?? null,
+    runAs: runAs ?? null,
+  });
 }
 
 /**
@@ -1026,7 +1039,7 @@ function collectScriptReferencePathMap(definition: unknown): Map<string, string>
   if (isMergePatchObject(actions)) {
     for (const [actionName, action] of Object.entries(actions)) {
       if (!isMergePatchObject(action)) continue;
-      const key = scriptRefKey(action.scriptId, action.args, undefined);
+      const key = scriptRefKey(action.scriptId, action.args, undefined, action.runAs);
       if (key) byPath.set(`actions.${actionName}`, key);
     }
   }
@@ -1345,7 +1358,7 @@ export async function parseAppDefinition(
     // foreign reference cannot seed a new one elsewhere.
     const grandfatheredRef =
       grandfatheredScriptRefs.get(`actions.${name}`) ===
-      scriptRefKey(action.scriptId, action.args, undefined);
+      scriptRefKey(action.scriptId, action.args, undefined, action.runAs);
     const owner = getSavedScriptOwnerAgentId(script);
     if (foreignScriptForWriter(elementContext, script) && !grandfatheredRef) {
       issues.push({
@@ -1364,6 +1377,16 @@ export async function parseAppDefinition(
       issues.push({
         path: `actions.${name}.scriptId`,
         message: `script "${action.scriptId}" runs with agent "${owner}"'s credentials — only that agent or the operator may wire or alter this action`,
+      });
+    } else if (
+      action.runAs === "lead" &&
+      (elementContext.writerIsUser === true || typeof elementContext.writerAgentId === "string") &&
+      !grandfatheredRef &&
+      elementContext.writerAgentId !== (await getLeadAgent())?.id
+    ) {
+      issues.push({
+        path: `actions.${name}.runAs`,
+        message: `action "${name}" runs with the lead's credentials — only the lead or the operator may wire or alter it`,
       });
     }
   }

@@ -202,15 +202,21 @@ export async function runAppAction({
         body: { error: extension.refusal, code: EXTENSION_SCRIPT_NOT_RUNNABLE },
       };
     }
-    // Script actions use the owner's bindings. Definition validation checks
-    // which scripts an agent can wire into an app.
+    // Script actions use the owner's bindings; an action marked `runAs: "lead"` runs an
+    // owner-less script as the lead. Definition validation checks who can wire either one.
     const runAsAgentId = extension
       ? extensionActorId(extension.binding)
-      : getSavedScriptOwnerAgentId(script);
+      : (getSavedScriptOwnerAgentId(script) ??
+        (action.runAs === "lead" ? (await getLeadAgent())?.id : undefined));
     if (!runAsAgentId) {
       return {
         status: 400 as const,
-        body: { error: "agentId is required: this script has no owning agent to run as" },
+        body: {
+          error:
+            action.runAs === "lead"
+              ? "this action runs as the lead, and no lead agent is registered"
+              : "agentId is required: this script has no owning agent to run as",
+        },
       };
     }
 

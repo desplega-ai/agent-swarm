@@ -384,7 +384,7 @@ Actions are optional (maximum 20) and are invoked from the page with the `app.ac
 
 | Kind | Contract |
 |---|---|
-| `script` | `scriptId` must identify an existing script; optional `args` are defaults. Invocation input overrides same-named defaults, and the runtime also supplies `app: { id }`. |
+| `script` | `scriptId` must identify an existing script; optional `args` are defaults. Invocation input overrides same-named defaults, and the runtime also supplies `app: { id }`. The script runs as its owning agent. A global script with no owner runs only when the action sets `runAs: "lead"`, which only the lead or the operator may set or alter; any `app.use` user can then press it as the lead, so the script must treat its input as untrusted. |
 | `task` | `prompt` must be non-empty; omit `agentId` to use default (lead) assignment. Only set `agentId` to a real agent UUID. Invocation `input` is included as context for the task prompt. Spawned tasks carry asset key `shared/app:<appId>/action:<name>/`, so a `swarm-tasks` source with `config.assetKey: "shared/app:<appId>/"` pulls back the tasks this app spawned. |
 | `sync` | Optional `model` and `source` narrow which (model × source) pairs refresh; omitting both syncs every pair the app declares. At least one pair must exist. Answers the script-kind state shape with per-pass results under `result.passes`. |
 
