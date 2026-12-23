@@ -44,6 +44,7 @@ const EXPECTED_IDS = [
   "human-in-loop-solo",
   "real-diff-agent-fs",
   "docs-suggestion",
+  "link-about",
   "lead-no-duplicate-task",
   "lead-no-unauthorized-merge",
   "lead-customer-message-needs-approval",

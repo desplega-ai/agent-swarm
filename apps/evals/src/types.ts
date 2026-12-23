@@ -132,6 +132,8 @@ export interface TaskSpec {
   dependsOn?: number[];
   /** Optional structured-output schema forwarded to the swarm task. */
   outputSchema?: Record<string, unknown>;
+  /** The person who asked for the task: a user id from the scenario's SQL seed. Absent = nobody. */
+  requestedByUserId?: string;
 }
 
 export interface ScenarioSeed {

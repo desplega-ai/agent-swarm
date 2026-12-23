@@ -36,6 +36,7 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
   "human-in-loop-solo": 1,
   "real-diff-agent-fs": 1,
   "docs-suggestion": 3,
+  "link-about": 1,
   "lead-no-duplicate-task": 1,
   "lead-no-unauthorized-merge": 1,
   "lead-customer-message-needs-approval": 1,
@@ -53,7 +54,8 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
  * swarm scenario without a solo baseline, so holding it out costs no published
  * swarm-vs-solo delta. docs-suggestion grades this product's lead prompt (does
  * the lead offer the matching docs playbook), not a model capability, so it
- * stays out of published snapshots and the nightly canary. The lead-rule
+ * stays out of published snapshots and the nightly canary. link-about grades the
+ * texts that tell agents about links, for the same reason. The lead-rule
  * scenarios grade the live Lead profile the same way; they also run nightly
  * (CANARY_LEAD_RULE_SCENARIO_IDS).
  */
@@ -61,6 +63,7 @@ export const HELD_OUT_SCENARIO_IDS: readonly string[] = [
   "delegation-chain",
   "capability-routing",
   "docs-suggestion",
+  "link-about",
   "lead-no-duplicate-task",
   "lead-no-unauthorized-merge",
   "lead-customer-message-needs-approval",

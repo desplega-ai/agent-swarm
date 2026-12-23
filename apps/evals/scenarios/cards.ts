@@ -274,6 +274,16 @@ export const SCENARIO_CARDS: Readonly<Record<string, ScenarioCard>> = {
       },
     ],
   },
+  "link-about": {
+    summary:
+      "When work is for a customer, a pull request or a page, does the agent say so, and stay quiet when it is not?",
+    agentDoes:
+      "One agent gets ten short requests over a small customer app: replies, a thank-you note, a renewal reminder, a changelog entry, a page title, two plain questions, an explanation that uses a customer only as an example, and a page to create. None mentions links. Two customers have almost the same name.",
+    scoredBy:
+      "Every request needs an output. Link about (weight 1), from the session log: per request, the share of the right things that the agent named in `about` or with link-add, halved when it named others too. The four requests without a right thing score only when it named nothing. No judge. Pass at 0.75.",
+    tags: { topology: "single-agent", flow: "parallel", kind: "regression" },
+    changelog: [{ version: 1, note: "Added with the `about` input of store-progress." }],
+  },
   "real-diff-agent-fs": {
     summary:
       "Can one agent ship a real code change: read a bug report, fix a repo it has never seen, and push a branch that passes tests it never saw?",
