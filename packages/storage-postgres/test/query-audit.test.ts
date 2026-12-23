@@ -722,7 +722,8 @@ describe("memory vector search [postgres]", () => {
       (
         await admin.unsafe(
           `SELECT count(*)::int AS n FROM pg_locks
-            WHERE locktype = 'advisory' AND ((classid::bigint << 32) | objid::bigint) = $1`,
+            WHERE locktype = 'advisory' AND ((classid::bigint << 32) | objid::bigint) = $1
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
           [fenceKey],
         )
       )[0].n;
