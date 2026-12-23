@@ -262,6 +262,8 @@ agent-swarm worker-token status
 
 Pass exactly one of `--agent-id` or `--name` (`status` takes neither). Set the printed token as the worker's `API_KEY`, with `AGENT_ID` set to the bound agent. Revoking or rotating the token also expires the child task tokens it minted.
 
+In the dashboard, open an agent page and select the key chip next to its name. The dialog creates, rotates and revokes the same token. The chip shows to the operator and to users with the `agent.token.manage` permission.
+
 #### Check which credential each worker uses
 
 Run `worker-token status` before you change the shared swarm API key. A worker that still uses the old key goes offline when the key changes. The command needs the operator key, or a user token with the `agent.token.manage` permission.

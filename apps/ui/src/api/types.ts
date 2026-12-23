@@ -309,6 +309,8 @@ export interface Agent {
   claudeTransport?: ClaudeTransport;
   /** Last heartbeat or activity (ISO). "Alive" in `/status` = within 5 min and not offline. */
   lastActivityAt?: string;
+  /** Which credential the worker registered with. Only on a read with `include=credential`. */
+  workerCredential?: WorkerCredential;
   /** Runtime pool this agent is bound to. Absent on APIs without runtime pools. */
   runtimePoolId?: string | null;
   /** Offline, but its runtime pool starts a runtime when a task is sent. Absent otherwise. */
@@ -347,6 +349,19 @@ export interface RuntimeController {
   updatedBy: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WorkerCredential {
+  /** `unknown`: the worker has not registered since the API records it. */
+  kind: "shared_key" | "worker_token" | "runtime_token" | "unknown";
+  registeredAt: string | null;
+}
+
+/** An agent's own token, created or rotated. The plaintext is returned once and never stored. */
+export interface WorkerToken {
+  plaintext: string;
+  /** Rotate only: when the previous token stops. */
+  previousExpiresAt?: string;
 }
 
 /** `POST /api/runtime-controllers/{id}/token`. The plaintext is returned once and never stored. */
