@@ -840,10 +840,14 @@ jobs:
 
     steps:
       # Depth 2: on a PR, HEAD is the merge commit and HEAD^1 its base, for the changed lines.
+      # Only the folders merge.ts imports from, because the gate waits for this job last.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          sparse-checkout: |
+            packages
+            scripts
 
       # The three downloads run side by side, and beside Setup Bun. A shard that wrote nothing
       # shows up as a missing file in its merge step below.

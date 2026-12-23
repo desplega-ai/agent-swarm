@@ -150,20 +150,26 @@ function escapeRegex(value: string): string {
 }
 
 const PARAM_RE = /\{([^}]+)\}/g;
+const templateRegexes = new Map<string, RegExp>();
 
 /**
  * `{param}` matches one segment, also when it sits inside a segment (`{id}.json`).
  * A param named `path` is the server's `exact: false` tail (`/share/{path}`,
  * `/api/skills/{id}/files/{path}`) and matches across slashes.
+ * Built once per template: every call of a run is matched against every template.
  */
 function templateRegex(template: string): RegExp {
+  const known = templateRegexes.get(template);
+  if (known) return known;
   const source = template
     .split(PARAM_RE)
     .map((piece, index) =>
       index % 2 === 0 ? escapeRegex(piece) : piece === "path" ? ".+" : "[^/]+",
     )
     .join("");
-  return new RegExp(`^${source}$`);
+  const regex = new RegExp(`^${source}$`);
+  templateRegexes.set(template, regex);
+  return regex;
 }
 
 function literalLength(template: string): number {
