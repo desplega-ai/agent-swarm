@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { BUILTIN_TASK_ACTION_NAMES, runBuiltinTaskAction } from "../apps/builtin-actions";
+import { isExtensionCaller } from "../extensions/dispatcher";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr } from "./utils";
 
 export function registerTaskActionRunTool(server: McpServer) {
@@ -25,7 +26,7 @@ export function registerTaskActionRunTool(server: McpServer) {
       }),
     },
     async ({ action, input }, info) => {
-      if (info.callOrigin === "extension")
+      if (isExtensionCaller(info))
         return toolErr("Extensions cannot run task actions.", { data: { code: "forbidden" } });
       return runBuiltinTaskAction(action, input, info);
     },

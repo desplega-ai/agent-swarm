@@ -4,7 +4,7 @@ import * as z from "zod";
 import { resolveTaskAuditUserId } from "../be/audit-user";
 import { getAgentById } from "../be/db";
 import { getStorage } from "../be/storage";
-import { isExtensionAgentId } from "../extensions/dispatcher";
+import { isExtensionCaller } from "../extensions/dispatcher";
 import {
   type LinkAgent,
   LinkEndError,
@@ -187,8 +187,7 @@ async function asAgent(
   info: RequestInfo,
   run: (agent: LinkAgent) => Promise<SwarmToolResult>,
 ): Promise<SwarmToolResult> {
-  // A script that an extension runs calls as its agent, not as the extension.
-  if (info.callOrigin === "extension" || isExtensionAgentId(info.agentId)) {
+  if (isExtensionCaller(info)) {
     return toolErr("Extensions cannot use links.", { data: { code: "forbidden" } });
   }
   const agent = info.agentId ? await getAgentById(info.agentId) : null;
