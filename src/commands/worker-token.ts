@@ -130,7 +130,9 @@ function statusLines(agents: StatusAgent[]): string[] {
   const verdict = [
     ...(shared ? [`${agentCount(shared, "still uses", "still use")} the shared key.`] : []),
     ...(unknown
-      ? [`${agentCount(unknown, "is", "are")} unknown. Restart each one to record its credential.`]
+      ? [
+          `${agentCount(unknown, "is", "are")} unknown. Restart an unknown worker to record its credential.`,
+        ]
       : []),
   ];
   return [...table, "", verdict.join(" ") || "No agent uses the shared key."];

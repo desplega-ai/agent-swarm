@@ -110,7 +110,7 @@ test("status prints one row per agent and counts the ones to move", async () => 
     `w2        worker  idle    shared key    ${at}`,
     "w3        worker  idle    unknown       -",
     "",
-    "2 agents still use the shared key. 1 agent is unknown. Restart each one to record its credential.",
+    "2 agents still use the shared key. 1 agent is unknown. Restart an unknown worker to record its credential.",
   ]);
   // An unknown worker may use the shared key, so it never gives the all-clear.
   expect((await run([agent("w3", "unknown")])).at(-1)).toStartWith("1 agent is unknown.");
