@@ -212,8 +212,9 @@ test("a catalog install grants what its code uses, an admin removes the grant, a
     await clean.assertClean();
   } finally {
     if (path) await api.delete(path);
-    await api.put(`/api/users/${viewer.id}/roles`, { roles: [] }).catch(() => undefined);
-    await api.delete(`/api/rbac/roles/${role.id}`).catch(() => undefined);
+    // A holder blocks the role delete, and a user keeps at least one role.
+    await api.put(`/api/users/${viewer.id}/roles`, { roles: ["viewer"] });
+    await api.delete(`/api/rbac/roles/${role.id}`);
   }
 });
 
