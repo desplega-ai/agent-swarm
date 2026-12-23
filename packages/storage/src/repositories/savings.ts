@@ -141,6 +141,8 @@ export type SavingsCalibrationSessionRow = {
 };
 
 export interface SavingsRepository {
+  /** `startedAt` of the oldest run of one job kind, or null without runs. */
+  findFirstRunStart(kind: SavingsJobKind): Promise<string | null>;
   /** Day markers of one job kind on or after `oldestDay`. Unordered: the caller indexes them by day. */
   listDayMarkers(kind: SavingsJobKind, oldestDay: string): Promise<SavingsDayMarkerRow[]>;
   /** The marker of a day computed under `modelVersion`. */
@@ -414,6 +416,16 @@ export abstract class BaseSavingsRepository implements SavingsRepository {
     return sql`"jobKind"='script' AND "modelVersion"=${filter.modelVersion}${
       filter.jobId !== undefined ? sql` AND "jobId"=${filter.jobId}` : EMPTY
     }`;
+  }
+
+  async findFirstRunStart(kind: SavingsJobKind): Promise<string | null> {
+    const row = await this.db.get<{ s: string | null }>(
+      kind === "script"
+        ? sql`SELECT min("startedAt") s FROM script_runs`
+        : // Per workflow: the indexes on "startedAt" start with "workflowId".
+          sql`SELECT min(f.s) s FROM (SELECT (SELECT min(r."startedAt") FROM workflow_runs r WHERE r."workflowId" = w.id) s FROM workflows w) f`,
+    );
+    return row?.s ?? null;
   }
 
   listDayMarkers(kind: SavingsJobKind, oldestDay: string): Promise<SavingsDayMarkerRow[]> {
