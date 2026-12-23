@@ -218,6 +218,35 @@ export const ExtensionAppAssetSchema = z
   .strict();
 export type ExtensionAppAsset = z.infer<typeof ExtensionAppAssetSchema>;
 
+/** The content types of a package page. A JSON page is not one: it runs calls with the viewer's key. */
+export type ExtensionPageContentType = "text/html" | "image/svg+xml";
+
+/** The content type of a page file, from its extension. Null when a page cannot be that file. */
+export function pageContentTypeOf(file: string): ExtensionPageContentType | null {
+  if (file.endsWith(".html")) return "text/html";
+  if (file.endsWith(".svg")) return "image/svg+xml";
+  return null;
+}
+
+export const ExtensionPageAssetSchema = z
+  .object({
+    name: ExtensionNameSchema.max(200).describe(
+      "The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`.",
+    ),
+    title: z.string().min(1).max(200),
+    file: ExtensionBundlePathSchema.describe(
+      "Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`).",
+    ),
+    description: z.string().min(1).optional(),
+    theme: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Theme preset ID. Leave it out to follow the theme of the viewer."),
+  })
+  .strict();
+export type ExtensionPageAsset = z.infer<typeof ExtensionPageAssetSchema>;
+
 /** Largest profile file. Equal to MAX_PROFILE_FILE_LENGTH in src/utils/constants.ts. */
 export const MAX_AGENT_PROFILE_FILE_LENGTH = 256 * 1024;
 
@@ -334,6 +363,13 @@ const ExtensionManifestBaseSchema = z
           .describe(
             "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows.",
           ),
+        pages: z
+          .array(ExtensionPageAssetSchema)
+          .readonly()
+          .optional()
+          .describe(
+            "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). A page may call only its own key-value store: it gets no swarm API with the rights of its viewer.",
+          ),
       })
       .strict(),
     // An object, not a list of steps: a later key needs no order or partial-failure rules.
@@ -424,6 +460,17 @@ function refineExtensionManifest(
   }
   for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
     checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
+  }
+  for (const [index, page] of (manifest.assets.pages ?? []).entries()) {
+    checkName("page", page.name, ["assets", "pages", index, "name"]);
+    if (pageContentTypeOf(page.file) === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assets", "pages", index, "file"],
+        message:
+          "page file must be an HTML (.html) or SVG (.svg) file. For an interactive JSON interface, ship a Swarm App in assets.apps",
+      });
+    }
   }
   for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
     const at = ["assets", "schedules", index];

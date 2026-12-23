@@ -2361,7 +2361,7 @@ export interface ScriptsResponse {
 // Extensions (`extensions` table — mirrors Extension/ExtensionVersion/ExtensionRun in src/types.ts)
 
 /** The asset kinds an extension manages. Mirrors `ExtensionAssetKindSchema` in src/types.ts. */
-export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill" | "app";
+export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill" | "page" | "app";
 
 /**
  * The extension that owns an asset. Mirrors `ManagedBySchema` in src/types.ts.
@@ -4477,6 +4477,8 @@ export interface PageListItem {
   app_url: string;
   api_url: string;
   favorite?: boolean;
+  /** Set when an extension installed the page. */
+  managedBy?: ManagedBy;
 }
 
 export interface PagesListResponse {

@@ -107,6 +107,7 @@ const KIND_LABELS: Record<string, string> = {
   workflows: "workflow",
   skills: "skill",
   agentProfiles: "agent profile",
+  pages: "page",
   apps: "app",
 };
 

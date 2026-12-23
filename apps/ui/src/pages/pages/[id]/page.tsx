@@ -36,7 +36,7 @@ import {
   Maximize2,
   MessageSquarePlus,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api } from "@/api/client";
@@ -50,6 +50,7 @@ import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { FavoriteButton } from "@/components/shared/favorite-button";
 import { FullScreenFrame } from "@/components/shared/full-screen-frame";
 import { HeaderIconButton } from "@/components/shared/header-icon-button";
+import { ManagedNotice } from "@/components/shared/managed-notice";
 import { PageActions } from "@/components/shared/page-actions";
 import {
   showVersionUpdatedToast,
@@ -785,6 +786,17 @@ export default function ArtifactPage() {
         }
         action={
           <PageHeaderActions
+            managedNotice={
+              pageRow ? (
+                <ManagedNotice
+                  compact
+                  kind="page"
+                  id={pageRow.id}
+                  name={pageRow.title}
+                  managedBy={pageRow.managedBy}
+                />
+              ) : null
+            }
             id={pageId!}
             title={data.title}
             frameQuery={frameQuery}
@@ -823,6 +835,7 @@ export default function ArtifactPage() {
  * origin as the API; in cross-origin dev the cookie may not flow).
  */
 function PageHeaderActions({
+  managedNotice,
   id,
   title,
   frameQuery,
@@ -834,6 +847,8 @@ function PageHeaderActions({
   onExportPdf,
   feedback,
 }: {
+  /** The extension that installed the page, as an icon with a popover. */
+  managedNotice: ReactNode;
   id: string;
   /** The page's title: names the phone action sheet. */
   title: string;
@@ -863,6 +878,7 @@ function PageHeaderActions({
         // one tap turns it off. Everything else sits in the sheet.
         primary={
           <>
+            {managedNotice}
             <FavoriteButton
               favorite={favorite}
               disabled={favoriteDisabled}
@@ -911,6 +927,7 @@ function PageHeaderActions({
         }
       >
         <div className="flex items-center gap-0.5">
+          {managedNotice}
           <FavoriteButton
             favorite={favorite}
             disabled={favoriteDisabled}

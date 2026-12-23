@@ -6,7 +6,6 @@ import {
   countAllPages,
   countPagesByAgent,
   createPage,
-  deletePage,
   getLatestPageBySlug,
   getLeadAgent,
   getPage,
@@ -15,11 +14,11 @@ import {
   getPageVersions,
   listAllPages,
   listPagesByAgent,
-  updatePage,
   withFavoriteFlags,
 } from "../be/db";
 import { getPageEditCounter } from "../be/db/page-versions";
-import { snapshotPage } from "../pages/version";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
+import { deletePageFor, pageAsset, updatePageFor } from "../be/resources/pages";
 import { resolveTemplate } from "../prompts/resolver";
 import { authorizeHttpAssetKeyWrite, resolveDashboardUser } from "./asset-key-write";
 // Side-effect import: registers `task.page.feedback`.
@@ -50,6 +49,8 @@ import {
   enforceContentLengthCap,
   isOriginAllowedForCredentials,
   jsonError,
+  MANAGED_ASSET_CONFLICT,
+  respondResourceError,
 } from "./utils";
 
 /**
@@ -315,6 +316,7 @@ const updatePageRoute = route({
     },
     400: { description: "Unknown theme or invalid themeTokens" },
     404: { description: "Page not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
     413: { description: "Payload too large" },
   },
   rbac: {
@@ -392,6 +394,7 @@ const deletePageRoute = route({
   responses: {
     204: { description: "Page deleted" },
     404: { description: "Page not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: { permission: "page.delete.any" },
 });
@@ -583,6 +586,12 @@ function withShareUrls<T extends { id: string; slug: string }>(
   };
 }
 
+/** Decorate a page row with share-URL pointers and the extension that owns it, if any. */
+async function pageResponse<T extends { id: string; slug: string }>(page: T) {
+  const { managedBy } = await oneWithManagedBy("page", pageAsset(page));
+  return withShareUrls({ ...page, ...(managedBy ? { managedBy } : {}) });
+}
+
 /**
  * Viewer and page-supplied text sits inside a `<page_feedback>` block in the
  * task prompt. Defuse any tag of that name so the text cannot close the block
@@ -746,7 +755,7 @@ export async function handlePages(
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
-    resolvePageRoute.respond(res, 200, withShareUrls(decorated ?? page));
+    resolvePageRoute.respond(res, 200, await pageResponse(decorated ?? page));
     return true;
   }
 
@@ -785,8 +794,9 @@ export async function handlePages(
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const decoratedPages = await withFavoriteFlags(pages, { favoriteScope, itemType: "page" });
+    const owned = await withManagedBy("page", decoratedPages.map(pageAsset));
     listPagesRoute.respond(res, 200, {
-      pages: decoratedPages.map(withShareUrls),
+      pages: owned.map(({ name: _name, ...page }) => withShareUrls(page)),
       // Filter-aware total (real row count, not the current page's length) so
       // the UI pager reflects all pages, not just what this request returned.
       total,
@@ -868,7 +878,7 @@ export async function handlePages(
     getPageMetaRoute.respond(
       res,
       200,
-      withShareUrls({ ...page, favorite: decorated?.favorite ?? false }),
+      await pageResponse({ ...page, favorite: decorated?.favorite ?? false }),
     );
     return true;
   }
@@ -891,13 +901,13 @@ export async function handlePages(
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
-    const body = withShareUrls(decorated ?? page);
+    const body = await pageResponse(decorated ?? page);
     if (getRequestAuth(req)?.kind === "guest") delete body.passwordHash;
     getPageRoute.respond(res, 200, body);
     return true;
   }
 
-  // PUT /api/pages/:id — update an existing page. Snapshot BEFORE update.
+  // PUT /api/pages/:id — update an existing page (`updatePageFor` snapshots it first).
   if (updatePageRoute.match(req.method, pathSegments)) {
     if (enforceContentLengthCap(req, res, MAX_PAGE_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await updatePageRoute.parse(req, res, pathSegments, queryParams);
@@ -930,13 +940,6 @@ export async function handlePages(
       passwordHashUpdate = await Bun.password.hash(parsed.body.password, "bcrypt");
     }
 
-    // Snapshot first — failure must NOT block the update (mirrors workflows.ts).
-    try {
-      await snapshotPage(parsed.params.id, myAgentId);
-    } catch {
-      // intentional empty
-    }
-
     let key: string | undefined;
     if (parsed.body.key !== undefined) {
       try {
@@ -950,19 +953,29 @@ export async function handlePages(
       }
     }
 
-    const updated = await updatePage(parsed.params.id, {
-      key,
-      title: parsed.body.title,
-      description: parsed.body.description ?? undefined,
-      contentType: parsed.body.contentType,
-      authMode: parsed.body.authMode,
-      passwordHash: passwordHashUpdate,
-      body: parsed.body.body,
-      needsCredentials: parsed.body.needsCredentials ?? undefined,
-      theme: themeFields.theme,
-      themeTokens: themeFields.themeTokens,
-      designVersion: parsed.body.designVersion,
-    });
+    let updated: Page | null;
+    try {
+      updated = await updatePageFor(
+        existing,
+        {
+          key,
+          title: parsed.body.title,
+          description: parsed.body.description ?? undefined,
+          contentType: parsed.body.contentType,
+          authMode: parsed.body.authMode,
+          passwordHash: passwordHashUpdate,
+          body: parsed.body.body,
+          needsCredentials: parsed.body.needsCredentials ?? undefined,
+          theme: themeFields.theme,
+          themeTokens: themeFields.themeTokens,
+          designVersion: parsed.body.designVersion,
+        },
+        myAgentId,
+      );
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
+    }
     if (!updated) {
       res.writeHead(404);
       res.end();
@@ -992,7 +1005,13 @@ export async function handlePages(
       jsonError(res, "Page belongs to another agent", 403);
       return true;
     }
-    const ok = await deletePage(parsed.params.id);
+    let ok: boolean;
+    try {
+      ok = await deletePageFor(existing);
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
+    }
     if (!ok) {
       res.writeHead(404);
       res.end();
@@ -1150,8 +1169,3 @@ export async function handlePages(
 
   return false;
 }
-
-// `snapshotPage` is re-exported so step-3's PUT route handler can call it
-// before invoking `updatePage`. Mirrors how src/http/workflows.ts re-uses
-// `snapshotWorkflow` from `src/workflows/version.ts`.
-export { snapshotPage };

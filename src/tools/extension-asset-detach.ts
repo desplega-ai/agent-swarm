@@ -10,7 +10,7 @@ export const registerExtensionAssetDetachTool = (server: McpServer) => {
     {
       title: "Extension Asset Detach",
       description:
-        "Detach a script, schedule, workflow or skill from the extension that manages it. The extension fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. An agent profile cannot be detached: only its extension updates or removes it. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.",
+        "Detach a script, schedule, workflow, skill, app or page from the extension that manages it. The extension fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing, and a second call changes nothing. An agent profile cannot be detached: only its extension updates or removes it. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.",
       annotations: { openWorldHint: false, idempotentHint: true },
       inputSchema: z
         .object({

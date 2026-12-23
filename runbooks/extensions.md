@@ -4,7 +4,7 @@ Operator guide: [docs-site guides/extensions.mdx](../docs-site/content/docs/(doc
 
 Extensions are trusted TypeScript hooks that run inside the API server.
 Each extension contains a manifest and the files it references.
-An extension can have one API runtime hooks file (`assets.hooks`) and can ship scripts, schedules, workflows, and skills.
+An extension can have one API runtime hooks file (`assets.hooks`) and can ship scripts, schedules, workflows, skills, agent profiles, apps, and pages.
 It needs a hooks file, at least one asset, or both.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install inline.
 An admin can also install them from the remote registry (see [Install from the registry](#install-from-the-registry)).
@@ -138,6 +138,7 @@ The manifest can declare six asset lists besides `hooks`:
 - `assets.skills[]`: `dir`, a relative directory that holds `SKILL.md` and optional `files/**`.
 - `assets.agentProfiles[]`: `name` and `dir`, a relative directory that holds a template `config.json` (the format of `templates/official/<name>/config.json`) and the files its `files` map declares. See [Agent profiles](#agent-profiles).
 - `assets.apps[]`: `file`, the relative path of a Swarm App export (`swarm-app-bundle/v1`, JSON or YAML). See [Apps](#apps).
+- `assets.pages[]`: `name` (the slug), `title`, `file` (the relative path of an `.html` or `.svg` file), and optional `description` and `theme` (a theme preset ID). See [Pages](#pages).
 
 A workflow file matches `ExtensionWorkflowFileSchema`: optional `$schema`, `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, `triggerSchema`, `placeholders` and `requires`.
 
@@ -392,7 +393,8 @@ Each kind is an adapter in `assets.ts`. The hash covers these fields:
 | Workflow | Name, definition, `triggerSchema`, `requiredParams` and `requires` | Description, triggers, cooldown, input, `params`, `dir`, `vcsRepo`, `key` |
 | Skill | Every field an update can change except the enabled flag, plus every bundled file | None |
 | Agent profile | Name, description, and the payload (defaults and file text) | None |
-| App | Name, description, and the parsed definition with each script reference as the extension script name | None |
+| App | Name, description, and the parsed definition with each script reference as the extension script name, and each reference to an installed extension page as `page:<name>` | None |
+| Page | Slug, title, description, content type, body, and theme | `key`, `authMode` (with its password) |
 
 The enabled flags (`enabled`, `isEnabled`) and the schedule's next run are lifecycle state, not settings (`LIFECYCLE_FIELDS`). Extension enable and disable manage them.
 
@@ -407,7 +409,7 @@ Uninstall, and a new version that drops an asset, delete only an asset whose ext
 
 #### Managed lock and detach
 
-`src/be/resources/gates.ts` holds the lock: `lockPackageFields` and `lockManagedAsset`. Each resource operation (`src/be/resources/{schedules,workflows,scripts,skills}.ts`) calls it after the RBAC check and before the write, in the same transaction.
+`src/be/resources/gates.ts` holds the lock: `lockPackageFields` and `lockManagedAsset`. Each resource operation (`src/be/resources/{schedules,workflows,scripts,skills,pages}.ts`) calls it after the RBAC check and before the write, in the same transaction.
 It applies only when `findAssetOwner(kind, assetId, name)` (the extensions repository) returns a `managed` row: the kind, the id and the live name all match.
 
 | Asset | Write | Result |
@@ -417,7 +419,7 @@ It applies only when `findAssetOwner(kind, assetId, name)` (the extensions repos
 | `managed` | Operator settings only, or a locked field set to its current value | Saved. The unchanged locked fields are not written, so the stored content keeps its hash |
 | `replaced`, renamed, or no extension | Any | As before the lock |
 
-Lock-only fields (`LOCK_ONLY_FIELDS` in `gates.ts`) are extension content for the lock but stay out of `PACKAGE_FIELDS`, so the stored hashes keep matching: schedule `scheduleType`; skill `type`, `ownerAgentId`; script `executor`. A schedule's `taskType`, `requires` and `requiredParams` and a workflow's `requires` and `requiredParams` are in `PACKAGE_FIELDS`. A schedule's `tags` are a setting and stay editable. The lock refuses a user's write of `requires` or `requiredParams` on a managed asset with 409. A user value there exists only on a row written before the lock, or on a detached asset.
+Lock-only fields (`LOCK_ONLY_FIELDS` in `gates.ts`) are extension content for the lock but stay out of `PACKAGE_FIELDS`, so the stored hashes keep matching: schedule `scheduleType`; skill `type`, `ownerAgentId`; script `executor`; page `themeTokens`, `needsCredentials`, `designVersion`. A schedule's `taskType`, `requires` and `requiredParams` and a workflow's `requires` and `requiredParams` are in `PACKAGE_FIELDS`. A schedule's `tags` are a setting and stay editable. The lock refuses a user's write of `requires` or `requiredParams` on a managed asset with 409. A user value there exists only on a row written before the lock, or on a detached asset.
 The lock applies to every caller, the operator and Leads included. RBAC still runs first, so a refused caller gets its 403 before the 409.
 The HTTP body is `{ error, code: "managed_by_extension", kind, id, extensionId, extensionName, fields }` (`fields` is empty for a delete). MCP tools return the same message with `reason: "managed_by_extension"` and `detachTool: "extension-asset-detach"`. The script tools, which forward to HTTP, map the 409 to the same data.
 The message names the detach action. Absent, null, `""` and `{}` count as one value, so the full dashboard edit-dialog body (which restates every field) saves a cron change.
@@ -431,9 +433,10 @@ Each detach writes a permission-audit row, the actor on the tracking row, and an
 A schedule or workflow that leaves management runs as whoever took it over, never with the operator key because it has no creator. A principal-mode installation writes both with no creator, and a creator-less scheduled script or agentless workflow run gets the operator key.
 So `takeOverAsset` (`assets.ts`) gives the asset the acting agent as its creator, in the transaction that ends the management: a detach (`asset-detach.ts`), an upgrade that marks it `replaced`, and an uninstall or upgrade that keeps a changed asset.
 A person or the operator key leaves it creator-less, the same as an asset that a person makes in the dashboard. An asset that has a creator (a legacy `ext:<name>` agent) keeps it. A `replaced` row that an uninstall drops keeps the creator its detach or upgrade gave it.
+A page of a principal-mode installation belongs to `extension:<id>`, because a page needs an owner. The same function gives it to the acting agent, so that agent can edit it. It stays where it is when that agent already has a page with the slug.
 The boot hash conversion has no actor: a row that it marks `replaced` stays creator-less.
 
-Read responses of schedules, workflows, scripts and skills (list and detail), and the update responses of schedules (`PUT`, `PATCH`), workflows (`PUT`, `PATCH`, node `PATCH`) and skills (`PUT`), carry `managedBy: { extensionId, extensionName, state }` when an extension tracks the asset under its live name. `state` is `replaced` after a detach. It is absent otherwise.
+Read responses of schedules, workflows, scripts, skills and pages (list and detail), and the update responses of schedules (`PUT`, `PATCH`), workflows (`PUT`, `PATCH`, node `PATCH`) and skills (`PUT`), carry `managedBy: { extensionId, extensionName, state }` when an extension tracks the asset under its live name. `state` is `replaced` after a detach. It is absent otherwise.
 
 A file import (`src/be/import/seeders.ts`) never writes a `managed` asset, under `overwrite` and on replay. It logs `[import:<source>] conflict <kind> <key>: extension "<name>" manages the <kind> "<asset>", so the import skips it.` Detach the asset to let the import write it.
 
@@ -487,6 +490,22 @@ Create a worker from a profile with `POST /api/runtime-pools/{id}/agents` (or th
 - A worker created from a profile never gets a `TEMPLATE_ID`: the supervisor and `GET /api/config/resolved` withhold it, so a template cannot fill the fields the copy left empty. Other agents keep it.
 - An agent-scope `TEMPLATE_ID` that someone sets later on such a worker is ignored too. The config row is stored, but the worker never gets it.
 - A pending file import with instructions for the same agent name refuses the creation (409): pick another name or create the worker without a profile.
+
+#### Pages
+
+An extension can ship pages: HTML documents and SVG images. An installed page is a normal row of `pages`, written by `src/be/resources/pages.ts`.
+
+- `name` is the slug. It starts with `<extension name>-`. The file extension sets the content type: `.html` or `.svg`. A JSON page is refused: it runs `swarm.call` actions with the key of its viewer. Ship an app for an interface with data and actions.
+- Install creates the page with `authMode: authed`, so only a signed-in viewer opens it. The manifest cannot set another mode. An operator can change `authMode`, the password and `key` with `PUT /api/pages/{id}`, and upgrades keep them.
+- The owner (`agentId`) is `extension:<id>`, or the `ext:` agent of a legacy installation. No agent can have the first ID (`claimsExtensionActor`). It is also the owner of the extension's private memory, so a session of the page acts as no agent (`src/http/auth.ts`).
+- Page code runs in the browser, and the page proxy (`/@swarm/api/*`) would send its calls with the rights of the viewer. So the proxy limits an extension page to its own record and its own key-value store, for every viewer (`src/http/page-proxy.ts`). Every other call gets 403. The limit covers a page that an extension manages, and a page that `extension:<id>` still owns after a release. It ends when an agent takes the page over. It bounds the proxy, not the browser: all pages share the origin of the API, as before.
+- For data and actions, show the page in an app of the same extension: a `PageFrame` with the literal `pageId: "page:<name>"`. Preflight refuses a name that `assets.pages` does not list. Install binds it to the ID of the installed page, so pages are written before apps. A detached page still binds. The page then uses `window.appContext`.
+- A page whose slug any other page already uses is a collision, as for every kind: `/pages/<slug>` could not tell the two apart. The install writes nothing.
+- An upgrade writes the new content to the same page ID and stores the old content as a page version. The key-value store stays.
+- Uninstall, and a version that drops a page, delete only an unchanged page that holds no user data: no live entry in its key-value store (`task:page:<id>`) and no favorite. Any other page is released: it stays, and the result lists it under `detached`.
+- The managed lock covers `PUT` and `DELETE /api/pages/{id}`, and the `create_page` and `delete-page` tools. Views, favorites and the key-value store stay open.
+- A page has no enabled flag. It stays visible while its extension is disabled.
+- In-page feedback goes to the Lead as before from the dashboard. A page opened on its own (`/p/<id>`) cannot send it: the proxy limit refuses the call.
 
 #### Hash conversion at boot
 
@@ -782,6 +801,8 @@ Do not put the variable name or the host in extension config: config is lead-wri
 Refuse a non-https host (see `templates/extensions/deploy-awareness`).
 
 #### Image rollback
+
+An image from before migration 472 does not know the `page` asset kind. Its strict manifest schema refuses `assets.pages`, so it cannot load, update or uninstall an installation that ships pages. Before you roll the image back past this release, uninstall every extension that ships pages. Pages that hold user data stay, released to the user. That image has no limit on what their code can call.
 
 An image from before migration 471 does not know `setup.script`. Its strict manifest schema refuses the key (`Unrecognized key: "script"`): an install fails with that error, and it cannot load, update or uninstall an installation that declares one. Before you roll the image back past this release, uninstall every extension that declares `setup.script`.
 
@@ -1105,8 +1126,8 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Asset kinds are scripts, schedules, workflows, skills, agent profiles, and apps. `hooks` is optional, but an extension needs hooks or at least one asset.
-- No connections, config defaults, KV seeds, pages, app rows, prompt templates, task templates, or `requires.repos`.
+- Asset kinds are scripts, schedules, workflows, skills, agent profiles, apps, and pages. `hooks` is optional, but an extension needs hooks or at least one asset.
+- No connections, config defaults, KV seeds, JSON pages, app rows, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - A registry install is manual and admin-only: no automatic update, token or signature.
 - A schedule cannot pick an agent or a model profile of the deployment. Those stay operator settings.

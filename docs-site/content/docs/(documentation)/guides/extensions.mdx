@@ -7,7 +7,7 @@ Extensions let operators change swarm behavior without changing the API server s
 Each extension has a YAML or JSON manifest and the files it references.
 For a new or custom extension, build an [inline extension](#inline-install), install it on your swarm, enable it, and use it. No pull request or deploy is needed. The catalog provides existing extensions by name; adding a catalog template promotes a proven extension to every deployment and should happen only when a human asks.
 
-An extension can have one `hooks` file and can ship scripts, schedules, workflows, skills, agent profiles, and Swarm Apps. It needs a `hooks` file, at least one asset, or both. An extension without hooks has no handlers: enabling it turns on its assets only.
+An extension can have one `hooks` file and can ship scripts, schedules, workflows, skills, agent profiles, Swarm Apps, and pages. It needs a `hooks` file, at least one asset, or both. An extension without hooks has no handlers: enabling it turns on its assets only.
 
 Extension identities are internal execution principals. They do not appear in normal agent listings, status counts, or Slack rosters, and cannot receive task or schedule assignments.
 
@@ -726,8 +726,8 @@ An upgrade merges each setting. A setting you did not change takes the new versi
 Any other change is an edit: the script source or executor, a schedule's name, description, args, target, task prompt, task type, schedule type, placeholders or requires, a workflow's name, definition, placeholders or requires, a skill field, owner or file, or a delete. The extension owns these extension fields, so the API refuses the edit with 409 `managed_by_extension` (MCP tools return the same reason), even for a Lead or the operator.
 To edit the extension fields yourself, detach the asset first: `POST /api/assets/{kind}/{id}/detach`, or the `extension-asset-detach` tool with `{ "kind": "schedule", "id": "<id>" }`. The agent that installed the extension, a Lead, the operator or a dashboard user can detach (with RBAC on, an admin). A detach deletes and copies nothing, and a second one changes nothing. From then on the asset is yours: you can edit it freely, upgrades skip it, and extension enable and disable leave it alone. A detach while the extension is disabled leaves the asset off, so turn it on yourself. This does not reverse on its own.
 A detached schedule or workflow runs as whoever took it over. When an agent detaches it, that agent becomes its creator, and its runs act as that agent. When a person or the operator detaches it, it has no creator, the same as a schedule or workflow that you make in the dashboard. An upgrade or an uninstall that keeps a changed schedule or workflow applies the same rule to the agent or person that runs it.
-Reads of schedules, workflows, scripts and skills show the owner as `managedBy: { extensionId, extensionName, state }`. `state` is `managed`, or `replaced` after a detach. `GET /api/extensions/{id}` lists the live assets of the extension with their state in `assets`.
-In the dashboard, the schedule, workflow, script and skill lists show a chip with the name of the extension that manages each asset. The asset page shows a notice that names the extension, lists the settings that stay editable, and has a **Detach** button. The edit forms show the extension fields read-only and send only the fields that you change. The extension page lists its assets as managed or detached.
+Reads of schedules, workflows, scripts, skills and pages show the owner as `managedBy: { extensionId, extensionName, state }`. `state` is `managed`, or `replaced` after a detach. `GET /api/extensions/{id}` lists the live assets of the extension with their state in `assets`.
+In the dashboard, the schedule, workflow, script, skill and page lists show a chip with the name of the extension that manages each asset. The asset page shows a notice that names the extension, lists the settings that stay editable, and has a **Detach** button. The edit forms show the extension fields read-only and send only the fields that you change. The extension page lists its assets as managed or detached.
 A file import never overwrites a managed asset. It skips the asset and logs a conflict that names the extension.
 Uninstall deletes only an asset that you did not edit or configure. Any setting counts, for example a schedule's target worker, a workflow's params, or a script's key. Uninstall detaches every other asset and keeps it.
 A detached asset stays in place, but the extension no longer tracks it.
@@ -751,6 +751,30 @@ An extension can ship Swarm Apps: `assets.apps: [{ file: "apps/board.json" }]`. 
 - App runs do not count toward the 60 `script-run` calls per minute of the extension.
 - If you detach the extension script, a managed app that names it runs it as before: a sync runs it as its owner, which is the Lead for a script with no creator. To avoid that, detach the app too and remove the sync source or name another script.
 - App actions and syncs use at most 4 of the extension's 8 run slots. When none is free, they never wait: an action answers 429 `too_many_runs`, and a sync pass fails with an error that starts with `too_many_runs`. A scheduled sync that only this refused skips the fire, with no count toward auto-disable.
+
+### Pages
+
+An extension can ship HTML pages and SVG images:
+
+```yaml
+assets:
+  pages:
+    - name: digest-board
+      title: Digest board
+      file: pages/board.html
+```
+
+The `name` is the slug of the page and starts with `<extension name>-`. The file is an `.html` or `.svg` file. `description` and `theme` (a theme preset ID) are optional.
+
+- Install creates the page for signed-in viewers. You decide who else can open it: change `authMode` (and its password) with `PUT /api/pages/{id}`. Upgrades keep your choice.
+- The code of the page can call only its own key-value store (`/@swarm/api/kv`). Every other swarm API call gets 403, also when an administrator opens the page. The page would otherwise act with the rights of whoever opens it.
+- To give a page data and actions, show it in a Swarm App of the same extension: a `PageFrame` with `pageId: "page:digest-board"`. The install binds that name to the installed page, and the page talks to the app through `window.appContext`.
+- An upgrade changes the content of the page and keeps its ID, its stored values and its links.
+- While the extension manages the page, a content change or a delete is refused with 409 `managed_by_extension`. Detach the page to edit it: `POST /api/assets/page/{id}/detach`, or **Detach** on the page. An agent that detaches the page becomes its owner, and the limit on its code ends. When a person detaches it, the limit stays.
+- Uninstall, or a version that drops the page, deletes the page only when it is unchanged, has no stored values and is nobody's favorite. Any other page stays, and the result lists it under `detached`.
+- The page stays visible while the extension is disabled.
+
+A JSON page is refused, because its actions use the key of the viewer. Ship a Swarm App instead.
 
 ## Example hooks
 
@@ -872,8 +896,8 @@ Six extension names are reserved for built-in extensions: `swarm-core` (required
 
 - Only API runtime hooks can run.
 - Extensions install from the catalog, or from the [remote registry](#remote-registry) by an admin. Inline installs are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Assets are hooks, scripts, schedules, workflows, skills, agent profiles, and Swarm Apps. `hooks` is optional, but an extension needs hooks or at least one asset.
-- Extensions cannot ship connections, config defaults, KV seeds, pages, app rows, prompt templates, task templates, or `requires.repos`.
+- Assets are hooks, scripts, schedules, workflows, skills, agent profiles, Swarm Apps, and pages. `hooks` is optional, but an extension needs hooks or at least one asset.
+- Extensions cannot ship connections, config defaults, KV seeds, JSON pages, app rows, prompt templates, task templates, or `requires.repos`.
 - Manifests have no `lifecycle.setup`, `lifecycle.teardown`, or `permissions`.
 - Registry extensions do not update automatically.
 - A schedule cannot pick an agent or a model profile of the deployment. The operator sets those.

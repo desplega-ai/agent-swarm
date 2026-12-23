@@ -278,6 +278,48 @@
             ],
             "additionalProperties": false
           }
+        },
+        "pages": {
+          "description": "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). A page may call only its own key-value store: it gets no swarm API with the rights of its viewer.",
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                "description": "The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`)."
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "theme": {
+                "description": "Theme preset ID. Leave it out to follow the theme of the viewer.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
+              "title",
+              "file"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

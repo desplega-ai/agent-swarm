@@ -720,7 +720,7 @@ PageFrame details — a live swarm Page inside the app, for a preview pane next 
 
 - It renders the body `/pages/<pageId>` shows: an HTML page in a sandboxed iframe (scripts, forms and popups; never top navigation), a JSON page inline. The viewer can click and scroll it.
 - It checks the page every 3 s and reloads by itself when the page's `updatedAt` moves: a new version, a restore, a theme switch. A reload resets scroll and any state inside the page.
-- `pageId` is a page id (32 hex characters), usually bound: `{ "$state": "/queries/project/data/0/pageId" }`. A literal slug is rejected; an empty id shows "No page selected".
+- `pageId` is a page id (32 hex characters), usually bound: `{ "$state": "/queries/project/data/0/pageId" }`. A literal slug is rejected; an empty id shows "No page selected". Only an app inside an extension names a page of the same extension as the literal `page:<name>`: the install binds it to the page id.
 - `html` instead of `pageId` keeps the page source in the app definition (a literal, at most 512 KiB). There is no page to create or share, it changes with the app, and an extension can ship it. See "A page that ships with the app" below.
 - The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for its password.
 - `device: "mobile"` centers a 390 px wide frame, so the page's own media queries see a phone. A JSON page follows the dashboard viewport instead. Switch devices with two `PageFrame`s in `Tabs`, or bind `device` to a `Select`.

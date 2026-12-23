@@ -464,6 +464,16 @@ declare module "swarm-extension" {
   export interface ExtensionAppAsset {
     file: string;
   }
+  export interface ExtensionPageAsset {
+    /** The slug of the page. An app of the package shows it with `PageFrame.pageId: "page:<name>"`. */
+    name: string;
+    title: string;
+    /** An `.html` or `.svg` file. */
+    file: string;
+    description?: string;
+    /** Theme preset ID. Absent: the page follows the theme of the viewer. */
+    theme?: string;
+  }
   export interface ExtensionManifest {
     $schema?: string;
     name: string;
@@ -479,6 +489,7 @@ declare module "swarm-extension" {
       skills?: readonly ExtensionSkillAsset[];
       agentProfiles?: readonly ExtensionAgentProfileAsset[];
       apps?: readonly ExtensionAppAsset[];
+      pages?: readonly ExtensionPageAsset[];
     };
     /**
      * One-time setup at the first enable. `script` runs first, as the extension: it names a script

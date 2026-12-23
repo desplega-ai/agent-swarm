@@ -31,8 +31,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
+import { extensionHref, isExtensionOwner } from "@/lib/managed-assets";
 import { cn, formatSmartTime } from "@/lib/utils";
 
 /**
@@ -60,6 +62,31 @@ function AuthBadge({ mode }: { mode: PageAuthMode }) {
       <Icon className="size-3" />
       {mode}
     </Badge>
+  );
+}
+
+/** The owner of a page in words: its agent, or the extension that installed it. */
+function pageOwnerName(page: PageListItem, agentNameById: ReadonlyMap<string, string>): string {
+  if (!isExtensionOwner(page.agentId)) return agentNameById.get(page.agentId) ?? page.agentId;
+  return page.managedBy?.extensionName ?? "Removed extension";
+}
+
+function PageOwner({ page }: { page: PageListItem }) {
+  const canSeeHref = useCanSeeHref();
+  if (!isExtensionOwner(page.agentId)) return <AgentLink agentId={page.agentId} />;
+  const { managedBy } = page;
+  const href = managedBy && extensionHref(managedBy.extensionId);
+  if (!href || !canSeeHref(href)) {
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        {managedBy?.extensionName ?? "Removed extension"}
+      </span>
+    );
+  }
+  return (
+    <Link to={href} className="truncate font-mono text-xs text-primary hover:underline">
+      {managedBy.extensionName}
+    </Link>
   );
 }
 
@@ -131,12 +158,7 @@ export default function PagesListingPage() {
     if (!search.trim()) return filteredRows;
     return filteredRows.filter((page) =>
       matchesSearchTerms(
-        searchText([
-          page.title,
-          page.description,
-          page.slug,
-          agentNameById.get(page.agentId) ?? page.agentId,
-        ]),
+        searchText([page.title, page.description, page.slug, pageOwnerName(page, agentNameById)]),
         search,
       ),
     );
@@ -199,15 +221,14 @@ export default function PagesListingPage() {
         field: "agentId",
         headerName: "Agent",
         width: 160,
-        valueGetter: (params) =>
-          params.data ? (agentNameById.get(params.data.agentId) ?? params.data.agentId) : "",
+        valueGetter: (params) => (params.data ? pageOwnerName(params.data, agentNameById) : ""),
         cellRenderer: (params: { data: PageListItem | undefined }) => (
           <div
             className="flex h-full w-full items-center"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            {params.data ? <AgentLink agentId={params.data.agentId} /> : null}
+            {params.data ? <PageOwner page={params.data} /> : null}
           </div>
         ),
       },
@@ -522,7 +543,9 @@ export default function PagesListingPage() {
               meta={[
                 page.description,
                 contentTypeLabel(page.contentType),
-                agentNameById.get(page.agentId) ?? null,
+                agentNameById.has(page.agentId) || isExtensionOwner(page.agentId)
+                  ? pageOwnerName(page, agentNameById)
+                  : null,
                 formatSmartTime(page.updatedAt),
               ]}
               controls={[

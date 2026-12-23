@@ -484,7 +484,7 @@ const getRoute = route({
         assets: z
           .array(ExtensionLiveAssetSchema)
           .describe(
-            "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out.",
+            "The live scripts, schedules, workflows, skills, agent profiles, pages and apps that the extension tracks, by kind and name. An asset that no longer exists is left out.",
           ),
         setup: ExtensionSetupSchema.nullable().describe(
           "What is left of the one-time setup of the active version: the next enable runs the script, sends the task to the Lead, or both. Null when there is no setup, or when it is done.",

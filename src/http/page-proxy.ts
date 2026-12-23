@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { getPage } from "../be/db";
+import { managedOwner } from "../be/extensions/ownership";
 import { getApiKey } from "../utils/api-key";
 import {
   extractLegacyPageSession,
@@ -213,8 +215,8 @@ function isSafeProxySuffix(suffix: string): boolean {
 }
 
 /**
- * What a guest page session (a password-page cookie with no signed-in user) may
- * reach. Everything else is refused before it is forwarded:
+ * What a guest page session (a password-page cookie with no signed-in user) and
+ * a page that an extension installed may reach. Everything else is refused before it is forwarded:
  *   - `GET pages/<its own id>`: the page reads its own record.
  *   - `kv`, `kv/*`: the page's key-value store. The KV handler pins every such
  *     request to `task:page:<own id>` through the `X-Page-Id` header set below.
@@ -283,6 +285,24 @@ export async function handlePageProxy(req: IncomingMessage, res: ServerResponse)
   // A password-page session carries no user, so only the allowlist above is reachable.
   if (!payload.uid && !payload.op && !isGuestAllowedProxyPath(method, suffix, page.id)) {
     jsonError(res, "forbidden", 403);
+    return true;
+  }
+
+  // The code of an extension page is package code, and this proxy would run its calls with the
+  // rights of whoever opens it. An extension holds only its granted permissions, so its pages get
+  // the same allowlist, for every viewer. A page that the extension still owns after its management
+  // ended (an uninstall that kept user data) holds that code too. An agent that detaches the page
+  // becomes its owner, which lifts the limit.
+  if (
+    !isGuestAllowedProxyPath(method, suffix, page.id) &&
+    (claimsExtensionActor(page.agentId) ||
+      (await managedOwner("page", { id: page.id, name: page.slug })))
+  ) {
+    jsonError(
+      res,
+      "A page that an extension installed may call only its own key-value store (/@swarm/api/kv). Show it in an app of the extension to give it data and actions (PageFrame, window.appContext).",
+      403,
+    );
     return true;
   }
 
