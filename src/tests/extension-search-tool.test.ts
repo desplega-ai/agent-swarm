@@ -31,7 +31,7 @@ beforeEach(() => {
   requested = [];
   savedEnv = { APP_URL: process.env.APP_URL, AS_FF_MARKETPLACE: process.env.AS_FF_MARKETPLACE };
   process.env.APP_URL = "https://swarm.example.com/";
-  process.env.AS_FF_MARKETPLACE = "true";
+  delete process.env.AS_FF_MARKETPLACE;
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL) => {
     const url = new URL(String(input));
     requested.push(url.pathname + url.search);
@@ -133,7 +133,7 @@ describe("extension-search", () => {
   });
 
   test("marketplace off: built-in results with no link, and the registry is not asked", async () => {
-    delete process.env.AS_FF_MARKETPLACE;
+    process.env.AS_FF_MARKETPLACE = "false";
     const operations = Array.from({ length: 9 }, (_, index) => `op-${index}`);
     catalog = [item("task-digest", { operations })];
     registry = () => Response.json({ status: "ok", extensions: [item("remote-digest")] });

@@ -31,6 +31,13 @@ async function setFlag(api: Api, value: string) {
   await api.put("/api/config", { scope: "global", key: FLAG, value, isSecret: false });
 }
 
+async function clearFlag(api: Api) {
+  const { configs } = await api.get<{ configs: { id: string; key: string }[] }>(
+    "/api/config?scope=global",
+  );
+  for (const row of configs) if (row.key === FLAG) await api.delete(`/api/config/${row.id}`);
+}
+
 async function installedRow(api: Api, name: string) {
   const { extensions } = await api.get<{ extensions: Row[] }>("/api/extensions");
   return extensions.find((row) => row.name === name);
@@ -435,7 +442,42 @@ async function paletteEntry(page: Page): Promise<Locator> {
 // The flag is one global row of the worker's API, so these tests run in order.
 test.describe.configure({ mode: "serial" });
 
-test("the marketplace is hidden until its feature flag is on", async ({ page, api, seed }) => {
+test("the marketplace shows by default from API 2.23.0, and an older API needs the flag", async ({
+  page,
+  api,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await clearFlag(api);
+  let version = "2.23.0";
+  // The suite's API runs in dev mode, which bypasses the version gate.
+  await page.route("**/api/stats", async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
+  });
+  await page.route(/\/health$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), version } });
+  });
+  try {
+    await page.goto("/marketplace");
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
+    await expect(sidebarLink(page).first()).toBeVisible();
+
+    version = "2.22.0";
+    await page.goto("/marketplace");
+    await expect(page).not.toHaveURL(/marketplace/);
+    await expect(sidebarLink(page)).toHaveCount(0);
+
+    await setFlag(api, "true");
+    await page.goto("/marketplace");
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
+  } finally {
+    await setFlag(api, "false");
+  }
+});
+
+test("the marketplace is hidden while its feature flag is off", async ({ page, api, seed }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "false");
   await page.goto("/marketplace");

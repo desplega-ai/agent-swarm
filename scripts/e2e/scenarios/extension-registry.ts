@@ -204,9 +204,7 @@ export const extensionRegistry: Scenario = {
         );
         expect(!(await hasDiscoverySkill()), `${label}: the skill must not be listed`);
       };
-      await expectMarketplaceOff("no flag");
-      await setMarketplace("true");
-      expect(await hasDiscoverySkill(), "marketplace on: the skill must be listed");
+      expect(await hasDiscoverySkill(), "no flag: the marketplace is on, the skill must be listed");
 
       // ── List and detail ──────────────────────────────────────────────────────
       const listed = await list("?q=prob&category=Reporting&limit=5");
