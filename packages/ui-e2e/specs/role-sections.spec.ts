@@ -410,6 +410,9 @@ test.describe("role sections @local", () => {
       let whoami = whoamiOk(tab);
       await tab.goto("/sessions");
       await whoami;
+      // Wait for the lazy new-session composer to auto-focus before opening the
+      // desktop popover, otherwise its late focus dismisses the popover.
+      if (!phone) await composerFocused(tab);
       await openImprovements(tab, phone);
       await expect(tab.getByText("New improvement")).toHaveCount(0);
 
@@ -420,6 +423,7 @@ test.describe("role sections @local", () => {
       whoami = whoamiOk(tab);
       await tab.reload();
       await whoami;
+      if (!phone) await composerFocused(tab);
       await openImprovements(tab, phone);
       await expect(tab.getByText("New improvement")).toBeVisible();
     });
