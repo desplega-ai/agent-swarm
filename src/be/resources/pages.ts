@@ -52,10 +52,11 @@ export async function deletePageFor(page: Page): Promise<boolean> {
 // ─── The extension installer ────────────────────────────────────────────────
 
 /**
- * The owner of a page that a principal-mode installation writes: `pages.agentId` needs a value,
- * and that installation has no agent. No agent can have this ID (`claimsExtensionActor`), and a
- * page session of such a page acts as no agent (src/http/auth.ts). It holds the extension name,
- * not the installation ID: after an uninstall it still tells whose page this is.
+ * The owner of each page that an extension installs, also of a legacy installation, which has an
+ * `ext:` agent. No agent can have this ID (`claimsExtensionActor`). It tells that the page holds
+ * package code: its session acts as no agent (src/http/auth.ts), and the page proxy limits its
+ * calls (src/http/page-proxy.ts). It holds the extension name, not the installation ID, so it
+ * still tells whose page this is after an uninstall.
  */
 export function extensionPageOwner(extensionName: string): string {
   return `extension:name:${extensionName}`;
@@ -107,9 +108,9 @@ export async function deleteManagedPage(pageId: string): Promise<void> {
 /**
  * Give a page that `agentId` detaches to that agent. It can then edit the page, and the page code
  * gets the normal access (src/http/page-proxy.ts). So only an explicit detach calls this, never an
- * upgrade or an uninstall that releases a page: its code is still the package's. A page of a
- * legacy installation keeps its `ext:` agent. A slug that the agent already uses keeps the page
- * where it is: slugs are unique for each owner. False when the owner did not change.
+ * upgrade or an uninstall that releases a page: its code is still the package's. A slug that the
+ * agent already uses keeps the page where it is: slugs are unique for each owner. False when the
+ * owner did not change.
  */
 export async function takeOverPage(pageId: string, agentId: string): Promise<boolean> {
   const page = await getPage(pageId);

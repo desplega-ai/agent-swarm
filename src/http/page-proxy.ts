@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { getPage } from "../be/db";
-import { managedOwner } from "../be/extensions/ownership";
 import { getApiKey } from "../utils/api-key";
 import {
   extractLegacyPageSession,
@@ -295,11 +294,7 @@ export async function handlePageProxy(req: IncomingMessage, res: ServerResponse)
   // becomes its owner, which lifts the limit. This is a guardrail, not a security boundary: all
   // pages share this origin, so page code that knows the ID of another page can use a session that
   // the viewer has for it.
-  if (
-    !isGuestAllowedProxyPath(method, suffix, page.id) &&
-    (claimsExtensionActor(page.agentId) ||
-      (await managedOwner("page", { id: page.id, name: page.slug })))
-  ) {
+  if (!isGuestAllowedProxyPath(method, suffix, page.id) && claimsExtensionActor(page.agentId)) {
     jsonError(
       res,
       "A page that an extension installed may call only its own key-value store (/@swarm/api/kv). Show it in an app of the extension to give it data and actions (PageFrame, window.appContext).",

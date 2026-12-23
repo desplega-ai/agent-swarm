@@ -1585,8 +1585,8 @@ const pageAdapter: Adapter<PagePlan> = {
       enabled: null,
     };
   },
-  async create(plan, agentId, _actor, extensionId) {
-    return await createManagedPage(plan.spec, agentId ?? (await packagePageOwner(extensionId)));
+  async create(plan, _agentId, _actor, extensionId) {
+    return await createManagedPage(plan.spec, await packagePageOwner(extensionId));
   },
   async update(plan, live, _settings, agentId) {
     // The package declares no page setting, so the merge never changes one.

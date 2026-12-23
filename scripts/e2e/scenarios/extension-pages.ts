@@ -9,7 +9,7 @@ import {
   expectStatus,
 } from "../http";
 import type { FixtureSut, Scenario } from "../run";
-import { adminToken } from "./extension-helpers";
+import { adminToken, legacyExtensionsFixture } from "./extension-helpers";
 import { callTool } from "./platformb-helpers";
 
 /**
@@ -32,6 +32,8 @@ import { callTool } from "./platformb-helpers";
  *   with a favorite: their code keeps the limit, also when a lead installs the version. A rollback
  *   and a reinstall take an unedited released page back with its values, and refuse an edited one.
  *   An extension with another name cannot take it. Uninstall deletes the rest.
+ * - The page of a legacy installation has the same kind of owner, not its `ext:` agent, so its code
+ *   keeps the limit after an uninstall that keeps the page.
  */
 
 type Json = Record<string, unknown>;
@@ -544,14 +546,58 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
   );
 }
 
+async function legacyPage(
+  sut: FixtureSut,
+  legacy: { id: string; name: string; body: Json },
+  admin: { token: string },
+) {
+  const { api, db } = sut;
+  const record = await api("GET", `/api/extensions/${legacy.id}`);
+  expectStatus(record, [200], "read the legacy installation");
+  expect(
+    asRecord(asRecord(record.json).extension).identityMode === "legacy",
+    `the fixture installation is not legacy: ${record.text.slice(0, 300)}`,
+  );
+  const installed = await install(api, legacy.body, "install the assets of the legacy package");
+  expect(
+    names(installed.assets, "created") === `page:${legacy.name}-board`,
+    `legacy install result: ${JSON.stringify(installed.assets)}`,
+  );
+  const id = asString(
+    db.get<{ id: string }>(sql`SELECT id FROM pages WHERE slug = ${`${legacy.name}-board`}`)?.id,
+    "legacy page id",
+  );
+  const session = await openPage(api, id, admin.token);
+  expectStatus(await session.call("PUT", "kv/note", { value: "kept" }), [200], "legacy page KV");
+  expectLimited(await session.call("GET", "tasks"), "the code of a legacy page");
+  expectStatus(await api("POST", `/api/extensions/${legacy.id}/disable`), [200], "disable legacy");
+  const removed = await api("DELETE", `/api/extensions/${legacy.id}`);
+  expectStatus(removed, [200], "uninstall the legacy installation");
+  const page = await readPage(api, id);
+  expect(
+    names(asRecord(removed.json).assets, "detached") === `page:${legacy.name}-board` &&
+      page.agentId === `extension:name:${legacy.name}`,
+    `the kept legacy page: ${JSON.stringify(page).slice(0, 400)}`,
+  );
+  expectLimited(await session.call("GET", "tasks"), "the code of a kept legacy page");
+}
+
 export const extensionPages: Scenario = {
   name: "extension-pages",
   order: 669.2,
   async run(ctx) {
     const mark = ctx.nonce.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const sut = await ctx.startFixtureSut("base-db", { EXTENSION_ALLOW_INLINE_INSTALL: "true" });
+    const legacyName = `e2e-pageslegacy-${mark}`;
+    const legacyBundle = bundle(legacyName, "1.0.0", { "board.html": html("legacy") });
+    const legacy = { id: `pages-legacy-${mark}`, name: legacyName, body: legacyBundle };
+    const fixture = await legacyExtensionsFixture(`extension-pages-${mark}`, [
+      { id: legacy.id, name: legacyName, ...legacyBundle, enabled: true },
+    ]);
+    const sut = await ctx.startFixtureSut(fixture, { EXTENSION_ALLOW_INLINE_INSTALL: "true" });
     try {
-      await run(sut, mark, await adminToken(sut.api, `Pages admin ${mark}`));
+      const admin = await adminToken(sut.api, `Pages admin ${mark}`);
+      await legacyPage(sut, legacy, admin);
+      await run(sut, mark, admin);
       ctx.log("extension-pages: pages install, lock, upgrade, detach, release and uninstall");
     } finally {
       await sut.stop();
