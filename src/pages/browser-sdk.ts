@@ -174,6 +174,7 @@ export const APP_CONTEXT_JS = `
   }
   if (!appId || window.parent === window) { window.appContext = null; return; }
   var port = null;
+  var blobUrls = {};
   var nextId = 0;
   var pending = {};
   var listeners = { change: [], state: [], route: [], theme: [], params: [] };
@@ -222,7 +223,8 @@ export const APP_CONTEXT_JS = `
     return new Promise(function (resolve) {
       nextId += 1;
       pending[nextId] = function (result) {
-        if (result && result.blob) resolve({ status: 'ok', url: URL.createObjectURL(result.blob) });
+        // One object URL per file: each new one would keep its bytes until the page closes.
+        if (result && result.blob) resolve({ status: 'ok', url: blobUrls[path] || (blobUrls[path] = URL.createObjectURL(result.blob)) });
         else resolve(result);
       };
       send({ type: 'swarm-app:file', id: nextId, path: path });

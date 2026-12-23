@@ -398,7 +398,23 @@ test("html runs in a frame without the dashboard's origin, and only its own nonc
   ports[0]!.close();
 });
 
-test("files: the frame waits for agent-fs, then the viewer's own client mints the URL", async () => {
+/** Sends one `fileUrl` request per path and returns the results in the same order. */
+async function askFiles(port: MessagePort, paths: string[]) {
+  const replies = new Map<number, { status: string; url?: string; blob?: Blob }>();
+  port.onmessage = (event) => replies.set(event.data.id, event.data.result);
+  paths.forEach((path, id) => {
+    port.postMessage({ type: "swarm-app:file", id, path });
+  });
+  for (let i = 0; i < 50 && replies.size < paths.length; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+  return paths.map((_, id) => replies.get(id)!);
+}
+
+const allowButton = (host: HTMLElement) =>
+  [...host.querySelectorAll("button")].find((button) => button.textContent === "Allow");
+
+test("files: the frame waits for agent-fs and for the viewer's consent, then the viewer's own client mints the URL", async () => {
   const files = ["/videos/demo.mp4"];
   agentFs = { state: "needs-connect" };
   const waiting = await mountHtml({ files });
@@ -410,6 +426,7 @@ test("files: the frame waits for agent-fs, then the viewer's own client mints th
     state: "ready",
     orgId: "org1",
     driveId: "drive1",
+    credential: { userId: "u1" },
     client: {
       getSignedUrl: async (...args: unknown[]) => {
         signed.push(args.slice(0, 3));
@@ -417,18 +434,53 @@ test("files: the frame waits for agent-fs, then the viewer's own client mints th
       },
     },
   };
+  const asking = await mountHtml({ files });
+  expect(asking.frame).toBeNull();
+  expect(asking.host.textContent).toContain("/videos/demo.mp4");
+  await act(async () => allowButton(asking.host)!.click());
+  expect(asking.host.querySelector("iframe")).not.toBeNull();
+
+  // The consent is stored: the next visit loads at once, and only for the same files and person.
   const { frame, ports, hello } = await mountHtml({ files });
   hello(nonceOf(frame));
-  const replies: { id: number; result: { status: string; url?: string } }[] = [];
-  ports[0]!.onmessage = (event) => replies.push(event.data);
-  ports[0]!.postMessage({ type: "swarm-app:file", id: 1, path: "/videos/demo.mp4" });
-  ports[0]!.postMessage({ type: "swarm-app:file", id: 2, path: "/videos/other.mp4" });
-  for (let i = 0; i < 50 && replies.length < 2; i++) {
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-  }
-  const byId = Object.fromEntries(replies.map((reply) => [reply.id, reply.result]));
-  expect(byId[1]).toEqual({ status: "ok", url: "https://storage.example/demo.mp4" });
-  expect(byId[2]!.status).toBe("error");
+  const [allowed, unlisted] = await askFiles(ports[0]!, ["/videos/demo.mp4", "/videos/other.mp4"]);
+  expect(allowed).toEqual({ status: "ok", url: "https://storage.example/demo.mp4" });
+  expect(unlisted!.status).toBe("error");
   expect(signed).toEqual([["org1", "drive1", "/videos/demo.mp4"]]);
+  ports[0]!.close();
+
+  const more = await mountHtml({ files: [...files, "/private/notes.md"] });
+  expect(more.frame).toBeNull();
+  expect(more.host.textContent).toContain("/private/notes.md");
+  expect(more.host.textContent).not.toContain("/videos/demo.mp4");
+  agentFs = { ...(agentFs as object), credential: { userId: "u2" } };
+  expect((await mountHtml({ files })).frame).toBeNull();
+});
+
+test("files: storage without presigned URLs is read once per file, not once per request", async () => {
+  let reads = 0;
+  agentFs = {
+    state: "ready",
+    orgId: "org1",
+    driveId: "drive1",
+    credential: { userId: "u3" },
+    client: {
+      getSignedUrl: async () => ({ kind: "app", url: "https://agent-fs.example/f", expiresIn: 60 }),
+      callOp: async () => ({ size: 5 }),
+      fetchRaw: async () => {
+        reads++;
+        return new Blob(["bytes"]);
+      },
+    },
+  };
+  const files = ["/videos/local.webm"];
+  const asking = await mountHtml({ files });
+  await act(async () => allowButton(asking.host)!.click());
+  const { frame, ports, hello } = await mountHtml({ files });
+  hello(nonceOf(frame));
+  await askFiles(ports[0]!, [files[0]!, files[0]!]);
+  const [again] = await askFiles(ports[0]!, files);
+  expect(again!.status).toBe("ok");
+  expect(reads).toBe(1);
   ports[0]!.close();
 });

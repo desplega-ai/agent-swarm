@@ -35,6 +35,7 @@ import {
 import { APP_PAGE_SANDBOX, buildAppPageHtml } from "./app-page-html";
 import { useAppScopeId } from "./app-scope";
 import { DEFINING_APP_PARAM, EXPOSE_READ_PARAM, OUTCOME_PARAM } from "./assemble";
+import { FileConsentGate, fileConsentKey, isFileAllowed } from "./file-consent";
 import { AgentFsGate, usablePath } from "./files";
 import { useJsonRenderTheme } from "./theme-scope";
 
@@ -64,7 +65,7 @@ export type PageFrameProps = {
   actions?: string[];
   /** App state paths the page may read (`appContext.state`). */
   expose?: string[];
-  /** agent-fs paths the page may get a URL for (`appContext.fileUrl`), read as the viewer. */
+  /** agent-fs paths the page may get a URL for (`appContext.fileUrl`), read as the viewer once the viewer allows it. */
   files?: string[];
   /** Assembler-owned: the app a borrowed frame's actions run against. */
   [DEFINING_APP_PARAM]?: string;
@@ -153,24 +154,41 @@ function AppPageFrame({
     state: exposedState(props, get),
   };
   const signature = JSON.stringify(snapshot);
+  const files = Array.isArray(props.files) ? props.files.filter(usablePath) : [];
+  // The app whose page runs asks: a borrowed frame shows the page of its DEFINING app.
+  const definedBy = props[DEFINING_APP_PARAM];
+  const consentKey = fileConsentKey(agentFs, typeof definedBy === "string" ? definedBy : appId);
   // Live reads for the long-lived listener below.
-  const live = useRef({ snapshot, props, emit, handlers, get, set, agentFs });
-  live.current = { snapshot, props, emit, handlers, get, set, agentFs };
+  const live = useRef({ snapshot, props, emit, handlers, get, set, agentFs, files, consentKey });
+  live.current = { snapshot, props, emit, handlers, get, set, agentFs, files, consentKey };
   const portRef = useRef<MessagePort | null>(null);
 
   useEffect(() => {
     const origin = apiOrigin();
     let calls = 0;
+    // Reads in flight, and the bytes this frame already has: a page that asks again gets the same.
+    const reads = new Map<string, Promise<AppContextFileResult>>();
     const host = createAppContextHost({
       allowedActions: () => {
         const actions = live.current.props.actions;
         return Array.isArray(actions) ? actions.filter((a) => typeof a === "string") : [];
       },
-      allowedFiles: () => {
-        const files = live.current.props.files;
-        return Array.isArray(files) ? files.filter(usablePath) : [];
+      // The gate below shows the prompt. This check holds while a changed path has no answer yet.
+      allowedFiles: () =>
+        live.current.files.filter((path) => isFileAllowed(live.current.consentKey, path)),
+      fileUrl: (path) => {
+        const key = `${live.current.consentKey} ${path}`;
+        const known = reads.get(key);
+        if (known) return known;
+        const read = viewerFile(live.current.agentFs, path);
+        reads.set(key, read);
+        // A URL is short-lived and an error can pass, so only bytes stay.
+        read.then(
+          (file) => "blob" in file || reads.delete(key),
+          () => reads.delete(key),
+        );
+        return read;
       },
-      fileUrl: (path) => viewerFile(live.current.agentFs, path),
       messageId: () =>
         typeof live.current.props.id === "string" ? live.current.props.id : undefined,
       runAction: async (name, input): Promise<AppContextActionResult> => {
@@ -281,8 +299,17 @@ function AppPageFrame({
       containerRef={containerRef}
     />
   );
+  if (!props.files) return view;
   // A page that needs files is no use without agent-fs: show how to connect, like `File`.
-  return props.files ? <AgentFsGate>{() => view}</AgentFsGate> : view;
+  return (
+    <AgentFsGate>
+      {() => (
+        <FileConsentGate consentKey={consentKey} files={files}>
+          {view}
+        </FileConsentGate>
+      )}
+    </AgentFsGate>
+  );
 }
 
 /** The `expose`d state keyed by the authored path, read where the assembler pointed it. */

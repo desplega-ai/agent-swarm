@@ -1884,7 +1884,8 @@ const PAGE_FRAME_HTML_MAX_BYTES = 512 * 1024;
  * What a PageFrame shows: a page id or its own `html`, never both. `html` must
  * be a literal: a binding would run row or route data as page code, with the
  * viewer's actions. `files` is a literal list too, but an entry may be bound:
- * the viewer's own agent-fs access decides what a path gives.
+ * the viewer's own agent-fs access decides what a path gives, and the viewer
+ * allows each path once per app (`file-consent.tsx` in the dashboard).
  */
 function pageFrameSourceIssues(
   props: Record<string, unknown>,

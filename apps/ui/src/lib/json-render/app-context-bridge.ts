@@ -46,7 +46,7 @@ export type AppContextFileResult =
 export interface AppContextHostDeps {
   /** `PageFrame.actions`: the only actions the page may run. */
   allowedActions: () => readonly string[];
-  /** `PageFrame.files`: the only agent-fs paths the page may get a URL for. */
+  /** The `PageFrame.files` that the viewer allowed: the only agent-fs paths the page may get a URL for. */
   allowedFiles: () => readonly string[];
   /** `PageFrame.id` (instance-namespaced); `emit` is dropped without one. */
   messageId: () => string | undefined;
