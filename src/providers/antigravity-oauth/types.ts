@@ -13,11 +13,10 @@ export interface AntigravityTokenPayload {
 
 export interface AntigravityOAuthCredentials {
   token: AntigravityTokenPayload;
-  /**
-   * Matches `agy`'s `codeassistclient.StoredToken.AuthMethod`:
-   * `"consumer"` for personal Google accounts, `"enterprise"` for Gemini Enterprise.
-   */
-  auth_method: "consumer" | "enterprise";
+  auth_method: "consumer" | "enterprise" | "gcp";
+  unified?: true;
+  region?: string;
+  gcp?: { project?: string; location?: string };
   id_token_email?: string;
   user_tier?: string;
   project_id?: string;

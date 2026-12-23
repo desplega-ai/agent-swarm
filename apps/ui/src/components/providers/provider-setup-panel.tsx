@@ -414,6 +414,34 @@ function AntigravitySignIn() {
             </div>
           </div>
         ) : null}
+        {flow.phase === "awaiting_plan" ? (
+          <div className="space-y-3 rounded-md border border-border bg-muted/40 p-3">
+            <p className="text-xs font-medium">Choose your Antigravity plan</p>
+            <div className="flex flex-wrap gap-2">
+              {flow.plans.map((plan, index) => (
+                <Button
+                  key={`${index + 1}-${plan}`}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={flow.submitting}
+                  onClick={() => void complete(index + 1)}
+                >
+                  {plan}
+                </Button>
+              ))}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => void cancel()}
+                disabled={flow.submitting}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {flow.phase === "complete" ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <StatusLine tone="success">

@@ -66,6 +66,7 @@ import { join } from "node:path";
 
 const home = process.env.HOME || "";
 const tokenPath = join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+const unifiedPath = tokenPath + "-unified";
 const settingsPath = join(home, ".gemini", "antigravity-cli", "settings.json");
 const mcpPath = join(home, ".gemini", "config", "mcp_config.json");
 
@@ -76,6 +77,8 @@ const capture = {
   hasRawOAuthEnv: "ANTIGRAVITY_OAUTH" in process.env,
   hasGeminiApiKey: "GEMINI_API_KEY" in process.env,
   geminiApiKey: process.env.GEMINI_API_KEY ?? null,
+  unifiedSession: existsSync(tokenPath + "-unified-session"),
+  unified: existsSync(unifiedPath) ? JSON.parse(readFileSync(unifiedPath, "utf8")) : null,
   tokenExists: existsSync(tokenPath),
   tokenMode: existsSync(tokenPath) ? statSync(tokenPath).mode & 0o777 : null,
   settings: existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : null,
@@ -91,7 +94,7 @@ const behavior = ${JSON.stringify(behavior)};
 
 if (process.argv[2] === "usage") {
   // Proves the usage read runs in the session HOME that still holds the login.
-  if (!existsSync(tokenPath)) process.exit(1);
+  if (!existsSync(tokenPath) && !existsSync(unifiedPath)) process.exit(1);
   emit({ groups: [{ name: "Gemini Models", buckets: [{ id: "gemini-5h", window: "5h", remaining_fraction: 0.25 }] }] });
   process.exit(0);
 }
@@ -598,6 +601,8 @@ describe("AntigravityAdapter end-to-end session execution", () => {
     expect(capture.tokenExists).toBe(true);
     expect(capture.tokenMode).toBe(0o600);
     expect(capture.settings).toBeNull();
+    expect(capture.unified).toBeNull();
+    expect(capture.unifiedSession).toBe(false);
     expect(capture.mcp?.mcpServers?.["agent-swarm"]?.serverUrl).toBe("http://127.0.0.1:9999/mcp");
     expect(capture.argv).toContain("--effort");
     expect(capture.argv).toContain("high");
@@ -609,6 +614,33 @@ describe("AntigravityAdapter end-to-end session execution", () => {
       utilization: 0.75,
       durationMins: 300,
     });
+  });
+
+  test("business OAuth materializes the unified token and GCP settings in the session home", async () => {
+    const dir = makeTempDir();
+    const { binPath, capturePath } = await createFakeAgyBinary(dir, "normal");
+    const adapter = new AntigravityAdapter({ binary: binPath, home: dir });
+    const token = {
+      ...sampleCreds(),
+      auth_method: "gcp",
+      unified: true,
+      project_id: "business-project",
+      region: "us",
+      user_tier: "gcp-ge-standard-tier",
+    };
+    const gcp = { project: "business-project", location: "us" };
+    const session = await adapter.createSession(
+      baseSessionConfig({
+        env: { PATH: process.env.PATH ?? "", ANTIGRAVITY_OAUTH: JSON.stringify({ ...token, gcp }) },
+      }),
+    );
+
+    expect((await session.waitForCompletion()).isError).toBe(false);
+    const capture = JSON.parse(readFileSync(capturePath, "utf8"));
+    expect(capture.unified).toEqual(token);
+    expect(capture.unifiedSession).toBe(true);
+    expect(capture.settings).toEqual({ gcp });
+    expect(capture.tokenExists).toBe(false);
   });
 
   test("GEMINI_API_KEY mode writes settings.json with modelProvider=gemini and passes key", async () => {

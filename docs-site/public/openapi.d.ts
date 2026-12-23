@@ -7129,7 +7129,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        code: string;
+                        code?: string;
+                        plan?: number;
                         slot?: number;
                     };
                 };
@@ -7143,10 +7144,11 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            status: "complete" | "failed" | "expired";
+                            status: "complete" | "failed" | "expired" | "select_plan";
                             slot?: number;
                             email?: string | null;
                             error?: string;
+                            plans?: string[];
                         };
                     };
                 };
@@ -7282,7 +7284,7 @@ export interface paths {
                                 suffix: string | null;
                                 email: string | null;
                                 /** @enum {string|null} */
-                                authMethod: "consumer" | "enterprise" | null;
+                                authMethod: "consumer" | "enterprise" | "gcp" | null;
                                 tier: string | null;
                                 /** @enum {string} */
                                 status: "ok" | "needs_login" | "unchecked";
@@ -7337,7 +7339,7 @@ export interface paths {
                                 suffix: string | null;
                                 email: string | null;
                                 /** @enum {string|null} */
-                                authMethod: "consumer" | "enterprise" | null;
+                                authMethod: "consumer" | "enterprise" | "gcp" | null;
                                 tier: string | null;
                                 /** @enum {string} */
                                 status: "ok" | "needs_login" | "unchecked";
@@ -7415,7 +7417,7 @@ export interface paths {
                                 suffix: string | null;
                                 email: string | null;
                                 /** @enum {string|null} */
-                                authMethod: "consumer" | "enterprise" | null;
+                                authMethod: "consumer" | "enterprise" | "gcp" | null;
                                 tier: string | null;
                                 /** @enum {string} */
                                 status: "ok" | "needs_login" | "unchecked";

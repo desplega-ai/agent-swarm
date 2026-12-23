@@ -1443,13 +1443,13 @@ class ApiClient {
   /** Complete an Antigravity Google OAuth flow with the pasted authorization code or URL. */
   async completeAntigravityAuth(
     flowId: string,
-    code: string,
+    input: string | number,
   ): Promise<import("./types").AntigravityAuthCompleteResponse> {
     const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}/complete`;
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ code }),
+      body: JSON.stringify(typeof input === "number" ? { plan: input } : { code: input }),
     });
     if (!res.ok) {
       const err = await res
