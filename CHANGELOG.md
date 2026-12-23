@@ -6,6 +6,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.23.0] - 2026-12-23
+
+### Added
+- Giveaway: the extension marketplace is on for every swarm, and every role can browse it; set `AS_FF_MARKETPLACE` to `false` to turn it off (#4461). It is one list with an "Open app" button (#4423), shows and installs extensions of the remote registry (#4388) with their icon and cover (#4444), and opens their scripts, prompts and apps before the install (#4454).
+- Giveaway: after an install, the extension page shows the next step, and you can uninstall the extension from the same page (#4464). The setup instructions fold into one row (#4467).
+- Giveaway: Open Oncall is listed as a coming app (#4463), next to the other coming apps that take an email for the launch (#4440). The banner leads with the Giveaway (#4429) and takes an email for new extensions (#4436).
+- Apps: an app can have a readable title, which the dashboard shows instead of the app name (#4462).
+- Extensions: a one-time setup at the first enable, as a task for the Lead (#4428), a script (#4441) or both. The setup shows before the enable (#4447), and the person who enabled the extension gets a message when it needs an approval (#4450).
+- Extensions: agents find extensions with the `extension-search` tool (#4387), and the Lead prompt lists the installed ones (#4414).
+- Extensions: the Lead gets a repair task when an extension breaks while it runs (#4453) or when its first upgrade is held (#4433).
+- Extensions: with RBAC on, the operator key can act as the admin picked in the dashboard (#4416), and extensions from before v2.22.0 keep their script credentials after the upgrade (#4448).
+- Extensions: behind `BUILTIN_EXTENSIONS_INSTALL` (off by default), a report of what an adoption of the built-in content would change (#4425), and the adoption itself (#4434).
+- Grok: `grok` workers run on a Grok Build subscription with a dashboard sign-in (#4392).
+- Keys: plan usage for Grok Build and Mistral Vibe (#4445).
+- Mistral Vibe: token usage, run costs from Mistral's rates, and a model picker (#4435).
+- Dreaming: a `weekly-dreaming` workflow, off by default (#4411).
+- Workflows: `WORKFLOW_SCRIPT_DROP_PRIVILEGES` runs script steps with the same reduced user as other scripts, off by default (#4431).
+- Telemetry: events for extension installs, state changes and opened apps (#4424).
+
+### Changed
+- Defaults: `CLAUDE_TRANSPORT` is `sdk`, `SLACK_THREAD_STEERING_MODE` is `steer` and `RUNNER_PREP_CONCURRENCY` is `4`; a value that you set stays (#4417).
+- Models: the remaining Claude tier defaults move to Opus 5.6, Sonnet 5.6 and Fable 5.2 (#4413), and the default DeepSeek model is `deepseek-v4.1-flash-1214` (#4391).
+- Extensions: the first upgrade of an older self-made extension stays staged for admins too when no grant matches one of its calls (#4433).
+- UI: one Sessions view, without the Legacy switcher (#4422). Long sessions open at once, newest turns first (#4421).
+- Worker image: claude-code 2.1.355, amp and qwen-code (#4402); pi 1.11.0, opencode 2.6.7 and agy 1.6.2 (#4437).
+- Evals: a `claude-fable-5.2` config, also in the `claude-family` preset (#4469).
+- Dev dependencies: konsistent 1.0.0-beta.15 (#4458).
+- Docs and skills: which setup scripts can use secrets (#4456), TLA+ specs synced with main (#4410), code-quality seed patch (#4399).
+
+### Fixed
+- Antigravity: a Google Workspace account keeps its business plan at sign-in (#4459).
+- Workflows: an agent-task result is validated before the next step runs (#4404), and a linear run fails when a mandatory check stops its only branch (#4406).
+- Slack: the reply gate no longer drops a real question in a 1:1 DM (#4415).
+- UI: Claude models stay selectable with an Anthropic gateway or a worker-ready cloud route (#4432), Desplega Labs extensions show their logo (#4449), and a personal-token sign-in shows the saved avatar (#4438).
+- Heartbeat: an agent that is `offline` or `waiting_for_credentials` keeps that status when a stale task is remediated (#4408).
+- Tasks: a worker that cannot start a REST-offered task returns it to the pool (#4401).
+- Citations: markers inside code spans and fences are ignored (#4400).
+- GitHub: a review request is skipped when a review run already covers the head (#4397).
+- Extensions: `---` inside a skill name or description no longer cuts the frontmatter short (#4398).
+- Mistral Vibe: telemetry and Sentry crash reports are off (#4412).
+- Task titles: `openai/gpt-5-nano` is no longer a fallback (#4409).
+- Scripts: the memory-eval report counts every follow-up task and fails on a failed query (#4407).
+- Evals: the Turso replica stays on a volume across redeploys (#4460).
+- CI and tests: fewer random failures in the E2E contract, dashboard and events tests (#4394, #4418, #4419, #4420, #4427, #4439, #4452, #4455).
+
 ## [2.22.0] - 2026-12-22
 
 ### Added
