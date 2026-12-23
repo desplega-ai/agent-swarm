@@ -46,8 +46,8 @@ export type CredentialKind =
  * `MEMORY_RATER_MODEL` / `TASK_AUTO_TITLE_MODEL` where an account needs one.
  */
 export const DEFAULT_MODEL: Record<CredentialKind, string> = {
-  openrouter: "openrouter/deepseek/deepseek-v4.1-flash",
-  anthropic: "anthropic/claude-haiku-4-5",
+  openrouter: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  anthropic: "anthropic/claude-haiku-5-5",
   openai: "openai/gpt-6-luna",
   "openai-codex": "openai-codex/gpt-6-luna",
   "claude-cli": "haiku",

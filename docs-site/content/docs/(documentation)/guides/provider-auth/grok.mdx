@@ -66,12 +66,12 @@ With an `XAI_API_KEY`, `grok models` lists xAI's text models: `grok-4.7`, `grok-
 
 | Tier | Model | On a Grok Build plan | Per 1M tokens (input / cache read / output) |
 |---|---|---|---|
-| `smol` | `grok-4.3` | `grok-4.5` | $1.25 / $0.20 / $2.50 |
-| `regular` | `grok-4.3` | `grok-4.5` | $1.25 / $0.20 / $2.50 |
+| `smol` | `grok-4.3` | `grok-4.7` | $1.25 / $0.20 / $2.50 |
+| `regular` | `grok-4.3` | `grok-4.7` | $1.25 / $0.20 / $2.50 |
 | `smart` | `grok-4.6` | `grok-4.6` | $2.00 / $0.50 / $6.00 |
 | `ultra` | `grok-4.7` | `grok-4.7` | $2.00 / $0.50 / $6.00 |
 
-A Grok Build plan lists `grok-4.7`, `grok-4.6`, `grok-4.5` and Grok Build's own `composer-2.5`. It does not serve `grok-4.3`, so the worker runs `grok-4.5` instead and logs it. A `grok-4.20-*` task keeps the xAI key. Plan runs turn Fast mode off and use the 256k context, because the account defaults use up the plan faster. For the cheapest plan runs, set `MODEL_TIER_GROK_SMOL=composer-2.5`.
+A Grok Build plan lists `grok-4.7`, `grok-4.6`, `grok-4.5` and Grok Build's own `composer-2.5`. It does not serve `grok-4.3`, so the worker runs `grok-4.7` instead and logs it. A `grok-4.20-*` task keeps the xAI key. Plan runs turn Fast mode off and use the 256k context, because the account defaults use up the plan faster. For the cheapest plan runs, set `MODEL_TIER_GROK_SMOL=composer-2.5`.
 
 Reasoning effort goes to the CLI's `--reasoning-effort` flag, or to the model's own parameter on a plan. `grok-4.6` takes `low`, `medium`, `high` and `xhigh`.
 

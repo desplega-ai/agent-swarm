@@ -275,8 +275,8 @@ describe("GrokAdapter", () => {
   test("a plan runs the tier defaults it does not serve on its own models", () => {
     const plan = { GROK_BUILD_API_KEY: "plan-k" };
     expect(Object.values(DEFAULT_MODEL_TIER_MAP.grok).map((id) => grokRoute(id, plan))).toEqual([
-      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.5" },
-      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.5" },
+      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.7" },
+      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.7" },
       { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.6" },
       { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.7" },
     ]);

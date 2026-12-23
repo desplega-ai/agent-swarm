@@ -145,7 +145,7 @@
               "agentId": "<REVIEWER_AGENT_ID>",
               "routingReason": "skill",
               "routingNote": "Cheap read-only diff review on codex smol model for the PR review demo",
-              "model": "gpt-5.6-luna",
+              "model": "gpt-6-luna",
               "tags": [
                 "pr-review-demo"
               ],

@@ -490,7 +490,7 @@ const SNAPSHOT_META: Record<
 const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   claude: "",
   codex: "",
-  pi: "openrouter/google/gemini-3-flash-preview",
+  pi: "openrouter/google/gemini-3.8-flash",
   opencode: "openrouter/qwen/qwen3-coder-flash",
   // The dsh regular-tier default (DEFAULT_MODEL_TIER_MAP.dsh in src/types.ts).
   dsh: "openrouter/deepseek/deepseek-v4.1-flash-1214",
@@ -955,7 +955,7 @@ function grokModelGroups(
         id,
         // A plan does not serve 4.3, the tier default (`GROK_PLAN_MODEL` in src/utils/credentials.ts).
         label:
-          hasPlan && id === FALLBACK_MODEL.grok ? `${label} (runs as Grok 4.5 on the plan)` : label,
+          hasPlan && id === FALLBACK_MODEL.grok ? `${label} (runs as Grok 4.7 on the plan)` : label,
         provider,
         providerId: null,
         requiredKey,
@@ -1476,8 +1476,8 @@ export function pickDefaultModelForHarness(
     FALLBACK_MODEL[harness] ||
     (harness === "claude" ? (anthropicShortnameToId(liveCatalog).opus ?? "") : "");
   const enabled = groups.filter((g) => g.enabled);
-  // On a Grok Build plan alone, the worker's own default is 4.5.
-  const defaults = harness === "grok" ? [preferred, "grok-4.5"] : [preferred];
+  // On a Grok Build plan alone, the worker's own default is 4.7.
+  const defaults = harness === "grok" ? [preferred, "grok-4.7"] : [preferred];
   const listed = defaults.find((id) => enabled.some((g) => g.models.some((m) => m.id === id)));
   if (listed) return listed;
   const first = enabled.find((group) => group.models.length > 0)?.models;
