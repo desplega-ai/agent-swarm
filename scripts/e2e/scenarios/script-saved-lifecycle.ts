@@ -46,7 +46,9 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: any) {
     });
     expectStatus(v1, [200], "upsert v1");
     expect(
-      JSON.stringify(v1.json) === JSON.stringify({ name, version: 1, contentDeduped: false }),
+      JSON.stringify(v1.json) ===
+        JSON.stringify({ id: asRecord(v1.json).id, name, version: 1, contentDeduped: false }) &&
+        typeof asRecord(v1.json).id === "string",
       `upsert v1 response is wrong: ${v1.text}`,
     );
     const scriptId = await findScriptId(ctx, name, agentId, "agent");
