@@ -3,14 +3,16 @@ import { agentFsClientFor } from "../be/agent-fs-identity";
 import { resolveCallerTask } from "../be/audit-user";
 import { linkTask, type TaskLink } from "../be/db/links";
 import { getStorage } from "../be/storage";
-import { fileRef, type ObjectKind } from "./refs";
+import type { RequestInfo } from "../tools/utils";
+import { fileRef, type ObjectKind, rowRef } from "./refs";
 
 type Values = Record<string, unknown>;
+type Caller = { agentId: string; callOrigin: RequestInfo["callOrigin"] };
 type FindLink = (
   args: Values,
   data: Values,
-  agentId: string,
-) => TaskLink | null | Promise<TaskLink | null>;
+  caller: Caller,
+) => TaskLink | TaskLink[] | null | Promise<TaskLink | null>;
 
 const asValues = (value: unknown): Values =>
   value && typeof value === "object" ? (value as Values) : {};
@@ -25,6 +27,21 @@ const row =
   (kind: ObjectKind, isNew: boolean, key: string = kind): FindLink =>
   (_args, data) =>
     link(kind, asValues(data[key]).id, isNew);
+
+/** An import, by one big call or by a script, changes the app: a link per row says no more. */
+const MAX_LINKED_ROWS = 20;
+
+const appRows =
+  (isNew: boolean): FindLink =>
+  ({ appId, model }, data, { callOrigin }) => {
+    if (typeof appId !== "string" || typeof model !== "string") return null;
+    const rows = Array.isArray(data.rows) ? data.rows : [data.row];
+    if (rows.length > MAX_LINKED_ROWS || callOrigin !== "mcp") return link("app", appId, false);
+    return rows
+      .map((entry) => asValues(entry).id)
+      .filter((id) => typeof id === "string")
+      .map((id) => ({ relation: isNew ? "made" : "changed", to: rowRef(appId, model, id) }));
+  };
 
 const appEdit: FindLink = (args, data) =>
   args.dryRun === true ? null : link("app", data.appId, false);
@@ -41,7 +58,7 @@ const object =
   };
 
 /** Sheet edits return cells, not the object, so the arguments name the file. */
-const sheetEdit: FindLink = async (args, _data, agentId) => {
+const sheetEdit: FindLink = async (args, _data, { agentId }) => {
   if (typeof args.id === "string") {
     const found = await getStorage().repos.pages.findObjectById(args.id);
     return found
@@ -60,6 +77,10 @@ const TOOL_LINKS: Record<string, FindLink> = {
   "app-patch": appEdit,
   "app-patch-node": appEdit,
   "app-rollback": appEdit,
+  "app-row-create": appRows(true),
+  "app-rows-create": appRows(true),
+  "app-row-patch": appRows(false),
+  create_metric: (_args, data) => link("metric", data.id, data.version === 1),
   // The script tools return the API body under `data`. A save of the same content is no edit.
   "script-upsert": (_args, data) => {
     const script = asValues(data.data);
@@ -93,16 +114,16 @@ export async function recordToolLinks(
   tool: string,
   args: unknown,
   outcome: { ok: boolean; data?: unknown },
-  caller: { agentId?: string; auditSourceTaskId?: string },
+  caller: Partial<Caller> & { auditSourceTaskId?: string },
 ): Promise<void> {
   const find = Object.hasOwn(TOOL_LINKS, tool) ? TOOL_LINKS[tool] : undefined;
   // Without a named task the caller lookup would guess one, wrong for parallel tasks.
-  const { agentId, auditSourceTaskId: taskId } = caller;
+  const { agentId, auditSourceTaskId: taskId, callOrigin = "native" } = caller;
   if (!find || !outcome.ok || !agentId || !taskId) return;
   await linkTask(taskId, "rule:tool", async () => {
     // Only the task's own agent may link it: the header alone proves nothing.
     if (!(await resolveCallerTask(taskId, agentId))) return [];
-    const found = await find(asValues(args), asValues(outcome.data), agentId);
-    return found ? [found] : [];
+    const found = await find(asValues(args), asValues(outcome.data), { agentId, callOrigin });
+    return found ? [found].flat() : [];
   });
 }

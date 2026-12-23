@@ -32,9 +32,11 @@ const asLines = (links: Link[]) =>
 
 function expectLinks(links: Link[], expected: string[], what: string): void {
   const actual = asLines(links);
+  const missing = expected.filter((line) => !actual.includes(line));
+  const extra = actual.filter((line) => !expected.includes(line));
   expect(
-    JSON.stringify(actual) === JSON.stringify([...expected].sort()),
-    `${what}: expected ${JSON.stringify([...expected].sort())}, got ${JSON.stringify(actual)}`,
+    missing.length + extra.length === 0 && actual.length === expected.length,
+    `${what}: missing ${JSON.stringify(missing)}, extra ${JSON.stringify(extra)}`,
   );
 }
 
@@ -158,6 +160,35 @@ export const inboxLinks: Scenario = {
       const skill = await expectToolOk(mcp, "skill-create", {
         content: `---\nname: links-${ctx.nonce}\ndescription: links\n---\n\nBody.\n`,
       });
+      const metric = {
+        title: "Links",
+        slug: `links-${ctx.nonce}`,
+        definition: {
+          version: 1,
+          widgets: [
+            {
+              id: "count",
+              title: "Count",
+              query: { sql: "SELECT COUNT(*) AS n FROM agents" },
+              viz: { type: "stat", value: "n" },
+            },
+          ],
+        },
+      };
+      const savedMetric = await expectToolOk(mcp, "create_metric", metric);
+      const metricId = asString(savedMetric.data.id, "metric id");
+      // ── Rows: a few are linked, an import or a script changes the app. ──
+      const appId = asString(app.data.appId, "app id");
+      const model = { appId, model: "note" };
+      const created = await expectToolOk(mcp, "app-row-create", {
+        ...model,
+        values: { title: "one" },
+      });
+      const rowId = asString(asRecord(created.data.row).id, "row id");
+      await expectToolOk(mcp, "app-rows-create", {
+        ...model,
+        rows: Array.from({ length: 21 }, (_, i) => ({ title: `row ${i}` })),
+      });
       for (const [key, value] of [
         ["AGENT_FS_API_KEY", `af_${ctx.nonce}`],
         ["AGENT_FS_API_URL", agentFs.origin],
@@ -176,7 +207,10 @@ export const inboxLinks: Scenario = {
       const scriptId = asString(asRecord(savedScript.data.data).id, "script id");
       const assets = [
         `made page ${pageId}`,
-        `made app ${asString(app.data.appId, "app id")}`,
+        `made app ${appId}`,
+        `made metric ${metricId}`,
+        `made app-row ${appId}/note/${rowId}`,
+        `changed app ${appId}`,
         `made script ${scriptId}`,
         `made workflow ${asString(asRecord(workflow.data.workflow).id, "workflow id")}`,
         `made schedule ${asString(asRecord(schedule.data.schedule).id, "schedule id")}`,
@@ -209,10 +243,20 @@ export const inboxLinks: Scenario = {
         tab: "Sheet1",
         rows: [["a"]],
       });
+      await expectToolOk(editor, "create_metric", { ...metric, title: "Links v2" });
+      await expectToolOk(editor, "app-row-patch", { ...model, rowId, values: { title: "two" } });
+      await expectToolOk(editor, "script-run", {
+        source: `export default async function (_args: unknown, ctx: any) {
+          return await ctx.swarm.app_row_create({ appId: "${appId}", model: "note", values: { title: "from a script" } });
+        }`,
+      });
       expectLinks(
         await linksOf(ctx, editorTask),
         [
           `changed page ${pageId}`,
+          `changed metric ${metricId}`,
+          `changed app-row ${appId}/note/${rowId}`,
+          `changed app ${appId}`,
           `changed file agent-fs|${org}/${drive}/links-${ctx.nonce}.sheet.json`,
         ],
         "edits",
@@ -245,6 +289,7 @@ export const inboxLinks: Scenario = {
       expectLinks(await linksOf(ctx, taskId), before, "calls without a proven task");
 
       // ── Attachments and the final output ──
+      const dashboard = (ctx.sutEnv.APP_URL ?? "https://app.agent-swarm.dev").split(",")[0];
       const token = `ghp_${"a1B2".repeat(9)}`;
       await expectToolOk(mcp, "store-progress", {
         taskId,
@@ -253,14 +298,51 @@ export const inboxLinks: Scenario = {
           { kind: "agent-fs", name: "report", path: `/${board}`, orgId: org, driveId: drive },
           { kind: "page", name: "page", pageId },
           { kind: "url", name: "issue", url: `https://github.com/${repo}/issues/3?token=${token}` },
-          { kind: "url", name: "site", url: "https://example.com/report" },
+          {
+            kind: "url",
+            name: "site",
+            url: "https://me:pw@Example.com/report?a=1&utm_source=x#top",
+          },
+          // Dashboard addresses become the thing they show, else the page itself.
+          { kind: "url", name: "session", url: `${dashboard}/sessions/${editorTask}` },
+          { kind: "url", name: "workflow", url: `${dashboard}/workflows/w-1?tab=runs` },
+          { kind: "url", name: "app page", url: `${dashboard}/apps/${appId}/p/main` },
+          { kind: "url", name: "usage", url: `${dashboard}/usage?range=7d` },
+          { kind: "url", name: "file", url: `${dashboard}/file/~/${org}/${drive}/docs/a%20b.md` },
+          { kind: "url", name: "shared page", url: `${ctx.baseUrl}/p/page-1.json?key=hunter2` },
+          { kind: "url", name: "bad encoding", url: `${dashboard}/scripts/%E0%A4%A` },
+          { kind: "url", name: "metric", url: `${dashboard}/usage/metrics/m-1` },
+          {
+            kind: "url",
+            name: "signed",
+            url: "https://files.example.com/a.pdf?v=2&X-Amz-Signature=abc",
+          },
+          { kind: "url", name: "local", url: "file:///workspace/x" },
         ],
+      });
+      // A corrected source replaces the first one.
+      await expectToolOk(mcp, "store-progress", {
+        taskId,
+        progress: "sources",
+        citations: [{ index: 1, kind: "task", ref: pathTask }],
       });
       await expectToolOk(mcp, "store-progress", {
         taskId,
         status: "completed",
-        output: `Opened [the PR](${pr(4)}), and ${mr}. See **${pr(4)}**, {"pr":"${pr(5)}\\nnext"} and github.com/${repo}/pull/6.`,
+        citations: [
+          { index: 1, kind: "task", ref: editorTask },
+          { index: 2, kind: "github", ref: `${repo}#2` },
+          { index: 3, kind: "github", ref: `${repo}#33` },
+          { index: 5, kind: "github", ref: `${repo}#4` },
+          { index: 4, kind: "url", ref: "https://example.com/source#part" },
+        ],
+        output: `[citation:1][citation:2][citation:3][citation:4][citation:5] Opened [the PR](${pr(4)}), and ${mr}. See **${pr(4)}**, {"pr":"${pr(5)}\\nnext"} and github.com/${repo}/pull/6.`,
       });
+      // Sources are linked right after the completion commits.
+      await pollUntil(
+        async () => (await linksOf(ctx, taskId)).filter((l) => l.relation === "cites").length === 5,
+        10_000,
+      );
       expectLinks(
         await linksOf(ctx, taskId),
         [
@@ -269,6 +351,22 @@ export const inboxLinks: Scenario = {
           `attached file agent-fs|${org}/${drive}/${board}`,
           `attached page ${pageId}`,
           `attached issue github|${repo.toLowerCase()}#3`,
+          "attached url https://example.com/report?a=1",
+          `attached task ${editorTask}`,
+          "attached workflow w-1",
+          `attached ui-page /apps/${appId}/p/main`,
+          "attached ui-page /usage?range=7d",
+          "attached metric m-1",
+          "attached page page-1",
+          "attached script %E0%A4%A",
+          "attached url https://files.example.com/a.pdf?v=2",
+          `attached file agent-fs|${org}/${drive}/docs/a b.md`,
+          `cites task ${editorTask}`,
+          // A short name is a PR when a task has a link to that PR (here: this output), else an issue.
+          `cites ${prRef(2)}`,
+          `cites ${prRef(4)}`,
+          `cites issue github|${repo.toLowerCase()}#33`,
+          "cites url https://example.com/source",
           `mentions ${prRef(4)}`,
           `mentions ${prRef(5)}`,
           `mentions ${prRef(6)}`,
@@ -290,6 +388,14 @@ export const inboxLinks: Scenario = {
         issue?.toUrl.startsWith(`https://github.com/${repo}/issues/3`) &&
           !issue.toUrl.includes(token),
         `a secret in a URL is stored: ${issue?.toUrl}`,
+      );
+
+      const site = ctx.db.get<{ toUrl: string }>(
+        sql`SELECT "toUrl" FROM links WHERE "fromRef" = ${taskId} AND "toRef" = 'https://example.com/report?a=1' AND relation = 'attached'`,
+      );
+      expect(
+        site?.toUrl === "https://example.com/report?a=1&utm_source=x#top",
+        `the URL to open keeps all but its password: ${site?.toUrl}`,
       );
 
       // ── A child task inherits the PR of its parent when it is created. ──
@@ -362,7 +468,8 @@ export const inboxLinksBroken: Scenario = {
         await expectToolOk(mcp, "store-progress", {
           taskId,
           status: "completed",
-          output: "See https://github.com/acme/broken/pull/2",
+          citations: [{ index: 1, kind: "url", ref: "https://example.com/source" }],
+          output: "See https://github.com/acme/broken/pull/2 [citation:1]",
         });
       } finally {
         await mcp.close();
@@ -376,10 +483,17 @@ export const inboxLinksBroken: Scenario = {
         )?.n === 3,
         "the attachments are stored",
       );
-      sut.flushLog();
-      const log = await Bun.file(sut.logPath).text();
-      for (const rule of ["task-vcs", "tool", "attachment", "output"]) {
-        expect(log.includes(`[links] rule:${rule} for task ${taskId} failed`), `no ${rule} log`);
+      expect(
+        db.get(sql`SELECT kind FROM task_citations WHERE task_id = ${taskId}`) !== null,
+        "the source is stored",
+      );
+      for (const rule of ["task-vcs", "tool", "attachment", "output", "citation"]) {
+        const logged = await pollUntil(async () => {
+          sut.flushLog();
+          const log = await Bun.file(sut.logPath).text();
+          return log.includes(`[links] rule:${rule} for task ${taskId} failed`);
+        }, 5_000);
+        expect(logged, `no ${rule} log`);
       }
     } finally {
       db.close();
@@ -429,6 +543,32 @@ export const upgradeLinksBackfill: Scenario = {
           ["url", "https://github.com/old/app/pull/9000"],
           ["capabilities", '{"_agentSwarmGeneratedBy":"task-pull-request-recorder"}'],
         ]);
+        attach("la6", "links-old-1", "url", [["url", "https://app.agent-swarm.dev/tasks/a%00b"]]);
+        // This agent's setting cannot be read, so its file gets no link. The other rows do.
+        db.run(
+          `INSERT INTO swarm_config (id, scope, scopeId, key, value, isSecret, encrypted, createdAt, lastUpdatedAt) VALUES ('links-bad', 'agent', 'links-bad-agent', 'AGENT_FS_DEFAULT_ORG_ID', 'not-ciphertext', 1, 1, ?, ?)`,
+          [OLD, OLD],
+        );
+        attach("la0", "links-old-2", "agent-fs", [
+          ["path", "/x.md"],
+          ["agent_id", "links-bad-agent"],
+        ]);
+        attach("la5", "links-old-1", "url", [["url", "https://example.com/old#x"]]);
+        for (const [index, kind, ref] of [
+          [1, "page", "cited-page"],
+          [2, "url", "https://example.com/cited"],
+          [3, "github", "old/app#1"],
+          [4, "github", "old/app#77777"],
+        ] as const) {
+          db.run(
+            `INSERT INTO task_citations (task_id, citation_index, kind, ref, verified) VALUES ('links-old-1', ?, ?, ?, 'unchecked')`,
+            [index, kind, ref],
+          );
+        }
+        // A swarm that ran the first version of the backfill gets the new kinds too.
+        db.run(
+          `INSERT INTO seed_state (kind, key, seededHash) VALUES ('maintenance', 'links-v1', 'done')`,
+        );
         attach("la4", "links-old-1", "shared-fs", [["path", "/workspace/x"]]);
       },
       { migrate: true },
@@ -439,7 +579,7 @@ export const upgradeLinksBackfill: Scenario = {
         sut.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM links WHERE ${where}`)?.n ?? 0;
       const done = await pollUntil(
         async () =>
-          sut.db.get(sql`SELECT 1 AS one FROM seed_state WHERE key = 'links-v1'`) !== null,
+          sut.db.get(sql`SELECT 1 AS one FROM seed_state WHERE key = 'links-v2'`) !== null,
         30_000,
       );
       expect(done, "the links backfill never finished");
@@ -464,6 +604,12 @@ export const upgradeLinksBackfill: Scenario = {
         attached,
         [
           "attached page old-page",
+          "attached url https://example.com/old",
+          "cites page cited-page",
+          "cites url https://example.com/cited",
+          "cites pull-request github|old/app#1",
+          "cites issue github|old/app#77777",
+          "attached task a%00b",
           "attached file agent-fs|o/d/a/b.md",
           "mentions pull-request github|old/app#9000",
         ],

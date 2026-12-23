@@ -63,6 +63,24 @@ export function linksContract(engine: ContractEngine): void {
       ]);
     });
 
+    test("deleting the sources of a task keeps other relations, tasks and links by hand", async () => {
+      await repo.insertLinks([
+        link("rule", { relation: "cites", writer: "rule:citation" }),
+        link("old", { relation: "cites", writer: "batch:backfill", toRef: "x" }),
+        link("hand", { relation: "cites", writer: "agent:a", toRef: "y" }),
+        link("works"),
+        link("other", { relation: "cites", writer: "rule:citation", fromRef: "t2" }),
+      ]);
+      await repo.deleteTaskCitationLinks("t1");
+      expect((await repo.listLinksFrom("task", "t1")).map((row) => row.id)).toEqual([
+        "hand",
+        "works",
+      ]);
+      expect(await repo.listLinksFrom("task", "t2")).toHaveLength(1);
+      expect(await repo.hasLinkTo("pull-request", "y")).toBe(true);
+      expect(await repo.hasLinkTo("pull-request", "x")).toBe(false);
+    });
+
     test("an edge with a ref too long for an index row is skipped, not refused", async () => {
       // Random, because Postgres compresses a repeated text below the limit.
       const long = Array.from({ length: 200 }, () => crypto.randomUUID()).join("");

@@ -14,6 +14,7 @@ import {
   updateAgentStatusFromCapacity,
   updateTaskProgress,
 } from "@/be/db";
+import { linkTaskCitations } from "@/be/db/links";
 import { LEARNING_TTL_DAYS } from "@/be/memory/constants";
 import {
   LEARNING_MAX_TAGS,
@@ -662,6 +663,8 @@ export const registerStoreProgressTool = (server: McpServer) => {
         // unauthorized batch so citations never block the task update itself.
         if (citations?.length && existingTask.agentId === agent.id) {
           await upsertTaskCitations(taskId, citations);
+          // After the completion below, so a PR that the output names is known by then.
+          getStorage().afterCommit(() => linkTaskCitations(taskId, agent.id));
         }
 
         // A finished task takes no new writes, learnings included.

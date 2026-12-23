@@ -108,7 +108,7 @@ Tasks created during that time get no links, because the one-time backfill is al
 as done. After the next upgrade, delete its mark and restart the API. Existing links stay.
 
 ```sql
-DELETE FROM seed_state WHERE kind = 'maintenance' AND key LIKE 'links-v1%';
+DELETE FROM seed_state WHERE kind = 'maintenance' AND key LIKE 'links-v%';
 ```
 
 The deploy step is `scripts/dokploy-deploy.ts`. `compose.deploy` only queues the
