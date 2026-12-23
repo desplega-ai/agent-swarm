@@ -96,7 +96,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Download blob reports
         continue-on-error: true

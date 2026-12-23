@@ -36,7 +36,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
 
       - name: Read Playwright version
         id: playwright
