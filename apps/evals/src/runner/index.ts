@@ -1527,6 +1527,7 @@ async function runAttemptOnce(opts: {
         ...(toLead ? {} : { agentId: w.agentId }),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(spec.outputSchema ? { outputSchema: spec.outputSchema } : {}),
+        ...(spec.requestedByUserId ? { requestedByUserId: spec.requestedByUserId } : {}),
       });
       swarmIdByIndex[specIndex] = created.id;
       taskMemberIndex.set(created.id, w.index);

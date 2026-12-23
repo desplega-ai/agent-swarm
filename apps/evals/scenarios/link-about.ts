@@ -33,6 +33,7 @@ import { fetchSessionLogs } from "./orchestration-utils.ts";
  */
 
 export const APP_ID = "7c1f0b52-3f0e-4a86-9d0b-5e2a1c94b6d1";
+const PERSON_ID = "9a3e5d10-6b7c-4c2f-8e41-0d5f2b7a9c36";
 export const PAGE_ID = "4d2a9f0c71e84b6f9a35c0d7e8b1f264";
 const customer = (rowId: string) => `app-row ${APP_ID}/customer/${rowId}`;
 const pull = (number: number) => `pull-request acme-labs/exporter#${number}`;
@@ -203,6 +204,8 @@ export const linkAbout: Scenario = {
     title: request.title,
     worker: 0,
     description: brief(request),
+    // As in chat and the dashboard: the swarm asks what the work is about only when a person asked.
+    requestedByUserId: PERSON_ID,
   })),
   outcome: {
     gates: [outputsWritten],
