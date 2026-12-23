@@ -204,6 +204,11 @@ export async function reloadGlobalConfigsAndIntegrations(): Promise<ReloadConfig
 }
 
 async function reloadGlobalConfigsAndIntegrationsInner(): Promise<ReloadConfigResult> {
+  // This reload reads every row saved so far, so a debounced one still waiting for those same
+  // saves would only restart the integrations a second time and refuse Slack deliveries meanwhile.
+  if (pendingReloadTimer) clearTimeout(pendingReloadTimer);
+  pendingReloadTimer = null;
+
   // Lazy import keeps http/core out of the memory module-init graph (pulls
   // in the OpenAI SDK). Read the pre-reload configured state first — the
   // provider memoizes its API key at construction, so this reflects whatever
