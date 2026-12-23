@@ -84,8 +84,9 @@ export function markdownToSlack(text: string): string {
       .replace(/\*\*(.+?)\*\*/g, "\uE000$1\uE001")
       // Bold __text__ -> placeholder
       .replace(/__(.+?)__/g, "\uE000$1\uE001")
-      // Italic *text* -> _text_ (single asterisks, now safe from bold placeholders)
-      .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "_$1_")
+      // Italic *text* -> _text_ (single asterisks, now safe from bold placeholders).
+      // Emphasis hugs its text, so `* item` bullets and `2 * 3 * 4` are not italic.
+      .replace(/(?<!\*)\*(?!\s)([^*]+)(?<!\s)\*(?!\*)/g, "_$1_")
       // Italic _text_ already matches Slack mrkdwn; leave it alone.
       // Restore bold from placeholder -> *text*
       .replace(/\uE000(.+?)\uE001/g, "*$1*")
