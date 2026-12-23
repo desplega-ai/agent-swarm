@@ -7,6 +7,7 @@ import {
   getAgentFsLiveUrl,
   getAppUrl,
   getConfiguredAppUrls,
+  getMcpBaseUrl,
   getPublicMcpBaseUrl,
 } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -82,7 +83,6 @@ const DASHBOARD_RECORDS: Record<string, ObjectKind> = {
   agents: "agent",
   apps: "app",
   "approval-requests": "approval",
-  metrics: "metric",
   pages: "page",
   people: "user",
   repos: "repo",
@@ -107,14 +107,17 @@ function pathBelow(url: URL, base: string): string[] | null {
 
 function decode(segment: string): string {
   try {
-    return decodeURIComponent(segment);
+    const text = decodeURIComponent(segment);
+    // Postgres cannot store a NUL.
+    return text.includes("\0") ? segment : text;
   } catch {
     return segment;
   }
 }
 
 function swarmRefFromUrl(url: URL): ObjectRef | null {
-  const dashboards = [...getConfiguredAppUrls(), getAppUrl()];
+  // The longest first: one dashboard can live below the address of another.
+  const dashboards = [...getConfiguredAppUrls(), getAppUrl()].sort((a, b) => b.length - a.length);
   for (const base of [...dashboards, getAgentFsLiveUrl()]) {
     // /file/~/<org>/<drive>/<path>, in the dashboard and in the agent-fs app.
     const [route, tilde, orgId, driveId, ...file] = pathBelow(url, base) ?? [];
@@ -122,26 +125,31 @@ function swarmRefFromUrl(url: URL): ObjectRef | null {
       return fileRef(orgId, driveId, file.join("/"));
     }
   }
-  // The public address of a page: /p/<id>.
-  const [shared, pageId] = pathBelow(url, getPublicMcpBaseUrl()) ?? [];
-  if (shared === "p" && pageId) return { kind: "page", ref: scrubSecrets(pageId) };
+  // The address of a page on the API: /p/<id>. Its password can be in the query.
+  for (const base of [getPublicMcpBaseUrl(), getMcpBaseUrl()]) {
+    const [shared, page] = pathBelow(url, base) ?? [];
+    if (shared === "p" && page)
+      return { kind: "page", ref: scrubSecrets(page.replace(/\.json$/, "")) };
+  }
   for (const base of dashboards) {
     const path = pathBelow(url, base);
     if (!path) continue;
     const [name = "", id, sub] = path;
+    if (name === "usage" && id === "metrics" && sub)
+      return { kind: "metric", ref: scrubSecrets(sub) };
     const kind = Object.hasOwn(DASHBOARD_RECORDS, name) ? DASHBOARD_RECORDS[name] : undefined;
     // A page of an app is its own thing: /apps/<id>/p/<page>.
-    if (kind && id && !(kind === "app" && sub === "p")) return { kind, ref: scrubSecrets(id) };
-    return { kind: "ui-page", ref: scrubSecrets(`/${path.join("/")}${url.search}`) };
+    const isRecord = !(kind === "app" && sub === "p") && !(kind === "user" && id === "unmapped");
+    if (kind && id && isRecord) return { kind, ref: scrubSecrets(id) };
+    const { search } = withoutCredentials(url);
+    return { kind: "ui-page", ref: scrubSecrets(`/${path.join("/")}${search}`) };
   }
   return null;
 }
 
 /** One ref per address: no fragment, credentials or campaign parameters. */
 function webRef(url: URL): ObjectRef {
-  const clean = new URL(url);
-  clean.username = "";
-  clean.password = "";
+  const clean = withoutCredentials(url);
   clean.hash = "";
   for (const name of [...clean.searchParams.keys()]) {
     if (name.toLowerCase().startsWith("utm_")) clean.searchParams.delete(name);
@@ -149,13 +157,24 @@ function webRef(url: URL): ObjectRef {
   return { kind: "url", ref: scrubSecrets(clean.href), url: storableUrl(url.href) };
 }
 
+/** Query parameters that grant access: the signature of a download link, a token, a password. */
+const CREDENTIAL_PARAM =
+  /^(?:x-(?:amz|goog)-.*|awsaccesskeyid|googleaccessid|sig|signature|token|access_token|api_?key|password|secret)$/i;
+
+function withoutCredentials(url: URL): URL {
+  const clean = new URL(url);
+  clean.username = "";
+  clean.password = "";
+  for (const name of [...clean.searchParams.keys()]) {
+    if (CREDENTIAL_PARAM.test(name)) clean.searchParams.delete(name);
+  }
+  return clean;
+}
+
 /** The address as given, without credentials. */
 function storableUrl(raw: string): string {
   const url = URL.parse(raw);
-  if (!url?.username && !url?.password) return scrubSecrets(raw);
-  url.username = "";
-  url.password = "";
-  return scrubSecrets(url.href);
+  return scrubSecrets(url ? withoutCredentials(url).href : raw);
 }
 
 /** A row of an app model. Rows of one app link through `ref` columns instead. */

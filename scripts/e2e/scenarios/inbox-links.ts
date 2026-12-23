@@ -287,8 +287,20 @@ export const inboxLinks: Scenario = {
           { kind: "url", name: "app page", url: `${dashboard}/apps/${appId}/p/main` },
           { kind: "url", name: "usage", url: `${dashboard}/usage?range=7d` },
           { kind: "url", name: "file", url: `${dashboard}/file/~/${org}/${drive}/docs/a%20b.md` },
+          { kind: "url", name: "metric", url: `${dashboard}/usage/metrics/m-1` },
+          {
+            kind: "url",
+            name: "signed",
+            url: "https://files.example.com/a.pdf?v=2&X-Amz-Signature=abc",
+          },
           { kind: "url", name: "local", url: "file:///workspace/x" },
         ],
+      });
+      // A corrected source replaces the first one.
+      await expectToolOk(mcp, "store-progress", {
+        taskId,
+        progress: "sources",
+        citations: [{ index: 1, kind: "task", ref: pathTask }],
       });
       await expectToolOk(mcp, "store-progress", {
         taskId,
@@ -297,10 +309,16 @@ export const inboxLinks: Scenario = {
           { index: 1, kind: "task", ref: editorTask },
           { index: 2, kind: "github", ref: `${repo}#2` },
           { index: 3, kind: "github", ref: `${repo}#33` },
+          { index: 5, kind: "github", ref: `${repo}#4` },
           { index: 4, kind: "url", ref: "https://example.com/source#part" },
         ],
-        output: `[citation:1][citation:2][citation:3][citation:4] Opened [the PR](${pr(4)}), and ${mr}. See **${pr(4)}**, {"pr":"${pr(5)}\\nnext"} and github.com/${repo}/pull/6.`,
+        output: `[citation:1][citation:2][citation:3][citation:4][citation:5] Opened [the PR](${pr(4)}), and ${mr}. See **${pr(4)}**, {"pr":"${pr(5)}\\nnext"} and github.com/${repo}/pull/6.`,
       });
+      // Sources are linked right after the completion commits.
+      await pollUntil(
+        async () => (await linksOf(ctx, taskId)).filter((l) => l.relation === "cites").length === 5,
+        10_000,
+      );
       expectLinks(
         await linksOf(ctx, taskId),
         [
@@ -314,10 +332,13 @@ export const inboxLinks: Scenario = {
           "attached workflow w-1",
           `attached ui-page /apps/${appId}/p/main`,
           "attached ui-page /usage?range=7d",
+          "attached metric m-1",
+          "attached url https://files.example.com/a.pdf?v=2",
           `attached file agent-fs|${org}/${drive}/docs/a b.md`,
           `cites task ${editorTask}`,
-          // A short name is a PR when a task worked on that PR, else an issue.
+          // A short name is a PR when a task has a link to that PR (here: this output), else an issue.
           `cites ${prRef(2)}`,
+          `cites ${prRef(4)}`,
           `cites issue github|${repo.toLowerCase()}#33`,
           "cites url https://example.com/source",
           `mentions ${prRef(4)}`,
@@ -344,7 +365,7 @@ export const inboxLinks: Scenario = {
       );
 
       const site = ctx.db.get<{ toUrl: string }>(
-        sql`SELECT "toUrl" FROM links WHERE "fromRef" = ${taskId} AND "toKind" = 'url' AND relation = 'attached'`,
+        sql`SELECT "toUrl" FROM links WHERE "fromRef" = ${taskId} AND "toRef" = 'https://example.com/report?a=1' AND relation = 'attached'`,
       );
       expect(
         site?.toUrl === "https://example.com/report?a=1&utm_source=x#top",
@@ -421,7 +442,8 @@ export const inboxLinksBroken: Scenario = {
         await expectToolOk(mcp, "store-progress", {
           taskId,
           status: "completed",
-          output: "See https://github.com/acme/broken/pull/2",
+          citations: [{ index: 1, kind: "url", ref: "https://example.com/source" }],
+          output: "See https://github.com/acme/broken/pull/2 [citation:1]",
         });
       } finally {
         await mcp.close();
@@ -435,10 +457,17 @@ export const inboxLinksBroken: Scenario = {
         )?.n === 3,
         "the attachments are stored",
       );
-      sut.flushLog();
-      const log = await Bun.file(sut.logPath).text();
-      for (const rule of ["task-vcs", "tool", "attachment", "output"]) {
-        expect(log.includes(`[links] rule:${rule} for task ${taskId} failed`), `no ${rule} log`);
+      expect(
+        db.get(sql`SELECT kind FROM task_citations WHERE task_id = ${taskId}`) !== null,
+        "the source is stored",
+      );
+      for (const rule of ["task-vcs", "tool", "attachment", "output", "citation"]) {
+        const logged = await pollUntil(async () => {
+          sut.flushLog();
+          const log = await Bun.file(sut.logPath).text();
+          return log.includes(`[links] rule:${rule} for task ${taskId} failed`);
+        }, 5_000);
+        expect(logged, `no ${rule} log`);
       }
     } finally {
       db.close();
@@ -488,10 +517,22 @@ export const upgradeLinksBackfill: Scenario = {
           ["url", "https://github.com/old/app/pull/9000"],
           ["capabilities", '{"_agentSwarmGeneratedBy":"task-pull-request-recorder"}'],
         ]);
+        attach("la6", "links-old-1", "url", [["url", "https://app.agent-swarm.dev/tasks/a%00b"]]);
+        // This agent's setting cannot be read, so its file gets no link. The other rows do.
+        db.run(
+          `INSERT INTO swarm_config (id, scope, scopeId, key, value, isSecret, encrypted, createdAt, lastUpdatedAt) VALUES ('links-bad', 'agent', 'links-bad-agent', 'AGENT_FS_DEFAULT_ORG_ID', 'not-ciphertext', 1, 1, ?, ?)`,
+          [OLD, OLD],
+        );
+        attach("la0", "links-old-2", "agent-fs", [
+          ["path", "/x.md"],
+          ["agent_id", "links-bad-agent"],
+        ]);
         attach("la5", "links-old-1", "url", [["url", "https://example.com/old#x"]]);
         for (const [index, kind, ref] of [
           [1, "page", "cited-page"],
           [2, "url", "https://example.com/cited"],
+          [3, "github", "old/app#1"],
+          [4, "github", "old/app#77777"],
         ] as const) {
           db.run(
             `INSERT INTO task_citations (task_id, citation_index, kind, ref, verified) VALUES ('links-old-1', ?, ?, ?, 'unchecked')`,
@@ -540,6 +581,9 @@ export const upgradeLinksBackfill: Scenario = {
           "attached url https://example.com/old",
           "cites page cited-page",
           "cites url https://example.com/cited",
+          "cites pull-request github|old/app#1",
+          "cites issue github|old/app#77777",
+          "attached task a%00b",
           "attached file agent-fs|o/d/a/b.md",
           "mentions pull-request github|old/app#9000",
         ],

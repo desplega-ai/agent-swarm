@@ -59,6 +59,19 @@ export class LinksRepository {
       SELECT * FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref} ORDER BY "createdAt", id`);
   }
 
+  async hasLinkTo(kind: string, ref: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT id FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref} LIMIT 1`);
+    return row !== null;
+  }
+
+  /** Removes what a rule wrote about the task's sources, and nothing that was added by hand. */
+  async deleteTaskCitationLinks(taskId: string): Promise<void> {
+    await this.db.run(sql`
+      DELETE FROM links WHERE "fromKind" = 'task' AND "fromRef" = ${taskId} AND relation = 'cites'
+        AND writer IN ('rule:citation', 'batch:backfill')`);
+  }
+
   /** Every edge that starts at the object, oldest first. */
   listLinksFrom(kind: string, ref: string): Promise<LinkRow[]> {
     return this.db.query<LinkRow>(sql`

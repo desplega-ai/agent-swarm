@@ -663,7 +663,8 @@ export const registerStoreProgressTool = (server: McpServer) => {
         // unauthorized batch so citations never block the task update itself.
         if (citations?.length && existingTask.agentId === agent.id) {
           await upsertTaskCitations(taskId, citations);
-          await linkTaskCitations(taskId, agent.id, await getTaskCitations(taskId));
+          // After the completion below, so a PR that the output names is known by then.
+          getStorage().afterCommit(() => linkTaskCitations(taskId, agent.id));
         }
 
         // A finished task takes no new writes, learnings included.

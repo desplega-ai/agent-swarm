@@ -13,7 +13,7 @@ import {
 } from "../../links/refs";
 import { SERVER_GENERATED_ATTACHMENT_CAPABILITY, type TaskAttachment } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
-import { getResolvedConfig } from "../db";
+import { getSwarmConfigs } from "../db";
 import { getStorage } from "../storage";
 import { githubCitationUrl } from "../task-citations";
 
@@ -76,44 +76,47 @@ export async function linkTaskOutput(taskId: string, output: string | null | und
 
 export async function linkTaskAttachment(taskId: string, attachment: TaskAttachment) {
   await linkTask(taskId, "rule:attachment", async () => {
-    const to = await attachmentTarget(attachment);
+    const to = await attachmentTarget(attachment, driveLookup());
     // The server makes these rows from the output, so they only mention the PR.
     const generated = attachment.capabilities?.[SERVER_GENERATED_ATTACHMENT_CAPABILITY];
     return to ? [{ relation: generated ? "mentions" : "attached", to }] : [];
   });
 }
 
-/** The sources of a claim in the task's output. */
-export async function linkTaskCitations(
-  taskId: string,
-  agentId: string | null,
-  citations: Citation[],
-) {
-  if (citations.length === 0) return;
+/** The sources that the task's output cites now. A corrected source replaces the old one. */
+export async function linkTaskCitations(taskId: string, agentId: string | null) {
   await linkTask(taskId, "rule:citation", async () => {
-    const targets = await Promise.all(citations.map((entry) => citationTarget(entry, agentId)));
-    return targets.filter((to) => to !== null).map((to) => ({ relation: "cites", to }));
+    const { links, tasks } = getStorage().repos;
+    const citations = await tasks.listTaskCitations(taskId);
+    await links.deleteTaskCitationLinks(taskId);
+    const driveOf = driveLookup();
+    const targets: ObjectRef[] = [];
+    for (const citation of citations) {
+      const to = await citationTarget(citation, agentId, driveOf);
+      if (to) targets.push(to);
+    }
+    return targets.map((to) => ({ relation: "cites", to }));
   });
 }
 
-type Citation = { kind: string; ref: string };
-
 export async function citationTarget(
-  { kind, ref }: Citation,
+  { kind, ref }: { kind: string; ref: string },
   agentId: string | null,
+  driveOf: DriveLookup,
 ): Promise<ObjectRef | null> {
   if (kind === "task" || kind === "memory" || kind === "page" || kind === "script-run") {
     return { kind, ref: scrubSecrets(ref) };
   }
-  if (kind === "agent-fs") return defaultDriveFile(ref, agentId);
+  if (kind === "agent-fs") return fileOnDrive(await driveOf(agentId), ref);
   if (kind === "url") return objectRefFromUrl(ref);
   if (kind !== "github") return null;
   const url = githubCitationUrl(ref);
   const to = url ? objectRefFromUrl(url) : null;
-  // `owner/repo#N` does not say if it is a PR. It is one when a task already worked on it.
+  // `owner/repo#N` does not say if it is a PR. It is one when a task has a link to that PR.
   if (to?.kind !== "issue" || ref.includes("://")) return to;
-  const known = await getStorage().repos.links.listLinksTo("pull-request", to.ref);
-  return known.length > 0 ? { ...to, kind: "pull-request", url: undefined } : to;
+  return (await getStorage().repos.links.hasLinkTo("pull-request", to.ref))
+    ? { ...to, kind: "pull-request", url: undefined }
+    : to;
 }
 
 export async function attachmentTarget(
@@ -121,6 +124,7 @@ export async function attachmentTarget(
     TaskAttachment,
     "kind" | "url" | "pageId" | "path" | "orgId" | "driveId" | "agentId"
   >,
+  driveOf: DriveLookup,
 ): Promise<ObjectRef | null> {
   if (attachment.kind === "url") return attachment.url ? objectRefFromUrl(attachment.url) : null;
   if (attachment.kind === "page") {
@@ -129,15 +133,32 @@ export async function attachmentTarget(
   if (attachment.kind !== "agent-fs" || !attachment.path) return null;
   return attachment.orgId && attachment.driveId
     ? fileRef(attachment.orgId, attachment.driveId, attachment.path)
-    : defaultDriveFile(attachment.path, attachment.agentId ?? null);
+    : fileOnDrive(await driveOf(attachment.agentId ?? null), attachment.path);
 }
 
-/** A file on the agent's default agent-fs drive, else the swarm's. Null when none is set. */
-async function defaultDriveFile(path: string, agentId: string | null): Promise<ObjectRef | null> {
-  const configs = await getResolvedConfig(agentId ?? undefined);
-  const setting = (key: string) =>
-    configs.find((config) => config.key === key)?.value.trim() || process.env[key]?.trim();
-  const orgId = setting("AGENT_FS_DEFAULT_ORG_ID");
-  const driveId = setting("AGENT_FS_DEFAULT_DRIVE_ID");
-  return orgId && driveId ? fileRef(orgId, driveId, path) : null;
+type Drive = { orgId: string; driveId: string } | null;
+export type DriveLookup = (agentId: string | null) => Promise<Drive>;
+
+const fileOnDrive = (drive: Drive, path: string) =>
+  drive && fileRef(drive.orgId, drive.driveId, path);
+
+/** The agent's default agent-fs drive, else the swarm's. Reads each agent's setting once. */
+export function driveLookup(): DriveLookup {
+  const known = new Map<string | null, Promise<Drive>>();
+  return (agentId) => {
+    const drive = known.get(agentId) ?? defaultDrive(agentId);
+    known.set(agentId, drive);
+    return drive;
+  };
+}
+
+async function defaultDrive(agentId: string | null): Promise<Drive> {
+  const setting = async (key: string) => {
+    const [own] = agentId ? await getSwarmConfigs({ scope: "agent", scopeId: agentId, key }) : [];
+    const config = own ?? (await getSwarmConfigs({ scope: "global", key }))[0];
+    return config?.value.trim() || process.env[key]?.trim();
+  };
+  const orgId = await setting("AGENT_FS_DEFAULT_ORG_ID");
+  const driveId = await setting("AGENT_FS_DEFAULT_DRIVE_ID");
+  return orgId && driveId ? { orgId, driveId } : null;
 }
