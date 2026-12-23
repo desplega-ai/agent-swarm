@@ -171,7 +171,7 @@ Bundled files contribute to the skill hash, so an edited file receives the same 
 
 ## What CI enforces
 
-The **Seeded Skills Check** job runs the checks listed in [ci.md](./ci.md#merge-gate-jobs-pr--main).
+The **Generated Files** job runs the checks listed in [ci.md](./ci.md#merge-gate-jobs-pr--main).
 [check-skill-sources.ts](../scripts/check-skill-sources.ts) owns the source invariants and names each violation in its diagnostics.
 Use the [commands below](#commands) to regenerate artifacts and run the skill tests.
 

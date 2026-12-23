@@ -1442,10 +1442,19 @@ jobs:
           path: .bun-test-timings
           key: bun-test-timings-${{ github.run_id }}
 
-  pi-skills-freshness:
-    name: Pi-Skills Freshness Check
+  # The checks that rebuild or validate checked-in files, in one job so they hold one runner. Each
+  # keeps its own change flag, and runs even when an earlier one failed, so one run names every
+  # problem. The OpenAPI rebuild is last: it writes the docs that the docs index check reads.
+  generated-files:
+    name: Generated Files
     needs: detect-changes
-    if: needs.detect-changes.outputs.pi_skills == 'true'
+    if: >-
+      needs.detect-changes.outputs.pi_skills == 'true' ||
+      needs.detect-changes.outputs.seed_skills == 'true' ||
+      needs.detect-changes.outputs.script_types == 'true' ||
+      needs.detect-changes.outputs.vendored_openapi == 'true' ||
+      needs.detect-changes.outputs.templates_workflows == 'true' ||
+      needs.detect-changes.outputs.openapi == 'true'
     runs-on: ubuntu-latest
     # Checkout only; GITHUB_TOKEN needs nothing else.
     permissions:
@@ -1461,9 +1470,11 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
+        id: install
         run: bash scripts/ci-bun-install.sh
 
       - name: Rebuild pi-skills and check for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.pi_skills == 'true' }}
         run: |
           bun run build:pi-skills
           if [ -n "$(git diff --name-only plugin/pi-skills/)" ]; then
@@ -1473,92 +1484,50 @@ jobs:
           fi
           echo "pi-skills are up to date."
 
-  seed-skills:
-    name: Seeded Skills Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.seed_skills == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
       - name: Check skill source-of-truth invariants
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:skill-sources
 
       - name: Check vendored ai-toolbox skills
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:ai-toolbox-skills
 
       - name: Check generated SKILL.md freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:skill-md
 
       - name: Check bundled-file manifest freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:seed-skill-files
 
       - name: Check swarm-docs index freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:docs-index
 
       - name: Check built-in extension groups
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         run: bun run check:builtin-extension-groups
 
       - name: Run skill seeder tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.seed_skills == 'true' }}
         # LINT/TEST do not match templates/, so these would not otherwise run for
         # a templates/skills-only change.
         run: bun run test:root -- src/tests/seed-skills-bundled-files.test.ts src/tests/system-default-skills.test.ts src/tests/skill-fs-writer.test.ts src/tests/skill-sync.test.ts src/tests/sync-ai-toolbox-skills.test.ts src/tests/skill-parser.test.ts
 
-  script-types-freshness:
-    name: Script SDK Types Freshness Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.script_types == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
       - name: Rebuild script SDK types and check for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.script_types == 'true' }}
         run: bun run check:script-types
 
-  openapi-freshness:
-    name: OpenAPI Spec Freshness Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.openapi == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      - name: Check vendored OpenAPI determinism
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.vendored_openapi == 'true' }}
+        run: bun run check:vendored-openapi
+
+      - name: Validate workflow templates
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.templates_workflows == 'true' }}
+        run: bun run scripts/validate-template-workflows.ts
+
       - name: Rebuild OpenAPI spec and check for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           bun run docs:openapi
           if [ -n "$(git diff --name-only openapi.json)" ]; then
@@ -1567,7 +1536,9 @@ jobs:
             exit 1
           fi
           echo "OpenAPI spec is up to date."
+
       - name: Check generated API docs for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           if [ -n "$(git diff --name-only docs-site/content/docs/api-reference/ docs-site/public/openapi.d.ts)" ]; then
             echo "::error::API reference docs are out of date! Run 'bun run docs:openapi' and commit the changes."
@@ -1575,7 +1546,9 @@ jobs:
             exit 1
           fi
           echo "API reference docs are up to date."
+
       - name: Check agent-swarm-sdk types for drift
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           if [ -n "$(git diff --name-only packages/agent-swarm-sdk/src/openapi.gen.ts)" ]; then
             echo "::error::agent-swarm-sdk types are out of date! Run 'bun run docs:openapi' and commit the changes."
@@ -1583,12 +1556,16 @@ jobs:
             exit 1
           fi
           echo "agent-swarm-sdk types are up to date."
+
       - name: Check published extension schemas and registry OpenAPI freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           bun run check:extension-schema
           bun run check:extension-listing-schema
           bun run check:registry-openapi
+
       - name: Check for raw matchRoute usage
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.detect-changes.outputs.openapi == 'true' }}
         run: |
           UNREGISTERED=$(grep -rn "matchRoute(" src/http/ --include="*.ts" | grep -v "route-def.ts" | grep -v "utils.ts" || true)
           if [ -n "$UNREGISTERED" ]; then
@@ -1597,26 +1574,6 @@ jobs:
             exit 1
           fi
           echo "No raw matchRoute() calls found."
-
-  vendored-openapi:
-    name: Vendored OpenAPI Check
-    needs: detect-changes
-    if: needs.detect-changes.outputs.vendored_openapi == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-      - name: Check vendored OpenAPI determinism
-        run: bun run check:vendored-openapi
 
   docker-build:
     name: Docker Build Test
@@ -1957,30 +1914,6 @@ jobs:
           curl -sSf --max-time 60 -X POST https://api.desplega.agent-swarm.dev/api/x/script/MJlLzJEoRxWG \
             -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY"
 
-  template-workflow-validation:
-    name: Validate Workflow Templates
-    needs: detect-changes
-    if: needs.detect-changes.outputs.templates_workflows == 'true'
-    runs-on: ubuntu-latest
-    # Checkout only; GITHUB_TOKEN needs nothing else.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
-
-      - name: Validate workflow templates
-        run: bun run scripts/validate-template-workflows.ts
-
   # The short checks that run on every PR and merge queue group, in one job so they hold one
   # runner. Each step runs even when an earlier one failed, so one run names every problem.
   repository-checks:
@@ -2096,7 +2029,7 @@ jobs:
 
   gate:
     name: Merge Gate
-    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, repository-checks, scenario-order-check]
+    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks, scenario-order-check]
     if: always()
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.
