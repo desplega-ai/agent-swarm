@@ -1943,6 +1943,19 @@ export const AgentSchema = z
   })
   .openapi("Agent");
 
+/** The credential a worker process authenticated its registration with. */
+export const RegistrationCredentialSchema = z.enum(["shared_key", "worker_token", "runtime_token"]);
+export type RegistrationCredential = z.infer<typeof RegistrationCredentialSchema>;
+
+export const WorkerCredentialSchema = z
+  .object({
+    // `unknown`: a process of this agent has not registered since the API records it.
+    kind: z.enum([...RegistrationCredentialSchema.options, "unknown"]),
+    registeredAt: z.iso.datetime().nullable(),
+  })
+  .openapi("WorkerCredential");
+export type WorkerCredential = z.infer<typeof WorkerCredentialSchema>;
+
 /** One `agent_history` row (migration 334): a delete or restore, append-only. */
 export const AgentHistoryEventSchema = z
   .object({
@@ -3947,6 +3960,7 @@ export const PageSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     favorite: z.boolean().optional(),
+    managedBy: ManagedBySchema.optional(),
   })
   .openapi("Page");
 export type Page = z.infer<typeof PageSchema>;
@@ -4692,6 +4706,7 @@ export const ExtensionAssetKindSchema = z.enum([
   "skill",
   "agent-profile",
   "app",
+  "page",
 ]);
 
 /**

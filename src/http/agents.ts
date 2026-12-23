@@ -57,6 +57,11 @@ import { getUserGrant } from "../be/rbac-roles";
 import { getPoolForAgent, resolvePoolDelivery } from "../be/runtime-pools/db";
 import { isAgentOnDemand, listOnDemandAgentIds } from "../be/runtime-pools/reachability";
 import { getStorage } from "../be/storage";
+import {
+  getWorkerCredential,
+  recordRegistrationCredential,
+  registrationCredential,
+} from "../be/worker-credentials";
 import { ACP_TARGET_IDS } from "../providers/acp-target-catalog";
 import { reasoningCapability } from "../providers/reasoning-effort";
 import { isRbacEnabled } from "../rbac";
@@ -83,6 +88,8 @@ import {
   RuntimeInstanceSchema,
   type SwarmConfig,
   VersionableFieldSchema,
+  type WorkerCredential,
+  WorkerCredentialSchema,
 } from "../types";
 import { ensure } from "../utils/business-use";
 import {
@@ -104,7 +111,7 @@ import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { authUserId } from "./request-principal";
+import { authUserId, requireWorkerTokenManager } from "./request-principal";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { readableByFor, resolveSessionActor } from "./session-access";
 import { agentWithCapacity, json, jsonError, withCapacity } from "./utils";
@@ -439,18 +446,39 @@ const AgentListItemSchema = AgentWithCapacityAndTasksSchema.extend({
   claudeTransport: ClaudeTransportSchema.optional(),
   /** Offline, but its runtime pool starts a runtime when a task is sent (`isAgentOnDemand`). */
   onDemand: z.boolean().optional(),
+  workerCredential: WorkerCredentialSchema.optional().describe(
+    "Credential the agent's worker registered with. Only with `include=credential`.",
+  ),
 });
 
-/** The list/detail extras: effective Claude transport and the on-demand flag, when set. */
+/** `include` of the list and detail routes. */
+const AgentIncludeSchema = z
+  .enum(["tasks", "credential"])
+  .optional()
+  .describe(
+    "`tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it.",
+  );
+
+const CREDENTIAL_DENIED = {
+  description: "`include=credential` without the operator key or `agent.token.manage`",
+};
+
+/** The list/detail extras, when set: Claude transport, on-demand flag, worker credential. */
 function withListExtras<T extends Agent>(
   agent: T,
   claudeTransport: ClaudeTransport | undefined,
   onDemand: boolean,
-): T & { claudeTransport?: ClaudeTransport; onDemand?: true } {
+  workerCredential: WorkerCredential | undefined,
+): T & {
+  claudeTransport?: ClaudeTransport;
+  onDemand?: true;
+  workerCredential?: WorkerCredential;
+} {
   return {
     ...agent,
     ...(claudeTransport ? { claudeTransport } : {}),
     ...(onDemand ? { onDemand: true as const } : {}),
+    ...(workerCredential ? { workerCredential } : {}),
   };
 }
 
@@ -483,7 +511,7 @@ const listAgents = route({
     "Returns agents WITHOUT the six identity-markdown blobs (`claudeMd`/`soulMd`/`identityMd`/`toolsMd`/`heartbeatMd`/`setupScript`) by default — they bloat the list by ~16 KB/agent and the overview never renders them. Pass `fields=full` to restore them, or fetch a single agent via `GET /api/agents/{id}`. Extension identities (`ext:<name>`, role `extension`) are never listed; they are API principals, not workers.",
   tags: ["Agents"],
   query: z.object({
-    include: z.enum(["tasks"]).optional(),
+    include: AgentIncludeSchema,
     /** Matches the name, role or id anywhere, case-insensitive. */
     q: z.string().trim().min(1).max(200).optional(),
     limit: z.coerce.number().int().min(1).max(500).optional(),
@@ -495,6 +523,7 @@ const listAgents = route({
       description: "Agent list with capacity info",
       schema: z.object({ agents: z.array(AgentListItemSchema) }),
     },
+    403: CREDENTIAL_DENIED,
   },
 });
 
@@ -685,10 +714,11 @@ const getAgent = route({
   tags: ["Agents"],
   params: z.object({ id: z.string() }),
   query: z.object({
-    include: z.enum(["tasks"]).optional(),
+    include: AgentIncludeSchema,
   }),
   responses: {
     200: { description: "Agent with capacity info", schema: AgentListItemSchema },
+    403: CREDENTIAL_DENIED,
     404: { description: "Agent not found" },
   },
 });
@@ -811,6 +841,8 @@ export async function handleAgentRegister(
         return true;
       }
     }
+    // From the request's own auth, never the body, so an older worker reports correctly too.
+    const credential = await registrationCredential(auth);
     // Read once so one mode applies consistently even if a config reload
     // flips the flag mid-request.
     const multiRuntime = isMultiRuntimeEnabled();
@@ -881,6 +913,7 @@ export async function handleAgentRegister(
             id: parsed.body.runtimeInstanceId,
             agentId: existingAgent.id,
             reportedSlots: parsed.body.maxTasks ?? 1,
+            metadata: credential && { credential },
           });
           // A new live runtime can lift the agent out of waiting without
           // forcing idle over work another runtime is already doing.
@@ -918,6 +951,7 @@ export async function handleAgentRegister(
             id: parsed.body.runtimeInstanceId,
             agentId: agent.id,
             reportedSlots: parsed.body.maxTasks ?? 1,
+            metadata: credential && { credential },
           });
           await reconcileAgentStatusFromRuntimes(agent.id);
         }
@@ -930,6 +964,8 @@ export async function handleAgentRegister(
       jsonError(res, "agent_deleted", 410);
       return true;
     }
+
+    if (credential) await recordRegistrationCredential(agentId, credential);
 
     if (parsed.body.harnessCliVersion !== undefined) {
       await setAgentHarnessCliVersion(agentId, parsed.body.harnessCliVersion.trim() || null);
@@ -1014,6 +1050,10 @@ export async function handleAgentsRest(
     const parsed = await listAgents.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const includeTasks = parsed.query.include === "tasks";
+    const includeCredential = parsed.query.include === "credential";
+    if (includeCredential && !(await requireWorkerTokenManager(req, res, { kind: "none" }))) {
+      return true;
+    }
     // List responses default to slim (no identity markdown); `?fields=full` restores it.
     const slim = parsed.query.fields !== "full";
     const allAgents = includeTasks
@@ -1025,17 +1065,20 @@ export async function handleAgentsRest(
     // Filtered before the per-agent capacity lookups.
     const agents = searchAgents(allAgents, parsed.query.q, parsed.query.limit);
     // One read each for capacity, transports and on-demand flags, not one per agent.
-    const [activeCounts, transports, onDemand] = await Promise.all([
+    // Credentials are read per agent: only `worker-token status` asks for them.
+    const [activeCounts, transports, onDemand, credentials] = await Promise.all([
       getActiveTaskCounts(agents.map((agent) => agent.id)),
       resolveListClaudeTransports(agents),
       listOnDemandAgentIds(agents),
+      includeCredential ? Promise.all(agents.map((agent) => getWorkerCredential(agent.id))) : [],
     ]);
     listAgents.respond(res, 200, {
-      agents: agents.map((agent) =>
+      agents: agents.map((agent, i) =>
         withListExtras(
           withCapacity(agent, activeCounts.get(agent.id) ?? 0),
           transports.get(agent.id),
           onDemand.has(agent.id),
+          credentials[i],
         ),
       ),
     });
@@ -1786,6 +1829,9 @@ export async function handleAgentsRest(
     const parsed = await getAgent.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const includeTasks = parsed.query.include === "tasks";
+    const includeCredential = parsed.query.include === "credential";
+    const resource = { kind: "agent", agentId: parsed.params.id } as const;
+    if (includeCredential && !(await requireWorkerTokenManager(req, res, resource))) return true;
     const agent = includeTasks
       ? await getAgentWithTasks(
           parsed.params.id,
@@ -1798,12 +1844,17 @@ export async function handleAgentsRest(
       return true;
     }
 
-    const [agentWithCap, transports, onDemand] = await Promise.all([
+    const [agentWithCap, transports, onDemand, credential] = await Promise.all([
       agentWithCapacity(agent),
       resolveListClaudeTransports([agent]),
       isAgentOnDemand(agent),
+      includeCredential ? getWorkerCredential(agent.id) : undefined,
     ]);
-    getAgent.respond(res, 200, withListExtras(agentWithCap, transports.get(agent.id), onDemand));
+    getAgent.respond(
+      res,
+      200,
+      withListExtras(agentWithCap, transports.get(agent.id), onDemand, credential),
+    );
     return true;
   }
 

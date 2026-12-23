@@ -226,7 +226,7 @@ export const cliConnect: Scenario = {
   },
 };
 
-/** worker-token create, rotate and revoke against the booted API; the printed token acts as its agent. */
+/** worker-token create, rotate, revoke and status against the booted API; the printed token acts as its agent. */
 export const cliWorkerToken: Scenario = {
   name: "cli-worker-token",
   order: 15,
@@ -249,6 +249,38 @@ export const cliWorkerToken: Scenario = {
       [200],
       "read self with the created token",
     );
+
+    // The API records the credential itself: the same registration, first with each key.
+    const rowOf = async () => {
+      const status = await runCli(["worker-token", "status", ...api]);
+      expectExit(status, 0, "worker-token status");
+      return status.stdout.split("\n").find((line) => line.startsWith(`${name} `)) ?? "";
+    };
+    const unregistered = await rowOf();
+    expect(unregistered.includes("unknown"), `status before registration: ${unregistered}`);
+    const runtimeInstanceId = crypto.randomUUID();
+    for (const [auth, label] of [
+      [{ agentId }, "shared key"],
+      [{ apiKey: first }, "worker token"],
+    ] as const) {
+      expectStatus(
+        await ctx.api("POST", "/api/agents", { ...auth, body: { name, runtimeInstanceId } }),
+        [200],
+        `register with the ${label}`,
+      );
+      const row = await rowOf();
+      expect(row.includes(label), `worker-token status does not show ${label}: ${row}`);
+    }
+    const denied = await runCli([
+      "worker-token",
+      "status",
+      "--api-url",
+      ctx.baseUrl,
+      "--api-key",
+      first,
+    ]);
+    expectExit(denied, 1, "worker-token status with a worker token");
+    expectOutput(denied, "failed (403)", "worker-token status with a worker token");
 
     const rotated = await runCli([
       "worker-token",

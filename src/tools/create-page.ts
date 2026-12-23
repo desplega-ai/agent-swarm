@@ -4,8 +4,8 @@
  * SQLite and returns shareable URLs.
  *
  * Upsert semantics: keyed by `(agentId, slug)`. If a row already exists,
- * the tool calls `snapshotPage` (preserving pre-update content as a version
- * row) then `updatePage` — mirroring the HTTP `PUT /api/pages/:id` flow.
+ * the tool calls `updatePageFor`, which preserves the pre-update content as a
+ * version row, as the HTTP `PUT /api/pages/:id` flow does.
  * First-create skips the snapshot (no prior state).
  *
  * Slug derivation: explicit `slug` wins; otherwise kebab-case the title; if
@@ -26,14 +26,20 @@ import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId, resolveTaskGroupKey } from "@/be/audit-user";
 import { fileCallerSessionIntoGroup } from "@/be/caller-session-group";
-import { createPage, getPage, getPageBySlug, updatePage } from "@/be/db";
+import { createPage, getPage, getPageBySlug } from "@/be/db";
 import { getPageEditCounter } from "@/be/db/page-versions";
 import { getDesignSystem } from "@/be/design-system";
+import { updatePageFor } from "@/be/resources/pages";
 import { classAttributeValues, countColorLiterals } from "@/pages/color-literals";
-import { snapshotPage } from "@/pages/version";
 import { readThemeFields } from "@/themes/page-fields";
 import { PAGE_THEME_COLOR_TOKENS } from "@/themes/tokens";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  resourceErrorToToolErr,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import {
   AssetKeySchema,
   type Page,
@@ -230,26 +236,31 @@ export const registerCreatePageTool = (server: McpServer) => {
 
       let id: string;
       if (existing) {
-        // Snapshot first — failure must NOT block the update.
+        let updated: Page | null;
         try {
-          await snapshotPage(existing.id, requestInfo.agentId);
-        } catch {
-          // intentional empty
+          updated = await updatePageFor(
+            existing,
+            {
+              key: assetKey,
+              title: input.title,
+              description: input.description,
+              contentType: input.contentType,
+              authMode: input.authMode,
+              passwordHash: passwordHash ?? null,
+              body: input.body,
+              needsCredentials: needsCredentialsNames ?? null,
+              // Omitted design fields keep the stored values.
+              theme: themeFields.theme,
+              themeTokens: themeFields.themeTokens,
+              designVersion: input.designVersion,
+            },
+            requestInfo.agentId,
+          );
+        } catch (error) {
+          const refused = resourceErrorToToolErr(error, { yourAgentId: requestInfo.agentId });
+          if (refused) return refused;
+          throw error;
         }
-        const updated = await updatePage(existing.id, {
-          key: assetKey,
-          title: input.title,
-          description: input.description,
-          contentType: input.contentType,
-          authMode: input.authMode,
-          passwordHash: passwordHash ?? null,
-          body: input.body,
-          needsCredentials: needsCredentialsNames ?? null,
-          // Omitted design fields keep the stored values.
-          theme: themeFields.theme,
-          themeTokens: themeFields.themeTokens,
-          designVersion: input.designVersion,
-        });
         if (!updated) {
           const msg = `Failed to update existing page ${existing.id}.`;
           return toolErr(msg, {

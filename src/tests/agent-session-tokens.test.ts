@@ -19,6 +19,7 @@ import {
   type IdentityActor,
   mintAgentToken,
   mintRuntimeToken,
+  mintScriptRunToken,
   mintSessionToken,
   mintToken,
   resolveBySessionToken,
@@ -30,6 +31,7 @@ import { handleConfig } from "../http/config";
 import { handleCore } from "../http/core";
 import { handlePoll } from "../http/poll";
 import { handleSessions } from "../http/sessions";
+import { handleUsers } from "../http/users";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { registerSessionTokenConnection } from "../utils/session-token-connections";
@@ -79,6 +81,7 @@ async function dispatch(req: IncomingMessage, res: ServerResponse) {
   if (await handleAgentsRest(req, res, segments, query, id)) return;
   if (await handleSessions(req, res, segments, query)) return;
   if (await handleConfig(req, res, segments, query)) return;
+  if (await handleUsers(req, res, segments, query)) return;
   res.writeHead(404).end();
 }
 
@@ -359,6 +362,191 @@ describe("worker token as an agent principal", () => {
       } finally {
         for (const fn of unregister) fn();
       }
+    }
+  });
+});
+
+// The test preload turns multi-runtime off; it is on by default in a real swarm.
+describe.each(["true", "false"])("worker credential status, MULTI_RUNTIME_ENABLED=%s", (flag) => {
+  const savedFlag = process.env.MULTI_RUNTIME_ENABLED;
+  beforeAll(() => {
+    process.env.MULTI_RUNTIME_ENABLED = flag;
+  });
+  afterAll(() => {
+    if (savedFlag === undefined) delete process.env.MULTI_RUNTIME_ENABLED;
+    else process.env.MULTI_RUNTIME_ENABLED = savedFlag;
+  });
+
+  const register = (bearer: string, runtimeId: string, agentId?: string) =>
+    request("/api/agents", bearer, {
+      // An older image sends no credential; a newer or forged one cannot name it.
+      body: {
+        name: "credential-worker",
+        runtimeInstanceId: runtimeId,
+        workerCredential: { kind: "worker_token" },
+      },
+      headers: agentId ? { "X-Agent-ID": agentId } : undefined,
+    });
+  const credentialOf = async (agentId: string) => {
+    const list = await request("/api/agents?include=credential", key);
+    expect(list.status).toBe(200);
+    const row = list.body.agents.find((agent: { id: string }) => agent.id === agentId);
+    const single = await request(`/api/agents/${agentId}?include=credential`, key);
+    expect(single.body.workerCredential).toEqual(row.workerCredential);
+    return row.workerCredential;
+  };
+
+  test("reports the credential of the last registration, for a worker and a Lead", async () => {
+    for (const isLead of [false, true]) {
+      for (const withHeader of [false, true]) {
+        const { id } = await createAgent({
+          name: `credential-${flag}-${isLead}-${withHeader}`,
+          isLead,
+          status: "offline",
+        });
+        const header = withHeader ? id : undefined;
+        expect(await credentialOf(id)).toEqual({ kind: "unknown", registeredAt: null });
+
+        const process = crypto.randomUUID();
+        expect((await register(key, process, id)).status).toBe(200);
+        const shared = await credentialOf(id);
+        expect(shared.kind).toBe("shared_key");
+        expect(Date.now() - Date.parse(shared.registeredAt)).toBeLessThan(60_000);
+
+        const worker = await mintAgentToken(id);
+        expect((await register(worker.plaintext, process, header)).status).toBe(200);
+        expect((await credentialOf(id)).kind).toBe("worker_token");
+
+        const runtime = await mintRuntimeToken(id, process, 60_000);
+        expect((await register(runtime.plaintext, process, header)).status).toBe(200);
+        expect((await credentialOf(id)).kind).toBe("runtime_token");
+      }
+    }
+  });
+
+  test.if(flag === "true")(
+    "a live process on the shared key shows, whatever registered last; a stopped one keeps its answer",
+    async () => {
+      const { id } = await createAgent({ name: "two-processes", isLead: false, status: "offline" });
+      const worker = await mintAgentToken(id);
+      const [shared, tokened] = [crypto.randomUUID(), crypto.randomUUID()];
+      await register(key, shared, id);
+      await register(worker.plaintext, tokened);
+      expect((await credentialOf(id)).kind).toBe("shared_key");
+
+      await getDbClient().run("DELETE FROM runtime_instances WHERE id = ?", [shared]);
+      expect((await credentialOf(id)).kind).toBe("worker_token");
+
+      // A live process from before the upgrade has no recorded credential.
+      await getDbClient().run("UPDATE runtime_instances SET metadata = NULL WHERE id = ?", [
+        tokened,
+      ]);
+      expect((await credentialOf(id)).kind).toBe("unknown");
+
+      await register(key, shared, id);
+      await getDbClient().run("DELETE FROM runtime_instances WHERE agent_id = ?", [id]);
+      expect((await credentialOf(id)).kind).toBe("shared_key");
+    },
+  );
+
+  test("a script run or task token never changes the worker's recorded credential", async () => {
+    const { id } = await createAgent({
+      name: `script-caller-${flag}`,
+      isLead: false,
+      status: "offline",
+    });
+    const process = crypto.randomUUID();
+    await register(key, process, id);
+    const script = await mintScriptRunToken(id, 60_000);
+    const { id: taskId } = await createTaskExtended("Task", { agentId: id, source: "system" });
+    const task = await mintSessionToken(id, taskId, 60_000);
+    for (const { plaintext } of [script, task]) {
+      expect((await register(plaintext, process)).status).toBe(200);
+      expect((await credentialOf(id)).kind).toBe("shared_key");
+    }
+  });
+
+  test("only the operator or a user with agent.token.manage may read it", async () => {
+    const worker = await mintAgentToken(workerId);
+    const lead = await mintAgentToken(leadId);
+    const runtime = await mintRuntimeToken(workerId, crypto.randomUUID(), 60_000);
+    const roleId = `status-reader-${crypto.randomUUID()}`;
+    await getDbClient().run(
+      "INSERT INTO roles (id, name, description, isBuiltin, grantsAll) VALUES (?, ?, '', 0, 0)",
+      [roleId, roleId],
+    );
+    const user = await createUser({ name: "Status reader" });
+    await getDbClient().run("DELETE FROM principal_roles WHERE principalId = ?", [user.id]);
+    await getDbClient().run(
+      "INSERT INTO principal_roles (principalType, principalId, roleId) VALUES ('user', ?, ?)",
+      [user.id, roleId],
+    );
+    const userToken = (await mintToken(user.id, "status", USER_ACTOR)).plaintext;
+    const paths = ["/api/agents", `/api/agents/${workerId}`];
+    try {
+      for (const path of paths) {
+        for (const bearer of [worker, lead, runtime].map((t) => t.plaintext).concat(userToken)) {
+          expect((await request(`${path}?include=credential`, bearer)).status).toBe(403);
+          const plain = await request(path, bearer);
+          expect(plain.status).toBe(200);
+          expect(plain.text).not.toContain("workerCredential");
+        }
+        const asAgent = await request(`${path}?include=credential`, key, {
+          headers: { "X-Agent-ID": leadId },
+        });
+        expect(asAgent.status).toBe(403);
+        expect((await request(path, key)).text).not.toContain("workerCredential");
+      }
+      await getDbClient().run("INSERT INTO role_permissions (roleId, verb) VALUES (?, ?)", [
+        roleId,
+        "agent.token.manage",
+      ]);
+      for (const path of paths) {
+        const allowed = await request(`${path}?include=credential`, userToken);
+        expect(allowed.status).toBe(200);
+        expect(allowed.text).toContain("workerCredential");
+      }
+    } finally {
+      await revokeAgentTokens(workerId);
+      await revokeAgentTokens(leadId);
+    }
+  });
+});
+
+describe("operator routes with an agent token", () => {
+  test("answer 403 for every token kind, and 401 only without a valid credential", async () => {
+    const target = await createUser({ name: "Target" });
+    const worker = await mintAgentToken(workerId);
+    const lead = await mintAgentToken(leadId);
+    const runtime = await mintRuntimeToken(workerId, crypto.randomUUID(), 60_000);
+    const task = await mintSessionToken(workerId, ownTaskId, 60_000);
+    const calls = [
+      ["POST", "/api/users", { name: "New" }],
+      ["PATCH", `/api/users/${target.id}`, { name: "Renamed" }],
+      ["POST", `/api/users/${target.id}/mcp-tokens`, {}],
+      ["POST", `/api/users/${target.id}/identities`, { kind: "slack", externalId: "U0EXAMPLE" }],
+    ] as const;
+    try {
+      for (const [method, path, body] of calls) {
+        for (const [token, agentId] of [
+          [worker, workerId],
+          [lead, leadId],
+          [runtime, workerId],
+          [task, workerId],
+        ] as const) {
+          for (const headers of [undefined, { "X-Agent-ID": agentId }]) {
+            const res = await request(path, token.plaintext, { method, body, headers });
+            expect(res.status).toBe(403);
+            expect(res.body.error).toContain("agent tokens cannot do this");
+          }
+        }
+        expect((await request(path, synthetic("wrong"), { method, body })).status).toBe(401);
+      }
+      const operator = await request(`/api/users/${target.id}/mcp-tokens`, key, { body: {} });
+      expect(operator.status).toBe(200);
+    } finally {
+      await revokeAgentTokens(workerId);
+      await revokeAgentTokens(leadId);
     }
   });
 });

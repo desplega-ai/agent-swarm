@@ -46,6 +46,7 @@ export const EDITABLE_FIELDS: Record<ExtensionAssetKind, readonly string[]> = {
     "key",
   ],
   skill: ["isEnabled"],
+  page: ["key", "authMode"],
   app: [],
 };
 
@@ -65,6 +66,7 @@ const EDITABLE_SUMMARY: Record<ExtensionAssetKind, string> = {
     "the enabled state, timing, timezone, setup values, priority, target agent, model and tags",
   workflow: "the enabled state, setup values, inputs, triggers, cooldown and description",
   skill: "the enabled state",
+  page: "its asset group and, through the API, who can open it",
   app: "its rows and your own settings",
 };
 
@@ -77,6 +79,7 @@ const KIND_NOUNS: Record<ExtensionAssetKind, string> = {
   schedule: "schedule",
   workflow: "workflow",
   skill: "skill",
+  page: "page",
   app: "app",
 };
 
@@ -97,6 +100,11 @@ export function extensionCreatorId(creatorAgentId: string | null | undefined): s
   return creatorAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? null;
 }
 
+/** The extension that installed a page, from its owner ID `extension:name:<name>`. Null for an agent. */
+export function pageExtensionName(agentId: string): string | null {
+  return agentId.match(/^extension:name:(.+)$/)?.[1] ?? null;
+}
+
 /** Detail page of an asset, by ID. */
 export function assetHref(kind: ExtensionAssetKind, id: string): string {
   const encoded = encodeURIComponent(id);
@@ -109,6 +117,8 @@ export function assetHref(kind: ExtensionAssetKind, id: string): string {
       return `/workflows/${encoded}`;
     case "skill":
       return `/skills/${encoded}`;
+    case "page":
+      return `/pages/${encoded}`;
     case "app":
       return `/apps/${encoded}`;
   }

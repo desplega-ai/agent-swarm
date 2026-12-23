@@ -264,6 +264,10 @@ export interface PagesRepository {
   countPages(f: PageFilter): Promise<number>;
   /** Sets the given columns and `updatedAt`. */
   updatePage(id: string, update: PageColumnUpdate, updatedAt: string): Promise<PageRow | null>;
+  /** Sets the owner of the page. The caller checks that the owner has no page with this slug. */
+  setPageOwner(id: string, agentId: string): Promise<void>;
+  /** A person marked the page as a favorite. */
+  pageIsFavorite(id: string): Promise<boolean>;
   /** Deletes the page, its favorites and its `task:page:<id>` kv namespace. Returns the page change count. */
   deletePageCascade(id: string): Promise<number>;
   incrementPageViewCount(id: string): Promise<number>;
@@ -677,6 +681,16 @@ export abstract class BasePagesRepository implements PagesRepository {
     return this.db.get<PageRow>(
       sql`UPDATE pages SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id} RETURNING *`,
     );
+  }
+
+  async setPageOwner(id: string, agentId: string): Promise<void> {
+    await this.db.run(sql`UPDATE pages SET "agentId" = ${agentId} WHERE id = ${id}`);
+  }
+
+  async pageIsFavorite(id: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS present FROM user_favorites WHERE "itemType" = 'page' AND "itemId" = ${id} LIMIT 1`);
+    return row !== null;
   }
 
   async deletePageCascade(id: string): Promise<number> {

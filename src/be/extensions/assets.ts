@@ -1,5 +1,5 @@
 /**
- * Assets an extension ships: scripts, schedules, workflows, skills, agent profiles and apps.
+ * Assets an extension ships: scripts, schedules, workflows, skills, agent profiles, pages and apps.
  *
  * Two stages, because script checks spawn processes and must not hold the write lock:
  * `preflightAssets` runs outside any transaction and returns a write plan;
@@ -28,6 +28,11 @@
  * name, never to another owner's script. An upgrade migrates its rows (`migrateAppSchema`), and
  * the caller holds its locks (`withTrackedAppLocks`). Removing it never deletes rows: an app
  * that holds data is released to the user instead (`detached`).
+ *
+ * A page is an HTML or SVG file, written through src/be/resources/pages.ts. Its slug is its
+ * name. An app of the same package shows it with `PageFrame.pageId: "page:<name>"`, and the
+ * install binds that to the ID of the installed page, so pages are written before apps. Removal
+ * releases a page that holds user data, as for an app.
  */
 import { parseAgentProfile } from "@desplega/extensions/agent-profiles";
 import {
@@ -36,6 +41,7 @@ import {
   appOrderHash,
   computeContentHash,
   hashOf,
+  pageHash,
   scheduleHash,
   scriptHash,
   skillHash,
@@ -53,6 +59,7 @@ import {
 import {
   EXTENSION_TASK_TYPES,
   type ExtensionScheduleAsset,
+  pageContentTypeOf,
   RESERVED_TASK_TYPES,
   scheduleTargetOf,
 } from "@desplega/extensions/schemas";
@@ -61,6 +68,7 @@ import {
   type AgentProfileSpec,
   type AppSpec,
   type ExtensionAssetKind,
+  type PageSpec,
   type ScheduleSpec,
   type ScriptSpec,
   type SkillFileSpec,
@@ -84,11 +92,13 @@ import { EXTENSION_SCRIPT_NOT_RUNNABLE } from "../../extensions/principal";
 import { calculateNextRun, renderScheduledTaskParams } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
+import { readThemeFields } from "../../themes/page-fields";
 import type {
   AutomationIntegrationId,
   ExtensionManifest,
   ExtensionWorkflowFile,
   ModelTier,
+  Page,
   ScheduledTask,
   ScriptRecord,
   Skill,
@@ -109,6 +119,8 @@ import {
   deleteSkill,
   deleteSkillFile,
   deleteWorkflow,
+  getLatestPageBySlug,
+  getPage,
   getScheduledTaskById,
   getScheduledTaskByName,
   getSkillById,
@@ -130,6 +142,13 @@ import {
   managedAppHoldsUserData,
   updateManagedApp,
 } from "../resources/apps";
+import {
+  createManagedPage,
+  deleteManagedPage,
+  extensionPageOwner,
+  managedPageHoldsUserData,
+  updateManagedPage,
+} from "../resources/pages";
 import { deleteScript, getScript, getScriptById, upsertScriptByName } from "../scripts/db";
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
@@ -188,6 +207,8 @@ type AgentProfilePlan = {
   hash: string;
 };
 
+type PagePlan = { kind: "page"; name: string; spec: PageSpec; hash: string };
+
 type AppPlan = {
   kind: "app";
   name: string;
@@ -201,7 +222,14 @@ type AppPlan = {
   scripts: Record<string, string>;
 };
 
-type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan | AgentProfilePlan | AppPlan;
+type Plan =
+  | ScriptPlan
+  | SchedulePlan
+  | WorkflowPlan
+  | SkillPlan
+  | AgentProfilePlan
+  | PagePlan
+  | AppPlan;
 
 export type AssetPlan = {
   scripts: ScriptPlan[];
@@ -209,6 +237,7 @@ export type AssetPlan = {
   workflows: WorkflowPlan[];
   skills: SkillPlan[];
   agentProfiles: AgentProfilePlan[];
+  pages: PagePlan[];
   apps: AppPlan[];
 };
 
@@ -223,7 +252,7 @@ export type ReconcileResult = {
   skipped: AssetRef[];
   /** Dropped from the manifest and pristine: deleted. */
   deleted: AssetRef[];
-  /** Dropped from the manifest but edited, or an app that holds rows: kept and no longer tracked. */
+  /** Dropped from the manifest but edited, or an app or a page that holds user data: kept and no longer tracked. */
   detached: AssetRef[];
 };
 
@@ -371,9 +400,44 @@ function mapScriptRefs(
 
 const scriptRef = (name: string) => `script:${name}`;
 
+/** How a package app names a page of its package in `PageFrame.pageId`. */
+const PAGE_REF = "page:";
+
 /**
- * A stored app as a spec: script IDs become the names of the scripts they point at. An ID with
- * no script stays as it is, so the hash differs from every package hash.
+ * A copy of `definition` with the literal `pageId` of each `PageFrame` mapped. Elements sit at
+ * several depths (pages, the shell, reusable elements), so it visits every object.
+ */
+function mapPageRefs(
+  definition: Record<string, unknown>,
+  map: (pageId: string) => string,
+): Record<string, unknown> {
+  const copy = structuredClone(definition);
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== "object") return;
+    const { type, props } = value as { type?: unknown; props?: { pageId?: unknown } | null };
+    if (type === "PageFrame" && props && typeof props.pageId === "string") {
+      props.pageId = map(props.pageId);
+    }
+    for (const nested of Object.values(value)) visit(nested);
+  };
+  visit(copy);
+  return copy;
+}
+
+/** The literal `PageFrame.pageId` values of `definition`. */
+function pageRefsOf(definition: Record<string, unknown>): string[] {
+  const ids = new Set<string>();
+  mapPageRefs(definition, (id) => {
+    ids.add(id);
+    return id;
+  });
+  return [...ids];
+}
+
+/**
+ * A stored app as a spec: script IDs become the names of the scripts they point at, and the IDs
+ * of pages that an extension installed become `page:<slug>`. An ID with no script stays as it
+ * is, so the hash differs from every package hash.
  */
 async function liveAppSpec(app: AppRecord): Promise<AppSpec> {
   const names = new Map<string, string>();
@@ -382,29 +446,43 @@ async function liveAppSpec(app: AppRecord): Promise<AppSpec> {
     if (script) names.set(id, script.name);
   }
   const { schemaVersion: _version, ...definition } = app.definition;
+  const slugs = new Map<string, string>();
+  for (const id of pageRefsOf(definition)) {
+    const page = await getPage(id);
+    if (page && (await getStorage().repos.extensions.findAssetOwner("page", id, page.slug))) {
+      slugs.set(id, page.slug);
+    }
+  }
+  const named = mapScriptRefs(definition, (id) => {
+    const name = names.get(id);
+    return name === undefined ? id : scriptRef(name);
+  });
   return {
     name: app.name,
     description: app.description ?? null,
-    definition: mapScriptRefs(definition, (id) => {
-      const name = names.get(id);
-      return name === undefined ? id : scriptRef(name);
+    definition: mapPageRefs(named, (id) => {
+      const slug = slugs.get(id);
+      return slug === undefined ? id : `${PAGE_REF}${slug}`;
     }),
   };
 }
 
 /**
  * The plan of one app file: a `swarm-app-bundle/v1` with empty rows. Each bundle script names a
- * package script, and each script reference of the definition names a bundle script. The full
- * `app-upsert` validation needs the installed script IDs, so it runs when the install writes
- * the app (`createManagedApp`, `updateManagedApp`).
+ * package script, each script reference of the definition names a bundle script, and each
+ * `page:<name>` names a package page. The full `app-upsert` validation needs the installed
+ * script and page IDs, so it runs when the install writes the app (`createManagedApp`,
+ * `updateManagedApp`).
  */
 function planApp(
   file: string,
   text: string,
   prefix: string,
-  packageScripts: ReadonlySet<string>,
+  manifestAssets: Pick<ExtensionManifest["assets"], "scripts" | "pages">,
   requireNamePrefix = true,
 ): AppPlan {
+  const packageScripts = new Set((manifestAssets.scripts ?? []).map((script) => script.name));
+  const packagePages = new Set((manifestAssets.pages ?? []).map((page) => page.name));
   const bundle = AppBundleSchema.safeParse(parseStructuredText(file, text));
   if (!bundle.success) {
     const issues = bundle.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
@@ -430,6 +508,13 @@ function planApp(
     }
   }
   const { schemaVersion: _version, ...definition } = app.definition;
+  for (const ref of pageRefsOf(definition)) {
+    if (ref.startsWith(PAGE_REF) && !packagePages.has(ref.slice(PAGE_REF.length))) {
+      throw new Error(
+        `PageFrame pageId "${ref}": "${ref.slice(PAGE_REF.length)}" is not a page of assets.pages`,
+      );
+    }
+  }
   const parsed = AppDefinitionSchema.safeParse(definition);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
@@ -770,8 +855,33 @@ export async function preflightAssets(
     }
   }
 
+  const pages: PagePlan[] = [];
+  const pageAssets = kindEnabled(policy, builtinMeta, "page") ? (manifest.assets.pages ?? []) : [];
+  for (const page of pageAssets) {
+    const body = files[page.file];
+    // The manifest schema refuses every other file type.
+    const contentType = pageContentTypeOf(page.file);
+    if (!body?.trim() || !contentType) {
+      diagnostics.push(`page ${page.name}: file "${page.file}" is empty or missing`);
+      continue;
+    }
+    const theme = readThemeFields({ theme: page.theme });
+    if ("error" in theme) {
+      diagnostics.push(`page ${page.name}: ${theme.error}`);
+      continue;
+    }
+    const spec: PageSpec = {
+      name: page.name,
+      title: page.title,
+      description: page.description ?? null,
+      contentType,
+      body,
+      theme: page.theme ?? null,
+    };
+    pages.push({ kind: "page", name: page.name, spec, hash: pageHash(spec) });
+  }
+
   const apps: AppPlan[] = [];
-  const packageScripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
   for (const asset of kindEnabled(policy, builtinMeta, "app") ? (manifest.assets.apps ?? []) : []) {
     const text = files[asset.file];
     if (text === undefined) {
@@ -779,7 +889,7 @@ export async function preflightAssets(
       continue;
     }
     try {
-      apps.push(planApp(asset.file, text, prefix, packageScripts, policy.requireNamePrefix));
+      apps.push(planApp(asset.file, text, prefix, manifest.assets, policy.requireNamePrefix));
     } catch (error) {
       diagnostics.push(`app ${asset.file}: ${errorText(error)}`);
     }
@@ -794,7 +904,7 @@ export async function preflightAssets(
 
   return diagnostics.length > 0
     ? { ok: false, diagnostics }
-    : { ok: true, plan: { scripts, schedules, workflows, skills, agentProfiles, apps } };
+    : { ok: true, plan: { scripts, schedules, workflows, skills, agentProfiles, pages, apps } };
 }
 
 /**
@@ -951,7 +1061,7 @@ function timingOf(spec: {
 // ─── Settings ───────────────────────────────────────────────────────────────
 
 /** What `create` leaves in a setting the package does not declare (besides `key`). */
-const CREATED_SETTINGS: Settings = { params: {}, priority: 50, tags: [] };
+const CREATED_SETTINGS: Settings = { params: {}, priority: 50, tags: [], authMode: "authed" };
 
 /**
  * What the package seeds into each setting: the value `spec` declares, else what `create`
@@ -977,7 +1087,7 @@ function seededSettings(
 /** The live settings of a record. `spec` supplies the normalized declared values. */
 function liveSettings(
   kind: ExtensionAssetKind,
-  record: ScheduledTask | Workflow | ScriptRecord,
+  record: ScheduledTask | Workflow | ScriptRecord | Page,
   spec?: ScheduleSpec | WorkflowSpec,
 ): Settings {
   return Object.fromEntries(
@@ -1047,7 +1157,10 @@ type Adapter<P extends Plan> = {
     policy?: ExtensionInstallPolicy,
   ): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
-  /** Apps: the asset holds user data (rows, user config, favorites): removing it releases it. */
+  /**
+   * Apps and pages: the asset holds user data (rows, stored values, user config, favorites):
+   * removing it releases it.
+   */
   holdsUserData?(row: ExtensionAssetRow): Promise<boolean>;
   /**
    * Schedules and workflows: give the asset `agentId` as its creator when it has none
@@ -1439,12 +1552,97 @@ const agentProfileAdapter: Adapter<AgentProfilePlan> = {
   },
 };
 
+/** A page as a spec. An update writes "" for a missing description: hash it as missing. */
+export function livePageSpec(page: Page): PageSpec {
+  return {
+    name: page.slug,
+    title: page.title,
+    description: page.description || null,
+    contentType: page.contentType as PageSpec["contentType"],
+    body: page.body,
+    theme: page.theme,
+  };
+}
+
+/**
+ * A page has no enabled flag. While an extension manages it, the lock in
+ * src/be/resources/pages.ts refuses every write but its operator settings, and the page proxy
+ * limits what its code may call (src/http/page-proxy.ts).
+ */
+const pageAdapter: Adapter<PagePlan> = {
+  async find(name, trackedId) {
+    // The tracked page first. A slug is unique for one owner only, so any other page with the
+    // slug decides only an untracked name: `/pages/<slug>` could not tell the two apart.
+    const tracked = trackedId ? await getPage(trackedId) : null;
+    const page = tracked?.slug === name ? tracked : await getLatestPageBySlug(name);
+    if (!page) return null;
+    const hash = pageHash(livePageSpec(page));
+    return {
+      id: page.id,
+      hash,
+      legacyHash: hash,
+      settings: liveSettings("page", page),
+      enabled: null,
+    };
+  },
+  async create(plan, _agentId, _actor, extensionId) {
+    return await createManagedPage(plan.spec, await packagePageOwner(extensionId));
+  },
+  async update(plan, live, _settings, agentId) {
+    // The package declares no page setting, so the merge never changes one.
+    await updateManagedPage(live.id, plan.spec, agentId);
+  },
+  async remove(row) {
+    await deleteManagedPage(row.assetId);
+  },
+  async holdsUserData(row) {
+    return await managedPageHoldsUserData(row.assetId);
+  },
+};
+
+async function packagePageOwner(extensionId: string): Promise<string> {
+  const extension = await getStorage().repos.extensions.findById(extensionId);
+  if (!extension) throw new Error(`Extension ${extensionId} not found`);
+  return extensionPageOwner(extension.name);
+}
+
+/**
+ * Track a page again that this extension released: a version dropped it, or an uninstall kept it
+ * for its user data. A rollback or a reinstall that ships the same content then keeps the stored
+ * values. Without this the slug stays taken, because no route renames a page. Edited content is
+ * a collision, as for every kind. So is the page of an extension with another name: extension
+ * `foo` may name a page `foo-bar-board`, and must not get the stored values of extension `foo-bar`.
+ */
+async function readoptReleasedPage(
+  plan: PagePlan,
+  extensionId: string,
+  actor: Actor,
+): Promise<void> {
+  const page = await getLatestPageBySlug(plan.name);
+  if (!page || page.agentId !== (await packagePageOwner(extensionId))) return;
+  if (pageHash(livePageSpec(page)) !== plan.hash) return;
+  if (await getStorage().repos.extensions.findAssetOwner("page", page.id, page.slug)) return;
+  await upsertAssetRow({
+    extensionId,
+    kind: "page",
+    name: plan.name,
+    assetId: page.id,
+    seededHash: plan.hash,
+    state: "managed",
+    enabledBefore: null,
+    actor,
+  });
+}
+
 /**
  * The definition with each bundle script ID bound to the script that this extension manages
- * under the package name. Throws when the package script is not installed or was detached.
+ * under the package name, and each `page:<name>` bound to the page that it installed. Throws when
+ * the package script is not installed or was detached. A detached page still binds: the app only
+ * shows it.
  */
 async function appInput(plan: AppPlan, extensionId: string): Promise<ManagedAppInput> {
-  const tracked = (await listAssetRows(extensionId)).filter((row) => row.kind === "script");
+  const rows = await listAssetRows(extensionId);
+  const tracked = rows.filter((row) => row.kind === "script");
   const ids: Record<string, string> = {};
   const missing: string[] = [];
   for (const [bundleId, name] of Object.entries(plan.scripts)) {
@@ -1460,11 +1658,24 @@ async function appInput(plan: AppPlan, extensionId: string): Promise<ManagedAppI
     if (script?.name === name) ids[bundleId] = script.id;
     else missing.push(`app "${plan.name}": the package script "${name}" is not installed`);
   }
+  const pageIds = new Map(
+    rows.filter((row) => row.kind === "page").map((row) => [`${PAGE_REF}${row.name}`, row.assetId]),
+  );
+  for (const ref of pageRefsOf(plan.definition)) {
+    if (ref.startsWith(PAGE_REF) && !pageIds.has(ref)) {
+      missing.push(
+        `app "${plan.name}": the package page "${ref.slice(PAGE_REF.length)}" is not installed`,
+      );
+    }
+  }
   if (missing.length > 0) throw new ExtensionAssetConflictError(missing);
   return {
     name: plan.spec.name,
     description: plan.spec.description,
-    definition: mapScriptRefs(plan.definition, (id) => ids[id] ?? id),
+    definition: mapPageRefs(
+      mapScriptRefs(plan.definition, (id) => ids[id] ?? id),
+      (id) => pageIds.get(id) ?? id,
+    ),
   };
 }
 
@@ -1547,6 +1758,7 @@ const ADAPTERS: { [K in ExtensionAssetKind]: Adapter<Extract<Plan, { kind: K }>>
   workflow: workflowAdapter,
   skill: skillAdapter,
   "agent-profile": agentProfileAdapter,
+  page: pageAdapter,
   app: appAdapter,
 };
 
@@ -1556,7 +1768,8 @@ function adapterFor(kind: ExtensionAssetKind): Adapter<Plan> {
 
 /**
  * Scripts first (schedules, swarm-script nodes and app actions call them), workflows before the
- * schedules that target them, then skills, profiles and apps. Removal runs in the reverse order.
+ * schedules that target them, then skills, profiles, pages, and the apps that show those pages.
+ * Removal runs in the reverse order.
  */
 const KIND_ORDER: ExtensionAssetKind[] = [
   "script",
@@ -1564,6 +1777,7 @@ const KIND_ORDER: ExtensionAssetKind[] = [
   "schedule",
   "skill",
   "agent-profile",
+  "page",
   "app",
 ];
 
@@ -1653,8 +1867,9 @@ export async function markAssetReplaced(row: ExtensionAssetRow, actor: Actor): P
  * as its creator, and from then on it runs as that agent. With no agent (a person or the operator
  * key), it stays creator-less: it is then the same as an asset that a person makes in the
  * dashboard. An asset that has a creator (the `ext:` agent of a legacy installation) keeps it.
- * Scripts and skills have no run identity of their own, so nothing changes for them. Call it in
- * the transaction that ends the management.
+ * Scripts and skills have no run identity of their own, so nothing changes for them. A page
+ * changes owner only in an explicit detach (`takeOverPage`): its owner decides what its code may
+ * call. Call it in the transaction that ends the management.
  */
 export async function takeOverAsset(
   kind: ExtensionAssetKind,
@@ -1714,12 +1929,17 @@ function previousAppOrders(
       const manifest = parseStoredExtensionManifest(source, JSON.parse(snapshot.manifestJson));
       const requireNamePrefix = policyForSource(source).requireNamePrefix;
       const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
-      const scripts = new Set((manifest.assets.scripts ?? []).map((script) => script.name));
       for (const asset of manifest.assets.apps ?? []) {
         const text = files[asset.file];
         if (text === undefined) continue;
         try {
-          const plan = planApp(asset.file, text, `${manifest.name}-`, scripts, requireNamePrefix);
+          const plan = planApp(
+            asset.file,
+            text,
+            `${manifest.name}-`,
+            manifest.assets,
+            requireNamePrefix,
+          );
           found.set(plan.name, plan.orderHash);
         } catch {
           // An unreadable app file yields no entry.
@@ -1812,6 +2032,10 @@ const BY_ID: Record<
   workflow: getWorkflow,
   skill: getSkillById,
   "agent-profile": (id) => getStorage().repos.agentProfiles.findById(id),
+  page: async (id) => {
+    const page = await getPage(id);
+    return page && { id: page.id, name: page.slug };
+  },
   app: (id) => getStorage().repos.pages.findApp(id),
 };
 
@@ -2021,6 +2245,9 @@ export async function reconcileAssets(args: {
     detached: [],
   };
   const enabled = (kind: ExtensionAssetKind) => kindEnabled(policy, builtinMeta, kind);
+  for (const page of enabled("page") ? args.plan.pages : []) {
+    await readoptReleasedPage(page, args.extensionId, actor);
+  }
   // Omit disabled kinds from `tracked` so prior tracking stays intact without detaching or deleting.
   const rows = await listAssetRows(args.extensionId);
   const tracked = new Map(
@@ -2046,6 +2273,7 @@ export async function reconcileAssets(args: {
     ...(enabled("schedule") ? args.plan.schedules.filter((item) => !waiting.has(item)) : []),
     ...(enabled("skill") ? args.plan.skills : []),
     ...(enabled("agent-profile") ? args.plan.agentProfiles : []),
+    ...(enabled("page") ? args.plan.pages : []),
     ...(enabled("app") ? args.plan.apps : []),
   ];
   const conflicts: string[] = [];
@@ -2066,8 +2294,11 @@ export async function reconcileAssets(args: {
         }
         continue;
       }
+      const taken = `${item.kind} "${item.name}" already exists and does not belong to this extension`;
       conflicts.push(
-        `${item.kind} "${item.name}" already exists and does not belong to this extension`,
+        item.kind === "page"
+          ? `${taken}. A page keeps its slug, so delete page ${live.id} first`
+          : taken,
       );
     } else if (
       live &&
@@ -2409,7 +2640,7 @@ async function removeTrackedAsset(
     await keep();
     return "detached";
   }
-  // An app that holds user data stays, released to the user.
+  // An app or a page that holds user data stays, released to the user.
   if (await adapterFor(row.kind).holdsUserData?.(row)) {
     await keep();
     return "detached";

@@ -3,6 +3,7 @@ import {
   Bot,
   Clock,
   FileClock,
+  FileText,
   LayoutGrid,
   type LucideIcon,
   Users,
@@ -35,6 +36,7 @@ const ITEM_KIND_ICONS: Record<PackageItemKind, LucideIcon> = {
   workflow: Workflow,
   skill: BookOpen,
   app: LayoutGrid,
+  page: FileText,
   "agent profile": Users,
 };
 
@@ -44,6 +46,7 @@ const ITEM_KIND_LABELS: Record<PackageItemKind, string> = {
   workflow: "Workflow",
   skill: "Skill",
   app: "App",
+  page: "Page",
   "agent profile": "Agent profile",
 };
 
@@ -146,7 +149,8 @@ function ItemPreviewContent({ item, touch }: { item: PackageItem; touch: boolean
         </div>
       );
     default: {
-      const language = item.kind === "script" ? "typescript" : "json";
+      const language =
+        item.kind === "script" ? "typescript" : item.kind === "page" ? "html" : "json";
       return (
         <CodeViewer
           source={item.source}

@@ -39,6 +39,8 @@ export const OPERATOR_FIELDS = {
   // An app row has no enabled flag and no setting. Its rows and per-user config are user data
   // outside the definition: no upgrade or lock touches them.
   app: [],
+  // Who may open the page is the operator's decision. The password goes with `authMode`.
+  page: ["key", "authMode"],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /**
@@ -85,6 +87,7 @@ export const PACKAGE_FIELDS = {
   ],
   "agent-profile": ["name", "description", "payload"],
   app: ["name", "description", "definition"],
+  page: ["name", "title", "description", "contentType", "body", "theme"],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 export type PackageField<K extends ExtensionAssetKind> = (typeof PACKAGE_FIELDS)[K][number];

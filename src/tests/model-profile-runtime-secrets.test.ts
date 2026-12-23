@@ -1,6 +1,6 @@
 // An agent's default profile yields to a repo-scoped MODEL_OVERRIDE /
 // REASONING_EFFORT_OVERRIDE only when that row reaches the claiming worker's
-// env. A runtime-token worker without `config.read.secrets` never receives
+// env. A worker on a runtime or worker token without `config.read.secrets` never receives
 // secret repo rows from `/api/config/resolved`, so for it they must not
 // suppress the profile. Runs the real auth, `/api/poll` claim,
 // `/api/config/resolved` and `fetchResolvedEnv` over HTTP.
@@ -18,7 +18,7 @@ import {
 } from "../be/db";
 import { createModelProfile } from "../be/db/model-profiles";
 import { upsertRuntimeInstance } from "../be/multi-runtime";
-import { mintRuntimeToken } from "../be/users";
+import { mintAgentToken, mintRuntimeToken } from "../be/users";
 import { fetchResolvedEnv } from "../commands/runner";
 import { handleConfig } from "../http/config";
 import { handleCore } from "../http/core";
@@ -74,7 +74,7 @@ beforeEach(async () => {
   await client.run("DELETE FROM model_profiles");
 });
 
-type Credential = "runtime-token" | "operator-key";
+type Credential = "runtime-token" | "worker-token" | "operator-key";
 
 /**
  * An agent whose default profile (`gpt-5.6-sol`, high) differs from its
@@ -137,6 +137,8 @@ async function workerSelection(
     await upsertRuntimeInstance({ id: runtimeId, agentId, reportedSlots: 1 });
     bearer = (await mintRuntimeToken(agentId, runtimeId, 60_000)).plaintext;
     headers["X-Runtime-Instance-ID"] = runtimeId;
+  } else if (credential === "worker-token") {
+    bearer = (await mintAgentToken(agentId)).plaintext;
   }
   const response = await fetch(`${baseUrl}/api/poll`, {
     headers: { ...headers, Authorization: `Bearer ${bearer}` },
@@ -159,13 +161,16 @@ async function workerSelection(
   };
 }
 
-describe("repo overrides a runtime-token worker cannot read do not beat its default profile", () => {
-  test("secret repo model and effort: the worker runs its profile, not its retained overrides", async () => {
-    const { agentId, repoId } = await setup("secret-both");
+describe("repo overrides a token worker cannot read do not beat its default profile", () => {
+  test.each([
+    "runtime-token",
+    "worker-token",
+  ] as const)("secret repo model and effort: a %s worker runs its profile, not its retained overrides", async (credential) => {
+    const { agentId, repoId } = await setup(`secret-both-${credential}`);
     await repoRow(repoId, "MODEL_OVERRIDE", "gpt-5.6-luna", true);
     await repoRow(repoId, "REASONING_EFFORT_OVERRIDE", "low", true);
 
-    expect(await workerSelection(agentId, repoId, "runtime-token")).toEqual({
+    expect(await workerSelection(agentId, repoId, credential)).toEqual({
       model: "gpt-5.6-sol",
       effort: "high",
     });
@@ -191,13 +196,15 @@ describe("repo overrides a runtime-token worker cannot read do not beat its defa
       effort: "low",
     });
 
-    await getDbClient().run("DELETE FROM swarm_repos");
-    const lead = await setup("lead-secret", true);
-    await repoRow(lead.repoId, "MODEL_OVERRIDE", "gpt-5.6-luna", true);
-    await repoRow(lead.repoId, "REASONING_EFFORT_OVERRIDE", "low", true);
-    expect(await workerSelection(lead.agentId, lead.repoId, "runtime-token")).toEqual({
-      model: "gpt-5.6-luna",
-      effort: "low",
-    });
+    for (const credential of ["runtime-token", "worker-token"] as const) {
+      await getDbClient().run("DELETE FROM swarm_repos");
+      const lead = await setup(`lead-secret-${credential}`, true);
+      await repoRow(lead.repoId, "MODEL_OVERRIDE", "gpt-5.6-luna", true);
+      await repoRow(lead.repoId, "REASONING_EFFORT_OVERRIDE", "low", true);
+      expect(await workerSelection(lead.agentId, lead.repoId, credential)).toEqual({
+        model: "gpt-5.6-luna",
+        effort: "low",
+      });
+    }
   });
 });

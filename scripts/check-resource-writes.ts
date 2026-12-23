@@ -178,6 +178,23 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
     repository: "pages",
     allowedCallers: {},
   },
+  {
+    // Updates and deletes only: a create (`createPage`) makes a new page, which no extension
+    // manages, so the routes and tools make it directly.
+    resource: "page",
+    operations: "src/be/resources/pages.ts",
+    mutations: [
+      "updatePage",
+      "deletePage",
+      "snapshotPage",
+      "createPageVersion",
+      "deletePageCascade",
+      "setPageOwner",
+      "insertPageVersion",
+    ],
+    repository: "pages",
+    allowedCallers: {},
+  },
 ];
 
 /** The repo path of an import specifier without its extension, or null for a package. */

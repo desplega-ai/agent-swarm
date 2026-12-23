@@ -5,6 +5,7 @@ import { type ExtensionManifest, ExtensionManifestSchema } from "./schemas";
 import type {
   AgentProfileSpec,
   AppSpec,
+  PageSpec,
   ScheduleSpec,
   ScriptSpec,
   SkillFileSpec,
@@ -173,4 +174,9 @@ export function appOrderHash(spec: AppSpec): string {
 /** The stored seed hash of an agent profile: its name, description and payload. */
 export function agentProfileHash(spec: AgentProfileSpec): string {
   return hashOf(packageContent("agent-profile", spec));
+}
+
+/** The stored seed hash of a page: its slug, title, description, content type, body and theme. */
+export function pageHash(spec: PageSpec): string {
+  return hashOf(packageContent("page", spec));
 }

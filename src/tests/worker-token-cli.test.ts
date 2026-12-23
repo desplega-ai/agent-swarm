@@ -74,3 +74,59 @@ test("rotate and revoke resolve an existing name; an ambiguous name fails", asyn
   expect(await runWorkerToken(["rotate", "--name", "w1"], { env, fetch: impl, ...io })).toBe(1);
   expect(io.err.join("\n")).toContain("Several agents");
 });
+
+test("status prints one row per agent and counts the ones to move", async () => {
+  const at = "2026-01-02T03:04:05.678Z";
+  const agent = (name: string, kind: string, isLead = false) => ({
+    id: name,
+    name,
+    isLead,
+    status: "idle",
+    workerCredential: { kind, registeredAt: kind === "unknown" ? null : at },
+  });
+  const run = async (agents: ReturnType<typeof agent>[]) => {
+    const urls: string[] = [];
+    const io = capture();
+    const impl = (async (url: string) => {
+      urls.push(url);
+      return Response.json({ agents });
+    }) as unknown as typeof fetch;
+    expect(await runWorkerToken(["status"], { env, fetch: impl, ...io })).toBe(0);
+    expect(urls).toEqual(["http://swarm.test/api/agents?include=credential"]);
+    return io.out;
+  };
+
+  expect(
+    await run([
+      agent("lead", "shared_key", true),
+      agent("worker-1", "worker_token"),
+      agent("w2", "shared_key"),
+      agent("w3", "unknown"),
+    ]),
+  ).toEqual([
+    "NAME      ROLE    STATUS  CREDENTIAL    LAST REGISTRATION",
+    `lead      lead    idle    shared key    ${at}`,
+    `worker-1  worker  idle    worker token  ${at}`,
+    `w2        worker  idle    shared key    ${at}`,
+    "w3        worker  idle    unknown       -",
+    "",
+    "2 agents still use the shared key. 1 agent is unknown. Restart an unknown worker to record its credential.",
+  ]);
+  // The shared key count shows at zero too, beside an agent that never registers again.
+  expect((await run([agent("w1", "worker_token"), agent("retired", "unknown")])).at(-1)).toBe(
+    "0 agents use the shared key. 1 agent is unknown. Restart an unknown worker to record its credential.",
+  );
+  expect((await run([agent("w1", "worker_token"), agent("w4", "runtime_token")])).at(-1)).toBe(
+    "0 agents use the shared key.",
+  );
+});
+
+test("status takes no agent and reports a refusal", async () => {
+  expect(parseWorkerTokenArgs(["status", "--name", "w"]).error).toContain("pass no agent");
+  const io = capture();
+  const impl = (async () =>
+    Response.json({ error: "denied" }, { status: 403 })) as unknown as typeof fetch;
+  expect(await runWorkerToken(["status"], { env, fetch: impl, ...io })).toBe(1);
+  expect(io.err).toEqual(["worker-token status failed (403): denied"]);
+  expect(io.out).toEqual([]);
+});

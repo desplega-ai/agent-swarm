@@ -18,6 +18,7 @@ const KINDS: ExtensionAssetKind[] = [
   "skill",
   "agent-profile",
   "app",
+  "page",
 ];
 
 const schedule: ScheduleSpec = {

@@ -28,7 +28,7 @@ function skillMarkdown(name: string): string {
 
 /**
  * Flow `agent-access-tokens`: an agent-bound token must hold the route's permission on
- * swarm-wide admin routes (heartbeat, config reload, MCP OAuth, MCP servers, repos, script endpoints,
+ * swarm-wide admin routes (heartbeat, config reload, users, MCP OAuth, MCP servers, repos, script endpoints,
  * skills, prompt templates, trackers, budget writes). The shared key with an X-Agent-ID,
  * and the lead's own token, still pass.
  */
@@ -78,6 +78,19 @@ export const platformAgentTokenPermissions: Scenario = {
           await ctx.api("POST", path, { ...asLead, body: {} }),
           [200],
           `${path} with the lead token`,
+        );
+      }
+
+      // ── user admin: a valid token that may not do it is a 403, a bad one a 401 ──
+      for (const [apiKey, status] of [
+        [worker.token, 403],
+        [lead.token, 403],
+        [`perm-wrong-${ctx.nonce}`, 401],
+      ] as const) {
+        expectStatus(
+          await ctx.api("POST", "/api/users", { apiKey, body: { name: `perm-${ctx.nonce}` } }),
+          [status],
+          "create a user without operator access",
         );
       }
 
