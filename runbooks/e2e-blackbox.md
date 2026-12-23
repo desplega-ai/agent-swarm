@@ -147,8 +147,9 @@ Authoring details: [scripts/e2e/README.md](../scripts/e2e/README.md#commit-budge
 
 ## CI
 
-`.github/workflows/merge-gate.yml` runs the suite as six **E2E Contract (shard i/6)** jobs,
-each on its own runner with its own API process, database, ports and mocks. Shard 1 also runs
+`.github/workflows/merge-gate.yml` runs the suite as six **E2E Contract (shard i/6)** jobs on
+SQLite and eight **E2E Contract on Postgres (shard i/8)** jobs, each on its own runner with its
+own API process, database, ports and mocks. SQLite shard 1 also runs
 `check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
 quarantine file. It does not gate coverage: alone it covers part of the surface.
 

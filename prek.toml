@@ -134,7 +134,7 @@ stages = ["pre-push"]
 id = "gitleaks"
 name = "Secret scan (gitleaks, commits since origin/main)"
 language = "system"
-# Same pinned, checksum-verified binary as the CI `secret-scan` job. Scans
+# Same pinned, checksum-verified binary as the CI `repository-checks` job. Scans
 # commits since the merge base with origin/main, findings redacted. If the
 # download host is down, `SKIP=gitleaks git push`; CI stays authoritative.
 # Never --no-verify.

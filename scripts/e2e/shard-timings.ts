@@ -3,63 +3,75 @@
  * Rewrite shard-timings.json, the past run times `--shard` splits the scenarios by, from
  * Merge Gate runs on main or the merge queue:
  *
- *   bun scripts/e2e/shard-timings.ts <run-id> [<run-id> ...]
+ *   bun scripts/e2e/shard-timings.ts [<run-id> ...]
  *
- * Per scenario: the median duration on each engine (SQLite and Postgres shards) over the
- * runs, then the slower of the two. Needs `gh` with read access to the repository.
+ * With no run id it reads the 5 latest green merge queue runs. Per engine (each has its own
+ * shards) and scenario: the median duration over the runs. Needs `gh` with read access to the
+ * repository. scripts/check-scenario-orders.ts fails a PR that adds a scenario once too many
+ * scenarios have no time here.
  */
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { E2eResult } from "./report";
+import type { E2eResult, Options } from "./report";
 
 export const TIMINGS_PATH = join(import.meta.dir, "shard-timings.json");
 
-const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+export type Timings = Record<Options["engine"], Record<string, number>>;
 
-/** Slowest-engine median per scenario. `engine` names the engine a result ran on. */
-export function timingsFrom(results: ReadonlyArray<{ engine: string; result: E2eResult }>) {
-  const samples = new Map<string, Map<string, number[]>>();
-  for (const { engine, result } of results) {
-    for (const scenario of result.scenarios) {
-      const byEngine = samples.get(scenario.name) ?? new Map<string, number[]>();
-      byEngine.set(engine, [...(byEngine.get(engine) ?? []), scenario.durationMs]);
-      samples.set(scenario.name, byEngine);
-    }
+const median = (values: number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+/** Median duration of each scenario over the results of one engine. */
+function timingsFrom(results: readonly E2eResult[]): Record<string, number> {
+  const samples = new Map<string, number[]>();
+  for (const { name, durationMs } of results.flatMap((result) => result.scenarios)) {
+    samples.set(name, [...(samples.get(name) ?? []), durationMs]);
   }
   return Object.fromEntries(
-    [...samples.keys()]
-      .sort()
-      .map((name) => [
-        name,
-        Math.round(Math.max(...[...samples.get(name)!.values()].map((ms) => median(ms)!))),
-      ]),
+    [...samples.keys()].sort().map((name) => [name, Math.round(median(samples.get(name)!))]),
   );
 }
 
+async function latestRuns(): Promise<string[]> {
+  const ids =
+    await Bun.$`gh run list --workflow merge-gate.yml --event merge_group --status success --limit 5 --json databaseId --jq ${".[].databaseId"}`.text();
+  return ids.split("\n").filter(Boolean);
+}
+
 async function main(runIds: string[]) {
-  if (runIds.length === 0) throw new Error("Usage: bun scripts/e2e/shard-timings.ts <run-id>...");
   const dir = await mkdtemp(join(tmpdir(), "shard-timings-"));
   try {
-    const results: { engine: string; result: E2eResult }[] = [];
-    for (const id of runIds) {
-      const out = join(dir, id);
-      await Bun.$`gh run download ${id} -p ${"e2e-contract-shard-*"} -p ${"e2e-postgres-shard-*"} -D ${out}`.quiet();
-      for (const artifact of await readdir(out)) {
-        for (const file of await readdir(join(out, artifact))) {
-          const result = (await Bun.file(join(out, artifact, file)).json()) as E2eResult;
-          // A partial file stopped mid-run; its last scenario's time is not a full run.
-          if (result.partial) throw new Error(`${id}/${artifact}: partial result, pick another run`);
-          results.push({ engine: artifact.split("-shard-")[0]!, result });
+    const results: Record<Options["engine"], E2eResult[]> = { postgres: [], sqlite: [] };
+    await Promise.all(
+      runIds.map(async (id) => {
+        const out = join(dir, id);
+        await Bun.$`gh run download ${id} -p ${"e2e-contract-shard-*"} -p ${"e2e-postgres-shard-*"} -D ${out}`.quiet();
+        for (const artifact of await readdir(out)) {
+          for (const file of await readdir(join(out, artifact))) {
+            const result = (await Bun.file(join(out, artifact, file)).json()) as E2eResult;
+            // A partial file stopped mid-run; its last scenario's time is not a full run.
+            if (result.partial)
+              throw new Error(`${id}/${artifact}: partial result, pick another run`);
+            results[artifact.startsWith("e2e-postgres") ? "postgres" : "sqlite"].push(result);
+          }
         }
-      }
-    }
-    const timings = timingsFrom(results);
+      }),
+    );
+    const timings: Timings = {
+      postgres: timingsFrom(results.postgres),
+      sqlite: timingsFrom(results.sqlite),
+    };
     await Bun.write(TIMINGS_PATH, `${JSON.stringify(timings, null, 2)}\n`);
-    console.log(`${TIMINGS_PATH}: ${Object.keys(timings).length} scenarios from ${results.length} shard results`);
+    console.log(
+      `${TIMINGS_PATH}: ${Object.keys(timings.postgres).length} scenarios on Postgres, ${Object.keys(timings.sqlite).length} on SQLite, from runs ${runIds.join(", ")}`,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-if (import.meta.main) await main(process.argv.slice(2));
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  await main(args.length > 0 ? args : await latestRuns());
+}

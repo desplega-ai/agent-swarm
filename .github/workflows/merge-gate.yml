@@ -770,7 +770,7 @@ jobs:
           retention-days: 1
 
   # Six shards, one runner each: its own API process, DB file, ports and mocks. Each runs
-  # consecutive scenario orders, cut by the committed past run times
+  # consecutive scenario orders, cut by the committed past run times of its engine
   # (scripts/e2e/shard-timings.json, assignShards in scripts/e2e/shard.ts).
   e2e-contract-shard:
     name: E2E Contract (shard ${{ matrix.shard }}/6)
@@ -926,10 +926,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The same black-box contract on Postgres (storage brief, check 2): same scenario list,
-  # same shards, a new database per run. The merge job applies --strict to the union.
+  # The same black-box contract on Postgres (storage brief, check 2): same scenario list, a
+  # new database per run. Eight shards, because the suite takes longer than on SQLite. The
+  # merge job applies --strict to the union.
   e2e-postgres-shard:
-    name: E2E Contract on Postgres (shard ${{ matrix.shard }}/6)
+    name: E2E Contract on Postgres (shard ${{ matrix.shard }}/8)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
     # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
@@ -943,7 +944,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Checkout repository
@@ -967,7 +968,7 @@ jobs:
         run: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
 
       - name: Run E2E contract shard on Postgres
-        run: bun run e2e --engine postgres --shard ${{ matrix.shard }}/6 --json e2e-pg-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
+        run: bun run e2e --engine postgres --shard ${{ matrix.shard }}/8 --json e2e-pg-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
 
       - name: Add E2E job summary
         if: always()
@@ -1009,7 +1010,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-1.json e2e-pg-shards/e2e-pg-shard-2.json e2e-pg-shards/e2e-pg-shard-3.json e2e-pg-shards/e2e-pg-shard-4.json e2e-pg-shards/e2e-pg-shard-5.json e2e-pg-shards/e2e-pg-shard-6.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-1.json e2e-pg-shards/e2e-pg-shard-2.json e2e-pg-shards/e2e-pg-shard-3.json e2e-pg-shards/e2e-pg-shard-4.json e2e-pg-shards/e2e-pg-shard-5.json e2e-pg-shards/e2e-pg-shard-6.json e2e-pg-shards/e2e-pg-shard-7.json e2e-pg-shards/e2e-pg-shard-8.json
 
       - name: Add E2E job summary
         if: always()
@@ -1077,13 +1078,17 @@ jobs:
       - name: Transaction callbacks
         run: bun run check:tx-callbacks
 
-      - name: Repository contract suite (SQLite and Postgres)
-        run: bun run test:storage
-
-      - name: Repository contract suite on Postgres 16 (oldest supported)
-        env:
-          STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5433/postgres
-        run: bun run test:storage:postgres
+      # Side by side: each suite has its own server and its own scratch databases. Postgres 16
+      # is the oldest supported version; its output is printed after the first suite's.
+      - name: Repository contract suites (SQLite and Postgres 18, Postgres 16)
+        run: |
+          STORAGE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5433/postgres \
+            bun run test:storage:postgres > "$RUNNER_TEMP/pg16.log" 2>&1 &
+          failed=0
+          bun run test:storage || { failed=1; echo "::error::The SQLite and Postgres 18 suite failed"; }
+          wait $! || { failed=1; echo "::error::The Postgres 16 suite failed"; }
+          cat "$RUNNER_TEMP/pg16.log"
+          exit "$failed"
 
   # Reports the run to the results tracker (same secrets as ui-e2e.yml). Its own job so the
   # secrets never share a runner with code from the PR under test: a merge group can hold a
@@ -1977,50 +1982,86 @@ jobs:
       - name: Validate workflow templates
         run: bun run scripts/validate-template-workflows.ts
 
-  operator-skill:
-    name: Operator Skill Check
+  # The short checks that run on every PR and merge queue group, in one job so they hold one
+  # runner. Each step runs even when an earlier one failed, so one run names every problem.
+  repository-checks:
+    name: Repository Checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The migration check compares with the event's base commit and the secret scan
+          # needs the base branch history. Blobless: both read few blobs.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Check operator skill
-        run: bun run check:operator-skill
-
-      - name: Check harness plugin descriptor versions
-        run: bun run check:plugin-versions
-
-      - name: Check Claude Code mod parser bundle
-        run: bun run check:claude-mod
-
-  # Run on every PR and merge queue group, even when no migration files changed.
-  # Use the event's exact base commit so the checker cannot skip checks if main moves.
-  migration-conflict-check:
-    name: Migration Conflict Check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The checker compares the candidate tree with the event's base commit.
-          # It reads commits and trees only, so blobs can stay on the server.
-          fetch-depth: 0
-          filter: blob:none
-
+      # Also when no migration file changed. The event's exact base commit, so the checker
+      # cannot skip checks if main moves.
       - name: Check migration numbering and immutability
         env:
           MIGRATION_BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: bash scripts/check-migration-conflicts.sh
+
+      - name: Check operator skill
+        if: ${{ !cancelled() }}
+        run: bun run check:operator-skill
+
+      - name: Check harness plugin descriptor versions
+        if: ${{ !cancelled() }}
+        run: bun run check:plugin-versions
+
+      - name: Check Claude Code mod parser bundle
+        if: ${{ !cancelled() }}
+        run: bun run check:claude-mod
+
+      # The gitleaks tarball comes from a GitHub release URL that sometimes
+      # answers 504 for a minute or more. A cache hit skips the download;
+      # scripts/gitleaks.sh still verifies the SHA-256 on every run. Queue refs
+      # restore the entry gitleaks-cache.yml saves on main; keep both in sync.
+      - name: Cache gitleaks
+        if: ${{ !cancelled() }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agent-swarm/gitleaks
+          key: gitleaks-${{ runner.os }}-${{ hashFiles('scripts/gitleaks.sh') }}
+
+      - name: Self-test the scanner
+        if: ${{ !cancelled() }}
+        run: bash scripts/gitleaks-selftest.sh
+
+      # Any path can carry a secret. Only commits the event adds are scanned, so
+      # secret-shaped lines already on main never block anyone.
+      - name: Scan new commits for secrets
+        if: ${{ !cancelled() }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) range="origin/${BASE_REF:-main}..HEAD" ;;
+            merge_group) range="$MERGE_GROUP_BASE_SHA..HEAD" ;;
+            push)
+              # A new branch reports an all-zeros `before`; scan from main then.
+              if [ -z "$PUSH_BEFORE" ] || [ -z "${PUSH_BEFORE//0/}" ]; then
+                range="origin/main..$PUSH_SHA"
+              else
+                range="$PUSH_BEFORE..$PUSH_SHA"
+              fi
+              ;;
+            *) echo "::error::secret-scan: unhandled event $EVENT_NAME"; exit 1 ;;
+          esac
+          bash scripts/gitleaks.sh "$range"
 
   # Run on every PR and merge queue group, so a scenario `order` that main or a
   # queued PR already took fails here in about a minute, not as a queue kick.
@@ -2054,62 +2095,9 @@ jobs:
           SCENARIO_ORDER_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: bun scripts/check-scenario-orders.ts ${{ github.event_name == 'pull_request' && '--open-prs' || '' }}
 
-  # Run on every PR and merge queue group: any path can carry a secret, and the
-  # scan takes seconds. Only commits the event adds are scanned, so
-  # secret-shaped lines already on main never block anyone.
-  secret-scan:
-    name: Secret Scan
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The scan range needs the base branch history. Blobless: gitleaks
-          # fetches the few blobs the scanned range touches on demand.
-          fetch-depth: 0
-          filter: blob:none
-
-      # The gitleaks tarball comes from a GitHub release URL that sometimes
-      # answers 504 for a minute or more. A cache hit skips the download;
-      # scripts/gitleaks.sh still verifies the SHA-256 on every run. Queue refs
-      # restore the entry gitleaks-cache.yml saves on main; keep both in sync.
-      - name: Cache gitleaks
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/agent-swarm/gitleaks
-          key: gitleaks-${{ runner.os }}-${{ hashFiles('scripts/gitleaks.sh') }}
-
-      - name: Self-test the scanner
-        run: bash scripts/gitleaks-selftest.sh
-
-      - name: Scan new commits
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_SHA: ${{ github.sha }}
-        run: |
-          case "$EVENT_NAME" in
-            pull_request) range="origin/${BASE_REF:-main}..HEAD" ;;
-            merge_group) range="$MERGE_GROUP_BASE_SHA..HEAD" ;;
-            push)
-              # A new branch reports an all-zeros `before`; scan from main then.
-              if [ -z "$PUSH_BEFORE" ] || [ -z "${PUSH_BEFORE//0/}" ]; then
-                range="origin/main..$PUSH_SHA"
-              else
-                range="$PUSH_BEFORE..$PUSH_SHA"
-              fi
-              ;;
-            *) echo "::error::secret-scan: unhandled event $EVENT_NAME"; exit 1 ;;
-          esac
-          bash scripts/gitleaks.sh "$range"
-
   gate:
     name: Merge Gate
-    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, operator-skill, migration-conflict-check, scenario-order-check, secret-scan]
+    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, repository-checks, scenario-order-check]
     if: always()
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.

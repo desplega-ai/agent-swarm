@@ -89,8 +89,8 @@ async function runSuite(extra: string[], logPath?: string): Promise<number> {
 
 /**
  * Run the suite into `dir`: per band, SQLite (for the duration ratio, unless `sqlite` is
- * false), then Postgres with `--write-stats`. The bands of `--shard` are the bands Merge
- * Gate uses, so each scenario starts from the same state as in CI. `jobs` bands run at the
+ * false), then Postgres with `--write-stats`. The bands of `--shard` are cut like Merge
+ * Gate's, so each scenario runs after the ones just before it. `jobs` bands run at the
  * same time; `only` runs one process with those scenarios instead.
  */
 export async function collect(

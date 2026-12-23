@@ -2,24 +2,23 @@ import type { CoverageInputs, CoverageManifest, CoverageUniverse } from "./cover
 import type { HttpCall } from "./http";
 import type { ScenarioResult } from "./report";
 
-export const SHARD_COUNT = 6;
-
 export type Shard = { index: number; total: number };
 
-/** `--shard i/n`. Only n = SHARD_COUNT is valid. */
+/** `--shard i/n`. Every shard of one run must use the same n: the merge checks it. */
 export function parseShard(value: string): Shard {
   const match = /^(\d+)\/(\d+)$/.exec(value);
   const index = Number(match?.[1]);
   const total = Number(match?.[2]);
-  if (!match || total !== SHARD_COUNT || index < 1 || index > total) {
-    throw new Error(`--shard must be i/${SHARD_COUNT} with i from 1 through ${SHARD_COUNT}`);
+  if (!match || index < 1 || index > total) {
+    throw new Error("--shard must be i/n with i from 1 through n");
   }
   return { index, total };
 }
 
 /**
- * Shard (1-based) of each scenario: SHARD_COUNT runs of consecutive `order`, cut so the
- * slowest shard is as fast as `timings` (ms per scenario, shard-timings.json) allow.
+ * Shard (1-based) of each scenario: `total` runs of consecutive `order`, cut so the
+ * slowest shard is as fast as `timings` (ms per scenario, one engine of shard-timings.json)
+ * allow.
  * Contiguous, so every scenario still runs after the scenarios just before it, as in one
  * process. A scenario and its `needs` stay in one shard. A scenario with no timing counts
  * as the median one. The same scenarios and timings always give the same shards.
@@ -27,6 +26,7 @@ export function parseShard(value: string): Shard {
 export function assignShards(
   scenarios: ReadonlyArray<{ name: string; order: number; needs?: string[] }>,
   timings: Readonly<Record<string, number>>,
+  total: number,
 ): Map<string, number> {
   const sorted = [...scenarios].sort((a, b) => a.order - b.order);
   const known = sorted
@@ -49,13 +49,13 @@ export function assignShards(
   // where the k-th of them starts. A shard may be empty when the needs leave too few cuts.
   const n = sorted.length;
   const grid = (fill: number) =>
-    Array.from({ length: SHARD_COUNT + 1 }, () => Array<number>(n + 1).fill(fill));
+    Array.from({ length: total + 1 }, () => Array<number>(n + 1).fill(fill));
   const slowest = grid(Infinity);
   const squares = grid(Infinity);
   const from = grid(0);
   slowest[0]![0] = 0;
   squares[0]![0] = 0;
-  for (let k = 1; k <= SHARD_COUNT; k++) {
+  for (let k = 1; k <= total; k++) {
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= j; i++) {
         if (i < j && i > 0 && !canStart[i]) continue;
@@ -71,7 +71,7 @@ export function assignShards(
     }
   }
   const shardOf = new Map<string, number>();
-  for (let k = SHARD_COUNT, end = n; k >= 1; k--) {
+  for (let k = total, end = n; k >= 1; k--) {
     const start = from[k]![end]!;
     for (let index = start; index < end; index++) shardOf.set(sorted[index]!.name, k);
     end = start;

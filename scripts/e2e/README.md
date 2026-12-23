@@ -13,7 +13,7 @@ CI runs strict.
 ```bash
 bun run e2e                       # every scenario, coverage report, no gate
 bun run e2e --strict              # the full contract, one process
-bun run e2e --shard 2/6           # one shard, as CI runs it (split by shard-timings.json)
+bun run e2e --shard 2/6           # one shard, as CI runs it on SQLite (split by shard-timings.json)
 bun scripts/e2e/merge.ts --strict shard-1.json shard-2.json shard-3.json shard-4.json shard-5.json shard-6.json  # gate the union
 bun run e2e --coverage            # also write lcov per API process to ./e2e-coverage/
 bun scripts/e2e/diff-coverage.ts  # changed API lines (vs origin/main) no scenario runs
@@ -33,8 +33,8 @@ This file is the authoring guide.
 | Path | Role |
 |---|---|
 | `run.ts` | Entry point. Boots mocks + SUT, runs scenarios in `order`, reruns failures once on a fresh SUT, computes coverage, applies gates, writes reports. |
-| `shard.ts`, `merge.ts` | `--shard i/6` split (`assignShards`, by `shard-timings.json`) and the raw coverage observations a shard writes; `merge.ts` unions them, checks every scenario ran in exactly one shard, and applies `--strict` and the minimums once. |
-| `shard-timings.ts`, `shard-timings.json` | Past run time per scenario that `--shard` splits by, and the script that refreshes it from Merge Gate runs. |
+| `shard.ts`, `merge.ts` | `--shard i/n` split (`assignShards`, by `shard-timings.json`) and the raw coverage observations a shard writes; `merge.ts` unions them, checks every scenario ran in exactly one shard, and applies `--strict` and the minimums once. |
+| `shard-timings.ts`, `shard-timings.json` | Past run time per engine and scenario that `--shard` splits by, and the script that refreshes it from Merge Gate runs. |
 | `rerun.ts` | Rerun plan (`needs`, transitively) and how two attempts settle into one result (`flaky` or `fail`). |
 | `quarantine.ts`, `quarantine.json` | Quarantined scenarios: they run and report but cannot fail the run. Ships empty. |
 | `sut.ts` | Spawns `bun run src/http.ts` with every capability, `CHAT_SDK_ENABLED=true`, a 1 s Slack watcher tick (`SLACK_TASK_WATCHER_INTERVAL_MS=1000`, the server default is 10 s), and mock endpoints. External integrations remain disabled until a scenario configures a mock. |
@@ -143,13 +143,14 @@ routes only it would have reached uncovered, so the strict gate can still name t
 
 ### Shards
 
-CI splits the run into six shards of consecutive `order`, cut where the slowest shard is
-fastest by the past run time of each scenario in `shard-timings.json` (`assignShards` in
-`shard.ts`). A scenario with no entry counts as the median one. The split depends only on
-the committed scenarios and timings, so all six jobs agree and a PR's CI runs the split it
-will merge with. Each shard boots its own API process and database, so it starts from a fresh
-server, and each scenario still runs after the ones just before it. The merge job fails when
-a scenario ran in no shard or in two.
+CI splits the run into six shards on SQLite and eight on Postgres. A shard is a run of
+consecutive `order`, cut where the slowest shard is fastest by the past run time of each
+scenario on that engine in `shard-timings.json` (`assignShards` in `shard.ts`). A scenario
+with no entry counts as the median one. The split depends only on the committed scenarios and
+timings, so all jobs of one engine agree and a PR's CI runs the split it will merge with. Each
+shard boots its own API process and database, so it starts from a fresh server, and each
+scenario still runs after the ones just before it. The merge job fails when a scenario ran in
+no shard or in two.
 
 Two scenarios turn a Slack renderer flag on for the rest of a process:
 `slack-delegation-flag-off-repro` (`SLACK_RENDER_V2`, order 130) and
@@ -158,10 +159,11 @@ starts after one of them sets the same flags before its first scenario (`enterSh
 `run.ts`). A new scenario that leaves process-wide state on for later ones needs a line there.
 
 - A scenario's `needs` stay in its shard: the split never cuts between them.
-- When the shards drift apart (the **Merge shards** summary lists each shard's time), refresh
-  the timings from a few recent green Merge Gate runs and commit the file:
-  `bun scripts/e2e/shard-timings.ts <run-id> <run-id> ...`. Check a scenario near a cut with
-  `bun run e2e --shard i/6 --only <name>`.
+- The **Scenario Order Check** fails a PR that adds a scenario when more than 10% of the
+  scenarios on main have no entry in `shard-timings.json`. Run `bun scripts/e2e/shard-timings.ts`
+  and commit the file: it reads the five latest green merge queue runs, or the run ids you pass.
+  Do the same when the shards drift apart (the **Merge shards** summary lists each shard's
+  time). Check a scenario near a cut with `bun run e2e --shard i/n --only <name>`.
 
 ## The scenario context
 

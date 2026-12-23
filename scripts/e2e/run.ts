@@ -728,7 +728,11 @@ async function main(): Promise<number> {
     return 0;
   }
   const shardOf = options.shard
-    ? assignShards(scenarios, await Bun.file(TIMINGS_PATH).json())
+    ? assignShards(
+        scenarios,
+        (await Bun.file(TIMINGS_PATH).json())[options.engine],
+        options.shard.total,
+      )
     : undefined;
   const selected = scenarios.filter(
     (scenario) =>

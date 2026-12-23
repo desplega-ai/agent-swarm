@@ -1,4 +1,4 @@
-# gitleaks config for scripts/gitleaks.sh (merge-gate `secret-scan` job and the
+# gitleaks config for scripts/gitleaks.sh (merge-gate `repository-checks` job and the
 # prek `gitleaks` pre-push hook). Only commits a branch adds are scanned.
 #
 # Keep exemptions visible in review. For an intentional fixture, build the
