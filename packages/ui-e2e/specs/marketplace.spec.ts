@@ -439,9 +439,6 @@ async function paletteEntry(page: Page): Promise<Locator> {
   return palette.getByRole("option", { name: /^Giveaway/ });
 }
 
-// The flag is one global row of the worker's API, so these tests run in order.
-test.describe.configure({ mode: "serial" });
-
 test("the marketplace shows by default from API 2.23.0, and an older API needs the flag", async ({
   page,
   api,
@@ -1448,8 +1445,9 @@ test("a person who is not an admin sees a registry extension, and no install", a
   } finally {
     await removeIfInstalled(api, "task-digest");
     await registry.stop();
-    await api.put(`/api/users/${viewer.id}/roles`, { roles: [] }).catch(() => undefined);
-    await api.delete(`/api/rbac/roles/${role.id}`).catch(() => undefined);
+    // A holder blocks the role delete, and a user keeps at least one role.
+    await api.put(`/api/users/${viewer.id}/roles`, { roles: ["viewer"] });
+    await api.delete(`/api/rbac/roles/${role.id}`);
     await setFlag(api, "false");
   }
 });

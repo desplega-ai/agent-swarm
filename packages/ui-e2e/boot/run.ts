@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { assertAllowedTarget, readTarget } from "./policy";
 import { balanceShardArgs } from "./shard";
 
@@ -49,19 +51,27 @@ async function main(): Promise<void> {
   }
 
   if (!noBuild && !process.env.E2E_UI_URL) {
-    // Coverage maps the bundle back to apps/ui/src, so that build needs sourcemaps. bun run
-    // appends the flag to the script's last command, `vite build`.
+    const ui = resolve(repoRoot, "apps/ui");
+    const env = { ...process.env, VITE_API_URL: "", VITE_API_KEY: "", VITE_DEMO_MODE: "" };
+    // UI_E2E_SKIP_TYPECHECK=1 (the CI shards) builds without `tsc -b`: Merge Gate's UI Lint and
+    // Type Check job runs it once, in parallel, whenever the shards run.
+    if (process.env.UI_E2E_SKIP_TYPECHECK !== "1") {
+      const typecheckExit = await run(["bunx", "tsc", "-b"], ui, env);
+      if (typecheckExit !== 0) process.exit(typecheckExit);
+    }
+    // Both commands of apps/ui's build:bundle at the same time. The embed bundle goes to its own
+    // directory first, because the dashboard build empties dist.
+    const embedDir = await mkdtemp(join(tmpdir(), "ui-e2e-embed-"));
+    // Coverage maps the bundle back to apps/ui/src, so the dashboard build needs sourcemaps.
     const coverage = process.env.UI_E2E_COVERAGE === "1" ? ["--sourcemap"] : [];
-    // UI_E2E_SKIP_TYPECHECK=1 (the CI shards) builds the bundle without `tsc -b`: Merge Gate's
-    // UI Lint and Type Check job runs it once, in parallel, whenever the shards run.
-    const script = process.env.UI_E2E_SKIP_TYPECHECK === "1" ? "build:bundle" : "build";
-    const buildExit = await run(["bun", "run", script, ...coverage], resolve(repoRoot, "apps/ui"), {
-      ...process.env,
-      VITE_API_URL: "",
-      VITE_API_KEY: "",
-      VITE_DEMO_MODE: "",
-    });
-    if (buildExit !== 0) process.exit(buildExit);
+    const exits = await Promise.all([
+      run(["bunx", "vite", "build", ...coverage], ui, env),
+      run(["bunx", "vite", "build", "-c", "vite.embed.config.ts", "--outDir", embedDir], ui, env),
+    ]);
+    const buildExit = exits.find((code) => code !== 0);
+    if (buildExit !== undefined) process.exit(buildExit);
+    await cp(embedDir, resolve(ui, "dist"), { recursive: true });
+    await rm(embedDir, { recursive: true });
   }
 
   const playwrightExit = await run(
