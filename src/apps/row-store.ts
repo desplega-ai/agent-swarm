@@ -530,7 +530,7 @@ async function indexedRowIds(
   // Enum and boolean buckets hold a large share of a model: list them last, and
   // only far enough to know they are not smaller than the best one.
   const isCoarse = (column: string) => ["enum", "boolean"].includes(columns[column]?.kind ?? "");
-  for (const { column, value } of equals.toSorted(
+  for (const { column, value } of [...equals].sort(
     (a, b) => Number(isCoarse(a.column)) - Number(isCoarse(b.column)),
   )) {
     if (typeof value === "number" || column.includes("/")) continue;
