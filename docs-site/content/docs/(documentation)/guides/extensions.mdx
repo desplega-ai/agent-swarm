@@ -504,6 +504,10 @@ List it with `GET /api/extensions/catalog` or the `extension-catalog` MCP tool.
 Each entry shows the template's asset counts, its README, and whether it is installed.
 In the dashboard, open Settings, Extensions, and select **Install extension** to reach the catalog page at `/settings/extensions/new`.
 
+The **Giveaway** page of the dashboard (`/marketplace`) is the extension marketplace. From API version 2.23.0 every swarm shows it, and every role can browse it. It lists the built-in extensions and the extensions of the [remote registry](#remote-registry), and it shows which apps come next. Only a person who may change extensions sees **Install**, the on/off switch and **Uninstall**.
+After an install, the extension page names the next step: turn the extension on, wait for the Lead, open an approval request, or run the setup again.
+**Uninstall** is on the same page. It turns the extension off first, then removes it. An app that holds data stays.
+
 Install a template by name.
 The body accepts only `template`, `priority`, and `config`:
 
