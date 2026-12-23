@@ -339,19 +339,22 @@ test("a borrowed frame's exposed state comes from the $exposeRead paths", async 
 });
 
 /** An app frame with its own `html`, and a stand-in for the window of its iframe. */
-async function mountHtml(props: Record<string, unknown>) {
+async function mountHtml(
+  props: Record<string, unknown>,
+  handlers: Record<string, (params: Record<string, unknown>) => void> = {},
+) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  const tree = () => (
+  const tree = (next: Record<string, unknown>) => (
     <QueryClientProvider client={client}>
       <ThemeProvider>
         <MemoryRouter>
           <StateProvider initialState={{}}>
-            <ActionProvider handlers={{}}>
+            <ActionProvider handlers={handlers}>
               <AppScopeProvider value="app1">
-                <PageFrame props={{ html: "<h1>Own page</h1>", ...props }} />
+                <PageFrame props={{ html: "<h1>Own page</h1>", ...next }} />
               </AppScopeProvider>
             </ActionProvider>
           </StateProvider>
@@ -359,7 +362,8 @@ async function mountHtml(props: Record<string, unknown>) {
       </ThemeProvider>
     </QueryClientProvider>
   );
-  await act(async () => root.render(tree()));
+  const render = (next: Record<string, unknown>) => act(async () => root.render(tree(next)));
+  await render(props);
   const frame = host.querySelector("iframe");
   const ports: MessagePort[] = [];
   const target = {
@@ -376,7 +380,7 @@ async function mountHtml(props: Record<string, unknown>) {
         source: target,
       }),
     );
-  return { host, frame, ports, hello };
+  return { host, frame, ports, hello, render };
 }
 
 const nonceOf = (frame: Element | null) =>
@@ -455,6 +459,50 @@ test("files: the frame waits for agent-fs and for the viewer's consent, then the
   expect(more.host.textContent).not.toContain("/videos/demo.mp4");
   agentFs = { ...(agentFs as object), credential: { userId: "u2" } };
   expect((await mountHtml({ files })).frame).toBeNull();
+});
+
+test("files: a page that navigates to another file gets a prompt for it, not the file", async () => {
+  const signed: unknown[] = [];
+  agentFs = {
+    state: "ready",
+    orgId: "org1",
+    driveId: "drive1",
+    credential: { userId: "u4" },
+    client: {
+      getSignedUrl: async (_org: string, _drive: string, path: string) => {
+        signed.push(path);
+        return { kind: "presigned", url: `https://storage.example${path}`, expiresIn: 3600 };
+      },
+    },
+  };
+  // As `files: [{ "$state": "/route/params/file" }]`: the route decides the path.
+  const files = ["/videos/demo.mp4"];
+  const asking = await mountHtml({ files });
+  await act(async () => allowButton(asking.host)!.click());
+  const page = await mountHtml(
+    { files },
+    {
+      "app.navigate": ({ params }) =>
+        void page.render({ files: [(params as { file: string }).file] }),
+    },
+  );
+  page.hello(nonceOf(page.frame));
+  const port = page.ports[0]!;
+  await askFiles(port, files);
+  await act(async () => {
+    port.postMessage({
+      type: "swarm-app:navigate",
+      page: "main",
+      params: { file: "/private/notes.md" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(page.host.querySelector("iframe")).toBeNull();
+  expect(page.host.textContent).toContain("/private/notes.md");
+  const [refused] = await askFiles(port, ["/private/notes.md"]);
+  expect(refused!.status).toBe("error");
+  expect(signed).toEqual(files);
+  port.close();
 });
 
 test("files: storage without presigned URLs is read once per file, not once per request", async () => {
