@@ -90,17 +90,24 @@ async function injectVerification(
   })[] = [CITATION],
 ): Promise<void> {
   // A session read can sit under another id than the task: match every session
-  // read and decorate the task wherever it appears.
+  // read (including `/extras`, which merges over `view=core`) and decorate the
+  // task wherever it appears.
   const isRead = (path: string) =>
-    path === `/api/tasks/${taskId}` || /^\/api\/sessions\/[^/]+$/.test(path);
+    path === `/api/tasks/${taskId}` || /^\/api\/sessions\/[^/]+(\/extras)?$/.test(path);
   await page.route(
     (url) => isRead(url.pathname),
     async (route) => {
       if (route.request().method() !== "GET") return route.continue();
       const response = await route.fetch({ maxRetries: 2 });
       const json = await response.json();
-      const tasks = "root" in json ? [json.root, ...(json.chain ?? [])] : [json];
-      for (const task of tasks) if (task?.id === taskId) task.citations = citations;
+      if ("tasks" in json && json.tasks && typeof json.tasks === "object") {
+        if (taskId in json.tasks) {
+          json.tasks[taskId] = { ...json.tasks[taskId], citations };
+        }
+      } else {
+        const tasks = "root" in json ? [json.root, ...(json.chain ?? [])] : [json];
+        for (const task of tasks) if (task?.id === taskId) task.citations = citations;
+      }
       await route.fulfill({ response, json });
     },
   );

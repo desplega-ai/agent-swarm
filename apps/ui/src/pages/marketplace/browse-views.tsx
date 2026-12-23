@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
+import { type ComingSoonApp, ComingSoonCard, ComingSoonRow, comingSoonSignup } from "./coming-soon";
 import { GiveawaySlide, SANTA_RED } from "./giveaway";
 import { InstallButton } from "./install-button";
 import {
@@ -18,6 +19,11 @@ import { OriginBadge, PublisherMark, StatusBadge, VerifiedMark } from "./package
 import { Cover, PackageIcon, useCoverLook } from "./package-visuals";
 
 interface BrowseProps {
+  /** Apps that are not here yet, shown after the registry extensions. */
+  comingSoon: readonly ComingSoonApp[];
+  /** The signup keys that this person has sent. */
+  asked: Set<string>;
+  onAsk: (app: ComingSoonApp) => void;
   packages: MarketplacePackage[];
   onInstall: (pkg: MarketplacePackage) => void;
 }
@@ -259,12 +265,22 @@ function ListRow({
   );
 }
 
-export function ListView({ packages, onInstall }: BrowseProps) {
+export function ListView({ packages, onInstall, comingSoon, asked, onAsk }: BrowseProps) {
+  const row = (pkg: MarketplacePackage) => (
+    <ListRow key={pkg.name} pkg={pkg} onInstall={onInstall} />
+  );
   return (
     <ul className="grid grid-cols-1 gap-x-10 xl:grid-cols-2">
-      {packages.map((pkg) => (
-        <ListRow key={pkg.name} pkg={pkg} onInstall={onInstall} />
+      {packages.filter((pkg) => pkg.origin === "registry").map(row)}
+      {comingSoon.map((app) => (
+        <ComingSoonRow
+          key={app.name}
+          app={app}
+          done={asked.has(comingSoonSignup(app).key)}
+          onAsk={onAsk}
+        />
       ))}
+      {packages.filter((pkg) => pkg.origin !== "registry").map(row)}
     </ul>
   );
 }
@@ -293,7 +309,7 @@ function GridCard({
       onBlur={() => setActive(false)}
     >
       <Cover pkg={pkg} active={active} />
-      <div className="flex items-start gap-3 p-3">
+      <div className="flex flex-1 items-start gap-3 p-3">
         <PackageIcon pkg={pkg} size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
@@ -345,12 +361,22 @@ function GridCard({
   return pkg.example ? <PreviewCard pkg={pkg}>{card}</PreviewCard> : card;
 }
 
-export function GridView({ packages, onInstall }: BrowseProps) {
+export function GridView({ packages, onInstall, comingSoon, asked, onAsk }: BrowseProps) {
+  const card = (pkg: MarketplacePackage) => (
+    <GridCard key={pkg.name} pkg={pkg} onInstall={onInstall} />
+  );
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      {packages.map((pkg) => (
-        <GridCard key={pkg.name} pkg={pkg} onInstall={onInstall} />
+      {packages.filter((pkg) => pkg.origin === "registry").map(card)}
+      {comingSoon.map((app) => (
+        <ComingSoonCard
+          key={app.name}
+          app={app}
+          done={asked.has(comingSoonSignup(app).key)}
+          onAsk={onAsk}
+        />
       ))}
+      {packages.filter((pkg) => pkg.origin !== "registry").map(card)}
     </div>
   );
 }

@@ -8,12 +8,18 @@ import { createTaskExtended, getLeadAgent } from "@/be/db";
 import { getExtensionById, getExtensionVersion, insertExtensionRun } from "@/be/extensions/db";
 import { parseStoredExtensionManifest } from "@/be/extensions/install-policy";
 import { getStorage } from "@/be/storage";
+import { findUserById, getUserIdentities } from "@/be/users";
+import { isActiveUser } from "@/http/auth";
 import type { ExtensionPrincipal } from "@/rbac/types";
 import { prepareTaskWithSiblingAwareness } from "@/tasks/sibling-awareness";
 import { extensionRequestInfo } from "@/tools/utils";
 import type { Extension, ExtensionManifest } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
+import type { ApprovalNotificationChannel } from "@/workflows/approval-notifications";
+import { extensionCreatorOf } from "./dispatcher";
 import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
+
+const SETUP_TAG = "extension-setup";
 
 /**
  * What the first enable of a version with this setup runs and sends. Null: nothing. A `task` of
@@ -45,16 +51,23 @@ export async function pendingExtensionSetup(record: Extension) {
 }
 
 /**
- * Create the setup task when the enabled extension declares one and has none yet. Never throws:
- * a failure goes to the run log, and the next enable or API start tries again. Only
- * `startExtensionSetup` calls it, once the setup script (if any) has completed.
+ * Create the setup task when the enabled extension declares one and has none yet, and return
+ * its ID. Never throws: a failure goes to the run log, and the next enable or API start tries
+ * again. `startExtensionSetup` calls it once the setup script (if any) has completed.
+ *
+ * `replaces` is the earlier setup task of a run that a person asked for again
+ * ({@link rerunExtensionSetup}). Only one caller can replace it.
  */
-export async function createExtensionSetupTask(extensionId: string): Promise<void> {
+export async function createExtensionSetupTask(
+  extensionId: string,
+  replaces: string | null = null,
+): Promise<string | undefined> {
   let record: Extension | null = null;
   try {
     record = await getExtensionById(extensionId);
-    if (!record?.enabled || record.setupTaskId != null) return;
-    const setup = await pendingExtensionSetup(record);
+    if (!record?.enabled || (record.setupTaskId ?? null) !== replaces) return;
+    // As if not sent yet: with `replaces`, the pending setup would have no task.
+    const setup = await pendingExtensionSetup({ ...record, setupTaskId: null });
     if (setup?.task === undefined) return;
     const prompt = setup.task ?? "";
 
@@ -74,7 +87,7 @@ export async function createExtensionSetupTask(extensionId: string): Promise<voi
         agentId: lead.id,
         creatorAgentId: extensionActorId(extension),
         source: "system",
-        tags: ["extension-setup", `extension:${record.name}`],
+        tags: [SETUP_TAG, `extension:${record.name}`],
         routingReason: "human_pinned",
         routingSource: "engine_default",
         inheritParentRequester: false,
@@ -87,7 +100,7 @@ export async function createExtensionSetupTask(extensionId: string): Promise<voi
 
     const repo = getStorage().repos.extensions;
     const taskId = await getStorage().transaction(async () => {
-      if (!(await repo.claimSetupTask(extensionId))) return null;
+      if (!(await repo.claimSetupTask(extensionId, replaces))) return null;
       // A hook may edit or block the task, but not take it from the Lead.
       const task = await createTaskExtended(text, { ...prepared.options, agentId: lead.id });
       await repo.setSetupTaskId(extensionId, task.id);
@@ -95,6 +108,7 @@ export async function createExtensionSetupTask(extensionId: string): Promise<voi
     });
     if (!taskId) return;
     await recordSetupRun(record, "setup-task", "continue", taskId);
+    return taskId;
   } catch (error) {
     const message = scrubSecrets(error instanceof Error ? error.message : String(error));
     console.error(`[extensions] Setup task of ${record?.name ?? extensionId} failed: ${message}`);
@@ -104,9 +118,58 @@ export async function createExtensionSetupTask(extensionId: string): Promise<voi
       "setup-task",
       "error",
       record.name,
-      `Setup task not created: ${message}. Enable the extension again to retry.`,
+      `Setup task not created: ${message}. ${
+        replaces === null
+          ? "Enable the extension again to retry."
+          : "Run the setup again from the extension page."
+      }`,
     ).catch(() => {});
   }
+}
+
+/**
+ * Where to tell the person who enabled the extension about an approval request from its setup.
+ * It only adds a card to the request: the task gets no requester and none of their rights.
+ * Empty when the caller does not work on a setup task, or no person or chat account is known.
+ */
+export async function setupApprovalNotifications(
+  sourceTaskId: string | undefined,
+  callerAgentId: string | undefined,
+): Promise<ApprovalNotificationChannel[]> {
+  try {
+    if (!sourceTaskId || !callerAgentId) return [];
+    const { tasks } = getStorage().repos;
+    let task = await tasks.findTaskById(sourceTaskId);
+    // A card goes to a person: only the agent that works on the task can send one.
+    if (task?.agentId !== callerAgentId) return [];
+    while (
+      task &&
+      !(extensionCreatorOf(task.creatorAgentId) && task.tags?.includes(`"${SETUP_TAG}"`))
+    ) {
+      task = task.parentTaskId ? await tasks.findTaskById(task.parentTaskId) : null;
+    }
+    if (!task) return [];
+    // The audit column of the setup task: the person whose token enabled the extension.
+    const userId = await tasks.findTaskCreatedBy(task.id);
+    const user = userId ? await findUserById(userId) : null;
+    if (!isActiveUser(user)) return [];
+    const identities = await getUserIdentities(user.id);
+    const name = (JSON.parse(task.tags ?? "[]") as string[])
+      .find((tag) => tag.startsWith("extension:"))
+      ?.slice("extension:".length);
+    for (const channel of ["slack", "telegram"] as const) {
+      const target = identities.find((identity) => identity.kind === channel)?.externalId;
+      if (target)
+        return [
+          { channel, target, about: `From the setup of extension ${name}, which you enabled.` },
+        ];
+    }
+  } catch (error) {
+    console.error(
+      `[extensions] Setup approval notification not sent: ${scrubSecrets(error instanceof Error ? error.message : String(error))}`,
+    );
+  }
+  return [];
 }
 
 /** The run log entry of one setup step. */

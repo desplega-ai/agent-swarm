@@ -322,7 +322,7 @@ This work will NOT fall back to the unassigned pool — you are the only re-dele
 // ============================================================================
 // First upgrade of a legacy extension that waits for a code change
 //
-// Created by src/extensions/held-upgrade-task.ts when an install by someone
+// Created by src/extensions/repair-task.ts when an install by someone
 // other than the Lead leaves the version staged.
 // ============================================================================
 

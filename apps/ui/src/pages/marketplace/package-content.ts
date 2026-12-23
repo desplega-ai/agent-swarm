@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { parse } from "yaml";
-import { useExtension } from "@/api/hooks/use-extensions";
-import type { ExtensionLiveAsset, ExtensionManifest, WorkflowDefinition } from "@/api/types";
+import { useExtension, useRegistryExtensionContent } from "@/api/hooks/use-extensions";
+import type {
+  ExtensionContent,
+  ExtensionLiveAsset,
+  ExtensionManifest,
+  WorkflowDefinition,
+} from "@/api/types";
 import type { MarketplacePackage } from "./marketplace-data";
 
-/** The manifest and the files of one extension version. */
-interface PackageFiles {
-  manifest: ExtensionManifest;
-  files: Record<string, string>;
-}
-
-type BundledCatalog = Record<string, PackageFiles>;
+type BundledCatalog = Record<string, ExtensionContent>;
 
 /** The extensions of this release, as the server embeds them. Loaded on the first extension page. */
 let bundledCatalog: Promise<BundledCatalog> | undefined;
@@ -21,7 +20,7 @@ function loadBundledCatalog(): Promise<BundledCatalog> {
   return bundledCatalog;
 }
 
-function useBundledFiles(name: string | undefined): PackageFiles | null | undefined {
+function useBundledFiles(name: string | undefined): ExtensionContent | null | undefined {
   const [catalog, setCatalog] = useState<BundledCatalog | null>();
   useEffect(() => {
     if (!name) return;
@@ -41,8 +40,8 @@ function useBundledFiles(name: string | undefined): PackageFiles | null | undefi
 export interface PackageHook {
   event: string;
   file: string;
-  /** Null for a registry extension that is not installed: its code is not here yet. */
-  source: string | null;
+  /** Undefined when the file did not load. */
+  source: string | undefined;
   /** What the publisher says that the hook does. */
   summary?: string;
   /** The code is the hook file that this release ships under this name. */
@@ -102,24 +101,32 @@ export const UNKNOWN_HOOK_EVENT = "";
  * readable event still gives one entry, so that its code stays open to inspection.
  */
 export function packageHooks(
-  { manifest, files }: PackageFiles,
-  release?: PackageFiles | null,
+  { manifest, files }: ExtensionContent,
+  release?: ExtensionContent | null,
+  listed?: MarketplacePackage["listed"],
 ): PackageHook[] {
   const file = manifest.assets.hooks;
-  const source = file ? files[file] : undefined;
-  if (!file || !source) return [];
+  if (!file) return [];
+  const source = files[file];
   const releaseFile = release?.manifest.assets.hooks;
   const bundled = releaseFile !== undefined && release?.files[releaseFile] === source;
   // The parameter of the extension function has any name: `api.on(...)`, `hooks.on(...)`.
-  const events = [...source.matchAll(/\.on\(\s*["'`]((?:pre|post)\.[\w.]+)["'`]/g)].map(
+  const inCode = [...(source ?? "").matchAll(/\.on\(\s*["'`]((?:pre|post)\.[\w.]+)["'`]/g)].map(
     (match) => match[1] ?? UNKNOWN_HOOK_EVENT,
   );
+  const events = inCode.length > 0 ? inCode : (listed?.events ?? []);
   const unique = events.length > 0 ? [...new Set(events)] : [UNKNOWN_HOOK_EVENT];
-  return unique.map((event) => ({ event, file, source, bundled }));
+  return unique.map((event) => ({
+    event,
+    file,
+    source,
+    summary: listed?.hooks?.find((hook) => hook.event === event)?.summary,
+    bundled,
+  }));
 }
 
 /** What the extension adds to the swarm, read from its manifest and its files. */
-export function packageItems({ manifest, files }: PackageFiles): PackageItem[] {
+export function packageItems({ manifest, files }: ExtensionContent): PackageItem[] {
   const assets: ManifestAssets = manifest.assets;
   return [
     ...(assets.scripts ?? []).map(
@@ -197,20 +204,6 @@ export interface PackageContent {
   items: PackageItem[];
 }
 
-/** What a registry extension adds, as the registry lists it: names and texts, no code. */
-function listedContent(listed: NonNullable<MarketplacePackage["listed"]>): PackageContent {
-  return {
-    hooks: listed.events.map((event) => ({
-      event,
-      file: "",
-      source: null,
-      summary: listed.hooks?.find((hook) => hook.event === event)?.summary,
-      bundled: false,
-    })),
-    items: [],
-  };
-}
-
 export interface PackageDetailData {
   /** Undefined while it loads. Null when this dashboard has no files for this version. */
   content: PackageContent | null | undefined;
@@ -222,31 +215,41 @@ export interface PackageDetailData {
   grants: { granted: string[]; ungranted: string[] } | null | undefined;
   /** The apps that an installed extension has on this swarm now. */
   apps: ExtensionLiveAsset[];
-  /** An installed extension whose details did not load. */
-  failed: boolean;
+  /** Why the files did not load. A registry extension can still have content then, with no code. */
+  error: string | undefined;
   retry: () => void;
 }
 
 /**
- * The hooks and the items of an extension. An installed extension reads them from the server. For
- * another one they come from the files of this release, when they are of the same version.
+ * The hooks and the items of an extension. An installed extension reads them from the server, and
+ * a registry extension from the registry, through the server. For another one they come from the
+ * files of this release, when they are of the same version.
  */
 export function usePackageContent(pkg: MarketplacePackage | undefined): PackageDetailData {
   const installed = useExtension(pkg?.installed?.id);
+  const registry = pkg?.installed ? undefined : pkg?.source.registry;
+  const remote = useRegistryExtensionContent(registry);
   // The files of this release also say whether installed hook code is the code that it ships.
   const bundled = useBundledFiles(pkg?.name);
-  const failed = Boolean(pkg?.installed) && installed.isError && !installed.data;
-  const listed = pkg?.installed ? null : pkg?.listed;
-  const source = pkg?.installed ? (failed ? null : installed.data) : bundled;
-  const current =
-    source && !pkg?.installed && source.manifest.version !== pkg?.version ? null : source;
+  const listed = registry ? pkg?.listed : null;
+  const query = pkg?.installed ? installed : registry ? remote : null;
+  const failed = query?.isError && !query.data;
+  const error = !failed
+    ? undefined
+    : registry
+      ? `The code of this extension did not load. ${remote.error?.message}`
+      : "The hooks and the items of the installed version did not load.";
+  const release = bundled && bundled.manifest.version !== pkg?.version ? null : bundled;
+  const loaded = query ? query.data : release;
   const content = useMemo(() => {
-    if (listed) return listedContent(listed);
+    // The manifest still names the hooks and the items when the files are not here.
+    const listing = listed?.manifest ? { manifest: listed.manifest, files: {} } : null;
+    const current = failed ? listing : loaded;
     if (!current) return current;
     // The hook examples depend on the release files: the content waits for them.
     if (bundled === undefined) return undefined;
-    return { hooks: packageHooks(current, bundled), items: packageItems(current) };
-  }, [current, bundled, listed]);
+    return { hooks: packageHooks(current, bundled, listed), items: packageItems(current) };
+  }, [loaded, failed, bundled, listed]);
   const grants = !pkg?.installed
     ? undefined
     : installed.data
@@ -257,5 +260,5 @@ export function usePackageContent(pkg: MarketplacePackage | undefined): PackageD
   const apps = pkg?.installed
     ? (installed.data?.assets ?? []).filter((asset) => asset.kind === "app")
     : [];
-  return { content, grants, apps, failed, retry: () => void installed.refetch() };
+  return { content, grants, apps, error, retry: () => void query?.refetch() };
 }

@@ -301,6 +301,13 @@ export const workflowWeeklyDreaming: Scenario = {
             top: [{ code: "claimed-done", count: 1 }],
           });
         };
+      // A heartbeat sweep gives a pool task to any idle worker. One that an earlier scenario left
+      // behind never polls, so the lane would wait forever.
+      for (const { id } of ctx.db.query<{ id: string }>(
+        sql`SELECT id FROM agents WHERE status <> 'offline' AND NOT "isLead"`,
+      )) {
+        await retireAgent(ctx, id);
+      }
       await ctx.startAgent({ agentId: leadId, onTask: play("lead") });
       const judge = await ctx.startAgent({
         name: `weekly-judge-${ctx.nonce}`,

@@ -1,8 +1,1 @@
-[
-  {
-    "scenario": "workflow-weekly-dreaming",
-    "owner": "tarasyarema",
-    "reason": "Fails at random on PostgreSQL: the asks step of the live run never completes. https://github.com/desplega-ai/agent-swarm/issues/4451",
-    "expires": "2027-01-15"
-  }
-]
+[]

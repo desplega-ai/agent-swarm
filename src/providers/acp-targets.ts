@@ -89,6 +89,12 @@ export interface AcpTargetProfile {
     meta: Record<string, unknown> | null | undefined,
     model: string,
   ): Partial<CostData> | undefined;
+  /**
+   * Cumulative token counts from a `usage_update` notification, for targets
+   * that report them there rather than on the prompt response. The last
+   * update's counts are the session's, so the last one wins.
+   */
+  updateCost?(update: SessionUpdate): Partial<CostData> | undefined;
   /** A context snapshot from the `session/prompt` response `_meta`, for targets without `usage_update`. */
   promptContext?(
     meta: Record<string, unknown> | null | undefined,
@@ -772,6 +778,30 @@ export const grokTargetProfile: AcpTargetProfile = {
 // Mistral Vibe (`vibe-acp`), measured against mistral-vibe 3.2.7 on 2026-12-21.
 // ---------------------------------------------------------------------------
 
+/**
+ * vibe-acp answers `session/prompt` with no usage and sends the session's
+ * running totals in each `usage_update`'s `_meta` (captured from 3.2.7):
+ * `{ steps, promptTokens, completionTokens, cachedTokens, totalTokens, ... }`.
+ * `promptTokens` includes cache reads (`totalTokens` = prompt + completion),
+ * so input is converted to the swarm's disjoint count. `steps` is the number
+ * of model calls.
+ */
+export function vibeUpdateCost(update: SessionUpdate): Partial<CostData> | undefined {
+  if (update.sessionUpdate !== "usage_update") return undefined;
+  const meta = (update as { _meta?: Record<string, unknown> | null })._meta;
+  const prompt = finiteCount(meta?.promptTokens);
+  const completion = finiteCount(meta?.completionTokens);
+  if (prompt === undefined && completion === undefined) return undefined;
+  const cached = finiteCount(meta?.cachedTokens) ?? 0;
+  const steps = finiteCount(meta?.steps);
+  return {
+    inputTokens: Math.max(0, (prompt ?? 0) - cached),
+    cacheReadTokens: cached,
+    outputTokens: completion ?? 0,
+    ...(steps ? { numTurns: steps } : {}),
+  };
+}
+
 export const vibeTargetProfile: AcpTargetProfile = {
   target: "vibe",
   command(config) {
@@ -794,6 +824,7 @@ export const vibeTargetProfile: AcpTargetProfile = {
   },
   // The vibe adapter writes the system prompt to $VIBE_HOME/AGENTS.md.
   async writeSystemPromptArtifact() {},
+  updateCost: vibeUpdateCost,
 };
 
 // ---------------------------------------------------------------------------

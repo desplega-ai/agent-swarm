@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import type {
   Extension,
   ExtensionInstallInput,
+  ExtensionInstallSource,
   ExtensionPatchInput,
   ExtensionRuntimeGrantsChange,
 } from "@/api/types";
@@ -36,6 +37,8 @@ export function useExtension(
     queryKey: ["extension", id],
     queryFn: () => api.fetchExtension(id as string),
     enabled: enabled && !!id,
+    // A setup moves on its own: the Lead asks, a person answers, a sweep cancels.
+    refetchInterval: (query) => (query.state.data?.setupState ? RUNS_REFETCH_MS : false),
   });
 }
 
@@ -126,6 +129,17 @@ export function useRegistryExtension(
   });
 }
 
+/** The files of one registry version. The hash names the content, so it never goes stale. */
+export function useRegistryExtensionContent(registry: ExtensionInstallSource["registry"]) {
+  return useQuery({
+    queryKey: ["extension-registry", registry?.name, registry],
+    queryFn: () => api.fetchRegistryExtensionContent(registry!),
+    enabled: !!registry,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+}
+
 /**
  * Invalidate every query that reads an extension after a write. The catalog
  * carries each template's installed state, so it is refreshed on every write.
@@ -184,6 +198,15 @@ export function useEnableExtension(id: string) {
   return useMutation({
     mutationFn: () => api.enableExtension(id),
     onSuccess: () => invalidate(id),
+  });
+}
+
+export function useRunExtensionSetup(id: string) {
+  const invalidate = useExtensionInvalidator();
+  return useMutation({
+    mutationFn: () => api.runExtensionSetup(id),
+    // Also on a refusal: the page shows a state that changed meanwhile.
+    onSettled: () => invalidate(id),
   });
 }
 

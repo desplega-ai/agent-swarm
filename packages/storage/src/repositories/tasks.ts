@@ -850,6 +850,8 @@ export interface TasksRepository {
 
   // ---- agent_tasks: reads ----
   findTaskById(id: string): Promise<TaskRow | null>;
+  /** The audit column: the user of the request that created the task, or null. */
+  findTaskCreatedBy(id: string): Promise<string | null>;
   /** Children of a task, oldest first (ties: insertion order). */
   listChildTasks(parentTaskId: string): Promise<TaskRow[]>;
   /** True when the task has a non-terminal child of `taskType`. */
@@ -1911,6 +1913,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   findTaskById(id: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`SELECT * FROM agent_tasks WHERE id = ${id}`);
+  }
+
+  async findTaskCreatedBy(id: string): Promise<string | null> {
+    const row = await this.db.get<{ created_by: string | null }>(
+      sql`SELECT created_by FROM agent_tasks WHERE id = ${id}`,
+    );
+    return row?.created_by ?? null;
   }
 
   listChildTasks(parentTaskId: string): Promise<TaskRow[]> {

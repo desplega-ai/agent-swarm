@@ -10022,6 +10022,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/extensions/registry/{name}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the files of one registry extension version
+         * @description Returns the content that an install of this version stores, so that a person can read it first. The server computes its content hash again and refuses another hash than `contentHash`.
+         */
+        get: operations["extensions_registry_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/extensions": {
         parameters: {
             query?: never;
@@ -10079,6 +10099,26 @@ export interface paths {
          * @description Workers may edit their own disabled extensions. Leads, operators, and dashboard users retain access to all extensions.
          */
         patch: operations["extensions_update"];
+        trace?: never;
+    };
+    "/api/extensions/{id}/setup/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the setup of an extension again
+         * @description Runs what is left of a setup that nobody finished. A `setup.script` that has not completed runs again, unless it is running, and the Lead gets the setup task after it succeeds. Else a new setup task is created after a cancelled or timed-out approval, a failed or cancelled task, or when there is no task yet. Concurrent calls start one run. Available to everyone who may enable extensions.
+         */
+        post: operations["extensions_setup_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/extensions/{id}/versions": {
@@ -38542,6 +38582,64 @@ export interface operations {
             };
         };
     };
+    extensions_registry_version: {
+        parameters: {
+            query: {
+                /** @description `listing.contentHash` of the extension. */
+                contentHash: string;
+            };
+            header?: never;
+            path: {
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Manifest and files of the version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        manifest: components["schemas"]["ExtensionManifest"];
+                        files: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            /** @description Version not found in the registry */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The content has another hash (`registry_content_mismatch`), or the name belongs to an extension that ships with the server (`registry_name_reserved`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The registry is unavailable or turned off */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     extensions_list: {
         parameters: {
             query?: never;
@@ -38613,6 +38711,19 @@ export interface operations {
                             active: components["schemas"]["ExtensionVersionRuntimeOperations"];
                             staged: components["schemas"]["ExtensionVersionRuntimeOperations"] & unknown;
                         };
+                        /** @description Where the setup stands: its running or last task, its pending or newest approval request, and whether it can run again. The state of `setup.script` is `extension.setupScript`. Null when the extension declares no setup. */
+                        setupState: {
+                            task: {
+                                id: string;
+                                status: string;
+                            } | null;
+                            approval: {
+                                id: string;
+                                title: string;
+                                status: string;
+                            } | null;
+                            canRunAgain: boolean;
+                        } | null;
                     };
                 };
             };
@@ -38751,6 +38862,58 @@ export interface operations {
                 };
             };
             /** @description Built-in extensions cannot be modified */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_setup_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What started: a run of the setup script, or a new setup task */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        taskId?: string;
+                        scriptRunId?: string;
+                    };
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The setup is still running or finished, the extension is off or declares none, or nothing started (see the run log) */
             409: {
                 headers: {
                     [name: string]: unknown;

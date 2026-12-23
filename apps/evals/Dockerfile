@@ -55,7 +55,9 @@ COPY src/providers/codex-oauth /app/src/providers/codex-oauth
 COPY packages/extensions /app/packages/extensions
 COPY src/be/modelsdev-cache.json /app/src/be/modelsdev-cache.json
 
-ENV NODE_ENV=production
+# The deployed service mounts a volume at /data, so a redeploy reuses the replica.
+ENV NODE_ENV=production \
+    EVALS_DB_REPLICA_PATH=/data/evals-replica.db
 
 EXPOSE 4801
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

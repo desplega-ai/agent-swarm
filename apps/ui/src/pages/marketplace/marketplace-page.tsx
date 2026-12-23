@@ -13,11 +13,13 @@ import {
   useUrlSearchState,
 } from "@/hooks/use-url-search-state";
 import { FeaturedBanner, GridView, ListView } from "./browse-views";
+import { COMING_SOON, type ComingSoonApp, comingSoonSignup } from "./coming-soon";
 import { GIVEAWAY_END } from "./giveaway";
 import { type MarketplacePackage, useMarketplace } from "./marketplace-data";
 import { useScrollMemory } from "./marketplace-nav";
 import { InstallDialog } from "./package-parts";
 import { LoadFailed } from "./page-block";
+import { SignupDialog, useSignupsDone } from "./signup";
 
 type Filter = "all" | "installed";
 type View = "list" | "grid";
@@ -76,6 +78,23 @@ function MarketplaceBrowse() {
       (filter === "installed" ? installed : packages).filter((pkg) => matches(pkg, query.trim())),
     [packages, installed, filter, query],
   );
+  // An app leaves this list when the registry or this swarm has its name. Without an answer of the
+  // registry nobody knows that, so none shows.
+  const coming = useMemo(() => {
+    if (registry !== "ok") return [];
+    const here = new Set(packages.map((pkg) => pkg.name));
+    return COMING_SOON.filter((app) => !here.has(app.name));
+  }, [registry, packages]);
+  const comingSoon = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return filter === "installed"
+      ? []
+      : coming.filter((app) =>
+          `${app.title} ${app.description} ${app.category}`.toLowerCase().includes(text),
+        );
+  }, [coming, filter, query]);
+  const asked = useSignupsDone();
+  const [asking, setAsking] = useState<ComingSoonApp | null>(null);
   // The banner shows on the plain page only: a search or a filter hides it.
   const plain = filter === "all" && !query.trim();
   const featured = useMemo(
@@ -83,6 +102,14 @@ function MarketplaceBrowse() {
     [packages],
   );
   const giveaway = Date.now() < GIVEAWAY_END;
+
+  const browse = {
+    packages: shown,
+    onInstall: setInstalling,
+    comingSoon,
+    asked,
+    onAsk: setAsking,
+  };
 
   useScrollMemory(pageRef, !isLoading);
   useUiTelemetryOnce(ready ? "marketplace" : undefined, {
@@ -118,7 +145,7 @@ function MarketplaceBrowse() {
               value={filter}
               onValueChange={(next) => setParam("tab", next, { defaultValue: "all" })}
               options={[
-                { value: "all", label: `All ${packages.length}` },
+                { value: "all", label: `All ${packages.length + coming.length}` },
                 { value: "installed", label: `Installed ${installed.length}` },
               ]}
             />
@@ -156,7 +183,7 @@ function MarketplaceBrowse() {
           <p className="-mb-4 text-xs text-muted-foreground">{REGISTRY_NOTES[registry]}</p>
         ) : null}
 
-        {shown.length === 0 ? (
+        {shown.length + comingSoon.length === 0 ? (
           <EmptyState
             icon={PackageSearch}
             title="No extension matches"
@@ -178,12 +205,16 @@ function MarketplaceBrowse() {
             }
           />
         ) : view === "list" ? (
-          <ListView packages={shown} onInstall={setInstalling} />
+          <ListView {...browse} />
         ) : (
-          <GridView packages={shown} onInstall={setInstalling} />
+          <GridView {...browse} />
         )}
       </div>
 
+      <SignupDialog
+        signup={asking ? comingSoonSignup(asking) : null}
+        onClose={() => setAsking(null)}
+      />
       {installing ? (
         <InstallDialog
           pkg={installing}

@@ -9,6 +9,9 @@ import {
 } from "./icon-color";
 import { type MarketplacePackage, packageHue } from "./marketplace-data";
 
+/** What the icon and the cover need to know. */
+type PackageLook = Pick<MarketplacePackage, "name" | "category" | "icon" | "origin" | "listed">;
+
 /** An image of a registry listing. It can also be a path inside the extension: that has no URL. */
 function listedImage(ref: string | undefined): string | undefined {
   return ref && /^https?:\/\//i.test(ref) ? ref : undefined;
@@ -18,11 +21,11 @@ function listedImage(ref: string | undefined): string | undefined {
  * The built-in art belongs to the catalog entry. Other content under the same name does not get
  * it: a registry extension has the art of its own listing.
  */
-function iconSrcOf(pkg: MarketplacePackage): string | undefined {
+function iconSrcOf(pkg: PackageLook): string | undefined {
   return pkg.origin === "built-in" ? packageIconSrc(pkg.name) : listedImage(pkg.listed?.icon);
 }
 
-export function coverSrcOf(pkg: MarketplacePackage): string | undefined {
+export function coverSrcOf(pkg: PackageLook): string | undefined {
   return pkg.origin === "built-in" ? packageCoverSrc(pkg.name) : listedImage(pkg.listed?.cover);
 }
 
@@ -63,7 +66,7 @@ export function PackageIcon({
   size = "md",
   className,
 }: {
-  pkg: MarketplacePackage;
+  pkg: PackageLook;
   size?: keyof typeof ICON_SIZES;
   className?: string;
 }) {
@@ -100,7 +103,7 @@ export function Cover({
   active = false,
   className,
 }: {
-  pkg: MarketplacePackage;
+  pkg: PackageLook;
   /** The card is hovered or focused: the image comes a little closer. */
   active?: boolean;
   className?: string;
@@ -139,7 +142,7 @@ export interface CoverLook {
  * The background of a banner or a cover of the extension: the color of its icon. An extension with
  * no icon image gets a dark gradient on the color of its category.
  */
-export function useCoverLook(pkg: MarketplacePackage | undefined): CoverLook {
+export function useCoverLook(pkg: PackageLook | undefined): CoverLook {
   const accent = useIconAccent(pkg ? iconSrcOf(pkg) : undefined);
   if (accent)
     return { style: { background: accentGradient(accent) }, light: isLightColor(accent.edge) };

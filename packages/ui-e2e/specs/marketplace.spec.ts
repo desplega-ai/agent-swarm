@@ -126,6 +126,48 @@ export default extension;
   };
 }
 
+/** The file of an app with one empty page. */
+function appFile(name: string) {
+  return JSON.stringify({
+    format: "swarm-app-bundle/v1",
+    app: {
+      id: randomUUID(),
+      name,
+      definition: {
+        models: { note: { columns: { text: { kind: "string" } } } },
+        queries: {},
+        actions: {},
+        pages: {
+          main: {
+            title: "Main",
+            root: "root",
+            elements: { root: { type: "Stack", props: {}, children: [] } },
+          },
+        },
+        defaultPage: "main",
+      },
+    },
+    rows: {},
+    scripts: [],
+  });
+}
+
+/** A version of the registry extension with an app and no hooks. */
+function appRelease(version: string) {
+  const manifest = ExtensionManifestSchema.parse({
+    name: PROBE,
+    description: "Sends a report about each new task",
+    version,
+    runtime: "api",
+    assets: { apps: [{ file: "apps/board.json" }] },
+  });
+  const files = { "apps/board.json": appFile(`${PROBE}-board`) };
+  const contentHash = createHash("sha256")
+    .update(JSON.stringify({ manifest, files }))
+    .digest("hex");
+  return { manifest, files, contentHash };
+}
+
 const PROBE = "e2e-registry-probe";
 
 /** Instructions for the Lead from a publisher that tries to run code on the page. */
@@ -194,6 +236,7 @@ export default extension;
   return { manifest, files, contentHash };
 }
 
+const APP_RELEASE = appRelease("2.0.0");
 const MARKETPLACE_ART = new URL("../../../apps/ui/public/marketplace/", import.meta.url);
 const ART_FILES: Record<string, string> = {
   "/icon.webp": "icons/task-digest.webp",
@@ -218,6 +261,7 @@ async function startRegistry(admin: Api) {
     latest: "1.0.0",
     listedHash: "",
     filesDown: false,
+    alsoLists: [] as string[],
     art: {} as { icon?: string; cover?: string },
   };
   const server = createServer((request, response) => {
@@ -226,12 +270,14 @@ async function startRegistry(admin: Api) {
       response.end(JSON.stringify(body));
     };
     const path = new URL(request.url ?? "/", "http://registry").pathname;
+    const published = [...releases, APP_RELEASE];
     if (Object.hasOwn(ART_FILES, path)) {
       const cors = path === "/no-cors.webp" ? {} : { "access-control-allow-origin": "*" };
       response.writeHead(200, { "content-type": "image/webp", ...cors });
       return response.end(readFileSync(new URL(ART_FILES[path]!, MARKETPLACE_ART)));
     }
-    const latest = releases.find(({ manifest }) => manifest.version === state.latest)!;
+    const latest = published.find(({ manifest }) => manifest.version === state.latest)!;
+    const { hooks } = latest.manifest.assets;
     const item = {
       name: PROBE,
       title: "Registry probe",
@@ -266,13 +312,18 @@ async function startRegistry(admin: Api) {
         ],
       },
       needs: [],
-      events: ["post.task.created"],
+      events: hooks ? ["post.task.created"] : [],
       operations: [],
-      assets: [{ kind: "hooks", name: "hooks.ts", description: "Hooks", path: "hooks.ts" }],
+      assets: hooks
+        ? [{ kind: "hooks", name: hooks, description: "Hooks", path: hooks }]
+        : [{ kind: "app", name: "apps/board.json", description: "", path: "apps/board.json" }],
       contentHash: state.listedHash || latest.contentHash,
       updatedAt: "2026-12-21T19:00:00Z",
     };
-    if (path === "/v1/extensions") return send(200, { extensions: [item] });
+    if (path === "/v1/extensions") {
+      const others = state.alsoLists.map((name) => ({ ...item, name, title: `Real ${name}` }));
+      return send(200, { extensions: [item, ...others] });
+    }
     if (path === `/v1/extensions/${PROBE}`) {
       return send(200, {
         ...item,
@@ -281,7 +332,7 @@ async function startRegistry(admin: Api) {
         versions: [],
       });
     }
-    const asked = releases.find(
+    const asked = published.find(
       ({ manifest }) => path === `/v1/extensions/${PROBE}/versions/${manifest.version}`,
     );
     if (state.filesDown) return send(500, { error: "unavailable" });
@@ -314,6 +365,41 @@ async function useRegistry(admin: Api, value: string) {
   return async () => {
     await admin.delete(`/api/config/${row.id}`);
     await admin.post("/api/config/reload", {});
+  };
+}
+
+/**
+ * Takes the emails of the signup forms. The default endpoint is the production one. It refuses
+ * each email until `accept`.
+ */
+async function catchEmails(page: Page, api: Api) {
+  const endpoint = "https://feedback.e2e.test/v1/feedback";
+  const config = await api.put<{ id: string }>("/api/config", {
+    scope: "global",
+    key: "feedback_endpoint",
+    value: endpoint,
+    isSecret: false,
+  });
+  const posts: { email?: string; message?: string }[] = [];
+  let status = 500;
+  await page.route(`${endpoint}**`, async (route) => {
+    const preflight = route.request().method() === "OPTIONS";
+    if (!preflight) posts.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: preflight ? 204 : status,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": "content-type",
+      },
+    });
+  });
+  return {
+    posts,
+    accept: () => {
+      status = 200;
+    },
+    stop: () => api.delete(`/api/config/${config.id}`),
   };
 }
 
@@ -542,28 +628,7 @@ test("the browse page shows the Giveaway until January 7, and examples on hover"
 test("the Giveaway takes an email once, and remembers it", async ({ page, api, seed }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "true");
-  // The default endpoint is the production one: a stand-in takes the email.
-  const endpoint = "https://feedback.e2e.test/v1/feedback";
-  const config = await api.put<{ id: string }>("/api/config", {
-    scope: "global",
-    key: "feedback_endpoint",
-    value: endpoint,
-    isSecret: false,
-  });
-  const posts: { email?: string; message?: string }[] = [];
-  let status = 500;
-  await page.route(`${endpoint}**`, async (route) => {
-    const preflight = route.request().method() === "OPTIONS";
-    if (!preflight) posts.push(route.request().postDataJSON());
-    await route.fulfill({
-      status: preflight ? 204 : status,
-      headers: {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "POST, OPTIONS",
-        "access-control-allow-headers": "content-type",
-      },
-    });
-  });
+  const mail = await catchEmails(page, api);
   try {
     await page.clock.setFixedTime(new Date(2026, 11, 24, 12));
     await page.goto("/marketplace");
@@ -575,11 +640,11 @@ test("the Giveaway takes an email once, and remembers it", async ({ page, api, s
     await dialog.getByRole("button", { name: "Keep me posted" }).click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await expect(dialog.getByLabel("Email")).toHaveValue("me@acme.example");
-    status = 200;
+    mail.accept();
     await dialog.getByRole("button", { name: "Keep me posted" }).click();
     await expect(dialog).toBeHidden();
     await expect(banner.getByText("We keep you posted")).toBeVisible();
-    expect(posts.at(-1)).toMatchObject({
+    expect(mail.posts.at(-1)).toMatchObject({
       email: "me@acme.example",
       message: "[notification] key=giveaway_updates Giveaway updates",
     });
@@ -587,7 +652,7 @@ test("the Giveaway takes an email once, and remembers it", async ({ page, api, s
     await expect(banner.getByText("We keep you posted")).toBeVisible();
     await expect(banner.getByRole("button", { name: "Keep me posted" })).toHaveCount(0);
   } finally {
-    await api.delete(`/api/config/${config.id}`);
+    await mail.stop();
     await setFlag(api, "false");
   }
 });
@@ -948,7 +1013,8 @@ test("only a verified Desplega Labs extension shows the Desplega Labs logo", asy
     await removeIfInstalled(api, PROBE);
     const page = await admin.open();
     let listing = {};
-    await page.route(/\/api\/extensions\/registry(\/|$)/, async (route) => {
+    // The list and the detail. The files of a version have no listing.
+    await page.route(/\/api\/extensions\/registry(\/[^/?]+)?(\?|$)/, async (route) => {
       const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       for (const item of body.extensions ?? [body]) Object.assign(item.listing, listing);
@@ -1026,7 +1092,8 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await expect(page.getByText("The probe readme text.")).toBeVisible();
     await expect(flow.getByText("Probe report sent")).toBeVisible();
     await page.getByRole("button", { name: /post\.task\.created/ }).click();
-    await expect(page.getByRole("dialog")).toContainText("The code shows here after the install");
+    // An admin reads the code before the install.
+    await expect(page.getByRole("dialog")).toContainText("Release 1.0.0");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
 
@@ -1036,6 +1103,7 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await page.getByRole("button", { name: "Install", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText(afterInstall);
+    await expect(dialog).toContainText("Its hooks run inside the API server");
     await expect(dialog).not.toContainText("no permission");
     await expect(dialog).not.toContainText("operator key");
     // It stays off, so that the admin reads its permissions before it runs.
@@ -1066,9 +1134,15 @@ test("an admin installs and updates a registry extension, exactly as its page sh
     await removeIfInstalled(api, PROBE);
     registry.state.listedHash = "0".repeat(64);
     await page.reload();
+    const changed = "is not the content that its page describes";
+    await expect(page.getByText(changed)).toBeVisible();
+    await page.getByRole("button", { name: /post\.task\.created/ }).click();
+    await expect(dialog).toContainText(changed);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
     await page.getByRole("button", { name: "Install", exact: true }).click();
     await dialog.getByRole("button", { name: "Install", exact: true }).click();
-    await expect(dialog).toContainText("is not the content that you reviewed");
+    await expect(dialog).toContainText(changed);
     expect(await installedRow(api, PROBE)).toBeUndefined();
   } finally {
     await removeIfInstalled(api, PROBE);
@@ -1165,6 +1239,15 @@ test("a person who is not an admin sees a registry extension, and no install", a
     await expect(reader.getByRole("heading", { name: "Registry probe", level: 1 })).toBeVisible();
     await expect(reader.getByText("An admin can install it")).toBeVisible();
     await expect(reader.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
+
+    // An extension with no hooks: its item has the name in its file and opens like any other.
+    registry.state.latest = "2.0.0";
+    await reader.reload();
+    await reader.getByRole("button", { name: `${PROBE}-board` }).click();
+    await expect(reader.getByRole("dialog")).toContainText("swarm-app-bundle/v1");
+    await reader.keyboard.press("Escape");
+    await expect(reader.getByText("It has no hooks.")).toBeVisible();
+    await expect(reader.getByText("Its hooks run inside the API server")).toHaveCount(0);
     await reader.close();
     await clean.assertClean();
   } finally {
@@ -1199,28 +1282,7 @@ test("an installed extension opens its app from its page", async ({
         assets: { apps: [{ file: "apps/board.json" }] },
       },
       files: {
-        "apps/board.json": JSON.stringify({
-          format: "swarm-app-bundle/v1",
-          app: {
-            id: randomUUID(),
-            name: `${name}-board`,
-            definition: {
-              models: { note: { columns: { text: { kind: "string" } } } },
-              queries: {},
-              actions: {},
-              pages: {
-                main: {
-                  title: "Main",
-                  root: "root",
-                  elements: { root: { type: "Stack", props: {}, children: [] } },
-                },
-              },
-              defaultPage: "main",
-            },
-          },
-          rows: {},
-          scripts: [],
-        }),
+        "apps/board.json": appFile(`${name}-board`),
       },
     });
     const { assets } = await api.get<{ assets: { kind: string; id: string }[] }>(
@@ -1267,6 +1329,55 @@ test("an installed extension opens its app from its page", async ({
     // An uninstall can keep the app.
     if (appId) await api.delete(`/api/apps/${appId}`).catch(() => undefined);
     await api.delete(`/api/config/${inlineFlag}`);
+    await setFlag(api, "false");
+  }
+});
+
+test("a coming app takes an email, and gives way to the real one", async ({
+  page,
+  api,
+  asUser,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  const registry = await startRegistry((await asUser(seed!.user.id)).api);
+  const mail = await catchEmails(page, api);
+  mail.accept();
+  try {
+    await page.goto("/marketplace?view=grid");
+    await expect(page.getByText("Coming soon")).toHaveCount(3);
+    await page.getByRole("button", { name: "Tell me when AI Visibility is ready" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Email").fill("me@acme.example");
+    await dialog.getByRole("button", { name: "Tell me when it's ready" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("We tell you")).toHaveCount(1);
+    expect(mail.posts).toMatchObject([
+      {
+        email: "me@acme.example",
+        message: "[notification] key=coming_soon:ai-visibility AI Visibility waitlist",
+      },
+    ]);
+
+    // The search finds it. The list of installed extensions does not hold it.
+    await page.getByLabel("Search extensions").fill("competitor radar");
+    await expect(page.getByText("Coming soon")).toHaveCount(1);
+    await page.goto("/marketplace?tab=installed");
+    await expect(page.getByLabel("Search extensions")).toBeVisible();
+    await expect(page.getByText("Coming soon")).toHaveCount(0);
+
+    registry.state.alsoLists = ["ai-visibility"];
+    await page.goto("/marketplace?view=list");
+    await expect(page.getByRole("link", { name: "Real ai-visibility" })).toBeVisible();
+    await expect(page.getByText("Coming soon")).toHaveCount(2);
+    // The count of All holds each card of the page.
+    const cards = await page.locator("main").getByRole("listitem").count();
+    await expect(page.getByRole("radio", { name: `All ${cards}` })).toBeVisible();
+    await expect(page.getByText("We tell you")).toHaveCount(0);
+  } finally {
+    await mail.stop();
+    await registry.stop();
     await setFlag(api, "false");
   }
 });

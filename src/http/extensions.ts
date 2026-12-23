@@ -14,6 +14,7 @@ import {
 import { scanRuntimeOperations } from "@desplega/extensions/runtime-scan";
 import { ExtensionNameSchema } from "@desplega/extensions/schemas";
 import { z } from "zod";
+import { extensionSetupState, rerunExtensionSetup } from "@/extensions/setup-state";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import {
   ExtensionAppLocksChangedError,
@@ -395,6 +396,33 @@ const registryDetailRoute = route({
   },
 });
 
+const registryVersionRoute = route({
+  method: "get",
+  path: "/api/extensions/registry/{name}/versions/{version}",
+  pattern: ["api", "extensions", "registry", null, "versions", null],
+  operationId: "extensions_registry_version",
+  summary: "Read the files of one registry extension version",
+  description:
+    "Returns the content that an install of this version stores, so that a person can read it first. The server computes its content hash again and refuses another hash than `contentHash`.",
+  tags: ["Extensions"],
+  params: z.object({ name: ExtensionNameSchema, version: z.string().min(1) }),
+  query: z.object({
+    contentHash: z.string().min(1).describe("`listing.contentHash` of the extension."),
+  }),
+  responses: {
+    200: {
+      description: "Manifest and files of the version",
+      schema: ExtensionCatalogDetailSchema.pick({ manifest: true, files: true }),
+    },
+    404: { description: "Version not found in the registry" },
+    409: {
+      description:
+        "The content has another hash (`registry_content_mismatch`), or the name belongs to an extension that ships with the server (`registry_name_reserved`)",
+    },
+    503: { description: "The registry is unavailable or turned off" },
+  },
+});
+
 const listRoute = route({
   method: "get",
   path: "/api/extensions",
@@ -469,10 +497,47 @@ const getRoute = route({
             ),
           })
           .describe("What the active and a staged version use and are granted"),
+        setupState: z
+          .object({
+            task: z.object({ id: z.string(), status: z.string() }).nullable(),
+            approval: z
+              .object({ id: z.string(), title: z.string(), status: z.string() })
+              .nullable(),
+            canRunAgain: z.boolean(),
+          })
+          .nullable()
+          .describe(
+            "Where the setup stands: its running or last task, its pending or newest approval request, and whether it can run again. The state of `setup.script` is `extension.setupScript`. Null when the extension declares no setup.",
+          ),
       }),
     },
     404: { description: "Extension not found" },
   },
+});
+
+const setupRunRoute = route({
+  method: "post",
+  path: "/api/extensions/{id}/setup/run",
+  pattern: ["api", "extensions", null, "setup", "run"],
+  operationId: "extensions_setup_run",
+  summary: "Run the setup of an extension again",
+  description:
+    "Runs what is left of a setup that nobody finished. A `setup.script` that has not completed runs again, unless it is running, and the Lead gets the setup task after it succeeds. Else a new setup task is created after a cancelled or timed-out approval, a failed or cancelled task, or when there is no task yet. Concurrent calls start one run. Available to everyone who may enable extensions.",
+  tags: ["Extensions"],
+  params: idParamsSchema,
+  responses: {
+    200: {
+      description: "What started: a run of the setup script, or a new setup task",
+      schema: z.object({ taskId: z.string().optional(), scriptRunId: z.string().optional() }),
+    },
+    403: { description: "Permission denied" },
+    404: { description: "Extension not found" },
+    409: {
+      description:
+        "The setup is still running or finished, the extension is off or declares none, or nothing started (see the run log)",
+    },
+  },
+  rbac: { permission: "extension.activate" },
 });
 
 const versionsRoute = route({
@@ -927,7 +992,7 @@ async function refuseRegistryInstall(
   return true;
 }
 
-/** Fetch and verify the content of a registry install. */
+/** Fetch and verify the content of one registry version, to install it or to show it. */
 async function registryInstallSource(registry: NonNullable<ExtensionInstallBody["registry"]>) {
   const { name, version, contentHash } = registry;
   if (isShippedExtensionName(name)) {
@@ -942,7 +1007,7 @@ async function registryInstallSource(registry: NonNullable<ExtensionInstallBody[
   if (verified.ok) return { manifest: verified.manifest, files: fetched.files };
   throw new ExtensionRegistryError(
     "registry_content_mismatch",
-    `The registry content of "${name}" ${version} is not the content that you reviewed. Nothing was installed. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
+    `The registry content of "${name}" ${version} is not the content that its page describes. Reload the extension page and review it again. ${verified.diagnostics.join(" ")}`,
     409,
   );
 }
@@ -1495,6 +1560,16 @@ export async function handleExtensions(
     return true;
   }
 
+  if (registryVersionRoute.match(req.method, pathSegments)) {
+    const parsed = await registryVersionRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const content = await registryInstallSource({ ...parsed.params, ...parsed.query }).catch(
+      (error) => respondRegistryError(res, error),
+    );
+    if (content) registryVersionRoute.respond(res, 200, content);
+    return true;
+  }
+
   if (typeDefsRoute.match(req.method, pathSegments)) {
     const parsed = await typeDefsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
@@ -1544,6 +1619,7 @@ export async function handleExtensions(
       assets: await listLiveAssets(extension.id),
       setup: await pendingExtensionSetup(extension),
       runtimeOperations: await extensionRuntimeOperations(extension),
+      setupState: await extensionSetupState(extension),
     });
     return true;
   }
@@ -1737,6 +1813,23 @@ export async function handleExtensions(
     } catch (error) {
       respondLifecycleError(res, error);
     }
+    return true;
+  }
+
+  if (setupRunRoute.match(req.method, pathSegments)) {
+    const parsed = await setupRunRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    if (!(await requirePermission(req, res, agentId, "extension.activate"))) return true;
+    if (!(await getExtensionById(parsed.params.id))) {
+      jsonError(res, "Extension not found", 404);
+      return true;
+    }
+    const started = await rerunExtensionSetup(parsed.params.id);
+    if (!started) {
+      jsonError(res, "The setup was not started. Reload the page to see where it stands.", 409);
+      return true;
+    }
+    setupRunRoute.respond(res, 200, started);
     return true;
   }
 

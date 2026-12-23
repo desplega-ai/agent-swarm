@@ -65,9 +65,11 @@ import type {
   ExtensionAssetKind,
   ExtensionBundle,
   ExtensionCatalogItem,
+  ExtensionContent,
   ExtensionDeleteResult,
   ExtensionInstallInput,
   ExtensionInstallResult,
+  ExtensionInstallSource,
   ExtensionPatchInput,
   ExtensionRegistryDetail,
   ExtensionRegistryList,
@@ -2543,6 +2545,22 @@ class ApiClient {
     return res.json();
   }
 
+  /** The files that an install of this registry version stores. */
+  async fetchRegistryExtensionContent({
+    name,
+    version,
+    contentHash,
+  }: NonNullable<ExtensionInstallSource["registry"]>): Promise<ExtensionContent> {
+    const query = new URLSearchParams({ contentHash });
+    const url = `${this.getBaseUrl()}/api/extensions/registry/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}?${query}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(err.message || `The server answered ${res.status}.`);
+    }
+    return res.json();
+  }
+
   /** Install (or stage a new version of) a catalog template or a registry extension. */
   async installExtension(input: ExtensionInstallInput): Promise<ExtensionInstallResult> {
     const url = `${this.getBaseUrl()}/api/extensions/install`;
@@ -2590,6 +2608,15 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/enable`;
     const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
     return extractExtension(res, "Failed to enable extension");
+  }
+
+  async runExtensionSetup(id: string): Promise<void> {
+    const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/setup/run`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to run the setup (${res.status})`);
+    }
   }
 
   async disableExtension(id: string): Promise<Extension> {
