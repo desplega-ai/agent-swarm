@@ -293,7 +293,7 @@ test("the text shows while the extras still load, and they fill in at the end", 
   let extrasRequests = 0;
   await page.route(`**/api/sessions/${rootId}/extras`, async (route) => {
     extrasRequests++;
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const body = await response.json();
     body.tasks[newest].attachments = [{ ...FILE, taskId: newest }];
     await held;
@@ -330,7 +330,7 @@ test("failed extras leave the text, and the next poll brings them", async ({
   );
   // The full response, which only a poll asks for.
   await page.route(`**/api/sessions/${rootId}`, async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const body = await response.json();
     for (const task of body.chain) {
       if (task.id === newest) task.attachments = [{ ...FILE, taskId: newest }];

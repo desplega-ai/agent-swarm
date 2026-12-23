@@ -456,7 +456,7 @@ test("the marketplace shows by default from API 2.23.0, and an older API needs t
     await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
   });
   await page.route(/\/health$/, async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     await route.fulfill({ response, json: { ...(await response.json()), version } });
   });
   try {
