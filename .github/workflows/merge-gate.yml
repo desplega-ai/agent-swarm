@@ -44,27 +44,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Blobless: the diff below reads commits and trees only, so full
-          # history without blobs is enough and clones much faster.
-          fetch-depth: 0
-          filter: blob:none
-
-      # Here and not in the lint job: this job runs on every PR, and the lint job does not
-      # start for a CLAUDE.md-only change. Plain bash, no install.
-      - name: Check agent file sizes
-        run: bash scripts/check-agents-md-size.sh
+          # Every job waits for this one, so it gets the least it needs: the two commits to
+          # compare, without their files (`.github` stands for "almost nothing").
+          fetch-depth: 2
+          sparse-checkout: .github
 
       - name: Determine base for diff
         id: base
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "merge_group" ]; then
-            # merge_group events have no github.base_ref; diff against the
-            # merge group's base SHA (already reachable via fetch-depth: 0).
+            # The base of the group, which can be more than one commit back.
+            git fetch --depth=1 --filter=blob:none origin "${{ github.event.merge_group.base_sha }}"
             echo "ref=${{ github.event.merge_group.base_sha }}" >> "$GITHUB_OUTPUT"
           else
-            git fetch origin "${{ github.base_ref }}"
-            echo "ref=origin/${{ github.base_ref }}" >> "$GITHUB_OUTPUT"
+            # The pull_request checkout is the merge commit; its first parent is the base tip.
+            echo "ref=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Compute per-domain change flags
@@ -79,7 +74,7 @@ jobs:
           # (src/x.ts -> docs/x.ts) would hide the removal from that domain's
           # flag. Listing both sides keeps every flag honest.
           # src/tests/merge-gate-detect-changes.test.ts runs this step.
-          CHANGED=$(git diff --no-renames --name-only ${{ steps.base.outputs.ref }}...HEAD)
+          CHANGED=$(git diff --no-renames --name-only ${{ steps.base.outputs.ref }} HEAD)
           echo "Changed files:"
           echo "$CHANGED"
           echo "---"
@@ -1943,6 +1938,12 @@ jobs:
         env:
           MIGRATION_BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: bash scripts/check-migration-conflicts.sh
+
+      # Here and not in the lint job: this job runs on every PR, and the lint job does not
+      # start for a CLAUDE.md-only change.
+      - name: Check agent file sizes
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-agents-md-size.sh
 
       - name: Check operator skill
         if: ${{ !cancelled() }}
