@@ -307,7 +307,7 @@ The DB gained additive columns (`attempts.scenario_version`, `suite_version`, `e
 
 ## Database
 
-The DB of record is the Turso database `swarm-evals-local`, accessed through a **libsql embedded replica**: a local WAL file at `evals/evals-replica.db` (gitignored, disposable — rebuilt by sync) whose writes forward synchronously to the remote primary. `initDb()` syncs on boot, pulls in the background every 60 s, and asserts the replica is in WAL mode. Configuration is explicit — with no env set, `bun src/cli.ts serve` fails with a clear error instead of silently creating an empty DB:
+The DB of record is the Turso database `swarm-evals-local`, accessed through a **libsql embedded replica**: a local WAL file at `EVALS_DB_REPLICA_PATH` (default `apps/evals/evals-replica.db`, gitignored; disposable — rebuilt by sync) whose writes forward synchronously to the remote primary. The Docker image sets it to `/data/evals-replica.db`: mount a volume at `/data`, or every new container downloads the whole DB again. Stop the old container before a new one starts on the same volume. If reads fail with `SQLITE_CORRUPT`, stop the service, delete `evals-replica.db*` on the volume and start it again. `initDb()` syncs on boot, deletes and downloads the replica once more if the local files are damaged (never on a network or auth error), pulls in the background every 60 s, and asserts the replica is in WAL mode. Configuration is explicit — with no env set, `bun src/cli.ts serve` fails with a clear error instead of silently creating an empty DB:
 
 - `EVALS_DB_SYNC_URL` + `EVALS_DB_AUTH_TOKEN` (in the repo-root `.env`, loaded with `bun --env-file=../../.env`) → embedded replica against Turso (the normal mode for the deployed service).
 - `EVALS_DB_PATH` → plain local libsql file, no sync. Local CLI runs use `EVALS_DB_PATH=$PWD/evals.db`; the implicit `file:evals.db` default was removed, so the path must be explicit.
@@ -325,6 +325,7 @@ The DB of record is the Turso database `swarm-evals-local`, accessed through a *
 | `EMBEDDING_API_KEY` | API-sandbox memory embeddings — **required for memory seeding**; the `OPENAI_API_KEY` fallback is no longer injected (`EMBEDDING_MODEL` / `EMBEDDING_API_BASE_URL` pass through when set) |
 | `EVAL_JUDGE_MODEL` | default judge model |
 | `EVALS_DB_SYNC_URL` + `EVALS_DB_AUTH_TOKEN` | Turso embedded replica (DB of record — see [Database](#database)) |
+| `EVALS_DB_REPLICA_PATH` | local replica file (default `apps/evals/evals-replica.db`; the Docker image sets `/data/evals-replica.db`) |
 | `EVALS_DB_PATH` | plain local DB file instead (offline/dev escape hatch) |
 | `EVALS_API_KEY` | static master key for deployed `/api/*`; when unset the API is open for local dev/tests, and `serve` refuses to start under `NODE_ENV=production` |
 | `EVALS_ALLOW_OPEN_API` | `1` lets `serve` start without `EVALS_API_KEY` under `NODE_ENV=production` (open `/api/*`) |
