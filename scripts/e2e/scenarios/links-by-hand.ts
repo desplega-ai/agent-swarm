@@ -157,6 +157,7 @@ export const linksByHand: Scenario = {
       await refuse(acme, { kind: "ui-page", ref: `/tasks/${taskId}` }, "That address is a task");
       await refuse(acme, { kind: "app-row", ref: `${acme.ref}/x` }, "Not found");
       await refuse(acme, { kind: "app-query", ref: `${crm}/all/x` }, "Not found");
+      await refuse(acme, { kind: "app-query", ref: `${crm}/all/` }, "Not found");
       for (const bad of [
         { from: acme, relation: "is-friend-of", to: { url: pr } },
         // Facts that only the swarm records: one by hand could fake or replace the real one.

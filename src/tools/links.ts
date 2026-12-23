@@ -121,8 +121,9 @@ async function readable(end: ObjectRef, agentId: string): Promise<boolean> {
     return !OUTSIDE.has(end.kind) && getStorage().repos.links.recordExists(end.kind, end.ref);
   }
   if (end.kind === "memory") return mayReadMemory(end.ref, agentId);
-  const [appId = "", name = "", rowId = "", ...rest] = end.ref.split("/");
-  if (rest.length > 0 || (end.kind === "app-query" && rowId)) return false;
+  const parts = end.ref.split("/");
+  if (parts.length !== (end.kind === "app-query" ? 2 : 3)) return false;
+  const [appId = "", name = "", rowId = ""] = parts;
   const app = await getApp(appId);
   if (!app) return false;
   if (end.kind === "app-query") return Object.hasOwn(app.definition.queries ?? {}, name);
