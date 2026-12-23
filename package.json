@@ -78,6 +78,7 @@
     "build:skill-md": "bun scripts/build-skill-md.ts",
     "check:skill-md": "bun scripts/build-skill-md.ts --check",
     "build:seed-skill-files": "bun scripts/build-seed-skill-files.ts",
+    "build:seed-script-schemas": "bun scripts/build-seed-script-schemas.ts",
     "check:seed-skill-files": "bun scripts/build-seed-skill-files.ts --check",
     "sync:ai-toolbox-skills": "bun scripts/sync-ai-toolbox-skills.ts",
     "check:ai-toolbox-skills": "bun scripts/sync-ai-toolbox-skills.ts --check",

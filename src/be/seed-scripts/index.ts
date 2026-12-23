@@ -4,13 +4,14 @@
  *
  * Each entry's runtime source is a real `.ts` file under `./catalog/`, imported
  * here as text so it ships embedded in the compiled binary. {@link scriptsSeeder}
- * mirrors the `/api/scripts/upsert` pipeline (import allowlist -> typecheck ->
+ * mirrors the `/api/scripts/upsert` pipeline (import allowlist -> typecheck, done in CI ->
  * signature + argsSchema extraction -> upsert at `global` scope). The framework
  * harness makes re-seeding version-aware: a pristine script updates when its
  * catalog source changes, a user-modified one is preserved.
  *
  * To add a script: drop a `<name>.ts` file in `./catalog/`, text-import it below,
- * and add a manifest entry to {@link SEED_SCRIPTS}. The `description` + `intent`
+ * add a manifest entry to {@link SEED_SCRIPTS}, and run
+ * `bun run build:seed-script-schemas`. The `description` + `intent`
  * power `script-search` ranking — write them with the keywords an agent would
  * actually search for.
  */
@@ -21,8 +22,8 @@ import type { ScriptRecord } from "../../types";
 import { computeContentHash } from "../db";
 import { getScript, getScriptVersion, upsertScriptByName } from "../scripts/db";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
-import { typecheckScript } from "../scripts/typecheck";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
+import argsSchemas from "./args-schemas.generated.json";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
 // @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
@@ -707,6 +708,9 @@ export async function scriptMetadataAsSeeded(
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };
 
+/** Written by `bun run build:seed-script-schemas`. A stale entry only costs an extraction. */
+type GeneratedArgsSchema = { contentHash: string; argsJsonSchema: string | null };
+
 /**
  * The one concrete {@link Seeder} wired up today: lands the built-in scripts
  * catalog at `global` scope.
@@ -739,14 +743,17 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
     const imports = validateScriptImports(script.source);
     if (!imports.ok) throw new Error(`import check: ${imports.diagnostic}`);
 
-    const typecheck = await typecheckScript(script.source);
-    if (!typecheck.ok) throw new Error(`typecheck: ${typecheck.diagnostics.join(" | ")}`);
-
+    // No typecheck: this image's sources against this image's types cannot fail here and pass
+    // in CI, where seed-scripts.test.ts checks every catalog script. It took 7 s per first boot.
     // upsertScriptByName handles both create and update (and bumps the
     // script_versions history), so a single path serves either action.
     // Seed writes carry no agent and no person on purpose: the audit columns
     // stay NULL so a seeded row is never attributed to whoever booted the API.
-    const argsJsonSchema = await extractArgsJsonSchema(script.source);
+    const generated = (argsSchemas as Record<string, GeneratedArgsSchema | undefined>)[script.name];
+    const argsJsonSchema =
+      generated?.contentHash === item.contentHash
+        ? generated.argsJsonSchema
+        : await extractArgsJsonSchema(script.source);
     await upsertScriptByName({
       name: script.name,
       scope: "global",
