@@ -679,6 +679,9 @@ definition:
 
       // An extension's task never reaches memory, also with the tags that share it with the
       // swarm. The same task from an agent (the Lead) still does.
+      // First cancel the open pool tasks above: the pool sweep (5 s after boot, then every 90 s)
+      // gives one to an idle worker, and that worker is then full and never gets its own task.
+      for (const taskId of taskIds) if (taskId !== foreignTask) await cancelQuietly(ctx, taskId);
       const memWorker = await registerWorker(ctx, `ops-mem-${mark}`);
       const complete = async (taskId: string) => {
         await claimTask(ctx, memWorker, taskId);
