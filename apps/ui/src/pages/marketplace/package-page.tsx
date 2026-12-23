@@ -34,7 +34,8 @@ import {
   useMarketplacePackage,
   useMayInstall,
 } from "./marketplace-data";
-import { useBrowseHref } from "./marketplace-nav";
+import { MANAGE_LINK_STATE, useBrowseHref } from "./marketplace-nav";
+import { NextStep } from "./next-step";
 import { type PackageDetailData, usePackageContent } from "./package-content";
 import {
   AccessList,
@@ -51,6 +52,7 @@ import { coverSrcOf, PackageIcon, useCoverLook } from "./package-visuals";
 import { Block, LoadFailed } from "./page-block";
 import { RelatedPackages } from "./related-packages";
 import { SetupNote, usePackageSetup } from "./setup-note";
+import { UninstallButton } from "./uninstall-button";
 import { UpdatePanel } from "./update-panel";
 
 const SMALL_CAPS =
@@ -230,10 +232,10 @@ function AccessPanel({
       <div className="flex items-center gap-2 border-t border-border p-3">
         {pkg.installed ? (
           <>
-            <EnableSwitch pkg={pkg} id={pkg.installed.id} enabled={pkg.installed.enabled} />
+            <EnableSwitch pkg={pkg} installed={pkg.installed} />
             {canSeeHref(manageHref) ? (
               <Button type="button" variant="outline" className="flex-1" asChild>
-                <Link to={manageHref}>
+                <Link to={manageHref} state={MANAGE_LINK_STATE}>
                   <Settings2 />
                   Manage
                 </Link>
@@ -243,6 +245,7 @@ function AccessPanel({
                 An admin can change it.
               </p>
             )}
+            <UninstallButton pkg={pkg} installed={pkg.installed} />
           </>
         ) : mayInstall ? (
           <InstallButton className="w-full" onClick={onInstall} />
@@ -336,6 +339,14 @@ function PackageDetail() {
     .filter((app) => canSeeHref(app.href));
   const { example } = pkg;
   const Icon = pkg.icon;
+  const beforeEnable = (
+    <>
+      {pkg.enableWarning && !pkg.installed?.enabled ? (
+        <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
+      ) : null}
+      <SetupNote setup={setup} onRetry={retrySetup} />
+    </>
+  );
   const showCover = heroImage !== undefined && heroImage !== failedCover;
 
   return (
@@ -376,7 +387,7 @@ function PackageDetail() {
         {/* A phone has no side panel in view, so the header carries the action there. */}
         <div className="flex shrink-0 items-center gap-2 lg:hidden">
           {pkg.installed ? (
-            <EnableSwitch pkg={pkg} id={pkg.installed.id} enabled={pkg.installed.enabled} />
+            <EnableSwitch pkg={pkg} installed={pkg.installed} />
           ) : mayInstall ? (
             <InstallButton onClick={() => setInstallOpen(true)} />
           ) : null}
@@ -385,6 +396,9 @@ function PackageDetail() {
 
       <div className="grid grid-cols-1 gap-8 pb-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-10">
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-1">
+          {/* Once it is installed, the next step comes first, next to what a person must know for it. */}
+          {pkg.installed ? <NextStep pkg={pkg} installed={pkg.installed} /> : null}
+          {pkg.installed ? beforeEnable : null}
           {/* The hero: what the extension does, next to its cover image. */}
           {pkg.highlights.length > 0 ? (
             <div
@@ -425,7 +439,13 @@ function PackageDetail() {
           {apps.length > 0 ? (
             <div className="flex flex-wrap gap-2">
               {apps.map((app) => (
-                <Button key={app.id} type="button" asChild>
+                <Button
+                  key={app.id}
+                  type="button"
+                  // While the extension is off, turning it on is the main action.
+                  variant={pkg.installed?.enabled ? "default" : "outline"}
+                  asChild
+                >
                   <Link to={app.href}>
                     <LayoutGrid />
                     {apps.length === 1 ? "Open app" : `Open ${app.name}`}
@@ -434,16 +454,13 @@ function PackageDetail() {
               ))}
             </div>
           ) : null}
-          {pkg.enableWarning && !pkg.installed?.enabled ? (
-            <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
-          ) : null}
+          {pkg.installed ? null : beforeEnable}
           {pkg.installed?.pendingVersion ? (
             <AlertCallout tone="neutral" role="note">
               A stored version above the active one exists. Manage shows the versions and activates
               one.
             </AlertCallout>
           ) : null}
-          <SetupNote setup={setup} onRetry={retrySetup} />
           <UpdatePanel pkg={pkg} granted={grants?.granted} />
         </div>
 

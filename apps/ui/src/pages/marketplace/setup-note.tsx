@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useId, useState } from "react";
 import {
   useExtension,
   useExtensionCatalog,
@@ -7,6 +8,7 @@ import {
 import type { ExtensionSetup } from "@/api/types";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { MarketplacePackage } from "./marketplace-data";
 
 /** `null`: enabling runs no setup. `unknown`: the server did not say. `undefined`: it loads. */
@@ -89,16 +91,46 @@ export function SetupNote({ setup, onRetry }: { setup: SetupState; onRetry: () =
           {prompt ? "this text as a task:" : "a task. Its prompt could not be shown."}
         </p>
       ) : null}
-      {prompt ? (
-        // Third-party text: all of it, as plain text. Markdown would hide its comments and load its images.
-        <section
-          aria-label="Setup prompt"
-          className="mt-2 rounded-md border border-border bg-background p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground"
-        >
-          {prompt}
-        </section>
-      ) : null}
+      {prompt ? <SetupPrompt prompt={prompt} /> : null}
     </AlertCallout>
+  );
+}
+
+/** A longer prompt starts folded, so that it does not push the rest of the page away. */
+const LONG_PROMPT = 500;
+
+/** Third-party text: all of it, as plain text. Markdown would hide its comments and load its images. */
+function SetupPrompt({ prompt }: { prompt: string }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const long = prompt.length > LONG_PROMPT || prompt.split("\n").length > 8;
+  const folded = long && !open;
+  return (
+    <div className="mt-2 rounded-md border border-border bg-background">
+      <section
+        id={id}
+        aria-label="Setup prompt"
+        className={cn(
+          "p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground",
+          folded && "max-h-32 overflow-hidden [mask-image:linear-gradient(black_60%,transparent)]",
+        )}
+      >
+        {prompt}
+      </section>
+      {long ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-expanded={open}
+          aria-controls={id}
+          className="w-full rounded-t-none border-t border-border text-foreground"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : "Show the full text"}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 

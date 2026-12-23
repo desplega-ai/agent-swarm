@@ -9,6 +9,9 @@ export interface PackageLinkState {
   marketplaceSearch?: string;
 }
 
+/** Router state of the Manage link: closing the sheet in Settings returns to the extension page. */
+export const MANAGE_LINK_STATE = { fromMarketplace: true };
+
 export function packageHref(name: string): string {
   return `${BROWSE_PATH}/${encodeURIComponent(name)}`;
 }
