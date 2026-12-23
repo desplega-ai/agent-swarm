@@ -320,6 +320,8 @@ With the third setup, the container trades the shared key for its own worker tok
 
 Each container needs its own fixed `AGENT_ID`. Docker Compose files from this project and the Helm chart set it. Two containers with one `AGENT_ID` replace each other's token.
 
+In Docker Compose, set the ID variable of each agent in `.env`, for example `LEAD_AGENT_ID` and `WORKER_1_AGENT_ID`. The ID then comes from your deployment and not from the worker's volume. The current ID is in the container log (`Agent ID: <id>`) and in the address of the agent's page in the dashboard (`/agents/<id>`). Keep the current ID, because a new ID makes a new agent.
+
 The container stops with a `FATAL` line when it cannot get a token, for example with a wrong key, an older API or a deleted agent. The line tells you what to do. The container does not continue on the shared key.
 
 To go back, set `WORKER_TOKEN_EXCHANGE=false` and start the container again. You can then remove its token with `agent-swarm worker-token revoke --agent-id <id>`.

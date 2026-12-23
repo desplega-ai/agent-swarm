@@ -119,7 +119,9 @@ export function agentsContract(engine: ContractEngine): void {
         status: "waiting_for_credentials",
         credentialMissing: '["X"]',
         maxTasks: 4,
+        capabilities: '["core"]',
       });
+      expect(JSON.parse(set?.capabilities ?? "null")).toEqual(["core"]);
       expect(set).toMatchObject({
         status: "waiting_for_credentials",
         credentialMissing: '["X"]',
