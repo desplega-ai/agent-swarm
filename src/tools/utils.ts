@@ -488,6 +488,10 @@ const LEARNING_NOISE_FLOOR_NUDGES: Record<string, string> = {
     'That learning restates this call\'s progress or output; resend only the rule the next agent should follow ("When X, do Y"), or drop it.',
 };
 
+/** Once per task, while the agent still works, so following it costs no extra turn. */
+const NOTHING_LINKED_NUDGE =
+  "If this work is about something the swarm knows or a web address (a customer row, a PR, a page), pass it in `about` on your next store-progress.";
+
 const storeProgressNudge = (r: SwarmToolResult): string | undefined => {
   const learning = (
     r.data as
@@ -504,7 +508,12 @@ const storeProgressNudge = (r: SwarmToolResult): string | undefined => {
       ? LEARNING_NOISE_FLOOR_NUDGES[learning.noiseFloor]
       : undefined;
   if (noiseSteer) return noiseSteer;
-  return storeProgressBlockedWaitingNudge(r);
+  return (
+    storeProgressBlockedWaitingNudge(r) ??
+    (r.ok && (r.data as { nothingLinked?: unknown } | undefined)?.nothingLinked === true
+      ? NOTHING_LINKED_NUDGE
+      : undefined)
+  );
 };
 
 const workflowLongScriptTimeoutNudge = (r: SwarmToolResult): string | undefined => {

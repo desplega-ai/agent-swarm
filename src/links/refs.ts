@@ -203,12 +203,16 @@ export function fileRef(orgId: string, driveId: string, path: string): ObjectRef
 // Also ends at Markdown emphasis and at the escapes and braces of JSON output.
 const URL_RE = /https?:\/\/[^\s<>()[\]{}|"'`*\\]+/g;
 
-/** Every distinct PR/MR and issue a text names, in order. Other URLs in a text are mostly noise. */
+/**
+ * Every distinct PR/MR, issue and thing in the dashboard that a text names, in order. Other URLs
+ * in a text are mostly noise.
+ */
 export function objectRefsInText(text: string): ObjectRef[] {
   const found = new Map<string, ObjectRef>();
   for (const [url] of text.matchAll(URL_RE)) {
-    const ref = vcsRefOfUrl(url.replace(/[.,;:!?_…]+$/, ""));
-    if (ref && !found.has(`${ref.kind} ${ref.ref}`)) found.set(`${ref.kind} ${ref.ref}`, ref);
+    const ref = objectRefFromUrl(url.replace(/[.,;:!?_…]+$/, ""));
+    if (!ref || ref.kind === "url" || ref.kind === "ui-page") continue;
+    if (!found.has(`${ref.kind} ${ref.ref}`)) found.set(`${ref.kind} ${ref.ref}`, ref);
   }
   return [...found.values()];
 }

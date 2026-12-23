@@ -26,6 +26,7 @@ export async function linkTask(
   taskId: string,
   writer: string,
   find: () => TaskLink[] | Promise<TaskLink[]>,
+  createdBy: string | null = null,
 ): Promise<void> {
   try {
     // Nested inside a caller's transaction this is a SAVEPOINT: on Postgres a failed
@@ -45,6 +46,7 @@ export async function linkTask(
           toUrl: to.url ?? null,
           writer,
           createdAt,
+          created_by: createdBy,
         })),
       );
     });
@@ -62,7 +64,7 @@ export async function linkTaskVcs(taskId: string, vcsUrl: string | null | undefi
   });
 }
 
-/** PRs and issues that the task's final output names. */
+/** PRs, issues and things in the dashboard that the task's final output names. */
 export async function linkTaskOutput(taskId: string, output: string | null | undefined) {
   if (!output?.includes("://")) return;
   await linkTask(taskId, "rule:output", () => {

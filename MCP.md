@@ -426,6 +426,7 @@ Stores the progress of a specific task. Can also mark task as completed, failed,
 | `failureReason` | `string` | No | - | The reason for failure (used when failing), or the one-line reason for a skip (required with status 'skipped'). |
 | `attachments` | `array` | No | - | Pointers to artifacts (no inline data: upload to agent-fs first). Accumulates across calls; de-duped by sha256 or (kind, pointer, name). agent-fs pointers must exist in the drive or the call is refused. shared-fs is a worker-volume path people cannot open: upload it with `agent-fs write <path> --file <local>` and attach kind agent-fs. |
 | `citations` | `array` | No | - | Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). An agent-fs ref is a drive path that must exist (never a worker-disk path) or the call is refused. A refused completion lists the problems. |
+| `about` | `array` | No | - | What this work is about, when the swarm cannot see it: a customer row, a PR, a page. What you make, change, attach or cite is linked for you. See the links skill. |
 | `uiSpec` | `unknown` | No | - | Optional rich card next to output. See the ui-spec skill. |
 | `learning` | `unknown` | No | - | A lesson to keep. Add one only when it would change how the next agent works: a gotcha, a dead end, a pattern that worked. Line 1 of text is the title. Line 2 is the rule, as "When X, do Y"; evidence goes after it, since recall shows only the first 300 characters. Not a learning: a status or pass/fail line, a restatement of this call's progress or output, text already in a skill, a claim you did not verify. Text under 80 characters, or contained in this call's progress or output, is rejected. Stored as a swarm memory at /learnings/<workstream>/<slug>, tagged "learning" and tied to this task. Expires after 30 days. At most ~500 tokens and 5 kebab tags. workstream defaults to the task's repo name, else "general". Send it on or before the completing call: a call on a finished task stores nothing. A failed learning write is reported in the result and never blocks the progress update. |
 | `persistMemory` | `boolean` | No | - | Persist task_completion memory for automatic/recurring tasks (manual tasks persist by default). |
@@ -471,9 +472,9 @@ Say how two things in or outside the swarm belong together, for example a custom
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `from` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
+| `from` | `unknown` | Yes | - | - |
 | `relation` | `unknown` | Yes | - | Reads from -> to, for example `customer about PR` or `page uses query`. |
-| `to` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
+| `to` | `unknown` | Yes | - | - |
 
 ### link-list
 
@@ -483,7 +484,7 @@ Everything linked to one thing, in both directions, newest first: the tasks that
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `of` | `object` | No | - | Any web or dashboard address. Give this, or kind and ref. |
+| `of` | `unknown` | Yes | - | - |
 | `relation` | `unknown` | No | - | - |
 | `limit` | `number` | No | 50 | - |
 
