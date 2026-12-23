@@ -21,7 +21,7 @@ const options: CoverageReportOptions = {
   logging: "error",
   // Workers share the cache; only global setup clears it.
   cleanCache: false,
-  // The bundle's own chunks. Vendor chunks (manualChunks in apps/ui/vite.config.ts) map to
+  // The bundle's own chunks. Vendor chunks (the codeSplitting groups in apps/ui/vite.config.ts) map to
   // node_modules only.
   entryFilter: (entry) => {
     const { pathname } = new URL(entry.url);
