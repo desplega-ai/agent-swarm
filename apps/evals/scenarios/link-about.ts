@@ -123,11 +123,17 @@ export function namedThing(entry: unknown): string {
 
 const isTool = (use: ToolUse, name: string) => use.toolName.replaceAll("_", "-").endsWith(name);
 
+/** Codex nests the input of an MCP call under `arguments`. The other harnesses pass it flat. */
+function toolArgs(use: ToolUse): { about?: unknown; to?: unknown } {
+  const flat = (use.input ?? {}) as { arguments?: unknown };
+  return (flat.arguments && typeof flat.arguments === "object" ? flat.arguments : flat) as object;
+}
+
 /** Everything the agent said its work is about. */
 export function namedThings(uses: ToolUse[]): string[] {
   const named = new Set<string>();
   for (const use of uses) {
-    const input = (use.input ?? {}) as { about?: unknown; to?: unknown; relation?: unknown };
+    const input = toolArgs(use);
     if (isTool(use, "store-progress") && input.about != null) {
       for (const entry of [input.about].flat()) named.add(namedThing(entry));
     }

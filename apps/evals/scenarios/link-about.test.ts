@@ -61,6 +61,14 @@ describe("link-about rubric", () => {
     expect(namedThings([{ toolName: "send-task", input: { about: [to] } } as never])).toEqual([]);
   });
 
+  test("a Codex call, with its input under `arguments`, counts the same", () => {
+    const codex = (tool: string, args: Record<string, unknown>) =>
+      ({ toolName: tool, input: { server: "agent-swarm", tool, arguments: args } }) as never;
+    const to = { kind: "page", ref: "p1" };
+    expect(namedThings([codex("store-progress", { about: [to] })])).toEqual(["page p1"]);
+    expect(namedThings([codex("link-add", { to })])).toEqual(["page p1"]);
+  });
+
   test("an empty output fails the gate, and a missing session log never scores", async () => {
     const ctx = aboutContext(REFERENCE_ABOUT);
     const silent = { ...ctx, tasks: ctx.tasks.map((t) => ({ ...t, result: "" })) };
