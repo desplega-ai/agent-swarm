@@ -21,11 +21,21 @@ export type NewLink = Omit<LinkRow, "created_by" | "updated_by">;
 /** 9 parameters per row keep a statement under SQLite's 999. */
 const LINK_BATCH_ROWS = 100;
 
+/**
+ * A Postgres index row holds about 2,700 bytes. Both engines skip an edge with longer refs, or
+ * a SQLite database that stored one could not be copied to Postgres.
+ */
+const MAX_REF_BYTES = 2_000;
+
+const fitsIndex = (link: NewLink) =>
+  Buffer.byteLength(link.fromRef) + Buffer.byteLength(link.toRef) <= MAX_REF_BYTES;
+
 export class LinksRepository {
   constructor(private readonly db: SqlExecutor) {}
 
   /** Stores the edges that do not exist yet and returns how many were new. */
-  async insertLinks(links: readonly NewLink[]): Promise<number> {
+  async insertLinks(edges: readonly NewLink[]): Promise<number> {
+    const links = edges.filter(fitsIndex);
     let inserted = 0;
     for (let start = 0; start < links.length; start += LINK_BATCH_ROWS) {
       const values = links.slice(start, start + LINK_BATCH_ROWS).map(

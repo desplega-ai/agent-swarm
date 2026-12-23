@@ -1,12 +1,21 @@
-import { editDbFixture, loadDbFixture, type SqlQuery, sql } from "../db";
-import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
-import type { McpConnection } from "../mcp";
+import {
+  editDbFixture,
+  loadDbFixture,
+  openReadOnlyDb,
+  type SqlQuery,
+  seedOfflineDb,
+  sql,
+} from "../db";
+import { asRecord, asString, createApiClient, expect, expectStatus, pollUntil } from "../http";
+import { createMcpConnector, type McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
+import { startSut, stopSut, sutDbTarget } from "../sut";
 import {
   claimTask,
   createAssignedTask,
   expectToolError,
   expectToolOk,
+  readTask,
   registerWorker,
 } from "./core-helpers";
 import { agentFsRawJsonRejection, startStub } from "./script-helpers";
@@ -109,7 +118,11 @@ export const inboxLinks: Scenario = {
         vcsNumber: 7,
         vcsUrl: mr,
       });
-      const worksOn = [`works-on ${prRef(1)}`, `works-on ${prRef(2)}`, `works-on ${mrRef}`];
+      // The server also attaches the GitHub PRs of the column to the task.
+      const worksOn = [
+        ...[1, 2].flatMap((n) => [`works-on ${prRef(n)}`, `mentions ${prRef(n)}`]),
+        `works-on ${mrRef}`,
+      ];
       expectLinks(await linksOf(ctx, taskId), worksOn, "PR links");
 
       // ── Tool calls ──
@@ -204,6 +217,18 @@ export const inboxLinks: Scenario = {
         ],
         "edits",
       );
+      // A path is on the agent's own drive: this agent's differs from the swarm's (none).
+      const pathTask = await createAssignedTask(ctx, worker, `links by path ${ctx.nonce}`);
+      await expectToolOk(await connect(worker, pathTask), "sheet-append-rows", {
+        path: `/links-${ctx.nonce}.sheet.json`,
+        tab: "Sheet1",
+        rows: [["b"]],
+      });
+      expectLinks(
+        await linksOf(ctx, pathTask),
+        [`changed file agent-fs|${org}/${drive}/links-${ctx.nonce}.sheet.json`],
+        "an edit by path",
+      );
 
       // ── The header alone proves nothing: another agent cannot link this task. ──
       const before = asLines(await linksOf(ctx, taskId));
@@ -233,7 +258,7 @@ export const inboxLinks: Scenario = {
       await expectToolOk(mcp, "store-progress", {
         taskId,
         status: "completed",
-        output: `Opened [the PR](${pr(4)}), and ${mr}. See ${pr(4)}.`,
+        output: `Opened [the PR](${pr(4)}), and ${mr}. See **${pr(4)}**, {"pr":"${pr(5)}\\nnext"} and github.com/${repo}/pull/6.`,
       });
       expectLinks(
         await linksOf(ctx, taskId),
@@ -244,9 +269,18 @@ export const inboxLinks: Scenario = {
           `attached page ${pageId}`,
           `attached issue github|${repo.toLowerCase()}#3`,
           `mentions ${prRef(4)}`,
+          `mentions ${prRef(5)}`,
+          `mentions ${prRef(6)}`,
           `mentions ${mrRef}`,
         ],
         "attachments and output",
+      );
+
+      expect(
+        ctx.db.get<{ toUrl: string }>(
+          sql`SELECT "toUrl" FROM links WHERE "fromRef" = ${taskId} AND "toRef" = ${`github|${repo.toLowerCase()}#5`}`,
+        )?.toUrl === pr(5),
+        "the stored URL ends where the PR's URL ends",
       );
 
       // ── A child task inherits the PR of its parent when it is created. ──
@@ -254,9 +288,93 @@ export const inboxLinks: Scenario = {
         parentTaskId: taskId,
       });
       expectLinks(await linksOf(ctx, childId), [`works-on ${mrRef}`], "a child of a PR task");
+
+      // ── The one-time backfill is marked as done, so a restart does not scan again. ──
+      await ctx.restartSut();
+      const rescanned = await pollUntil(
+        async () => (await ctx.sutLog()).includes("[links-backfill] complete"),
+        2_000,
+      );
+      expect(!rescanned, "a restart ran the links backfill again");
     } finally {
       await Promise.all(connections.map((connection) => connection.close()));
       agentFs.stop();
+    }
+  },
+};
+
+/**
+ * A link that fails never fails its caller. The `links` table is gone, so every write of one
+ * fails. On Postgres a failed statement aborts the whole transaction that creates or completes
+ * the task, unless the link ran in a savepoint.
+ */
+export const inboxLinksBroken: Scenario = {
+  name: "inbox-links-broken",
+  order: 698,
+  async run(shared) {
+    const sut = await startSut(false, { SLACK_DISABLE: "true" }, {}, undefined, shared.db.engine);
+    const db = openReadOnlyDb(sutDbTarget(sut));
+    const ctx: ScenarioContext = {
+      ...shared,
+      db,
+      api: createApiClient(sut.baseUrl, sut.apiKey),
+      connectMcp: createMcpConnector(sut.baseUrl, sut.apiKey),
+    };
+    try {
+      await seedOfflineDb(sutDbTarget(sut), [sql`ALTER TABLE links RENAME TO links_gone`]);
+      const pr = "https://github.com/acme/broken/pull/1";
+      const worker = await registerWorker(ctx, "links-broken");
+      const taskId = await createAssignedTask(ctx, worker, "links broken");
+      expectStatus(
+        await ctx.api("PATCH", `/api/tasks/${taskId}/vcs`, {
+          body: { vcsProvider: "github", vcsRepo: "acme/broken", vcsNumber: 1, vcsUrl: pr },
+        }),
+        [200],
+        "set the PR",
+      );
+      const childId = await createAssignedTask(ctx, worker, "links broken child", {
+        parentTaskId: taskId,
+      });
+      expect((await readTask(ctx, childId)).vcsUrl === pr, "the child is created with the PR");
+      await claimTask(ctx, worker, taskId);
+      const mcp = await ctx.connectMcp(worker, { headers: { "X-Source-Task-Id": taskId } });
+      try {
+        const page = await expectToolOk(mcp, "create_page", {
+          title: "Broken links",
+          slug: "links-broken",
+          body: "<html><body>x</body></html>",
+          contentType: "text/html",
+        });
+        await expectToolOk(mcp, "store-progress", {
+          taskId,
+          progress: "attaching",
+          attachments: [{ kind: "page", name: "page", pageId: page.data.id }],
+        });
+        await expectToolOk(mcp, "store-progress", {
+          taskId,
+          status: "completed",
+          output: "See https://github.com/acme/broken/pull/2",
+        });
+      } finally {
+        await mcp.close();
+      }
+      const task = await readTask(ctx, taskId);
+      expect(task.status === "completed" && task.vcsUrl === pr, "the task completed with its PR");
+      expect(
+        // The page, and the two PRs that the server attaches itself.
+        db.get<{ n: number }>(
+          sql`SELECT COUNT(*) AS n FROM task_attachments WHERE task_id = ${taskId}`,
+        )?.n === 3,
+        "the attachments are stored",
+      );
+      sut.flushLog();
+      const log = await Bun.file(sut.logPath).text();
+      for (const rule of ["task-vcs", "tool", "attachment", "output"]) {
+        expect(log.includes(`[links] rule:${rule} for task ${taskId} failed`), `no ${rule} log`);
+      }
+    } finally {
+      db.close();
+      await stopSut(sut, false);
     }
   },
 };
@@ -287,6 +405,11 @@ export const upgradeLinksBackfill: Scenario = {
             [`links-old-${i}`, url, OLD, OLD],
           );
         }
+        // Too long for an index row: no link, and the rest of its batch still gets theirs.
+        db.run(
+          `INSERT INTO agent_tasks (id, task, status, vcsUrl, createdAt, lastUpdatedAt) VALUES ('links-long', 'old', 'completed', ?, ?, ?)`,
+          [`https://gitlab.com/${"a".repeat(3000)}/app/-/merge_requests/1`, OLD, OLD],
+        );
         attach("la1", "links-old-1", "page", [["page_id", "old-page"]]);
         attach("la2", "links-old-1", "agent-fs", [
           ["path", "/a/b.md"],
@@ -315,6 +438,7 @@ export const upgradeLinksBackfill: Scenario = {
         count(sql`"fromRef" LIKE 'links-old-%' AND relation = 'works-on'`) === TASKS / 3,
         "every old task with a PR has one link",
       );
+      expect(count(sql`"fromRef" = 'links-long'`) === 0, "an over-long ref is skipped");
       const row = sut.db.get<{ toRef: string; writer: string; createdAt: string }>(
         sql`SELECT "toRef", writer, "createdAt" FROM links WHERE "fromRef" = 'links-old-0'`,
       );

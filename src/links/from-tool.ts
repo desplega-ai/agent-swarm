@@ -1,11 +1,16 @@
 /** Links the task behind an MCP tool call to the asset that the call created or changed. */
+import { agentFsClientFor } from "../be/agent-fs-identity";
 import { resolveCallerTask } from "../be/audit-user";
-import { defaultDriveFile, linkTask, type TaskLink } from "../be/db/links";
+import { linkTask, type TaskLink } from "../be/db/links";
 import { getStorage } from "../be/storage";
 import { fileRef, type ObjectKind } from "./refs";
 
 type Values = Record<string, unknown>;
-type FindLink = (args: Values, data: Values) => TaskLink | null | Promise<TaskLink | null>;
+type FindLink = (
+  args: Values,
+  data: Values,
+  agentId: string,
+) => TaskLink | null | Promise<TaskLink | null>;
 
 const asValues = (value: unknown): Values =>
   value && typeof value === "object" ? (value as Values) : {};
@@ -36,15 +41,17 @@ const object =
   };
 
 /** Sheet edits return cells, not the object, so the arguments name the file. */
-const sheetEdit: FindLink = async (args) => {
+const sheetEdit: FindLink = async (args, _data, agentId) => {
   if (typeof args.id === "string") {
     const found = await getStorage().repos.pages.findObjectById(args.id);
     return found
       ? { relation: "changed", to: fileRef(found.orgId, found.driveId, found.path) }
       : null;
   }
-  const to = typeof args.path === "string" ? await defaultDriveFile(args.path) : null;
-  return to ? { relation: "changed", to } : null;
+  // A path is on the agent's own drive, as the sheet tools read it.
+  const drive = (await agentFsClientFor(agentId))?.identity;
+  if (!drive || typeof args.path !== "string") return null;
+  return { relation: "changed", to: fileRef(drive.orgId, drive.driveId, args.path) };
 };
 
 const TOOL_LINKS: Record<string, FindLink> = {
@@ -90,12 +97,12 @@ export async function recordToolLinks(
 ): Promise<void> {
   const find = Object.hasOwn(TOOL_LINKS, tool) ? TOOL_LINKS[tool] : undefined;
   // Without a named task the caller lookup would guess one, wrong for parallel tasks.
-  if (!find || !outcome.ok || !caller.auditSourceTaskId) return;
-  const taskId = caller.auditSourceTaskId;
+  const { agentId, auditSourceTaskId: taskId } = caller;
+  if (!find || !outcome.ok || !agentId || !taskId) return;
   await linkTask(taskId, "rule:tool", async () => {
     // Only the task's own agent may link it: the header alone proves nothing.
-    if (!(await resolveCallerTask(taskId, caller.agentId))) return [];
-    const found = await find(asValues(args), asValues(outcome.data));
+    if (!(await resolveCallerTask(taskId, agentId))) return [];
+    const found = await find(asValues(args), asValues(outcome.data), agentId);
     return found ? [found] : [];
   });
 }

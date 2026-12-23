@@ -50,13 +50,14 @@ export function fileRef(orgId: string, driveId: string, path: string): ObjectRef
   return { kind: "file", ref: `agent-fs|${orgId}/${driveId}/${path.replace(/^\/+/, "")}` };
 }
 
-const URL_RE = /https?:\/\/[^\s<>()[\]|"'`]+/g;
+// Also ends at Markdown emphasis and at the escapes and braces of JSON output.
+const URL_RE = /https?:\/\/[^\s<>()[\]{}|"'`*\\]+/g;
 
 /** Every distinct PR/MR and issue a text names, in order. */
 export function objectRefsInText(text: string): ObjectRef[] {
   const found = new Map<string, ObjectRef>();
   for (const [url] of text.matchAll(URL_RE)) {
-    const ref = objectRefFromUrl(url.replace(/[.,;:!?]+$/, ""));
+    const ref = objectRefFromUrl(url.replace(/[.,;:!?_…]+$/, ""));
     if (ref && !found.has(`${ref.kind} ${ref.ref}`)) found.set(`${ref.kind} ${ref.ref}`, ref);
   }
   return [...found.values()];

@@ -1,6 +1,7 @@
 /**
  * Writes `links`: which task made, changed, works on, attached or mentions an object.
- * A link is extra information, so no function here throws or fails its caller.
+ * A link is extra information: an error here is one log line, never the caller's error. Only a
+ * Postgres conflict that the client retries reaches the caller, as a retry of its transaction.
  */
 import {
   fileRef,
@@ -11,6 +12,7 @@ import {
 } from "../../links/refs";
 import { SERVER_GENERATED_ATTACHMENT_CAPABILITY, type TaskAttachment } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
+import { getSwarmConfigs } from "../db";
 import { getStorage } from "../storage";
 
 const MAX_OUTPUT_LINKS = 50;
@@ -51,28 +53,31 @@ export async function linkTask(
 
 /** The PR or issue in the task's VCS columns. */
 export async function linkTaskVcs(taskId: string, vcsUrl: string | null | undefined) {
-  const to = vcsUrl ? objectRefFromUrl(vcsUrl) : null;
-  if (to) await linkTask(taskId, "rule:task-vcs", () => [{ relation: "works-on", to }]);
+  if (!vcsUrl) return;
+  await linkTask(taskId, "rule:task-vcs", () => {
+    const to = objectRefFromUrl(vcsUrl);
+    return to ? [{ relation: "works-on", to }] : [];
+  });
 }
 
 /** PRs and issues that the task's final output names. */
 export async function linkTaskOutput(taskId: string, output: string | null | undefined) {
-  const refs = output ? objectRefsInText(output) : [];
-  if (refs.length === 0) return;
-  if (refs.length > MAX_OUTPUT_LINKS) {
-    console.log(`[links] task ${taskId} names ${refs.length} items; kept ${MAX_OUTPUT_LINKS}`);
-  }
-  await linkTask(taskId, "rule:output", () =>
-    refs.slice(0, MAX_OUTPUT_LINKS).map((to) => ({ relation: "mentions", to })),
-  );
+  if (!output?.includes("://")) return;
+  await linkTask(taskId, "rule:output", () => {
+    const refs = objectRefsInText(output);
+    if (refs.length > MAX_OUTPUT_LINKS) {
+      console.log(`[links] task ${taskId} names ${refs.length} items; kept ${MAX_OUTPUT_LINKS}`);
+    }
+    return refs.slice(0, MAX_OUTPUT_LINKS).map((to) => ({ relation: "mentions", to }));
+  });
 }
 
-/** Rows the server generated from the output are left to `linkTaskOutput`. */
 export async function linkTaskAttachment(taskId: string, attachment: TaskAttachment) {
-  if (attachment.capabilities?.[SERVER_GENERATED_ATTACHMENT_CAPABILITY]) return;
   await linkTask(taskId, "rule:attachment", async () => {
     const to = await attachmentTarget(attachment);
-    return to ? [{ relation: "attached", to }] : [];
+    // The server makes these rows from the output, so they only mention the PR.
+    const generated = attachment.capabilities?.[SERVER_GENERATED_ATTACHMENT_CAPABILITY];
+    return to ? [{ relation: generated ? "mentions" : "attached", to }] : [];
   });
 }
 
@@ -90,13 +95,13 @@ export async function attachmentTarget(
 }
 
 /** A file on the swarm's default agent-fs drive, or null when none is configured. */
-export async function defaultDriveFile(path: string): Promise<ObjectRef | null> {
+async function defaultDriveFile(path: string): Promise<ObjectRef | null> {
   const orgId = await globalSetting("AGENT_FS_DEFAULT_ORG_ID");
   const driveId = await globalSetting("AGENT_FS_DEFAULT_DRIVE_ID");
   return orgId && driveId ? fileRef(orgId, driveId, path) : null;
 }
 
 async function globalSetting(key: string): Promise<string | undefined> {
-  const row = await getStorage().repos.config.findConfigByScopeKey("global", null, key);
-  return row?.value.trim() || process.env[key]?.trim();
+  const [config] = await getSwarmConfigs({ scope: "global", key });
+  return config?.value.trim() || process.env[key]?.trim();
 }

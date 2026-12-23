@@ -63,6 +63,13 @@ export function linksContract(engine: ContractEngine): void {
       ]);
     });
 
+    test("an edge with a ref too long for an index row is skipped, not refused", async () => {
+      // Random, because Postgres compresses a repeated text below the limit.
+      const long = Array.from({ length: 200 }, () => crypto.randomUUID()).join("");
+      expect(await repo.insertLinks([link("a", { toRef: long }), link("b")])).toBe(1);
+      expect((await repo.listLinksFrom("task", "t1")).map((row) => row.id)).toEqual(["b"]);
+    });
+
     test("more rows than one statement holds, with a duplicate inside the call", async () => {
       const many = Array.from({ length: 250 }, (_, i) => link(`l${i}`, { toRef: `r${i}` }));
       expect(await repo.insertLinks([...many, link("again", { toRef: "r0" })])).toBe(250);
