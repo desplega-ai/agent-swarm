@@ -936,6 +936,22 @@ test("a failed activation leaves the extension installed, and the retry only act
     const row = await installedRow(api, "notify-on-complete");
     expect(row?.enabled).toBe(true);
     expect(row?.configJson).toContain("C1111111111");
+
+    // An uninstall that fails after the switch-off says that the extension is off now.
+    let failDelete = true;
+    await page.route(`**/api/extensions/${row?.id}`, async (route) => {
+      if (!failDelete || route.request().method() !== "DELETE") return route.fallback();
+      failDelete = false;
+      await route.fulfill({ status: 503, json: { error: "unavailable" } });
+    });
+    await page.getByRole("button", { name: "Uninstall Notify on complete" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await confirm.getByRole("button", { name: "Uninstall" }).click();
+    await expect(confirm).toContainText("is off now, but it is still installed");
+    expect((await installedRow(api, "notify-on-complete"))?.enabled).toBe(false);
+    await confirm.getByRole("button", { name: "Uninstall" }).click();
+    await expect(confirm).toBeHidden();
+    expect(await installedRow(api, "notify-on-complete")).toBeFalsy();
   } finally {
     await removeIfInstalled(api, "notify-on-complete");
     await setFlag(api, "false");
@@ -960,6 +976,12 @@ test("an extension with a warning installs off", async ({ page, api, seed }) => 
       page.getByRole("switch", { name: "Turn GitHub sender allowlist on" }),
     ).toBeVisible();
     expect((await installedRow(api, "github-sender-allowlist"))?.enabled).toBe(false);
+
+    // The note leaves the page when it is on, so a message repeats it.
+    await page.getByRole("switch", { name: "Turn GitHub sender allowlist on" }).click();
+    await expect(
+      page.locator("[data-sonner-toast]", { hasText: "it blocks every GitHub sender" }),
+    ).toBeVisible();
   } finally {
     await removeIfInstalled(api, "github-sender-allowlist");
     await setFlag(api, "false");
@@ -1766,6 +1788,12 @@ test("a built-in and an inline extension show their setup prompt before the enab
     await turnOff.click();
     await expect(page.getByRole("switch", { name: "Turn E2e registry probe on" })).toBeEnabled();
     await expect(page.getByText(RUNS_SCRIPT)).toHaveCount(0);
+
+    // Only this swarm had it: a delete in Manage stays in Settings, its page is gone too.
+    await page.getByRole("link", { name: "Manage" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect(page).toHaveURL(/\/settings\/extensions$/);
     await clean.assertClean();
   } finally {
     await removeIfInstalled(api, PROBE);

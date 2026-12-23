@@ -179,8 +179,11 @@ export default function ExtensionsPage() {
 
       <ExtensionDetailSheet
         extensionId={id ?? null}
-        // Opened from the page of the extension in the Giveaway: closing returns there.
-        onClose={() => void (fromMarketplace ? navigate(-1) : navigate("/settings/extensions"))}
+        // Opened from the page of the extension in the Giveaway: closing returns there. A deleted
+        // extension can have no page there.
+        onClose={(deleted) =>
+          void (fromMarketplace && !deleted ? navigate(-1) : navigate("/settings/extensions"))
+        }
         focusFallback={sheetFocusFallback}
       />
     </div>

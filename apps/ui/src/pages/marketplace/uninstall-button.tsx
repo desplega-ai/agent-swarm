@@ -43,9 +43,13 @@ export function UninstallButton({
   async function uninstall() {
     setError(null);
     setBusy(true);
+    let turnedOff = false;
     try {
       // No refresh between the two calls: it would ask for an extension that is going away.
-      if (installed.enabled) await api.disableExtension(installed.id);
+      if (installed.enabled) {
+        await api.disableExtension(installed.id);
+        turnedOff = true;
+      }
       const { assets } = await remove.mutateAsync();
       const kept = assets?.detached.length ?? 0;
       toast.success(`${pkg.title} is uninstalled`, {
@@ -56,8 +60,10 @@ export function UninstallButton({
       // Only this swarm had it, so its page is gone too.
       if (pkg.origin === "custom") void navigate(browseHref);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The request failed.");
-      // It can be off now.
+      const message = err instanceof Error ? err.message : "The request failed.";
+      setError(
+        turnedOff ? `${pkg.title} is off now, but it is still installed. ${message}` : message,
+      );
       void queryClient.invalidateQueries({ queryKey: ["extensions"] });
       void queryClient.invalidateQueries({ queryKey: ["extension", installed.id] });
     } finally {

@@ -505,7 +505,10 @@ export function usePackageToggle(pkg: MarketplacePackage, { id, enabled }: Insta
     pending: enable.isPending || disable.isPending || (!enabled && setup === undefined),
     toggle: (next: boolean) =>
       (next ? enable : disable).mutate(undefined, {
-        onSuccess: () => toast.success(`${pkg.title} is ${next ? "on" : "off"}`, TOAST_PLACE),
+        onSuccess: () => {
+          toast.success(`${pkg.title} is ${next ? "on" : "off"}`, TOAST_PLACE);
+          if (next && pkg.enableWarning) toast.warning(pkg.enableWarning, TOAST_PLACE);
+        },
         onError: (err) =>
           toast.error(err instanceof Error ? err.message : "The change failed", TOAST_PLACE),
       }),

@@ -1002,7 +1002,7 @@ export function ExtensionDetailSheet({
   focusFallback,
 }: {
   extensionId: string | null;
-  onClose: () => void;
+  onClose: (deleted: boolean) => void;
   focusFallback: (extensionId: string, deleted: boolean) => HTMLElement | null;
 }) {
   const open = !!extensionId;
@@ -1030,7 +1030,7 @@ export function ExtensionDetailSheet({
   }, [open, shownId, cancelRequests]);
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
+    <Sheet open={open} onOpenChange={(next) => !next && onClose(false)}>
       <SheetContent className="w-full gap-0 p-0 sm:max-w-3xl" {...focus.contentProps}>
         <SheetHeader className="border-b border-border px-4 py-3 pr-12 sm:px-6 sm:py-4 sm:pr-12">
           <SheetTitle className="flex min-w-0 items-center gap-2">
@@ -1061,7 +1061,7 @@ export function ExtensionDetailSheet({
               onDeleted={() => {
                 deleted.current = true;
                 focus.forgetOpener();
-                onClose();
+                onClose(true);
               }}
             />
           )}
