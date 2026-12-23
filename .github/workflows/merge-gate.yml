@@ -785,7 +785,8 @@ jobs:
     # PRs skip the suite when they touch nothing it loads. merge_group (and any
     # other event) always runs it.
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
-    runs-on: ubuntu-latest
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 25
@@ -810,11 +811,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      # Side by side: about 10 s each. Postgres is a step, not a `services:` block: it retries
-      # the Docker Hub pull (403 bursts) and falls back to the Google mirror.
+      # Side by side. The script starts Postgres 18 without a container and prints its bin dir.
       - name: Start Postgres and install dependencies
         run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18 & postgres=$!
+          bash scripts/start-ci-postgres.sh 18 5432 >> "$GITHUB_PATH" & postgres=$!
           bash scripts/ci-bun-install.sh
           wait "$postgres"
 
@@ -932,8 +932,8 @@ jobs:
     name: E2E Contract on Postgres (runner ${{ matrix.runner }}/7)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
-    # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 server (a step below).
-    runs-on: ubuntu-24.04
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 40
@@ -954,10 +954,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      # Side by side. The server comes from apt here, with the client tools: see the script.
+      # Side by side. The bin dir on PATH gives the recovery scenario pg_dump and pg_restore 18.
       - name: Start Postgres and install dependencies
         run: |
-          bash scripts/start-ci-postgres-apt.sh >> "$GITHUB_PATH" & postgres=$!
+          bash scripts/start-ci-postgres.sh 18 5432 >> "$GITHUB_PATH" & postgres=$!
           bash scripts/ci-bun-install.sh
           wait "$postgres"
 
@@ -1016,7 +1016,8 @@ jobs:
   storage-checks:
     name: Storage Engine Checks
     needs: detect-changes
-    runs-on: ubuntu-latest
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 20
@@ -1030,21 +1031,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres (18 and 16)
-        run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg16 5433 ci-pg16
+          filter: blob:none
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres (18 and 16) and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 18 5432 > /dev/null & pg18=$!
+          bash scripts/start-ci-postgres.sh 16 5433 > /dev/null & pg16=$!
+          bash scripts/ci-bun-install.sh
+          wait "$pg18"
+          wait "$pg16"
 
       - name: Schema parity (SQLite chain vs Postgres chain)
         run: bun run check:schema-parity
@@ -1199,7 +1200,8 @@ jobs:
     name: Run Tests (${{ matrix.shard }}/8)
     needs: [detect-changes, restore-timings]
     if: needs.detect-changes.outputs.test == 'true'
-    runs-on: ubuntu-latest
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
     # Checkout only. Cache + artifact steps use the runner token, and the
     # ci-timings report uses its own secret, so GITHUB_TOKEN needs nothing else.
     permissions:
@@ -1219,19 +1221,17 @@ jobs:
           # The merge commit plus its parents: `--changed` diffs against the first parent.
           fetch-depth: 2
 
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres
-        run: |
-          bash scripts/start-ci-postgres.sh postgres:18-alpine 5432 ci-pg18
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 18 5432 > /dev/null & postgres=$!
+          bash scripts/ci-bun-install.sh
+          wait "$postgres"
 
       # The per-file durations resolved once by restore-timings (see that job for
       # why every shard must read the SAME files). Each shard writes only its own

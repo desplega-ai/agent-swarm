@@ -6,7 +6,7 @@
 # ships the PostgreSQL 16 client, and the CI service runs PostgreSQL 18, so the
 # storage-recovery scenario needs the 18 client.
 #
-# Usage: bash scripts/install-postgres-client.sh [major] [more packages]
+# Usage: bash scripts/install-postgres-client.sh [major]
 #   In GitHub Actions: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
 # Runs apt with sudo when it is not root.
 set -euo pipefail
@@ -36,17 +36,17 @@ fi
 SRC="$(grep -rls "apt.postgresql.org" /etc/apt/sources.list.d/ | head -1)"
 install_client() {
   $SUDO env DEBIAN_FRONTEND=noninteractive \
-    apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends "postgresql-client-${MAJOR}" "${@:2}"
+    apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends "postgresql-client-${MAJOR}"
 }
 if [ -n "$SRC" ]; then
   $SUDO apt-get -o Acquire::Retries=5 update -qq -o Dir::Etc::sourcelist="$SRC" -o Dir::Etc::sourceparts="-" \
     -o APT::Get::List-Cleanup="0" >&2 || echo "warning: the PGDG source did not update" >&2
 fi
-if [ -z "$SRC" ] || ! install_client "$@" >&2; then
+if [ -z "$SRC" ] || ! install_client >&2; then
   # A dependency from another source is not in the package lists (a bare image): refresh
   # every source. One broken source must not stop the install.
   $SUDO apt-get -o Acquire::Retries=5 update -qq >&2 || echo "warning: one apt source did not update" >&2
-  install_client "$@" >&2
+  install_client >&2
 fi
 
 BIN="/usr/lib/postgresql/${MAJOR}/bin"
