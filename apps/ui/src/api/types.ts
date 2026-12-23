@@ -4820,6 +4820,8 @@ export interface AppDefinition {
   theme?: string;
   /** Icon on the dashboard Apps page. Missing or unrecognized falls back to a generic icon. */
   icon?: AppIcon;
+  /** Name that the dashboard shows instead of the app name (see `appTitle`). */
+  title?: string;
   /** `sidebar` renders the app shell: page sidebar plus sticky page header. */
   layout?: "sidebar";
   /** App-wide state: initial values, read and written at `/app/<name>` from every page. */
@@ -4847,6 +4849,8 @@ export interface AppListItem {
   description?: string | null;
   /** Projected from `definition.icon`. Missing or unrecognized falls back to a generic icon. */
   icon?: AppIcon | null;
+  /** Projected from `definition.title`. Set on the list, not on the detail. */
+  title?: string;
   createdAt: string;
   updatedAt: string;
   /** Whether the viewer starred the app. Set on the list, not on the detail. */

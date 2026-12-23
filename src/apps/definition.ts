@@ -690,6 +690,11 @@ export const AppDefinitionSchema = z
      * when an image cannot load. A merge patch replaces `icon` whole.
      */
     icon: AppIconSchema.optional(),
+    /**
+     * Name that the dashboard shows instead of the app name. The app name stays the identifier:
+     * an extension must start it with its own name, and scripts and prompts find the app by it.
+     */
+    title: z.string().trim().min(1).max(80).optional(),
   })
   .superRefine((definition, ctx) => {
     if (!Object.hasOwn(definition.pages, definition.defaultPage)) {
@@ -878,6 +883,7 @@ const APP_DEFINITION_TOP_LEVEL_KEYS = new Set([
   "schemaVersion",
   "theme",
   "icon",
+  "title",
   "layout",
   "state",
 ]);

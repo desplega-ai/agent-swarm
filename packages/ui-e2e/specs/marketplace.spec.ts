@@ -1542,7 +1542,7 @@ test("a coming app takes an email, and gives way to the real one", async ({
   mail.accept();
   try {
     await page.goto("/marketplace?view=grid");
-    await expect(page.getByText("Coming soon")).toHaveCount(3);
+    await expect(page.getByText("Coming soon")).toHaveCount(4);
     await page.getByRole("button", { name: "Tell me when AI Visibility is ready" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Email").fill("me@acme.example");
@@ -1566,7 +1566,7 @@ test("a coming app takes an email, and gives way to the real one", async ({
     registry.state.alsoLists = ["ai-visibility"];
     await page.goto("/marketplace?view=list");
     await expect(page.getByRole("link", { name: "Real ai-visibility" })).toBeVisible();
-    await expect(page.getByText("Coming soon")).toHaveCount(2);
+    await expect(page.getByText("Coming soon")).toHaveCount(3);
     // The count of All holds each card of the page.
     const cards = await page.locator("main").getByRole("listitem").count();
     await expect(page.getByRole("radio", { name: `All ${cards}` })).toBeVisible();

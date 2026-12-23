@@ -34,6 +34,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { appTitle } from "@/lib/app-title";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
 import { cn, formatSmartTime } from "@/lib/utils";
@@ -87,7 +88,7 @@ export default function AppsListingPage() {
       rows.filter(
         (app) =>
           (!favoritesOnly || app.favorite) &&
-          matchesSearchTerms(searchText([app.name, app.description]), search),
+          matchesSearchTerms(searchText([appTitle(app), app.name, app.description]), search),
       ),
     [favoritesOnly, rows, search],
   );
@@ -130,6 +131,7 @@ export default function AppsListingPage() {
       {
         field: "name",
         headerName: "App",
+        valueGetter: (params) => params.data && appTitle(params.data),
         flex: 2,
         minWidth: 200,
         cellRenderer: (params: { value: string; data: AppListItem | undefined }) =>
@@ -199,7 +201,7 @@ export default function AppsListingPage() {
           <MobileListRow
             key={app.id}
             to={`/apps/${app.id}`}
-            title={app.name}
+            title={appTitle(app)}
             leading={<AppGlyph icon={app.icon} className="size-5 text-muted-foreground" />}
             meta={[app.description, formatSmartTime(app.updatedAt)]}
             controls={[
@@ -230,7 +232,7 @@ export default function AppsListingPage() {
             <div key={app.id} className="group relative">
               <Link
                 to={`/apps/${app.id}`}
-                title={app.name}
+                title={appTitle(app)}
                 className="flex flex-col items-center gap-2 rounded-lg p-3 text-center transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
               >
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted/50 text-muted-foreground group-hover:text-foreground">
@@ -240,7 +242,9 @@ export default function AppsListingPage() {
                     imageClassName="h-14 w-14 rounded-2xl"
                   />
                 </div>
-                <span className="line-clamp-2 text-sm font-medium text-foreground">{app.name}</span>
+                <span className="line-clamp-2 text-sm font-medium text-foreground">
+                  {appTitle(app)}
+                </span>
               </Link>
               {favoriteControl(
                 app,

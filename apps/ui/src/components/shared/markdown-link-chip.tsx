@@ -28,6 +28,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useCombLinks } from "@/hooks/use-comb-links";
 import { useVcsLinkState } from "@/hooks/use-vcs-link-state";
+import { appTitle } from "@/lib/app-title";
 import {
   approvalChipStatus,
   type ChipStatus,
@@ -118,7 +119,7 @@ const ENTITIES: Partial<Record<DashboardRoute, Entity>> = {
   apps: entity(
     byId("app"),
     (id) => api.getApp(id),
-    (data) => data.app.name,
+    (data) => appTitle(data.app),
   ),
   workflows: entity(
     byId("workflow"),

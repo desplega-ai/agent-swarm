@@ -35,6 +35,7 @@ import type {
 } from "@/api/types";
 import { useAgentFs } from "@/contexts/agent-fs-context";
 import { useWithinAllUsersScope } from "@/lib/all-users-scope";
+import { appTitle } from "@/lib/app-title";
 import { combPath } from "@/lib/comb/paths";
 import type { SnippetPart } from "@/lib/comb/search";
 import { keepPreviousWithin, paletteSearchKey } from "@/lib/command-palette/identity";
@@ -280,8 +281,8 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
         (await api.getList<{ apps: AppListItem[] }>("/api/apps", { q, limit }, signal)).apps,
       (app) => ({
         id: app.id,
-        title: app.name,
-        keywords: [app.description ?? ""],
+        title: appTitle(app),
+        keywords: [app.name, app.description ?? ""],
         href: `/apps/${app.id}`,
       }),
     ),

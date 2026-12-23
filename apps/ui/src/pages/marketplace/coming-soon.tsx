@@ -1,4 +1,4 @@
-import { Bell, Check, Clock, Eye, type LucideIcon, Radar, Target } from "lucide-react";
+import { Bell, Check, Clock, Eye, type LucideIcon, Radar, Siren, Target } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,6 +16,13 @@ export interface ComingSoonApp {
 }
 
 export const COMING_SOON: readonly ComingSoonApp[] = [
+  {
+    name: "open-oncall",
+    title: "Open Oncall",
+    description: "Finds the likely cause when an alert fires, and shows it with the evidence",
+    category: "Monitoring",
+    icon: Siren,
+  },
   {
     name: "ai-visibility",
     title: "AI Visibility",
