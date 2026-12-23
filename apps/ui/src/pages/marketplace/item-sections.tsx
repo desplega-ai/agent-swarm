@@ -11,6 +11,7 @@ const KIND_TITLES: Record<PackageItemKind, string> = {
   workflow: "Workflows",
   skill: "Skills",
   app: "Apps",
+  page: "Pages",
   "agent profile": "Agent profiles",
 };
 

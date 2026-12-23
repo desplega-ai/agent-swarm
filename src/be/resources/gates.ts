@@ -11,7 +11,7 @@ import { changedFields, PACKAGE_FIELDS } from "@desplega/extensions/operator-fie
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
 import type { AgentProfileRow } from "@desplega/storage";
 import { can, decide, type RbacCheck } from "../../rbac";
-import type { ScheduledTask, ScriptRecord, Skill, Workflow } from "../../types";
+import type { Page, ScheduledTask, ScriptRecord, Skill, Workflow } from "../../types";
 import { managedOwner } from "../extensions/ownership";
 import { getStorage } from "../storage";
 import { type ResourceForbiddenError, ResourceManagedError } from "./errors";
@@ -77,6 +77,7 @@ export const LOCK_ONLY_FIELDS = {
   "agent-profile": [],
   // The app lock refuses every definition write (src/be/resources/apps.ts), not field by field.
   app: [],
+  page: ["themeTokens", "needsCredentials", "designVersion"],
 } as const satisfies Record<ExtensionAssetKind, readonly string[]>;
 
 /** The full live row of each kind: the lock compares every locked field against it. */
@@ -87,6 +88,8 @@ type AssetRow = {
   skill: Skill;
   "agent-profile": AgentProfileRow;
   app: { id: string; name: string };
+  /** `name` is the slug (`pageAsset` in pages.ts). */
+  page: Page & { name: string };
 };
 
 /** Absent, null, "" and {} are one empty value: a write from one to another changes nothing. */

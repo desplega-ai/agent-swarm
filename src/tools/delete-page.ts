@@ -1,8 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { deletePage, getAgentById, getPage, getPageBySlug } from "@/be/db";
+import { getAgentById, getPage, getPageBySlug } from "@/be/db";
+import { deletePageFor } from "@/be/resources/pages";
 import { can } from "@/rbac";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  resourceErrorToToolErr,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 const DeletedPageSchema = z.looseObject({
   id: z.string().optional(),
@@ -71,7 +78,7 @@ export const registerDeletePageTool = (server: McpServer) => {
       }
 
       try {
-        const deleted = await deletePage(page.id);
+        const deleted = await deletePageFor(page);
         if (!deleted) {
           return toolErr("Failed to delete page.", {
             data: { yourAgentId: requestInfo.agentId },
@@ -87,6 +94,8 @@ export const registerDeletePageTool = (server: McpServer) => {
           data: { yourAgentId: requestInfo.agentId, deletedPage },
         });
       } catch (error) {
+        const refused = resourceErrorToToolErr(error, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
         const message = error instanceof Error ? error.message : "Unknown error";
         return toolErr(`Failed to delete page: ${message}`, {
           data: { yourAgentId: requestInfo.agentId },

@@ -3947,6 +3947,7 @@ export const PageSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     favorite: z.boolean().optional(),
+    managedBy: ManagedBySchema.optional(),
   })
   .openapi("Page");
 export type Page = z.infer<typeof PageSchema>;
@@ -4692,6 +4693,7 @@ export const ExtensionAssetKindSchema = z.enum([
   "skill",
   "agent-profile",
   "app",
+  "page",
 ]);
 
 /**

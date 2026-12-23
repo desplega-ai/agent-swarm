@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseManifestText } from "./manifest-format";
+import { parseManifestText, referencedBundlePaths } from "./manifest-format";
 import { ExtensionManifestSchema } from "./schemas";
 
 const YAML_MANIFEST = `# yaml-language-server: $schema=../manifest.schema.json
@@ -91,6 +91,25 @@ describe("extension manifest format", () => {
         assets: { hooks: "hooks.ts", skills: [], workflows: [], schedules: [] },
       }),
     ).toEqual([]);
+  });
+
+  test("a page is an HTML or SVG file with a prefixed name", () => {
+    const withPage = (page: Record<string, unknown>) => {
+      const manifest = base();
+      manifest.assets.pages = [{ name: "digest-board", title: "Board", file: "p.html", ...page }];
+      return manifest;
+    };
+    expect(issues(withPage({ description: "The board", theme: "meadow" }))).toEqual([]);
+    expect(issues(withPage({ file: "pages/logo.svg" }))).toEqual([]);
+    expect(issues(withPage({ name: "board" }))).toEqual(['page name must start with "digest-"']);
+    // A JSON page runs its calls with the key of the viewer, so a package ships an app instead.
+    expect(issues(withPage({ file: "pages/board.json" }))).toEqual([
+      expect.stringContaining("ship a Swarm App in assets.apps"),
+    ]);
+    // The access settings belong to the operator.
+    expect(issues(withPage({ authMode: "public" }))).toEqual([expect.stringContaining("authMode")]);
+    const parsed = ExtensionManifestSchema.parse(withPage({ file: "pages/board.html" }));
+    expect(referencedBundlePaths(parsed)).toContain("pages/board.html");
   });
 
   test("setup is an object with a script, a task or both, and no other key", () => {

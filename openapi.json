@@ -2867,6 +2867,47 @@
                   "additionalProperties": false
                 },
                 "description": "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows."
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                      "description": "The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`."
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`)."
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "theme": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Theme preset ID. Leave it out to follow the theme of the viewer."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "title",
+                    "file"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust."
               }
             },
             "additionalProperties": false
@@ -3810,7 +3851,7 @@
           "kind": {
             "type": "string",
             "minLength": 1,
-            "description": "Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility."
+            "description": "Asset kind (script, schedule, workflow, skill, agent-profile, app, page, hooks). Open string for forward compatibility."
           },
           "name": {
             "type": "string",
@@ -4293,6 +4334,47 @@
                   "additionalProperties": false
                 },
                 "description": "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows."
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                      "description": "The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`."
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`)."
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "theme": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Theme preset ID. Leave it out to follow the theme of the viewer."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "title",
+                    "file"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust."
               }
             },
             "additionalProperties": false
@@ -4370,7 +4452,8 @@
               "workflow",
               "skill",
               "agent-profile",
-              "app"
+              "app",
+              "page"
             ]
           },
           "id": {
@@ -5828,6 +5911,9 @@
           },
           "favorite": {
             "type": "boolean"
+          },
+          "managedBy": {
+            "$ref": "#/components/schemas/ManagedBy"
           }
         },
         "required": [
@@ -22877,7 +22963,7 @@
       "post": {
         "operationId": "assets_detach_from_extension",
         "summary": "Detach an asset from its extension",
-        "description": "Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
+        "description": "Takes a script, schedule, workflow, skill, app or page out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. An agent that detaches a page becomes its owner, also when a person detached it before. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
         "tags": [
           "Assets"
         ],
@@ -22899,7 +22985,8 @@
                 "workflow",
                 "skill",
                 "agent-profile",
-                "app"
+                "app",
+                "page"
               ]
             },
             "required": true,
@@ -22932,7 +23019,8 @@
                         "workflow",
                         "skill",
                         "agent-profile",
-                        "app"
+                        "app",
+                        "page"
                       ]
                     },
                     "id": {
@@ -30153,7 +30241,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -30179,7 +30268,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -30205,7 +30295,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -30231,7 +30322,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -30257,7 +30349,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -30824,7 +30917,7 @@
                       "items": {
                         "$ref": "#/components/schemas/ExtensionLiveAsset"
                       },
-                      "description": "The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out."
+                      "description": "The live scripts, schedules, workflows, skills, agent profiles, pages and apps that the extension tracks, by kind and name. An asset that no longer exists is left out."
                     },
                     "setup": {
                       "allOf": [
@@ -31107,7 +31200,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -31133,7 +31227,8 @@
                                   "workflow",
                                   "skill",
                                   "agent-profile",
-                                  "app"
+                                  "app",
+                                  "page"
                                 ]
                               },
                               "name": {
@@ -51729,6 +51824,9 @@
                           "favorite": {
                             "type": "boolean"
                           },
+                          "managedBy": {
+                            "$ref": "#/components/schemas/ManagedBy"
+                          },
                           "api_url": {
                             "type": "string"
                           },
@@ -52032,6 +52130,16 @@
               }
             }
           },
+          "409": {
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Payload too large",
             "content": {
@@ -52073,6 +52181,16 @@
           },
           "404": {
             "description": "Page not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach",
             "content": {
               "application/json": {
                 "schema": {
@@ -52196,6 +52314,9 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
                     },
                     "api_url": {
                       "type": "string"

@@ -168,7 +168,7 @@ export const ResolvedExtensionListingAssetSchema = z
       .string()
       .min(1)
       .describe(
-        "Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility.",
+        "Asset kind (script, schedule, workflow, skill, agent-profile, app, page, hooks). Open string for forward compatibility.",
       ),
     name: z.string().min(1).max(200),
     description: z.string(),

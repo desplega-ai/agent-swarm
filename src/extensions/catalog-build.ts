@@ -134,6 +134,14 @@ function computeListingAssets(
     const appDesc = typeof app.description === "string" ? app.description : "";
     assets.push({ kind: "app", name: appName, description: appDesc, path: appAsset.file });
   }
+  for (const page of manifest.assets.pages ?? []) {
+    assets.push({
+      kind: "page",
+      name: page.name,
+      description: page.description ?? page.title,
+      path: page.file,
+    });
+  }
   return assets;
 }
 
