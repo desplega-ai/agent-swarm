@@ -139,7 +139,7 @@ export const linksInProgress: Scenario = {
       await expectToolOk(mcp, "store-progress", {
         taskId: long,
         status: "completed",
-        output: `${missing.join(" ")} ${pr}`,
+        output: `${missing.join(" ")} ${app}/agents/${worker}`,
       });
       expect(links(long).length === 0, `links past the cap: ${links(long)}`);
 
