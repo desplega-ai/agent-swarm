@@ -107,8 +107,8 @@ function productLinks(nav: Locator) {
   return nav.locator('[data-sidebar="content"], [data-sidebar="footer"]').getByRole("link");
 }
 
-/** The person's own pages: Sessions, then Settings in the footer. */
-const SESSIONS_ONLY_LINKS = [/^Sessions$/, /^Settings$/];
+/** The Giveaway, which every role sees, then the person's own pages: Sessions and Settings. */
+const SESSIONS_ONLY_LINKS = [/^Giveaway/, /^Sessions$/, /^Settings$/];
 
 /** The next successful whoami answer. */
 function whoamiOk(page: Page) {
@@ -1281,8 +1281,9 @@ test.describe("role sections @local", () => {
     const nav = sidebar(page);
     await expect(nav.getByRole("link", { name: "Home", exact: true })).toBeVisible();
     await expandGroups(nav);
-    // Every page of LEGACY_OPEN_SECTIONS (src/rbac/sections.ts), then Settings.
+    // The Giveaway, every page of LEGACY_OPEN_SECTIONS (src/rbac/sections.ts), then Settings.
     await expect(productLinks(nav)).toHaveText([
+      /^Giveaway/,
       /^Home$/,
       /^Sessions$/,
       /^Files$/,
