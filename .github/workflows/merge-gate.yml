@@ -273,6 +273,29 @@ jobs:
       - name: Check for duplicate lockfile versions
         run: bun dedupe --check
 
+      # The slow checks run in the background beside the quick ones. A failed one fails the job at
+      # the `wait-all` below.
+      # tsc 5 stays the authority here. Local `tsc:check` (and the prek typecheck
+      # hook) run Bun's built-in `bun check`; the step below keeps the tsconfig
+      # clean under it.
+      - name: Run TypeScript type check
+        id: tsc
+        background: true
+        run: |
+          start=$(date +%s%3N)
+          set +e
+          bun run tsc:check:tsc
+          code=$?
+          set -e
+          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
+          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
+          exit $code
+
+      - name: Check floating promises and promise sinks
+        id: promises
+        background: true
+        run: bun scripts/check-promises.ts
+
       - name: Run Biome linter
         id: lint
         run: |
@@ -309,21 +332,6 @@ jobs:
           fi
           bun run check:unit-test-allowlist --base "$base"
 
-      # tsc 5 stays the authority here. Local `tsc:check` (and the prek typecheck
-      # hook) run Bun's built-in `bun check`; the step below keeps the tsconfig
-      # clean under it.
-      - name: Run TypeScript type check
-        id: tsc
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun run tsc:check:tsc
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
-
       - name: Run TypeScript type check (bun check)
         run: bun run tsc:check
 
@@ -340,6 +348,7 @@ jobs:
         run: bun run tsc
 
       - name: Check extension catalog and manifest schema freshness
+        background: true
         # Also templates/import/*.schema.json, generated from src/be/import/schema.ts.
         # templates/extensions/ is embedded as src/extensions/catalog.generated.json and
         # ExtensionManifestSchema is published as templates/extensions/manifest.schema.json.
@@ -375,6 +384,7 @@ jobs:
       # `cd apps/evals && bun install` is needed.
       - name: Type check evals
         id: evals-tsc
+        background: true
         run: |
           start=$(date +%s%3N)
           set +e
@@ -388,6 +398,7 @@ jobs:
 
       - name: Test evals
         id: evals-test
+        background: true
         # evals is its own bun package; these are pure unit tests (scoring,
         # registry, normalize, scenario structure) — no E2B/network, ~0.5s.
         run: |
@@ -403,6 +414,7 @@ jobs:
 
       - name: Build evals UI
         id: evals-ui-build
+        background: true
         run: |
           start=$(date +%s%3N)
           set +e
@@ -459,30 +471,6 @@ jobs:
           start=$(date +%s%3N)
           set +e
           bash scripts/check-async-db-seam.sh
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
-
-      - name: Check floating promises
-        id: floating-promises
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun scripts/check-floating-promises.ts
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
-
-      - name: Check promise sinks
-        id: promise-sinks
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun scripts/check-promise-sinks.ts
           code=$?
           set -e
           echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
@@ -620,6 +608,9 @@ jobs:
       # src/ must read it through getNodeEnv().
       - name: Check NODE_ENV runtime reads
         run: bash scripts/check-node-env-access.sh
+
+      - name: Wait for the background checks
+        wait-all:
 
       # Same-run calls merge server-side. See agent-fs docs/ci-timings.md.
       # Skipped on merge_group events and forks (no secret); never blocks the gate.
@@ -1631,7 +1622,7 @@ jobs:
         # The worker builds only the worker-slim target here (fast PR gate — it still
         # exercises the shared worker-base layers and the leaf block); the full target
         # is built and published on merge by docker-and-deploy.yml.
-        # On pull requests, metric legs report the loaded image size to ci-metrics.
+        # On pull requests, metric legs report the image size to ci-metrics.
         # The worker-slim leg keeps `--bytecode` on: the size is diffed
         # against main's published (bytecode) worker-slim image, so a non-bytecode PR
         # build would show a fake ~130 MB delta.
@@ -1663,7 +1654,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The API leg does without: the Docker daemon builds that image itself, because the smoke
+      # test runs it, and a copy out of a buildx container costs more than it saves there.
       - name: Set up Docker Buildx
+        if: matrix.dockerfile != 'Dockerfile'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # The hosted runner is discarded after the job. Removing the builder took 14 to 23 s.
@@ -1685,8 +1679,11 @@ jobs:
           file: ./${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
           push: false
-          # The API smoke uses the local image on both PRs and merge groups.
-          load: ${{ matrix.dockerfile == 'Dockerfile' || (matrix.metric != '' && github.event_name == 'pull_request') }}
+          # The API smoke uses the local image on both PRs and merge groups. Of the worker image
+          # only the size is read, so a file will do: `load` took 40 s more.
+          load: ${{ matrix.dockerfile == 'Dockerfile' }}
+          outputs: ${{ matrix.target == 'worker-slim' && github.event_name == 'pull_request' && 'type=oci,dest=/tmp/image.tar' || '' }}
+          provenance: false
           tags: test-image:latest
           cache-from: ${{ matrix.cache-from }}
 
@@ -1698,7 +1695,9 @@ jobs:
           file: ./${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
           push: false
-          load: ${{ matrix.dockerfile == 'Dockerfile' || (matrix.metric != '' && github.event_name == 'pull_request') }}
+          load: ${{ matrix.dockerfile == 'Dockerfile' }}
+          outputs: ${{ matrix.target == 'worker-slim' && github.event_name == 'pull_request' && 'type=oci,dest=/tmp/image.tar' || '' }}
+          provenance: false
           tags: test-image:latest
 
       # Each matrix leg reports independently. See agent-fs docs/ci-timings.md.
@@ -1752,7 +1751,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$TOKEN" ]; then echo "SWARM_CI_METRICS_TOKEN not available; skipping"; exit 0; fi
-          SIZE=$(docker image inspect test-image:latest --format '{{.Size}}')
+          # Both are the sum of the image's blobs.
+          if [ -f /tmp/image.tar ]; then
+            SIZE=$(tar -tvf /tmp/image.tar | awk '$6 ~ /^blobs/ { size += $3 } END { printf "%.0f", size }')
+          else
+            SIZE=$(docker image inspect test-image:latest --format '{{.Size}}')
+          fi
           BODY=$(jq -n \
             --arg sha "$HEAD_SHA" \
             --arg branch "$GITHUB_HEAD_REF" \
