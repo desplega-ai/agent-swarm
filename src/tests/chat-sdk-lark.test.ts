@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { createLarkChannel } from "@larksuite/channel";
 import type { LarkAdapterConfig } from "@larksuite/vercel-chat-adapter";
+import type { Logger } from "chat";
 import { closeDb, completeTask, createAgent, getDbClient, initDb } from "../be/db";
+import { installLarkCardImageGuard } from "../integrations/chat-sdk/lark";
 import { postChatMessage } from "../integrations/chat-sdk/outbound";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
 import { putChatChannelMapping } from "../integrations/chat-sdk/router";
@@ -326,6 +329,9 @@ test("Feishu DMs, group mentions, bot filtering, channel routing, files, IDs, an
         Object.assign(restartEvents, {
           botIdentity: { openId: "ou_bot" },
           rawClient: {
+            httpInstance: {
+              request: async () => ({ data: Buffer.from("ok") }),
+            },
             im: {
               v1: {
                 message: {
@@ -379,6 +385,11 @@ test("stopChatSdk during an in-flight Lark connect aborts handshake and cleans u
       larkChannelFactory: () =>
         Object.assign(events, {
           botIdentity: { openId: "ou_bot" },
+          rawClient: {
+            httpInstance: {
+              request: async () => ({ data: Buffer.from("ok") }),
+            },
+          },
           rawWsClient: {
             close: (opts?: { force?: boolean }) => {
               if (opts?.force) forceClosed++;
@@ -429,5 +440,71 @@ test("stopChatSdk during an in-flight Lark connect aborts handshake and cleans u
     setChatSdkTestHooks({});
     restore();
     closeDb();
+  }
+});
+
+test("Lark card-image SSRF guard fails closed and installs once on the real @larksuite/channel", async () => {
+  const restore = snapshotChatSdkEnv();
+  const events = new EventEmitter();
+  let safetyDisposed = 0;
+  initDb(":memory:");
+  try {
+    setChatSdkTestHooks({
+      larkChannelFactory: () =>
+        Object.assign(events, {
+          botIdentity: { openId: "ou_bot" },
+          rawClient: {},
+          safety: {
+            dispose: () => {
+              safetyDisposed++;
+            },
+          },
+          connect: async () => {},
+          disconnect: async () => {},
+        }) as unknown as ReturnType<NonNullable<LarkAdapterConfig["channelFactory"]>>,
+    });
+    process.env.CHAT_SDK_ENABLED = "true";
+    process.env.CHAT_SDK_ADAPTERS = JSON.stringify({ lark: credentials });
+    await startChatSdk();
+    await stopChatRelayWatcher();
+
+    expect(getChatInstance("lark")).toBeUndefined();
+    expect(safetyDisposed).toBe(1);
+    expect((await getChatSdkStatus()).adapters.find((a) => a.name === "lark")).toMatchObject({
+      connected: false,
+      health: "error",
+      error: expect.stringContaining("rawClient.httpInstance.request"),
+    });
+  } finally {
+    await stopChatSdk();
+    setChatSdkTestHooks({});
+    restore();
+    closeDb();
+  }
+
+  // Verify against the real @larksuite/channel package (not the hook factory).
+  const realChannel = createLarkChannel({
+    appId: credentials.appId,
+    appSecret: credentials.appSecret,
+    domain: "https://open.feishu.cn",
+    transport: "websocket",
+  });
+  const infoLogs: string[] = [];
+  const spyLogger: Logger = {
+    child: () => spyLogger,
+    debug: () => {},
+    info: (message: string) => {
+      infoLogs.push(message);
+    },
+    warn: () => {},
+    error: () => {},
+  };
+  try {
+    installLarkCardImageGuard(realChannel, spyLogger);
+    installLarkCardImageGuard(realChannel, spyLogger);
+    expect(infoLogs).toEqual(["Installed Feishu / Lark card-image SSRF guard"]);
+  } finally {
+    const safety = Reflect.get(realChannel, "safety") as { dispose?: () => void } | undefined;
+    safety?.dispose?.();
   }
 });

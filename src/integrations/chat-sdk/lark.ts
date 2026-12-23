@@ -115,15 +115,23 @@ function readChannelInternals(channel: LarkChannelInstance): ChannelInternals {
   };
 }
 
+const guardedHttpInstances = new WeakSet<object>();
+
 /**
  * Prevent axios from routing external card image downloads through `HTTPS_PROXY`
  * (which replaces `makePinnedAgent`'s DNS-pinned socket and bypasses SSRF pinning).
  * Calls to official Feishu / Lark API origins keep normal proxy handling.
+ * Fails closed when `@larksuite/channel` does not expose `rawClient.httpInstance.request`.
  */
-function guardCardImageHttpRequests(channel: ChannelInternals): void {
+function guardCardImageHttpRequests(channel: ChannelInternals, logger: Logger): void {
   const httpInstance = channel.rawClient?.httpInstance;
   const originalRequest = httpInstance?.request;
-  if (!httpInstance || typeof originalRequest !== "function") return;
+  if (!httpInstance || typeof originalRequest !== "function") {
+    throw new Error(
+      "Feishu / Lark channel is missing rawClient.httpInstance.request; refusing to start without card-image SSRF guard",
+    );
+  }
+  if (guardedHttpInstances.has(httpInstance)) return;
   httpInstance.request = (opts: Record<string, unknown>) => {
     const rawUrl = typeof opts?.url === "string" ? opts.url : undefined;
     if (rawUrl) {
@@ -138,6 +146,12 @@ function guardCardImageHttpRequests(channel: ChannelInternals): void {
     }
     return originalRequest.call(httpInstance, opts);
   };
+  guardedHttpInstances.add(httpInstance);
+  logger.info("Installed Feishu / Lark card-image SSRF guard");
+}
+
+export function installLarkCardImageGuard(channel: LarkChannelInstance, logger: Logger): void {
+  guardCardImageHttpRequests(readChannelInternals(channel), logger);
 }
 
 export interface SwarmLarkAdapterOptions {
@@ -177,7 +191,7 @@ export async function createSwarmLarkAdapter(options: SwarmLarkAdapterOptions): 
     });
     const internals = readChannelInternals(channel);
     activeChannel = internals;
-    guardCardImageHttpRequests(internals);
+    guardCardImageHttpRequests(internals, options.logger);
     internals.on?.("reconnecting", () => {
       options.logger.warn("Feishu / Lark WebSocket disconnected, reconnecting");
       options.onConnectionChange?.(false, "Feishu / Lark WebSocket disconnected, reconnecting");
