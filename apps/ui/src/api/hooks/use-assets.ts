@@ -8,6 +8,7 @@ const ASSET_QUERY_KEYS: Record<ExtensionAssetKind, string[]> = {
   schedule: ["scheduled-tasks", "scheduled-task"],
   workflow: ["workflows", "workflow"],
   skill: ["skills", "skill", "agent-skills"],
+  page: ["pages", "page", "page-meta"],
   app: ["apps", "app"],
 };
 

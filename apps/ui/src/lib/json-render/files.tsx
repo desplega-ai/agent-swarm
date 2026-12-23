@@ -45,7 +45,7 @@ export type FileProps = InferComponentProps<typeof swarmCatalog, "File">;
 type Drive = Omit<DrivePath, "path">;
 
 /** A bound path can be anything at runtime: only an absolute path without `..` loads. */
-function usablePath(path: unknown): path is string {
+export function usablePath(path: unknown): path is string {
   return typeof path === "string" && path.startsWith("/") && !path.split("/").includes("..");
 }
 

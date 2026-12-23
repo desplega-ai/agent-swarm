@@ -58,7 +58,7 @@ export interface ProfileCheckOptions {
 }
 
 /**
- * Whether a runtime-token agent's config read includes secret repo rows: only
+ * Whether the config read of an agent on a worker or runtime token includes secret repo rows: only
  * with `config.read.secrets`. Other callers always get them. A probe that every
  * poll and routing pass runs, so it is not audited (`decide`, not `can`).
  */

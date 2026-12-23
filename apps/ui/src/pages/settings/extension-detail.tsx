@@ -438,6 +438,7 @@ const ASSET_KIND_ORDER: ExtensionLiveAssetKind[] = [
   "workflow",
   "skill",
   "agent-profile",
+  "page",
   "app",
 ];
 const ASSET_KIND_HEADING: Record<ExtensionLiveAssetKind, string> = {
@@ -446,6 +447,7 @@ const ASSET_KIND_HEADING: Record<ExtensionLiveAssetKind, string> = {
   workflow: "Workflows",
   skill: "Skills",
   "agent-profile": "Agent profiles",
+  page: "Pages",
   app: "Apps",
 };
 
@@ -937,9 +939,9 @@ export function ExtensionDetail({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {extension.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Removes the extension. The scripts, schedules, workflows, and skills it installed are
-              deleted, except ones edited since install, which are kept and detached. You can
-              reinstall it from the catalog.
+              Removes the extension and everything it installed. Items edited since install, and
+              apps or pages that hold data, are kept and detached. You can reinstall it from the
+              catalog.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

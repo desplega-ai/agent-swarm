@@ -31,7 +31,8 @@ export function parseManifestText(filename: string, text: string): ExtensionMani
 
 /**
  * Every single-file bundle path the manifest points at: hooks, scripts, workflow files, the
- * task prompts of agent-task schedules and app files. Two schedules may share one prompt file.
+ * task prompts of agent-task schedules, app files and page files. Two schedules may share one
+ * prompt file.
  */
 export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
   const prompts = (manifest.assets.schedules ?? []).flatMap((schedule) =>
@@ -43,6 +44,7 @@ export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
     ...(manifest.assets.workflows ?? []).map((workflow) => workflow.file),
     ...new Set([...prompts, ...(manifest.setup?.task === undefined ? [] : [manifest.setup.task])]),
     ...(manifest.assets.apps ?? []).map((app) => app.file),
+    ...(manifest.assets.pages ?? []).map((page) => page.file),
   ];
 }
 

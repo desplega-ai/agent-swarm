@@ -19,6 +19,13 @@ const RESERVED_FAMILIES = new Map([
   ],
   ["heartbeat-checklist", "namespace is reserved for heartbeat checklist receipts"],
   ["worker", "namespace is reserved for worker nudges"],
+  // Credential kind of each agent's last registration (src/be/worker-credentials.ts). Only the
+  // API writes it, because an operator changes the shared key on what it says. Generic KV reads
+  // are refused too, but the kind is no secret: `db-query` and the runtime metadata can show it.
+  [
+    "worker-credential",
+    "namespace is reserved for worker credentials; run agent-swarm worker-token status",
+  ],
   // Versions whose Lead task exists (src/extensions/repair-task.ts).
   ["extension-upgrade-task", "namespace is reserved for extension upgrade and repair tasks"],
   // Durable dedupe for SLACK_BLOCK_EXTERNAL_CHANNELS alerts (src/slack/external-channel.ts).
@@ -74,6 +81,7 @@ const RESERVED_FAMILIES = new Map([
  */
 const PRIVATE_FAMILIES = new Set([
   "session-labels",
+  "worker-credential",
   "slack-thread-buffer",
   "slack-feedback",
   // A recorded tool result can hold what only its caller may read.

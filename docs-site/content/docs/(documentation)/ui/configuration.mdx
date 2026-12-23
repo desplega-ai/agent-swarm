@@ -313,9 +313,10 @@ With the third setup, the container trades the shared key for its own worker tok
 
 1. Upgrade the API first, then the worker images, to a release that has this setting. Codex OAuth workers need image v2.15.0 or later.
 2. Set `WORKER_TOKEN_EXCHANGE=true` for one worker that is not the Lead, and start it again. In Docker Compose, edit that line in the worker's service. In Helm, set `pools.<name>.workerTokenExchange: true`.
-3. Check the worker. Its log shows `Got a worker token for agent <id>`. Give it a task and wait for the result.
+3. Check the worker. Its log shows `Got a worker token for agent <id>`, and `agent-swarm worker-token status` shows `worker token` for it. Give it a task and wait for the result.
 4. Turn the setting on for the other workers, and for the Lead last. The Lead container needs `AGENT_ROLE=lead`. In Docker Compose, set `WORKER_TOKEN_EXCHANGE=true` in `.env`. In Helm, set `poolDefaults.workerTokenExchange: true`.
-5. Change the shared key on the API and in the deployment, then start every container again. Old logs, notes and files on the volumes can still hold the previous key.
+5. Run [`agent-swarm worker-token status`](/docs/reference/cli#check-which-credential-each-worker-uses). When no worker uses the shared key, except those that you keep on it, continue.
+6. Change the shared key on the API and in the deployment, then start every container again. Old logs, notes and files on the volumes can still hold the previous key.
 
 Each container needs its own fixed `AGENT_ID`. Docker Compose files from this project and the Helm chart set it. Two containers with one `AGENT_ID` replace each other's token.
 
@@ -354,9 +355,10 @@ A saved global value overrides the deployment environment after the automatic re
 Use this when workers must not change shared automation: for example, when a release pipeline registers the workflows and workers only run assigned tasks.
 
 1. Give each worker its own token. See [Move workers to their own token](#move-workers-to-their-own-token).
-2. Change the shared swarm key, or remove it from the workers. Keep it for trusted server-side code only.
-3. Turn on **Restrict worker writes** in **Settings → Configuration → Security**, as a user with admin access. Or set `RESTRICT_WORKER_WRITES=true` in the API server environment.
-4. Check it: ask a worker to create a schedule. The tool answers that the change needs a lead, and tells the worker to send the lead the exact call.
+2. Remove the shared swarm key from the workers. Keep it for trusted server-side code only.
+3. Restart the workers, then run `agent-swarm worker-token status`. A worker that still uses the old shared key goes offline when that key changes. You can change it when the last line says `0 agents use the shared key.` and each `unknown` agent is one that you know is not running.
+4. Turn on **Restrict worker writes** in **Settings → Configuration → Security**, as a user with admin access. Or set `RESTRICT_WORKER_WRITES=true` in the API server environment.
+5. Check it: ask a worker to create a schedule. The tool answers that the change needs a lead, and tells the worker to send the lead the exact call.
 
 The restriction applies to a worker that authenticates with its own token. A worker that holds the shared swarm key and sends no agent id is the operator, and passes every check. Step 2 is what makes the restriction hold.
 

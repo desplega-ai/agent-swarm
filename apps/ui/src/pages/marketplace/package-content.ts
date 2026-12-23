@@ -51,7 +51,7 @@ export interface PackageHook {
 }
 
 export type PackageItem = { name: string; description: string } & (
-  | { kind: "script" | "app" | "agent profile"; file: string; source: string }
+  | { kind: "script" | "page" | "app" | "agent profile"; file: string; source: string }
   | {
       kind: "schedule";
       cron?: string;
@@ -70,6 +70,7 @@ export type PackageItemKind = PackageItem["kind"];
 type ManifestAssets = ExtensionManifest["assets"] & {
   agentProfiles?: { name: string; dir: string }[];
   apps?: { file: string }[];
+  pages?: { name: string; title: string; file: string; description?: string }[];
 };
 
 type ScheduleAsset = NonNullable<ExtensionManifest["assets"]["schedules"]>[number] & {
@@ -203,6 +204,15 @@ export function packageItems({ manifest, files }: ExtensionContent): PackageItem
         source,
       };
     }),
+    ...(assets.pages ?? []).map(
+      ({ name, title, file, description }): PackageItem => ({
+        kind: "page",
+        name,
+        description: description ?? title,
+        file,
+        source: files[file] ?? "",
+      }),
+    ),
     ...(assets.apps ?? []).map(({ file }): PackageItem => {
       const source = files[file] ?? "";
       const app = (parsed(source).app ?? {}) as Record<string, unknown>;

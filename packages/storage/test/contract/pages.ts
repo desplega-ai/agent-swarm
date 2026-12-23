@@ -352,6 +352,29 @@ export function pagesContract(engine: ContractEngine): void {
       expect(kv).toBeNull();
     });
 
+    test("pages: owner change, and a favorite of this page only", async () => {
+      await addAgent("ag");
+      await addAgent("other");
+      await repo.insertPage(pageRow("p1"));
+      await repo.insertPage(pageRow("p2"));
+      await repo.setPageOwner("p1", "other");
+      expect((await repo.findPage("p1"))?.agentId).toBe("other");
+      expect((await repo.findPage("p2"))?.agentId).toBe("ag");
+
+      expect(await repo.pageIsFavorite("p1")).toBe(false);
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES (${"u1"}, ${"u1"})`);
+      // A favorite of another item type with the same ID is not a favorite of the page.
+      await storage.executor.run(sql`
+        INSERT INTO user_favorites (id, "favoriteScope", "userId", "itemType", "itemId", "createdAt")
+        VALUES (${"f1"}, ${"user:u1"}, ${"u1"}, 'app', ${"p1"}, ${T0})`);
+      expect(await repo.pageIsFavorite("p1")).toBe(false);
+      await storage.executor.run(sql`
+        INSERT INTO user_favorites (id, "favoriteScope", "userId", "itemType", "itemId", "createdAt")
+        VALUES (${"f2"}, ${"user:u1"}, ${"u1"}, 'page', ${"p1"}, ${T0})`);
+      expect(await repo.pageIsFavorite("p1")).toBe(true);
+      expect(await repo.pageIsFavorite("p2")).toBe(false);
+    });
+
     test("metrics and metric and app versions", async () => {
       await addAgent("ag");
       const m = await repo.insertMetric({

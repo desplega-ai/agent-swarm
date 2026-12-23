@@ -1877,6 +1877,49 @@ function pageFrameBridgeIssues(
 
 /** `PageFrame.pageId` literal: a page id as the `/pages/:id` route takes it (no slugs). */
 const PAGE_FRAME_ID = /^[a-f0-9]{32}$/i;
+/** `PageFrame.html`: every read of the app carries it. */
+const PAGE_FRAME_HTML_MAX_BYTES = 512 * 1024;
+
+/**
+ * What a PageFrame shows: a page id or its own `html`, never both. `html` must
+ * be a literal: a binding would run row or route data as page code, with the
+ * viewer's actions. `files` is a literal list too, but an entry may be bound:
+ * the viewer's own agent-fs access decides what a path gives, and the viewer
+ * allows each path once per app (`file-consent.tsx` in the dashboard).
+ */
+function pageFrameSourceIssues(
+  props: Record<string, unknown>,
+  elementPath: string,
+): AppValidationIssue[] {
+  const issues: AppValidationIssue[] = [];
+  const propsPath = `${elementPath}.props`;
+  const { pageId, html, files } = props;
+  if (typeof pageId === "string" && pageId !== "" && !PAGE_FRAME_ID.test(pageId)) {
+    issues.push(issue(`${propsPath}.pageId`, "must be a page id (32 hex characters)"));
+  }
+  if ((pageId === undefined) === (html === undefined)) {
+    issues.push(issue(propsPath, "set exactly one of pageId and html"));
+  }
+  if (html !== undefined) {
+    if (typeof html !== "string" || html.trim() === "") {
+      issues.push(issue(`${propsPath}.html`, "must be a literal, non-empty HTML string"));
+    } else if (Buffer.byteLength(html) > PAGE_FRAME_HTML_MAX_BYTES) {
+      issues.push(issue(`${propsPath}.html`, "must be at most 512 KiB"));
+    }
+  }
+  if (isPlainObject(files)) {
+    issues.push(issue(`${propsPath}.files`, "must be a literal array; an entry may be bound"));
+  } else if (Array.isArray(files)) {
+    for (const [index, path] of files.entries()) {
+      if (typeof path === "string" && !isAgentFsPath(path)) {
+        issues.push(
+          issue(`${propsPath}.files.${index}`, 'must be an absolute agent-fs path without ".."'),
+        );
+      }
+    }
+  }
+  return issues;
+}
 
 function isAgentFsPath(value: string): boolean {
   return value.startsWith("/") && !value.split("/").includes("..");
@@ -2131,15 +2174,8 @@ export function validatePage(
       if (type === "File" || type === "Files") {
         issues.push(...agentFsPropIssues(type, rawElement.props, elementPath));
       }
-      if (
-        type === "PageFrame" &&
-        typeof rawElement.props.pageId === "string" &&
-        rawElement.props.pageId !== "" &&
-        !PAGE_FRAME_ID.test(rawElement.props.pageId)
-      ) {
-        issues.push(issue(`${elementPath}.props.pageId`, "must be a page id (32 hex characters)"));
-      }
       if (type === "PageFrame") {
+        issues.push(...pageFrameSourceIssues(rawElement.props, elementPath));
         issues.push(
           ...pageFrameBridgeIssues(definition, rawElement, elementPath, options?.elementMode),
         );

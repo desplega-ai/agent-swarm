@@ -155,6 +155,12 @@ export const knowledgePages: Scenario = {
           (response.headers.get("content-security-policy") ?? "").includes("frame-ancestors"),
         "page security headers",
       );
+      // `appContext.fileUrl` gives a page an object URL on storage without presigned URLs.
+      expect(
+        /img-src [^;]*blob:/.test(response.headers.get("content-security-policy") ?? "") &&
+          /media-src [^;]*blob:/.test(response.headers.get("content-security-policy") ?? ""),
+        "a page may show an image or a video from an object URL",
+      );
       response = await ctx.api("GET", `/p/${pub.id}?print=1`, { apiKey: null });
       expect(response.text.includes("window.print"), "?print=1 appends the self-print snippet");
       response = await ctx.api("GET", `/p/${pub.id}?__swarm-feedback=1`, { apiKey: null });

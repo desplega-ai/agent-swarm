@@ -4798,7 +4798,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                     q?: string;
                     limit?: number;
                     fields?: "full" | "slim";
@@ -4827,8 +4828,18 @@ export interface paths {
                                 /** @enum {string} */
                                 claudeTransport?: "cli" | "sdk";
                                 onDemand?: boolean;
+                                workerCredential?: components["schemas"]["WorkerCredential"];
                             })[];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -5616,7 +5627,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                 };
                 header?: never;
                 path: {
@@ -5643,7 +5655,17 @@ export interface paths {
                             /** @enum {string} */
                             claudeTransport?: "cli" | "sdk";
                             onDemand?: boolean;
+                            workerCredential?: components["schemas"]["WorkerCredential"];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Agent not found */
@@ -6357,7 +6379,7 @@ export interface paths {
         put?: never;
         /**
          * Detach an asset from its extension
-         * @description Takes a script, schedule, workflow or skill out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
+         * @description Takes a script, schedule, workflow, skill, app or page out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. An agent that detaches a page becomes its owner, also when a person detached it before. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
          */
         post: operations["assets_detach_from_extension"];
         delete?: never;
@@ -20384,6 +20406,7 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 favorite: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 api_url: string;
                                 app_url: string;
                             }[];
@@ -20611,6 +20634,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Payload too large */
                 413: {
                     headers: {
@@ -20644,6 +20676,15 @@ export interface paths {
                 };
                 /** @description Page not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -20709,6 +20750,7 @@ export interface paths {
                             createdAt: string;
                             updatedAt: string;
                             favorite: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                             api_url: string;
                             app_url: string;
                         };
@@ -31493,6 +31535,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description A user with this email already exists (user_exists) */
                 409: {
                     headers: {
@@ -31656,7 +31707,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31739,6 +31790,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -31797,6 +31857,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent tokens cannot do this */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -32008,7 +32077,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32122,7 +32191,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32214,6 +32283,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description User or token not found */
                 404: {
                     headers: {
@@ -32291,7 +32369,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32481,7 +32559,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Not allowed to manage roles, or assigning an operator-only role with a user token */
+                /** @description Agent token, not allowed to manage roles, or assigning an operator-only role with a user token */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32732,7 +32810,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33004,7 +33082,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33079,6 +33157,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent tokens cannot do this */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -36042,6 +36129,13 @@ export interface components {
                 }[];
             }[];
         };
+        /** @description Credential the agent's worker registered with. Only with `include=credential`. */
+        WorkerCredential: {
+            /** @enum {string} */
+            kind: "shared_key" | "worker_token" | "runtime_token" | "unknown";
+            /** Format: date-time */
+            registeredAt: string | null;
+        };
         AssetSummary: {
             /** @enum {string} */
             entityType: "task" | "workflow" | "schedule" | "page" | "app" | "script" | "file";
@@ -36294,6 +36388,17 @@ export interface components {
                     /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
+                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust. */
+                pages?: {
+                    /** @description The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`. */
+                    name: string;
+                    title: string;
+                    /** @description Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`). */
+                    file: string;
+                    description?: string;
+                    /** @description Theme preset ID. Leave it out to follow the theme of the viewer. */
+                    theme?: string;
+                }[];
             };
             /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
             setup?: {
@@ -36541,7 +36646,7 @@ export interface components {
             };
         };
         ExtensionListingAsset: {
-            /** @description Asset kind (script, schedule, workflow, skill, agent-profile, app, hooks). Open string for forward compatibility. */
+            /** @description Asset kind (script, schedule, workflow, skill, agent-profile, app, page, hooks). Open string for forward compatibility. */
             kind: string;
             name: string;
             description: string;
@@ -36670,6 +36775,17 @@ export interface components {
                     /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
+                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust. */
+                pages?: {
+                    /** @description The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`. */
+                    name: string;
+                    title: string;
+                    /** @description Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`). */
+                    file: string;
+                    description?: string;
+                    /** @description Theme preset ID. Leave it out to follow the theme of the viewer. */
+                    theme?: string;
+                }[];
             };
             /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
             setup?: {
@@ -36693,7 +36809,7 @@ export interface components {
         };
         ExtensionLiveAsset: {
             /** @enum {string} */
-            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
             id: string;
             /** @description The live name */
             name: string;
@@ -37048,6 +37164,7 @@ export interface components {
             createdAt: string;
             updatedAt: string;
             favorite?: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         PageVersion: {
             id: string;
@@ -38286,7 +38403,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                 id: string;
             };
             cookie?: never;
@@ -38301,7 +38418,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                        kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                         id: string;
                         name: string;
                         detached: boolean;
@@ -38374,27 +38491,27 @@ export interface operations {
                         assets: {
                             created: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             updated: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             skipped: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                         } | null;
@@ -38704,7 +38821,7 @@ export interface operations {
                         files: {
                             [key: string]: string;
                         };
-                        /** @description The live scripts, schedules, workflows and skills that the extension tracks, by kind and name. An asset that no longer exists is left out. */
+                        /** @description The live scripts, schedules, workflows, skills, agent profiles, pages and apps that the extension tracks, by kind and name. An asset that no longer exists is left out. */
                         assets: components["schemas"]["ExtensionLiveAsset"][];
                         setup: components["schemas"]["ExtensionSetup"] & unknown;
                         /** @description What the active and a staged version use and are granted */
@@ -38762,12 +38879,12 @@ export interface operations {
                         assets: {
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                         };

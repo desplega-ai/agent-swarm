@@ -2,7 +2,7 @@
  * Asset ownership. The owner of a live asset is the extension whose tracking row
  * (`extension_assets`) matches the asset's kind, ID and live name. A renamed asset has no
  * owner. The managed lock (src/be/resources/gates.ts), the import seeders and `managedBy` on
- * the API responses of scripts, schedules, workflows and skills all read this match.
+ * the API responses of scripts, schedules, workflows, skills, apps and pages all read this match.
  */
 import type { ExtensionAssetKind } from "@desplega/extensions/specs";
 import type { ExtensionAssetOwnerRow } from "@desplega/storage";

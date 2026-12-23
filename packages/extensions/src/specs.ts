@@ -1,4 +1,4 @@
-import type { AgentProfilePayload } from "./schemas";
+import type { AgentProfilePayload, ExtensionPageContentType } from "./schemas";
 import type { ParsedSkill } from "./skill-parser";
 
 export type ExtensionAssetKind =
@@ -7,7 +7,19 @@ export type ExtensionAssetKind =
   | "workflow"
   | "skill"
   | "agent-profile"
-  | "app";
+  | "app"
+  | "page";
+
+/** Every page field the install writes. `name` is the slug of the page. */
+export type PageSpec = {
+  name: string;
+  title: string;
+  description: string | null;
+  contentType: ExtensionPageContentType;
+  body: string;
+  /** A theme preset ID, or null to follow the theme of the viewer. */
+  theme: string | null;
+};
 
 /**
  * Every app field the install writes. `definition` is the parsed definition with each script

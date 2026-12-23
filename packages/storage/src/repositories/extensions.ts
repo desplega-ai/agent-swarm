@@ -167,7 +167,7 @@ export type ExtensionAssetState = (typeof EXTENSION_ASSET_STATES)[number];
 export type ExtensionAssetRow = {
   id: string;
   extensionId: string;
-  kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app";
+  kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
   assetId: string;
   name: string;
   seededHash: string;

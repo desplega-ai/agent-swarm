@@ -90,7 +90,7 @@ import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { canMutateTaskNamespace } from "./assets";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
 import { createListTotalCache } from "./list-total-cache";
-import { agentFirstPrincipal, authUserId, requireAuthKind } from "./request-principal";
+import { agentFirstPrincipal, authUserId, requireWorkerTokenManager } from "./request-principal";
 import { route } from "./route-def";
 import {
   deniesNonOwnerTaskWrite,
@@ -414,24 +414,8 @@ async function ensureAgentTokenManager(
   res: ServerResponse,
   agentId: string,
 ): Promise<boolean> {
-  const auth = requireAuthKind(
-    req,
-    res,
-    ["operator", "user"],
-    "Worker tokens require operator or user credentials",
-  );
+  const auth = await requireWorkerTokenManager(req, res, { kind: "agent", agentId });
   if (!auth) return false;
-  const header = req.headers["x-agent-id"];
-  const decision = can({
-    principal: await agentFirstPrincipal(req, Array.isArray(header) ? header[0] : header),
-    verb: "agent.token.manage",
-    resource: { kind: "agent", agentId },
-    source: "http",
-  });
-  if (!decision.allow) {
-    jsonError(res, decision.reason, 403);
-    return false;
-  }
   // A worker token carries the target agent's privileges and reads that
   // agent's resolved config, global secrets included. A user without a
   // grant-all role must already hold both, and may not manage the token of an

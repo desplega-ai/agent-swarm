@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import {
   countAllPages,
   countPagesByAgent,
   createPage,
-  deletePage,
   getLatestPageBySlug,
   getLeadAgent,
   getPage,
@@ -15,11 +15,11 @@ import {
   getPageVersions,
   listAllPages,
   listPagesByAgent,
-  updatePage,
   withFavoriteFlags,
 } from "../be/db";
 import { getPageEditCounter } from "../be/db/page-versions";
-import { snapshotPage } from "../pages/version";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
+import { deletePageFor, pageAsset, updatePageFor } from "../be/resources/pages";
 import { resolveTemplate } from "../prompts/resolver";
 import { authorizeHttpAssetKeyWrite, resolveDashboardUser } from "./asset-key-write";
 // Side-effect import: registers `task.page.feedback`.
@@ -50,6 +50,8 @@ import {
   enforceContentLengthCap,
   isOriginAllowedForCredentials,
   jsonError,
+  MANAGED_ASSET_CONFLICT,
+  respondResourceError,
 } from "./utils";
 
 /**
@@ -315,6 +317,7 @@ const updatePageRoute = route({
     },
     400: { description: "Unknown theme or invalid themeTokens" },
     404: { description: "Page not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
     413: { description: "Payload too large" },
   },
   rbac: {
@@ -392,6 +395,7 @@ const deletePageRoute = route({
   responses: {
     204: { description: "Page deleted" },
     404: { description: "Page not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
   rbac: { permission: "page.delete.any" },
 });
@@ -583,6 +587,20 @@ function withShareUrls<T extends { id: string; slug: string }>(
   };
 }
 
+/** Why an agent gets no access to a page of another owner. */
+async function notOwnerMessage(page: Pick<Page, "id" | "slug" | "agentId">): Promise<string> {
+  if (!claimsExtensionActor(page.agentId)) return "Page belongs to another agent";
+  return (await oneWithManagedBy("page", pageAsset(page))).managedBy
+    ? "Page belongs to an extension. A lead or the agent that installed the extension can take it over with extension-asset-detach (kind page), unless it already has a page with this slug"
+    : "Page belongs to an extension that no longer manages it, so an agent cannot take it over. A person can edit or delete it";
+}
+
+/** Decorate a page row with share-URL pointers and the extension that owns it, if any. */
+async function pageResponse<T extends { id: string; slug: string }>(page: T) {
+  const { managedBy } = await oneWithManagedBy("page", pageAsset(page));
+  return withShareUrls({ ...page, ...(managedBy ? { managedBy } : {}) });
+}
+
 /**
  * Viewer and page-supplied text sits inside a `<page_feedback>` block in the
  * task prompt. Defuse any tag of that name so the text cannot close the block
@@ -746,7 +764,7 @@ export async function handlePages(
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
-    resolvePageRoute.respond(res, 200, withShareUrls(decorated ?? page));
+    resolvePageRoute.respond(res, 200, await pageResponse(decorated ?? page));
     return true;
   }
 
@@ -785,8 +803,9 @@ export async function handlePages(
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const decoratedPages = await withFavoriteFlags(pages, { favoriteScope, itemType: "page" });
+    const owned = await withManagedBy("page", decoratedPages.map(pageAsset));
     listPagesRoute.respond(res, 200, {
-      pages: decoratedPages.map(withShareUrls),
+      pages: owned.map(({ name: _name, ...page }) => withShareUrls(page)),
       // Filter-aware total (real row count, not the current page's length) so
       // the UI pager reflects all pages, not just what this request returned.
       total,
@@ -808,7 +827,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const version = await getPageVersion(parsed.params.id, parsed.params.version);
@@ -832,7 +851,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const versions = await getPageVersions(parsed.params.id);
@@ -860,7 +879,7 @@ export async function handlePages(
     } = full;
     // Same object-level rule as GET /api/pages/:id.
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
@@ -868,7 +887,7 @@ export async function handlePages(
     getPageMetaRoute.respond(
       res,
       200,
-      withShareUrls({ ...page, favorite: decorated?.favorite ?? false }),
+      await pageResponse({ ...page, favorite: decorated?.favorite ?? false }),
     );
     return true;
   }
@@ -886,18 +905,19 @@ export async function handlePages(
     // its own pages. Operator/dashboard callers (no X-Agent-ID) keep full
     // access, matching the convention in src/http/tasks.ts.
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
-    const body = withShareUrls(decorated ?? page);
-    if (getRequestAuth(req)?.kind === "guest") delete body.passwordHash;
+    const body = await pageResponse(decorated ?? page);
+    // A page session runs the page's own code, which must not read the hash.
+    if (getRequestAuth(req)?.page) delete body.passwordHash;
     getPageRoute.respond(res, 200, body);
     return true;
   }
 
-  // PUT /api/pages/:id — update an existing page. Snapshot BEFORE update.
+  // PUT /api/pages/:id — update an existing page (`updatePageFor` snapshots it first).
   if (updatePageRoute.match(req.method, pathSegments)) {
     if (enforceContentLengthCap(req, res, MAX_PAGE_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await updatePageRoute.parse(req, res, pathSegments, queryParams);
@@ -911,7 +931,7 @@ export async function handlePages(
     }
 
     if (myAgentId && existing.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, await notOwnerMessage(existing), 403);
       return true;
     }
 
@@ -930,13 +950,6 @@ export async function handlePages(
       passwordHashUpdate = await Bun.password.hash(parsed.body.password, "bcrypt");
     }
 
-    // Snapshot first — failure must NOT block the update (mirrors workflows.ts).
-    try {
-      await snapshotPage(parsed.params.id, myAgentId);
-    } catch {
-      // intentional empty
-    }
-
     let key: string | undefined;
     if (parsed.body.key !== undefined) {
       try {
@@ -950,19 +963,29 @@ export async function handlePages(
       }
     }
 
-    const updated = await updatePage(parsed.params.id, {
-      key,
-      title: parsed.body.title,
-      description: parsed.body.description ?? undefined,
-      contentType: parsed.body.contentType,
-      authMode: parsed.body.authMode,
-      passwordHash: passwordHashUpdate,
-      body: parsed.body.body,
-      needsCredentials: parsed.body.needsCredentials ?? undefined,
-      theme: themeFields.theme,
-      themeTokens: themeFields.themeTokens,
-      designVersion: parsed.body.designVersion,
-    });
+    let updated: Page | null;
+    try {
+      updated = await updatePageFor(
+        existing,
+        {
+          key,
+          title: parsed.body.title,
+          description: parsed.body.description ?? undefined,
+          contentType: parsed.body.contentType,
+          authMode: parsed.body.authMode,
+          passwordHash: passwordHashUpdate,
+          body: parsed.body.body,
+          needsCredentials: parsed.body.needsCredentials ?? undefined,
+          theme: themeFields.theme,
+          themeTokens: themeFields.themeTokens,
+          designVersion: parsed.body.designVersion,
+        },
+        myAgentId,
+      );
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
+    }
     if (!updated) {
       res.writeHead(404);
       res.end();
@@ -989,10 +1012,16 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && existing.agentId !== myAgentId) {
-      jsonError(res, "Page belongs to another agent", 403);
+      jsonError(res, await notOwnerMessage(existing), 403);
       return true;
     }
-    const ok = await deletePage(parsed.params.id);
+    let ok: boolean;
+    try {
+      ok = await deletePageFor(existing);
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
+    }
     if (!ok) {
       res.writeHead(404);
       res.end();
@@ -1150,8 +1179,3 @@ export async function handlePages(
 
   return false;
 }
-
-// `snapshotPage` is re-exported so step-3's PUT route handler can call it
-// before invoking `updatePage`. Mirrors how src/http/workflows.ts re-uses
-// `snapshotWorkflow` from `src/workflows/version.ts`.
-export { snapshotPage };
