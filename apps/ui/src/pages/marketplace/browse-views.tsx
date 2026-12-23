@@ -1,5 +1,5 @@
 import { ChevronRight, ShieldCheck } from "lucide-react";
-import { lazy, type ReactElement, Suspense, useEffect, useState } from "react";
+import { lazy, type ReactElement, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -186,12 +186,33 @@ const ExamplePreview = lazy(() =>
   ),
 );
 
-/** Shows the example flow on hover, or the cover of an extension that has no example. */
+/**
+ * Shows the example flow on hover, or the cover of an extension that has no example. A click ends
+ * the hover: without this, the preview can open over the install dialog that the click opened.
+ */
 function PreviewCard({ pkg, children }: { pkg: MarketplacePackage; children: ReactElement }) {
   const { example } = pkg;
+  const [open, setOpen] = useState(false);
+  const clicked = useRef(false);
   return (
-    <HoverCard openDelay={350} closeDelay={60}>
-      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
+    <HoverCard
+      open={open}
+      onOpenChange={(next) => setOpen(next && !clicked.current)}
+      openDelay={350}
+      closeDelay={60}
+    >
+      <HoverCardTrigger
+        asChild
+        onPointerEnter={() => {
+          clicked.current = false;
+        }}
+        onClick={() => {
+          clicked.current = true;
+          setOpen(false);
+        }}
+      >
+        {children}
+      </HoverCardTrigger>
       <HoverCardContent
         side="top"
         align="start"
