@@ -773,7 +773,7 @@ jobs:
   # consecutive scenario orders, cut by the committed past run times of its engine
   # (scripts/e2e/shard-timings.json, assignShards in scripts/e2e/shard.ts).
   e2e-contract-shard:
-    name: E2E Contract (shard ${{ matrix.shard }}/6)
+    name: E2E Contract (runner ${{ matrix.runner }}/6)
     needs: detect-changes
     # PRs skip the suite when they touch nothing it loads. merge_group (and any
     # other event) always runs it.
@@ -787,54 +787,55 @@ jobs:
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
+    # 24 shards, 4 side by side per runner: one shard alone leaves 70% of the 4 vCPUs idle.
+    # Runner r takes shards r, r+6, r+12 and r+18, which mixes scenarios that wait and that work.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        runner: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres
-        run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side: about 10 s each. Postgres is a step, not a `services:` block: it retries
+      # the Docker Hub pull (403 bursts) and falls back to the Google mirror.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18 & postgres=$!
+          bash scripts/ci-bun-install.sh
+          wait "$postgres"
 
-      # Static checks run once, on the first shard.
+      # Static checks run once, on the first runner.
       - name: Check E2E boundary
-        if: matrix.shard == 1
+        if: matrix.runner == 1
         run: bash scripts/check-e2e-boundary.sh
 
       - name: Type check E2E runner
-        if: matrix.shard == 1
+        if: matrix.runner == 1
         run: bun run e2e:tsc
 
       # No --strict here: a band alone covers part of the surface. The merge job gates the union.
       # --coverage writes one lcov per API process (PRs for the changed-lines comment, the merge
       # queue for the coverage-on-main trend in the tracker); a coverage problem never fails it.
-      - name: Run E2E contract shard
-        run: bun run e2e --shard ${{ matrix.shard }}/6 --coverage --json e2e-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
+      - name: Run E2E contract shards
+        run: bash scripts/e2e/run-shards.sh 24 "$(seq -s ' ' ${{ matrix.runner }} 6 24)" e2e-shard --coverage
 
       - name: Add E2E job summary
         if: always()
-        run: test ! -f e2e-summary.md || cat e2e-summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat e2e-summary-*.md >> "$GITHUB_STEP_SUMMARY" || true
 
-      - name: Upload shard result
+      - name: Upload shard results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-contract-shard-${{ matrix.shard }}
-          path: e2e-shard-${{ matrix.shard }}.json
+          name: e2e-contract-shard-${{ matrix.runner }}
+          path: e2e-shard-*.json
           if-no-files-found: warn
           retention-days: 7
 
@@ -843,7 +844,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-coverage-shard-${{ matrix.shard }}
+          name: e2e-coverage-shard-${{ matrix.runner }}
           path: e2e-coverage/
           if-no-files-found: ignore
           retention-days: 7
@@ -882,7 +883,7 @@ jobs:
 
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-1.json e2e-shards/e2e-shard-2.json e2e-shards/e2e-shard-3.json e2e-shards/e2e-shard-4.json e2e-shards/e2e-shard-5.json e2e-shards/e2e-shard-6.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-{1..24}.json
 
       - name: Add E2E job summary
         if: always()
@@ -927,10 +928,10 @@ jobs:
           retention-days: 7
 
   # The same black-box contract on Postgres (storage brief, check 2): same scenario list, a
-  # new database per run. Eight shards, because the suite takes longer than on SQLite. The
-  # merge job applies --strict to the union.
+  # new database per run. 32 shards, 4 per runner as above: the suite takes longer than on
+  # SQLite. The merge job applies --strict to the union.
   e2e-postgres-shard:
-    name: E2E Contract on Postgres (shard ${{ matrix.shard }}/8)
+    name: E2E Contract on Postgres (runner ${{ matrix.runner }}/8)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
     # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
@@ -944,42 +945,40 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
-      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres
-        run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+      # Side by side: about 10 s each. Postgres is a step, not a `services:` block: it retries
+      # the Docker Hub pull (403 bursts) and falls back to the Google mirror.
+      - name: Start Postgres, install dependencies and the PostgreSQL 18 client
+        run: |
+          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18 & postgres=$!
+          bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH" & client=$!
+          bash scripts/ci-bun-install.sh
+          wait "$postgres"
+          wait "$client"
 
-      - name: Install the PostgreSQL 18 client
-        run: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
-
-      - name: Run E2E contract shard on Postgres
-        run: bun run e2e --engine postgres --shard ${{ matrix.shard }}/8 --json e2e-pg-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
+      - name: Run E2E contract shards on Postgres
+        run: bash scripts/e2e/run-shards.sh 32 "$(seq -s ' ' ${{ matrix.runner }} 8 32)" e2e-pg-shard --engine postgres
 
       - name: Add E2E job summary
         if: always()
-        run: test ! -f e2e-summary.md || cat e2e-summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat e2e-summary-*.md >> "$GITHUB_STEP_SUMMARY" || true
 
-      - name: Upload shard result
+      - name: Upload shard results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-postgres-shard-${{ matrix.shard }}
-          path: e2e-pg-shard-${{ matrix.shard }}.json
+          name: e2e-postgres-shard-${{ matrix.runner }}
+          path: e2e-pg-shard-*.json
           if-no-files-found: warn
           retention-days: 7
 
@@ -1010,7 +1009,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-1.json e2e-pg-shards/e2e-pg-shard-2.json e2e-pg-shards/e2e-pg-shard-3.json e2e-pg-shards/e2e-pg-shard-4.json e2e-pg-shards/e2e-pg-shard-5.json e2e-pg-shards/e2e-pg-shard-6.json e2e-pg-shards/e2e-pg-shard-7.json e2e-pg-shards/e2e-pg-shard-8.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-{1..32}.json
 
       - name: Add E2E job summary
         if: always()

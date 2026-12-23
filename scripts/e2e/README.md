@@ -143,11 +143,12 @@ routes only it would have reached uncovered, so the strict gate can still name t
 
 ### Shards
 
-CI splits the run into six shards on SQLite and eight on Postgres. A shard is a run of
+CI splits the run into 24 shards on SQLite and 32 on Postgres and runs four of them side by
+side on each runner (`run-shards.sh`). A shard is a run of
 consecutive `order`, cut where the slowest shard is fastest by the past run time of each
 scenario on that engine in `shard-timings.json` (`assignShards` in `shard.ts`). A scenario
 with no entry counts as the median one. The split depends only on the committed scenarios and
-timings, so all jobs of one engine agree and a PR's CI runs the split it will merge with. Each
+timings, so all shards of one engine agree and a PR's CI runs the split it will merge with. Each
 shard boots its own API process and database, so it starts from a fresh server, and each
 scenario still runs after the ones just before it. The merge job fails when a scenario ran in
 no shard or in two.

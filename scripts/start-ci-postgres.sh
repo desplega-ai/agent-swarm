@@ -38,17 +38,19 @@ if ! pull_with_retry "$IMAGE" 6; then
   docker tag "$MIRROR" "$IMAGE"
 fi
 
+# 500 connections: several E2E shards share the server, each with several API pools. No fsync:
+# the server lives for one job, and no test restarts it.
 docker run --detach --name "$NAME" \
   --env POSTGRES_PASSWORD=postgres \
   --publish "127.0.0.1:$PORT:5432" \
-  "$IMAGE" >/dev/null
+  "$IMAGE" -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
 
-for _ in $(seq 1 60); do
+for _ in $(seq 1 240); do
   if docker exec "$NAME" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
     echo "$NAME is ready on 127.0.0.1:$PORT"
     exit 0
   fi
-  sleep 2
+  sleep 0.5
 done
 
 echo "$NAME did not become ready within 120s" >&2
