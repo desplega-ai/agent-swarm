@@ -36,7 +36,7 @@ import { Label } from "@/components/ui/label";
 import { parseUTCDate } from "@/lib/utils";
 
 const EXPLANATION: Record<WorkerCredential["kind"], string> = {
-  worker_token: "This worker uses a token of its own. No other worker can use it.",
+  worker_token: "This worker last registered with its own token. No other worker can use it.",
   shared_key:
     "This worker uses the shared swarm key. With its own token, you can rotate or revoke its access without a change to other workers.",
   runtime_token: "A runtime pool started this worker. The pool creates and replaces its token.",

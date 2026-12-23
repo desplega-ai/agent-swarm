@@ -262,7 +262,7 @@ agent-swarm worker-token status
 
 Pass exactly one of `--agent-id` or `--name` (`status` takes neither). Set the printed token as the worker's `API_KEY`, with `AGENT_ID` set to the bound agent. Revoking or rotating the token also expires the child task tokens it minted.
 
-In the dashboard, open an agent page and select the key chip next to its name. The dialog creates, rotates and revokes the same token. The chip shows to the operator and to users with the `agent.token.manage` permission.
+In the dashboard, open an agent page and select the key chip next to its name. The dialog creates, rotates and revokes the same token. The chip shows to the operator and to users with the `agent.token.manage` permission. With RBAC enabled, a user without a grant-all role also needs `agent.act.any` and `config.read.secrets` to create, rotate or revoke a token. Only the operator or a user with a grant-all role can manage the token of a Lead.
 
 #### Check which credential each worker uses
 

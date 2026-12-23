@@ -146,6 +146,7 @@ test.describe("worker token @local", () => {
     await chip(page).click();
     const dialog = page.getByRole("dialog");
     const confirm = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("This worker last registered with its own token.");
     await expect(page.getByRole("button", { name: "Create token" })).toHaveCount(0);
 
     await dialog.getByRole("button", { name: "Rotate token" }).click();
