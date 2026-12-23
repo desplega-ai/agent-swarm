@@ -26063,7 +26063,7 @@ export interface paths {
         put?: never;
         /**
          * Mint an agent-bound worker token
-         * @description Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given. Fails with 409 when the agent already holds an active token.
+         * @description Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given, with the given role. An existing agent keeps its name and role. Fails with 409 when the agent already holds an active token.
          */
         post: operations["agents_mintWorkerToken"];
         /**
@@ -41791,6 +41791,8 @@ export interface operations {
             content: {
                 "application/json": {
                     name?: string;
+                    /** @description Role of a new agent. Default false. */
+                    isLead?: boolean;
                     /** @description Token lifetime in ms. Omit for the default (no expiry). */
                     ttlMs?: number;
                 };

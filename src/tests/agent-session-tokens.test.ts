@@ -260,6 +260,12 @@ describe("worker token management routes", () => {
       expect(res.status).toBe(403);
     }
 
+    // A new lead needs the grant-all role too.
+    const newLead = `/api/agents/${crypto.randomUUID()}/token`;
+    const newLeadBody = { name: "new-lead", isLead: true };
+    expect((await request(newLead, limitedToken, { body: newLeadBody })).status).toBe(403);
+    expect((await request(newLead, adminToken, { body: newLeadBody })).status).toBe(200);
+
     const lead = await request(`/api/agents/${leadId}/token`, adminToken, { body: {} });
     expect(lead.status).toBe(200);
     for (const agentId of [workerId, leadId]) {

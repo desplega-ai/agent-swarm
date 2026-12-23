@@ -259,6 +259,8 @@ agent-swarm worker-token revoke --agent-id <id>
 | `--api-url <url>` | Swarm API URL (default: `MCP_BASE_URL` or `http://localhost:3013`) |
 | `--api-key <key>` | Operator swarm API key (default: `AGENT_SWARM_API_KEY` or `API_KEY`, falling back to `123123`) |
 
+Worker containers can get this token on their own: see [Move workers to their own token](/docs/ui/configuration#move-workers-to-their-own-token).
+
 Pass exactly one of `--agent-id` or `--name`. Set the printed token as the worker's `API_KEY`, with `AGENT_ID` set to the bound agent. Revoking or rotating the token also expires the child task tokens it minted.
 
 ### claude-managed-setup

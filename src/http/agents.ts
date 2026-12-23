@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAlias } from "@desplega/model-catalog";
 import { z } from "zod";
 import {
+  completePrecreatedAgent,
   computeContentHash,
   createAgent,
   deleteSwarmConfigByKey,
@@ -837,6 +838,10 @@ export async function handleAgentRegister(
         if (existingAgent.status === "offline") {
           await updateAgentStatus(existingAgent.id, "idle");
         }
+        // Created with its worker token and never connected: every registration sends `provider`.
+        const firstRegistration =
+          auth?.kind === "agent" && !auth.runtimeId && !existingAgent.provider;
+        if (firstRegistration) await completePrecreatedAgent(existingAgent, parsed.body);
         if (multiRuntime) {
           // body.maxTasks is this runtime's own capacity, recorded below; it
           // must not redefine the logical policy, or two runtimes serving one
@@ -886,7 +891,7 @@ export async function handleAgentRegister(
           // forcing idle over work another runtime is already doing.
           await reconcileAgentStatusFromRuntimes(existingAgent.id);
         }
-        return { agent: await getAgentById(agentId), created: false };
+        return { agent: await getAgentById(agentId), created: firstRegistration };
       }
 
       // A deleted id is not re-created by a restarted worker; restore brings it back.

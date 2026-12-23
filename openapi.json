@@ -68755,7 +68755,7 @@
       "post": {
         "operationId": "agents_mintWorkerToken",
         "summary": "Mint an agent-bound worker token",
-        "description": "Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given. Fails with 409 when the agent already holds an active token.",
+        "description": "Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given, with the given role. An existing agent keeps its name and role. Fails with 409 when the agent already holds an active token.",
         "tags": [
           "Sessions"
         ],
@@ -68787,6 +68787,10 @@
                   "name": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "isLead": {
+                    "type": "boolean",
+                    "description": "Role of a new agent. Default false."
                   },
                   "ttlMs": {
                     "type": "integer",

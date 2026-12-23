@@ -102,7 +102,11 @@ export type AgentSimpleColumn =
   | "provider"
   | "harness_provider"
   | "cred_status"
-  | "credentialMissing";
+  | "credentialMissing"
+  | "name"
+  | "description"
+  | "role"
+  | "capabilities";
 
 /** Values for `setAgentColumns`: `status` takes only the statuses the CHECK allows. */
 export type AgentColumnValues = Partial<

@@ -878,6 +878,8 @@ export interface SessionsRepository {
   revokeRuntimeSessionTokens(runtimeId: string, now: string): Promise<void>;
   /** Live agent (worker) tokens of `agentId`: no binding, not a script run. Unordered. */
   listActiveAgentTokenIds(agentId: string, now: string): Promise<string[]>;
+  /** Delete the revoked and expired agent (worker) tokens of `agentId`; returns their ids. */
+  deleteDeadAgentTokens(agentId: string, now: string): Promise<string[]>;
   /** Cut the expiry of the tokens and their children to `expiresAt` where it is later. */
   expireSessionTokensWithChildren(ids: readonly string[], expiresAt: string): Promise<void>;
   /** Unrevoked tokens that authenticate as `agentId` (not controller tokens). Unordered. */
@@ -1620,6 +1622,13 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
     const rows = await this.db.query<{ id: string }>(sql`
       SELECT id FROM session_tokens WHERE "agentId" = ${agentId} AND ${AGENT_TOKEN_BINDING}
       AND "revokedAt" IS NULL AND "expiresAt" > ${now}`);
+    return rows.map((row) => row.id);
+  }
+
+  async deleteDeadAgentTokens(agentId: string, now: string): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(sql`
+      DELETE FROM session_tokens WHERE "agentId" = ${agentId} AND ${AGENT_TOKEN_BINDING}
+      AND ("revokedAt" IS NOT NULL OR "expiresAt" <= ${now}) RETURNING id`);
     return rows.map((row) => row.id);
   }
 

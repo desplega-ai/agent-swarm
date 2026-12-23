@@ -421,6 +421,45 @@ export async function updateAgentMaxTasks(id: string, maxTasks: number): Promise
   return row ? rowToAgent(row) : null;
 }
 
+/** The name a worker takes when it has no AGENT_NAME or template (src/commands/runner.ts). */
+function isPlaceholderAgentName(name: string, agentId: string): boolean {
+  const suffix = agentId.slice(0, 8);
+  return name === `lead-${suffix}` || name === `worker-${suffix}`;
+}
+
+/**
+ * First registration of an agent that got its worker token before it ever
+ * connected: store what `createAgent` would have stored. Values that an
+ * operator set in the meantime stay.
+ */
+export async function completePrecreatedAgent(
+  agent: Agent,
+  registration: Pick<Agent, "name" | "description" | "role" | "maxTasks"> & {
+    capabilities?: string[];
+  },
+): Promise<void> {
+  const renamed = isPlaceholderAgentName(agent.name, agent.id) && registration.name !== agent.name;
+  await agentsRepo().setAgentColumns(agent.id, {
+    name: renamed ? registration.name : undefined,
+    description: agent.description ? undefined : registration.description,
+    role: agent.role ? undefined : registration.role,
+    capabilities: agent.capabilities?.length
+      ? undefined
+      : JSON.stringify(registration.capabilities ?? []),
+    maxTasks: registration.maxTasks,
+  });
+  if (!renamed) return;
+  try {
+    // File imports can wait for an agent by name; creation only knew the placeholder.
+    await dependencies.resolvePendingImportAssignments({ id: agent.id, name: registration.name });
+  } catch (err) {
+    console.warn(
+      "[db] Failed to apply pending import assignments for new agent:",
+      (err as Error).message,
+    );
+  }
+}
+
 export async function updateAgentProvider(
   id: string,
   provider: ProviderName,

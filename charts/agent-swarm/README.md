@@ -41,6 +41,8 @@ The minimal example deploys only lead + coder. Helm merges `pools` maps, so it e
 
 These requests reserve a baseline for agents polling for tasks; harness processes start when work arrives. For example, three nodes with 4 CPU each can place lead + two workers on one node and four workers on each remaining node, requesting **1 CPU / 2Gi per node**. Leave additional allocatable capacity for the API, system pods, and active tasks. The API has no resource requests by default. The default persistent storage requirement is **230Gi** (eleven 20Gi personal PVCs plus the API's 10Gi PVC), using the cluster's default StorageClass.
 
+Set `poolDefaults.workerTokenExchange: true` to make each pool pod trade `auth.apiKey` for its own worker token when it starts. `pools.<name>.workerTokenExchange` overrides it for one pool. The default is `false`. See [Move workers to their own token](https://docs.agent-swarm.dev/docs/ui/configuration#move-workers-to-their-own-token).
+
 Workers inherit `poolDefaults.resources`; a nonempty `pools.<name>.resources` replaces the entire resource map. The lead has its own larger allocation. CPU has no limit so tasks can use spare capacity; memory may grow to the per-pod limit. These are starting requests, not a benchmark or a capacity guarantee for simultaneous builds or browsers. Increase requests and cluster capacity for sustained workloads. The minimal example requests **750m CPU / 1.5Gi** across its two pools, with **50Gi** of PVC storage.
 
 ## Connect the dashboard

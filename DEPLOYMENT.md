@@ -566,6 +566,7 @@ The bundled agent-fs service uses version 0.18.57. Provisioning seeds agent disp
 | `AWS_REGION` | One of four | Region for AWS Bedrock (alpha). Also set `MODEL_OVERRIDE=amazon-bedrock/<model-id>` and provide the standard AWS credential chain. Alpha: session summaries, memory rating, spend tracking and model tiers may be missing on Bedrock. |
 | `MODEL_OVERRIDE` | Provider-specific | OpenRouter model slug or `amazon-bedrock/<model-id>` for Bedrock. Leave empty for provider defaults. |
 | `API_KEY` | Yes | API key for MCP server |
+| `WORKER_TOKEN_EXCHANGE` | No | `true` makes the container trade the shared `API_KEY` for its own worker token when it starts (default: `false`). Needs `AGENT_ID`. See [Move workers to their own token](https://docs.agent-swarm.dev/docs/ui/configuration#move-workers-to-their-own-token). |
 | `AGENT_ID` | No | Agent UUID (assigned on join if not set). **Keep stable for task resume.** |
 | `AGENT_ROLE` | No | Role: `worker` (default) or `lead` |
 | `AGENT_NAME` | No | Display name for the agent (auto-generated if not set) |
