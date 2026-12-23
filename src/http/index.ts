@@ -1135,6 +1135,13 @@ httpServer
       .catch((err) => {
         console.error("[session-source-backfill] startup run failed (non-fatal):", err);
       });
+
+    // Links of the tasks from before the links table. Idempotent, resumable, non-fatal.
+    import("../be/links-backfill")
+      .then(({ runLinksBackfill }) => runLinksBackfill())
+      .catch((err) => {
+        console.error("[links-backfill] startup run failed (non-fatal):", err);
+      });
   })
   .on("error", (err) => {
     console.error("HTTP Server Error:", err);
