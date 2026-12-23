@@ -767,10 +767,10 @@ assets:
 The `name` is the slug of the page and starts with `<extension name>-`. The file is an `.html` or `.svg` file. `description` and `theme` (a theme preset ID) are optional.
 
 - Install creates the page for signed-in viewers. You decide who else can open it: change `authMode` (and its password) with `PUT /api/pages/{id}`. Upgrades keep your choice.
-- The code of the page can call only its own key-value store (`/@swarm/api/kv`). Every other swarm API call gets 403, also when an administrator opens the page. The page would otherwise act with the rights of whoever opens it.
+- The code of the page can call only its own key-value store (`/@swarm/api/kv`). Every other swarm API call gets 403, also when an administrator opens the page. The page would otherwise act with the rights of whoever opens it. This limit is a guardrail, not a security boundary: all pages of a swarm share one origin. Install only extensions whose page code you trust.
 - To give a page data and actions, show it in a Swarm App of the same extension: a `PageFrame` with `pageId: "page:digest-board"`. The install binds that name to the installed page, and the page talks to the app through `window.appContext`.
 - An upgrade changes the content of the page and keeps its ID, its stored values and its links.
-- While the extension manages the page, a content change or a delete is refused with 409 `managed_by_extension`. Detach the page to edit it: `POST /api/assets/page/{id}/detach`, or **Detach** on the page. An agent that detaches the page becomes its owner, and the limit on its code ends. When a person detaches it, the limit stays.
+- While the extension manages the page, a content change or a delete is refused with 409 `managed_by_extension`. Detach the page to edit it: `POST /api/assets/page/{id}/detach`, or **Detach** on the page. An agent that detaches the page becomes its owner, and the limit on its code ends. When a person detaches it, the limit stays until an agent detaches the page too.
 - Uninstall, or a version that drops the page, deletes the page only when it is unchanged, has no stored values and is nobody's favorite. Any other page stays, and the result lists it under `detached`. The limit on its code stays too.
 - When you roll back or install the extension again with the same page content, it takes that page back with its stored values. If you edited the page, or the new version has other content, the install fails: delete the page first with `DELETE /api/pages/{id}`.
 - The page stays visible while the extension is disabled.

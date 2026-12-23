@@ -100,9 +100,9 @@ export function extensionCreatorId(creatorAgentId: string | null | undefined): s
   return creatorAgentId?.match(/^extension:(.+)@\d+$/)?.[1] ?? null;
 }
 
-/** True for the owner ID of a page that an extension installed (`extension:<id>`), not an agent. */
-export function isExtensionOwner(agentId: string): boolean {
-  return agentId.startsWith("extension:");
+/** The extension that installed a page, from its owner ID `extension:name:<name>`. Null for an agent. */
+export function pageExtensionName(agentId: string): string | null {
+  return agentId.match(/^extension:name:(.+)$/)?.[1] ?? null;
 }
 
 /** Detail page of an asset, by ID. */

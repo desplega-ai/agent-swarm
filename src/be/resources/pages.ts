@@ -8,10 +8,7 @@
  * A create makes a new page, which no extension manages yet, so callers create one directly. The
  * `ManagedPage` functions are the writes of the extension installer (src/be/extensions/assets.ts).
  */
-import {
-  claimsExtensionActor,
-  extensionStateNamespace,
-} from "@desplega/extensions/runtime-operations";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { PageSpec } from "@desplega/extensions/specs";
 import { snapshotPage } from "../../pages/version";
 import { pageContextKey } from "../../tasks/context-key";
@@ -57,10 +54,11 @@ export async function deletePageFor(page: Page): Promise<boolean> {
 /**
  * The owner of a page that a principal-mode installation writes: `pages.agentId` needs a value,
  * and that installation has no agent. No agent can have this ID (`claimsExtensionActor`), and a
- * page session of such a page acts as no agent (src/http/auth.ts).
+ * page session of such a page acts as no agent (src/http/auth.ts). It holds the extension name,
+ * not the installation ID: after an uninstall it still tells whose page this is.
  */
-export function extensionPageOwner(extensionId: string): string {
-  return extensionStateNamespace(extensionId);
+export function extensionPageOwner(extensionName: string): string {
+  return `extension:name:${extensionName}`;
 }
 
 function pageColumns(spec: PageSpec) {
@@ -111,11 +109,12 @@ export async function deleteManagedPage(pageId: string): Promise<void> {
  * gets the normal access (src/http/page-proxy.ts). So only an explicit detach calls this, never an
  * upgrade or an uninstall that releases a page: its code is still the package's. A page of a
  * legacy installation keeps its `ext:` agent. A slug that the agent already uses keeps the page
- * where it is: slugs are unique for each owner.
+ * where it is: slugs are unique for each owner. False when the owner did not change.
  */
-export async function takeOverPage(pageId: string, agentId: string): Promise<void> {
+export async function takeOverPage(pageId: string, agentId: string): Promise<boolean> {
   const page = await getPage(pageId);
-  if (!page || !claimsExtensionActor(page.agentId)) return;
-  if (await getPageBySlug(agentId, page.slug)) return;
+  if (!page || !claimsExtensionActor(page.agentId)) return false;
+  if (await getPageBySlug(agentId, page.slug)) return false;
   await getStorage().repos.pages.setPageOwner(page.id, agentId);
+  return true;
 }

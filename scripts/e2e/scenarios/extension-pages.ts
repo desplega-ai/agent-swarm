@@ -27,11 +27,11 @@ import { callTool } from "./platformb-helpers";
  * - Refused installs write nothing: a JSON page, an app that names a missing page, a used slug.
  * - Detach by an agent: the agent owns and edits the page, its code reaches the API, and upgrades
  *   skip it. A detach by a person, or by an agent that has a page with the slug, changes no owner,
- *   so the code keeps the limit.
+ *   so the code keeps the limit. An agent can still take over the page that a person detached.
  * - A version that drops pages deletes an unused one. It releases one with stored values and one
  *   with a favorite: their code keeps the limit, also when a lead installs the version. A rollback
  *   and a reinstall take an unedited released page back with its values, and refuse an edited one.
- *   Uninstall deletes the rest.
+ *   An extension with another name cannot take it. Uninstall deletes the rest.
  */
 
 type Json = Record<string, unknown>;
@@ -149,6 +149,8 @@ function expectLimited(response: ApiResponse, label: string) {
 async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
   const { api, db } = sut;
   const name = `e2e-pages-${mark}`;
+  // The owner of a package page holds the extension name, so it outlives the installation.
+  const owner = `extension:name:${name}`;
   const pageId = (page: string) =>
     asString(
       db.get<{ id: string }>(sql`SELECT id FROM pages WHERE slug = ${`${name}-${page}`}`)?.id,
@@ -295,6 +297,12 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
     `refused fields: ${put.text.slice(0, 300)}`,
   );
   expectManagedRefusal(await api("DELETE", `/api/pages/${memoId}`), "DELETE");
+  const notOwner = async (id: string, reason: string) => {
+    const refused = await api("GET", `/api/pages/${id}`, { agentId: leadId });
+    expectStatus(refused, [403], `an agent reads page ${id} of an extension`);
+    expect(refused.text.includes(reason), `why an agent cannot read it: ${refused.text}`);
+  };
+  await notOwner(memoId, "take it over with extension-asset-detach");
   const mcp = await sut.connectMcp(leadId);
   try {
     const removed = await callTool(mcp, "delete-page", { pageId: memoId });
@@ -404,12 +412,27 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
       );
       const after = await readPage(api, id);
       expect(
-        after.agentId === `extension:${extensionId}` && after.title === "Edited",
+        after.agentId === owner && after.title === "Edited",
         `the detached ${page} page: ${JSON.stringify(after).slice(0, 400)}`,
       );
       const code = await openPage(api, id, admin.token);
       expectLimited(await code.call("GET", "tasks"), `the code of the detached ${page} page`);
     }
+    await notOwner(personId, "take it over with extension-asset-detach");
+    const takeover = await api("POST", `/api/assets/page/${personId}/detach`, { agentId: leadId });
+    expectStatus(takeover, [200], "a lead takes over the page that a person detached");
+    expectStatus(
+      await api("PUT", `/api/pages/${personId}`, { agentId: leadId, body: { title: "By lead" } }),
+      [200],
+      "the lead edits the page that a person detached",
+    );
+    const person = await readPage(api, personId);
+    expect(
+      asRecord(takeover.json).detached === false &&
+        person.agentId === leadId &&
+        person.title === "By lead",
+      `the page after the takeover: ${JSON.stringify(person).slice(0, 400)}`,
+    );
   } finally {
     await mcp.close();
   }
@@ -446,11 +469,12 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
   for (const id of [boardId, starId]) {
     const page = await readPage(api, id);
     expect(
-      page.managedBy === undefined && page.agentId === `extension:${extensionId}`,
+      page.managedBy === undefined && page.agentId === owner,
       `a released page: ${JSON.stringify(page).slice(0, 400)}`,
     );
     const code = await openPage(api, id, admin.token);
     expectLimited(await code.call("GET", "tasks"), "the code of a released page");
+    await notOwner(id, "no longer manages it");
   }
 
   // ---------------------------------------------------------------- a released page comes back
@@ -492,6 +516,18 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
   expectStatus(await api("GET", `/api/pages/${logoId}`), [404], "the unused page is deleted");
   expectStatus(await api("GET", `/api/pages/${memoId}`), [200], "the detached page stays");
 
+  // The page name also starts with the name of this other extension, and its content is the same.
+  const other = await install(
+    api,
+    bundle("e2e-pages", "1.0.0", { [`${mark}-star.html`]: v1["star.html"] }),
+    "another extension ships the page that the first one left",
+    400,
+  );
+  expect(
+    JSON.stringify(other).includes(`delete page ${starId} first`),
+    `the page of another extension: ${JSON.stringify(other).slice(0, 400)}`,
+  );
+
   // A reinstall takes back the unedited page that the first installation left.
   const again = await install(
     api,
@@ -503,7 +539,7 @@ async function run(sut: FixtureSut, mark: string, admin: { token: string }) {
   expect(
     newId !== extensionId &&
       asRecord(star.managedBy).extensionId === newId &&
-      star.agentId === `extension:${newId}`,
+      star.agentId === owner,
     `the page of the second installation: ${JSON.stringify(star).slice(0, 400)}`,
   );
 }

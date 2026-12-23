@@ -24,7 +24,7 @@ export type DetachResult = {
   kind: ExtensionAssetKind;
   id: string;
   name: string;
-  /** False when the asset was already replaced: the call changed nothing. */
+  /** False when the asset was already replaced. The call can still make an agent a page's owner. */
   detached: boolean;
   managedBy: ManagedBy;
 };
@@ -50,7 +50,7 @@ export const AGENT_PROFILE_DETACH_REFUSAL =
  * (`takeOverAsset`). When a person or the operator key detaches it, it stays creator-less: the
  * same as an asset that this person makes in the dashboard, which runs with the operator key.
  * An asset that already has a creator keeps it. A page that an agent detaches becomes that
- * agent's page (`takeOverPage`).
+ * agent's page (`takeOverPage`), also when a person detached it before.
  * An agent profile is refused (ResourceInvalidError) before any read or check.
  */
 export async function detachAsset(
@@ -110,11 +110,13 @@ async function detachInTransaction(
       );
     }
     const detached = owner.state === "managed";
+    const agentId = principal.kind === "agent" ? principal.agentId : null;
     if (detached) {
       await markAssetReplaced(owner, audit.userId);
-      const agentId = principal.kind === "agent" ? principal.agentId : null;
       await takeOverAsset(kind, id, agentId);
-      if (kind === "page" && agentId) await takeOverPage(id, agentId);
+    }
+    const takenOver = kind === "page" && agentId !== null && (await takeOverPage(id, agentId));
+    if (detached || takenOver) {
       await insertExtensionRun({
         extensionId: owner.extensionId,
         version: extension?.activeVersion ?? 1,

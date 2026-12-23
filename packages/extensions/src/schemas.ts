@@ -368,7 +368,7 @@ const ExtensionManifestBaseSchema = z
           .readonly()
           .optional()
           .describe(
-            "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). A page may call only its own key-value store: it gets no swarm API with the rights of its viewer.",
+            "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust.",
           ),
       })
       .strict(),

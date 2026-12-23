@@ -216,6 +216,9 @@ export function ManagedNotice({
               The {noun} becomes yours. You can edit every field and delete it. Extension upgrades
               skip it, and uninstalling the extension keeps it. You cannot attach it again from the
               dashboard.
+              {kind === "page"
+                ? " The page's code still reaches only its own storage, until an agent takes the page over."
+                : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

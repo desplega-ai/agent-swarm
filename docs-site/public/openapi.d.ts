@@ -6357,7 +6357,7 @@ export interface paths {
         put?: never;
         /**
          * Detach an asset from its extension
-         * @description Takes a script, schedule, workflow, skill, app or page out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
+         * @description Takes a script, schedule, workflow, skill, app or page out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. An agent that detaches a page becomes its owner, also when a person detached it before. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
          */
         post: operations["assets_detach_from_extension"];
         delete?: never;
@@ -36314,7 +36314,7 @@ export interface components {
                     /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
-                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). A page may call only its own key-value store: it gets no swarm API with the rights of its viewer. */
+                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust. */
                 pages?: {
                     /** @description The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`. */
                     name: string;
@@ -36701,7 +36701,7 @@ export interface components {
                     /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
                     file: string;
                 }[];
-                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). A page may call only its own key-value store: it gets no swarm API with the rights of its viewer. */
+                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust. */
                 pages?: {
                     /** @description The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`. */
                     name: string;

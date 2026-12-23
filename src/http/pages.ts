@@ -587,11 +587,12 @@ function withShareUrls<T extends { id: string; slug: string }>(
   };
 }
 
-/** Why an agent gets no access to a page with the owner `ownerId`. */
-function notOwnerMessage(ownerId: string): string {
-  return claimsExtensionActor(ownerId)
-    ? "Page belongs to an extension. A lead or the agent that installed the extension can take it over with extension-asset-detach (kind page)"
-    : "Page belongs to another agent";
+/** Why an agent gets no access to a page of another owner. */
+async function notOwnerMessage(page: Pick<Page, "id" | "slug" | "agentId">): Promise<string> {
+  if (!claimsExtensionActor(page.agentId)) return "Page belongs to another agent";
+  return (await oneWithManagedBy("page", pageAsset(page))).managedBy
+    ? "Page belongs to an extension. A lead or the agent that installed the extension can take it over with extension-asset-detach (kind page), unless it already has a page with this slug"
+    : "Page belongs to an extension that no longer manages it, so an agent cannot take it over. A person can edit or delete it";
 }
 
 /** Decorate a page row with share-URL pointers and the extension that owns it, if any. */
@@ -826,7 +827,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, notOwnerMessage(page.agentId), 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const version = await getPageVersion(parsed.params.id, parsed.params.version);
@@ -850,7 +851,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, notOwnerMessage(page.agentId), 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const versions = await getPageVersions(parsed.params.id);
@@ -878,7 +879,7 @@ export async function handlePages(
     } = full;
     // Same object-level rule as GET /api/pages/:id.
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, notOwnerMessage(page.agentId), 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
@@ -904,7 +905,7 @@ export async function handlePages(
     // its own pages. Operator/dashboard callers (no X-Agent-ID) keep full
     // access, matching the convention in src/http/tasks.ts.
     if (myAgentId && page.agentId !== myAgentId) {
-      jsonError(res, notOwnerMessage(page.agentId), 403);
+      jsonError(res, await notOwnerMessage(page), 403);
       return true;
     }
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
@@ -930,7 +931,7 @@ export async function handlePages(
     }
 
     if (myAgentId && existing.agentId !== myAgentId) {
-      jsonError(res, notOwnerMessage(existing.agentId), 403);
+      jsonError(res, await notOwnerMessage(existing), 403);
       return true;
     }
 
@@ -1011,7 +1012,7 @@ export async function handlePages(
       return true;
     }
     if (myAgentId && existing.agentId !== myAgentId) {
-      jsonError(res, notOwnerMessage(existing.agentId), 403);
+      jsonError(res, await notOwnerMessage(existing), 403);
       return true;
     }
     let ok: boolean;

@@ -56,7 +56,6 @@ import {
   settingFields,
   TIMING_FIELDS,
 } from "@desplega/extensions/operator-fields";
-import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import {
   EXTENSION_TASK_TYPES,
   type ExtensionScheduleAsset,
@@ -1587,7 +1586,7 @@ const pageAdapter: Adapter<PagePlan> = {
     };
   },
   async create(plan, agentId, _actor, extensionId) {
-    return await createManagedPage(plan.spec, agentId ?? extensionPageOwner(extensionId));
+    return await createManagedPage(plan.spec, agentId ?? (await packagePageOwner(extensionId)));
   },
   async update(plan, live, _settings, agentId) {
     // The package declares no page setting, so the merge never changes one.
@@ -1601,11 +1600,18 @@ const pageAdapter: Adapter<PagePlan> = {
   },
 };
 
+async function packagePageOwner(extensionId: string): Promise<string> {
+  const extension = await getStorage().repos.extensions.findById(extensionId);
+  if (!extension) throw new Error(`Extension ${extensionId} not found`);
+  return extensionPageOwner(extension.name);
+}
+
 /**
- * Track a page again that an extension released: a version dropped it, or an uninstall kept it for
- * its user data. A rollback or a reinstall that ships the same content then keeps the stored
+ * Track a page again that this extension released: a version dropped it, or an uninstall kept it
+ * for its user data. A rollback or a reinstall that ships the same content then keeps the stored
  * values. Without this the slug stays taken, because no route renames a page. Edited content is
- * a collision, as for every kind.
+ * a collision, as for every kind. So is the page of an extension with another name: extension
+ * `foo` may name a page `foo-bar-board`, and must not get the stored values of extension `foo-bar`.
  */
 async function readoptReleasedPage(
   plan: PagePlan,
@@ -1613,11 +1619,9 @@ async function readoptReleasedPage(
   actor: Actor,
 ): Promise<void> {
   const page = await getLatestPageBySlug(plan.name);
-  if (!page || !claimsExtensionActor(page.agentId)) return;
+  if (!page || page.agentId !== (await packagePageOwner(extensionId))) return;
   if (pageHash(livePageSpec(page)) !== plan.hash) return;
-  const { extensions, pages } = getStorage().repos;
-  if (await extensions.findAssetOwner("page", page.id, page.slug)) return;
-  await pages.setPageOwner(page.id, extensionPageOwner(extensionId));
+  if (await getStorage().repos.extensions.findAssetOwner("page", page.id, page.slug)) return;
   await upsertAssetRow({
     extensionId,
     kind: "page",

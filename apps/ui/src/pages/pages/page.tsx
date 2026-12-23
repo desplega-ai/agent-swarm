@@ -34,7 +34,7 @@ import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/us
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
-import { extensionHref, isExtensionOwner } from "@/lib/managed-assets";
+import { extensionHref, pageExtensionName } from "@/lib/managed-assets";
 import { cn, formatSmartTime } from "@/lib/utils";
 
 /**
@@ -67,25 +67,20 @@ function AuthBadge({ mode }: { mode: PageAuthMode }) {
 
 /** The owner of a page in words: its agent, or the extension that installed it. */
 function pageOwnerName(page: PageListItem, agentNameById: ReadonlyMap<string, string>): string {
-  if (!isExtensionOwner(page.agentId)) return agentNameById.get(page.agentId) ?? page.agentId;
-  return page.managedBy?.extensionName ?? "Removed extension";
+  return pageExtensionName(page.agentId) ?? agentNameById.get(page.agentId) ?? page.agentId;
 }
 
 function PageOwner({ page }: { page: PageListItem }) {
   const canSeeHref = useCanSeeHref();
-  if (!isExtensionOwner(page.agentId)) return <AgentLink agentId={page.agentId} />;
-  const { managedBy } = page;
-  const href = managedBy && extensionHref(managedBy.extensionId);
+  const extensionName = pageExtensionName(page.agentId);
+  if (!extensionName) return <AgentLink agentId={page.agentId} />;
+  const href = page.managedBy && extensionHref(page.managedBy.extensionId);
   if (!href || !canSeeHref(href)) {
-    return (
-      <span className="truncate text-xs text-muted-foreground">
-        {managedBy?.extensionName ?? "Removed extension"}
-      </span>
-    );
+    return <span className="truncate text-xs text-muted-foreground">{extensionName}</span>;
   }
   return (
     <Link to={href} className="truncate font-mono text-xs text-primary hover:underline">
-      {managedBy.extensionName}
+      {extensionName}
     </Link>
   );
 }
@@ -543,7 +538,7 @@ export default function PagesListingPage() {
               meta={[
                 page.description,
                 contentTypeLabel(page.contentType),
-                agentNameById.has(page.agentId) || isExtensionOwner(page.agentId)
+                agentNameById.has(page.agentId) || pageExtensionName(page.agentId)
                   ? pageOwnerName(page, agentNameById)
                   : null,
                 formatSmartTime(page.updatedAt),

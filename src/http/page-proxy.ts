@@ -292,7 +292,9 @@ export async function handlePageProxy(req: IncomingMessage, res: ServerResponse)
   // rights of whoever opens it. An extension holds only its granted permissions, so its pages get
   // the same allowlist, for every viewer. A page that the extension still owns after its management
   // ended (an uninstall that kept user data) holds that code too. An agent that detaches the page
-  // becomes its owner, which lifts the limit.
+  // becomes its owner, which lifts the limit. This is a guardrail, not a security boundary: all
+  // pages share this origin, so page code that knows the ID of another page can use a session that
+  // the viewer has for it.
   if (
     !isGuestAllowedProxyPath(method, suffix, page.id) &&
     (claimsExtensionActor(page.agentId) ||
