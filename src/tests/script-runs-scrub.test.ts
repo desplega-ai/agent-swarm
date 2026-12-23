@@ -310,6 +310,11 @@ describe("scrubJsonValue", () => {
     }
   });
 
+  test("a clean value is stored as serialized, and undefined as an empty string", () => {
+    expect<string>(scrubJsonValue({ a: [1, "x"], b: null })).toBe('{"a":[1,"x"],"b":null}');
+    expect<string>(scrubJsonValue(undefined)).toBe("");
+  });
+
   test("breaksJsonValidity flags only a valid-to-invalid change", () => {
     expect(breaksJsonValidity('{"a":"x"}', '{"a":"[REDACTED:x]')).toBe(true);
     expect(breaksJsonValidity('{"a":"x"}', '{"a":"[REDACTED:x]"}')).toBe(false);

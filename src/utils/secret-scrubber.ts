@@ -569,7 +569,7 @@ function scrubKeyContext(text: string): string {
  * match before the more general `sk-`).
  *
  * `lits` are literals of which every match of `re` contains one, in any
- * letter case. The boot sweep's `mayRedact` skips a rule whose literals do not
+ * letter case. The gate (`mayRedactWith`) skips a rule whose literals do not
  * occur, so a rule's literals must be a necessary part of its match (the corpus
  * test checks each rule against its own matches).
  */
@@ -1307,7 +1307,12 @@ export type ScrubbedText = string & { readonly __scrubbed: true };
 export function scrubSecrets(text: string | null | undefined): ScrubbedText {
   if (text == null) return "" as ScrubbedText;
   if (text.length === 0) return text as ScrubbedText;
-  return scrubWithMatcher(text, getMatcher());
+  const matcher = getMatcher();
+  // Not a string (an unchecked cast): the gate would clear it, the full scrub throws.
+  if (typeof text !== "string" || mayRedactWith(text, matcher)) {
+    return scrubWithMatcher(text, matcher);
+  }
+  return text as ScrubbedText;
 }
 
 /**
@@ -1418,9 +1423,10 @@ function scrubWithMatcher(text: string, matcher: KnownValueMatcher): ScrubbedTex
 }
 
 /**
- * Boot-sweep gate. `mayRedact(text)` is false only when `scrubSecrets(text)`
- * would return `text` unchanged, so the sweep can skip those rows and run the
- * full scrub on the rest. Each clause is a necessary condition of one pass, and
+ * The gate in front of the full scrub, for `scrubSecrets` and the boot sweep.
+ * `mayRedactWith` is false only when `scrubWithMatcher` would return `text`
+ * unchanged, so a cleared text skips every pass. A false "clean" leaks a secret
+ * on every write path. Each clause is a necessary condition of one pass, and
  * the last of each is the pass itself, minus the rewrite:
  *   1. a known value occurs (the pass-1 matcher);
  *   2. a structural rule's literal occurs and its regex matches;
@@ -1429,7 +1435,7 @@ function scrubWithMatcher(text: string, matcher: KnownValueMatcher): ScrubbedTex
  *      and passes 3 and 4 then change the text;
  *   5. a gitleaks rule yields a span (same keyword gate and span walk).
  * With every clause false no pass edits `text`, so each pass sees the original.
- * A new pass or trigger in `scrubSecrets` needs a clause here.
+ * A new pass or trigger in `scrubWithMatcher` needs a clause here.
  */
 const DIRECT_KEY_TRIGGERS = ["private key", "authorization", "x-api-key", "--password"];
 /** Triggers that need a second check: a curl `-u`, and a URL (`://`) with userinfo (`@`). */
@@ -1560,7 +1566,8 @@ function mayRedactWith(text: string, matcher: KnownValueMatcher): boolean {
   if (!sweep.valuesGated || found.indexOf(1, valueBase) !== -1) {
     if (re) {
       re.lastIndex = 0;
-      if (re.test(text)) return true;
+      // `exec`, as in pass 1 itself: `test` makes the engine compile this large regex twice.
+      if (re.exec(text) !== null) return true;
     } else if (fallback.some((value) => text.includes(value))) return true;
   }
 
@@ -1645,9 +1652,14 @@ export function scrubberRulesFingerprint(): string {
 /** Test-only: the structural rules, to check each rule's `lits` against its own matches. */
 export const tokenRulesForTesting = TOKEN_REGEXES;
 
-/** Test-only: the sweep gate on its own. */
+/** Test-only: the gate on its own. */
 export function mayRedactForTesting(text: string): boolean {
   return mayRedactWith(text, getMatcher());
+}
+
+/** Test-only: the full scrub without the gate, the reference the gate is held to. */
+export function scrubUngatedForTesting(text: string): string {
+  return scrubWithMatcher(text, getMatcher());
 }
 
 /** What `findSecretsIn` found: names and rule ids only, never the values. */
