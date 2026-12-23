@@ -266,6 +266,8 @@ Pass exactly one of `--agent-id` or `--name` (`status` takes neither). Set the p
 
 Run `worker-token status` before you change the shared swarm API key. A worker that still uses the old key goes offline when the key changes. The command needs the operator key, or a user token with the `agent.token.manage` permission.
 
+You can change the key when the last line says `0 agents use the shared key.` and each `unknown` agent is one that you know is not running. An agent that never registers again, such as a retired one, stays `unknown`.
+
 ```text
 NAME      ROLE    STATUS  CREDENTIAL    LAST REGISTRATION
 lead      lead    idle    shared key    2026-12-23T09:12:44.120Z

@@ -19,8 +19,9 @@ const RESERVED_FAMILIES = new Map([
   ],
   ["heartbeat-checklist", "namespace is reserved for heartbeat checklist receipts"],
   ["worker", "namespace is reserved for worker nudges"],
-  // Credential of each agent's last registration (src/be/worker-credentials.ts). Private: only
-  // `agent.token.manage` reads it, and an operator changes the shared key on what it says.
+  // Credential kind of each agent's last registration (src/be/worker-credentials.ts). Only the
+  // API writes it, because an operator changes the shared key on what it says. Generic KV reads
+  // are refused too, but the kind is no secret: `db-query` and the runtime metadata can show it.
   [
     "worker-credential",
     "namespace is reserved for worker credentials; run agent-swarm worker-token status",

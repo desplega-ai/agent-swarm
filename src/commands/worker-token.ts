@@ -105,7 +105,10 @@ function agentCount(n: number, singular: string, plural: string): string {
   return n === 1 ? `1 agent ${singular}` : `${n} agents ${plural}`;
 }
 
-/** The `status` table and its verdict. An agent without a recorded credential is unknown. */
+/**
+ * The `status` table and its verdict. The verdict always counts the shared key, so an agent
+ * that never registers again and stays unknown does not hide that count.
+ */
 function statusLines(agents: StatusAgent[]): string[] {
   const kindOf = (agent: StatusAgent) => agent.workerCredential?.kind ?? "unknown";
   const rows = [
@@ -127,15 +130,13 @@ function statusLines(agents: StatusAgent[]): string[] {
   );
   const shared = agents.filter((agent) => kindOf(agent) === "shared_key").length;
   const unknown = agents.filter((agent) => kindOf(agent) === "unknown").length;
-  const verdict = [
-    ...(shared ? [`${agentCount(shared, "still uses", "still use")} the shared key.`] : []),
-    ...(unknown
-      ? [
-          `${agentCount(unknown, "is", "are")} unknown. Restart an unknown worker to record its credential.`,
-        ]
-      : []),
-  ];
-  return [...table, "", verdict.join(" ") || "No agent uses the shared key."];
+  let verdict = shared
+    ? `${agentCount(shared, "still uses", "still use")} the shared key.`
+    : "0 agents use the shared key.";
+  if (unknown) {
+    verdict += ` ${agentCount(unknown, "is", "are")} unknown. Restart an unknown worker to record its credential.`;
+  }
+  return [...table, "", verdict];
 }
 
 /** Runs the command. Returns the process exit code. */

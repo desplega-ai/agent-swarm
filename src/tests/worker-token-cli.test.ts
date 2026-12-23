@@ -112,10 +112,12 @@ test("status prints one row per agent and counts the ones to move", async () => 
     "",
     "2 agents still use the shared key. 1 agent is unknown. Restart an unknown worker to record its credential.",
   ]);
-  // An unknown worker may use the shared key, so it never gives the all-clear.
-  expect((await run([agent("w3", "unknown")])).at(-1)).toStartWith("1 agent is unknown.");
+  // The shared key count shows at zero too, beside an agent that never registers again.
+  expect((await run([agent("w1", "worker_token"), agent("retired", "unknown")])).at(-1)).toBe(
+    "0 agents use the shared key. 1 agent is unknown. Restart an unknown worker to record its credential.",
+  );
   expect((await run([agent("w1", "worker_token"), agent("w4", "runtime_token")])).at(-1)).toBe(
-    "No agent uses the shared key.",
+    "0 agents use the shared key.",
   );
 });
 
