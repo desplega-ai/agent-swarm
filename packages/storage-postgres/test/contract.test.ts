@@ -56,7 +56,7 @@ let counter = 0;
 
 async function copyTemplate(): Promise<string> {
   const name = `${template.name}_t${++counter}`;
-  await admin.unsafe(`CREATE DATABASE ${name} TEMPLATE ${template.name}`);
+  await admin.unsafe(`CREATE DATABASE ${name} TEMPLATE ${template.name} STRATEGY file_copy`);
   return name;
 }
 
