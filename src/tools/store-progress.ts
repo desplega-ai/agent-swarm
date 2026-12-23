@@ -206,12 +206,17 @@ function learningSentence(result: TaskLearningResult): string {
   return `Learning not stored: ${result.error}.`;
 }
 
-/** Loose, so every session carries a small schema. `linkProgress` checks each entry. */
-const AboutWireSchema = z.looseObject({
-  url: z.string().optional(),
-  kind: z.string().optional(),
-  ref: z.string().optional(),
-});
+/**
+ * What agents see for `about`. The parser takes any value, so a bad entry never refuses the
+ * update: `linkProgress` checks each one and reports it.
+ */
+const ABOUT_JSON_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: { url: { type: "string" }, kind: { type: "string" }, ref: { type: "string" } },
+  },
+} as const;
 
 /**
  * Flat MCP input shape for attachments. Its JSON schema is about a third of the
@@ -291,13 +296,13 @@ export const registerStoreProgressTool = (server: McpServer) => {
             "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). An agent-fs ref is a drive path that must exist (never a worker-disk path) or the call is refused. A refused completion lists the problems.",
           ),
         about: z
-          .array(AboutWireSchema)
-          // An invalid entry is reported, and never rejects the task update.
-          .catch([])
+          .unknown()
           .optional()
-          .describe(
-            "What this work is about, when the swarm cannot see it, as {url} or {kind, ref}: a PR url, or a customer row as kind app-row, ref <appId>/<model>/<rowId>. What you make, change, attach or cite is linked for you. More in the links skill.",
-          ),
+          .meta({
+            ...ABOUT_JSON_SCHEMA,
+            description:
+              "What this work is about, when the swarm cannot see it, as {url} or {kind, ref}: a PR url, or a customer row as kind app-row, ref <appId>/<model>/<rowId>. What you make, change, attach or cite is linked for you. More in the links skill.",
+          }),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
           "Optional rich card next to output. See the ui-spec skill.",
         ),
@@ -562,8 +567,10 @@ export const registerStoreProgressTool = (server: McpServer) => {
         learningWrite?: Promise<TaskLearningResult>;
         /** A sentence about the uiSpec, appended to a successful result message. */
         uiSpecNote?: string;
-        /** The first update of a task that a person asked for. */
-        isFirstUpdate?: boolean;
+        /** The caller may write to the task, also when its completion is refused. */
+        accepted?: boolean;
+        /** An update of a live task that a person asked for. */
+        mayNudgeLinks?: boolean;
       } = {};
       // The full script-action checks (allowlist, scripts, args schemas) run
       // here, before the BEGIN IMMEDIATE below, so they never hold the write
@@ -589,8 +596,6 @@ export const registerStoreProgressTool = (server: McpServer) => {
 
         const existingTask = await getTaskById(taskId);
 
-        attempt.isFirstUpdate =
-          Boolean(progress) && !existingTask?.progress && Boolean(existingTask?.requestedByUserId);
         if (!existingTask) {
           return {
             success: false,
@@ -624,6 +629,9 @@ export const registerStoreProgressTool = (server: McpServer) => {
 
         let updatedTask = existingTask;
         const isTerminal = isTerminalTaskStatus(existingTask.status);
+        attempt.accepted = true;
+        attempt.mayNudgeLinks =
+          Boolean(progress) && !status && !isTerminal && Boolean(existingTask.requestedByUserId);
         // This call's own status can finish the task even though existingTask
         // (its state before this call) is not yet terminal — gate on both so a
         // completing call carrying blocked-waiting-shaped text (e.g. "awaiting
@@ -1017,10 +1025,10 @@ export const registerStoreProgressTool = (server: McpServer) => {
         taskId,
         agentId: requestInfo.agentId,
         auditSourceTaskId: requestInfo.auditSourceTaskId,
-        about,
-        hasCitations: Boolean(citations?.length),
+        about: decided.accepted ? about : undefined,
+        hasCitations: decided.accepted === true && Boolean(citations?.length),
         completed: status === "completed" && result.success,
-        isFirstUpdate: result.success && !status && decided.isFirstUpdate === true,
+        mayNudge: result.success && decided.mayNudgeLinks === true,
       });
       const learningResult = await decided.learningWrite;
       const { success } = result;

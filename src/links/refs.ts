@@ -209,9 +209,12 @@ const URL_RE = /https?:\/\/[^\s<>()[\]{}|"'`*\\]+/g;
  */
 export function objectRefsInText(text: string): ObjectRef[] {
   const found = new Map<string, ObjectRef>();
-  for (const [url] of text.matchAll(URL_RE)) {
+  for (const match of text.matchAll(URL_RE)) {
+    const [url] = match;
     const ref = objectRefFromUrl(url.replace(/[.,;:!?_…]+$/, ""));
     if (!ref || ref.kind === "url" || ref.kind === "ui-page") continue;
+    // The match ends at a parenthesis that belongs to the name of the file.
+    if (ref.kind === "file" && text[match.index + url.length] === "(") continue;
     if (!found.has(`${ref.kind} ${ref.ref}`)) found.set(`${ref.kind} ${ref.ref}`, ref);
   }
   return [...found.values()];

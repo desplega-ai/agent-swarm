@@ -1,12 +1,15 @@
 import { sql } from "../db";
-import { asRecord, expect } from "../http";
+import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import {
+  callTool,
   claimTask,
   createAssignedTask,
   createUser,
   expectToolOk,
+  registerLead,
   registerWorker,
+  retireAgent,
 } from "./core-helpers";
 
 const NUDGE = "pass it in `about`";
@@ -24,6 +27,8 @@ export const linksInProgress: Scenario = {
     const taskId = await asked(`links in progress ${ctx.nonce}`);
     await claimTask(ctx, worker, taskId);
     const mcp = await ctx.connectMcp(worker, { headers: { "X-Source-Task-Id": taskId } });
+    const lead = await registerLead(ctx, "links-progress");
+    const leadMcp = await ctx.connectMcp(lead);
     const otherMcp = await ctx.connectMcp(other, { headers: { "X-Source-Task-Id": taskId } });
     const links = (id: string) =>
       ctx.db
@@ -35,7 +40,18 @@ export const linksInProgress: Scenario = {
     const progress = (extra: Record<string, unknown>) =>
       expectToolOk(mcp, "store-progress", { taskId, ...extra });
     try {
-      // ── One nudge, on the first update of a task that a person asked for. ──
+      // ── One nudge, on the agent's first update of a task that a person asked for. ──
+      // The worker stores a line about the first tool call before the agent says anything.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${taskId}/progress`, {
+          agentId: worker,
+          body: { progress: "Reading the task" },
+        }),
+        [200],
+        "the worker's own progress line",
+      );
+      const byLead = await expectToolOk(leadMcp, "store-progress", { taskId, progress: "Go" });
+      expect(!byLead.text.includes(NUDGE), "a lead got the nudge of the worker");
       const first = await progress({ progress: "Looking" });
       expect(first.text.includes(NUDGE), `no nudge on the first update: ${first.text}`);
       const second = await progress({ progress: "Still looking" });
@@ -52,12 +68,15 @@ export const linksInProgress: Scenario = {
           { kind: "task", ref: taskId },
           { kind: "pull-request", ref: "gitlab|group/app#7" },
           { kind: "planet", ref: "mars" },
+          { kind: "task", ref: 7 },
+          null,
+          { kind: "task", ref: "a\u0000" },
         ],
       });
       const rejected = about.data.aboutRejected as string[];
       expect(
-        rejected.length === 4 &&
-          rejected[3]?.startsWith("Not a link: ") === true &&
+        rejected.length === 7 &&
+          rejected.slice(3, 6).every((line) => line.startsWith("Not a link: ")) &&
           rejected[0]?.startsWith("Not found: task") === true &&
           rejected[1]?.endsWith("is this task.") === true &&
           rejected[2] === "Name the pull-request by its url.",
@@ -67,6 +86,17 @@ export const linksInProgress: Scenario = {
         links(taskId).join() === `about pull-request ${prRef} agent:${worker}`,
         `links after about: ${JSON.stringify(links(taskId))}`,
       );
+      // One value instead of a list, and a plain address, are understood.
+      const plain = await progress({ progress: "Found it", about: `${pr.slice(0, -1)}8` });
+      expect(plain.data.aboutRejected === undefined, `a plain address: ${plain.text}`);
+      expect(links(taskId).length === 2, `links after a plain address: ${links(taskId)}`);
+      const refused = await callTool(mcp, "store-progress", {
+        taskId,
+        claimEpoch: 99,
+        progress: "late",
+        about: [{ kind: "agent", ref: worker }],
+      });
+      expect(refused.isError && links(taskId).length === 2, "a refused call wrote a link");
       const stored = ctx.db.get<{ progress: string; created_by: string | null }>(
         sql`SELECT t.progress, l.created_by FROM agent_tasks t JOIN links l ON l."fromRef" = t.id WHERE t.id = ${taskId}`,
       );
@@ -77,17 +107,19 @@ export const linksInProgress: Scenario = {
       expect(about.data.linked === undefined, "only a completion lists the links");
 
       // ── The completion lists what is linked, with the things that the output names. ──
+      const app = (ctx.sutEnv.APP_URL ?? "https://app.agent-swarm.dev").split(",")[0];
       const done = await progress({
         status: "completed",
-        output: `Fixed in ${pr}. See ${(ctx.sutEnv.APP_URL ?? "https://app.agent-swarm.dev").split(",")[0]}/agents/${worker} and https://example.com/other.`,
+        output: `Fixed in ${pr}. See ${app}/agents/${worker}, ${app}/tasks/${taskId}, ${app}/workflows/new, ${app}/file/~/o/d/q3(final).md and https://example.com/other.`,
         citations: [{ index: 1, kind: "url", ref: "https://example.com/source", general: true }],
       });
       const linked = asRecord(done.data.linked);
       expect(
-        linked.total === 4 &&
+        linked.total === 5 &&
           JSON.stringify([...(linked.links as string[])].sort()) ===
             JSON.stringify([
               `about pull-request ${pr}`,
+              `about pull-request ${pr.slice(0, -1)}8`,
               "cites url https://example.com/source",
               `mentions agent ${worker}`,
               `mentions pull-request ${pr}`,
@@ -122,7 +154,8 @@ export const linksInProgress: Scenario = {
         .catch(() => undefined);
       expect(links(next).length === before, "another agent said what the task is about");
     } finally {
-      await Promise.all([mcp.close(), otherMcp.close()]);
+      await Promise.all([mcp, otherMcp, leadMcp].map((connection) => connection.close()));
+      await retireAgent(ctx, lead);
     }
   },
 };
