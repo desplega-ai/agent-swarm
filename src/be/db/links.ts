@@ -26,6 +26,7 @@ export async function linkTask(
   taskId: string,
   writer: string,
   find: () => TaskLink[] | Promise<TaskLink[]>,
+  createdBy: string | null = null,
 ): Promise<void> {
   try {
     // Nested inside a caller's transaction this is a SAVEPOINT: on Postgres a failed
@@ -45,6 +46,7 @@ export async function linkTask(
           toUrl: to.url ?? null,
           writer,
           createdAt,
+          created_by: createdBy,
         })),
       );
     });
@@ -62,15 +64,27 @@ export async function linkTaskVcs(taskId: string, vcsUrl: string | null | undefi
   });
 }
 
-/** PRs and issues that the task's final output names. */
+/** Not the task itself, and a record that exists: `/workflows/new` is a form. */
+async function isOther(taskId: string, { kind, ref }: ObjectRef): Promise<boolean> {
+  if (kind === "pull-request" || kind === "issue" || kind === "file") return true;
+  if (kind === "task" && ref === taskId) return false;
+  return getStorage().repos.links.recordExists(kind, ref);
+}
+
+/** PRs, issues and things in the dashboard that the task's final output names. */
 export async function linkTaskOutput(taskId: string, output: string | null | undefined) {
   if (!output?.includes("://")) return;
-  await linkTask(taskId, "rule:output", () => {
-    const refs = objectRefsInText(output);
-    if (refs.length > MAX_OUTPUT_LINKS) {
-      console.log(`[links] task ${taskId} names ${refs.length} items; kept ${MAX_OUTPUT_LINKS}`);
+  await linkTask(taskId, "rule:output", async () => {
+    const named = objectRefsInText(output);
+    if (named.length > MAX_OUTPUT_LINKS) {
+      console.log(`[links] task ${taskId} names ${named.length} items; read ${MAX_OUTPUT_LINKS}`);
     }
-    return refs.slice(0, MAX_OUTPUT_LINKS).map((to) => ({ relation: "mentions", to }));
+    const refs: ObjectRef[] = [];
+    // The cap comes first: each record of the swarm costs one lookup.
+    for (const ref of named.slice(0, MAX_OUTPUT_LINKS)) {
+      if (await isOther(taskId, ref)) refs.push(ref);
+    }
+    return refs.map((to) => ({ relation: "mentions", to }));
   });
 }
 

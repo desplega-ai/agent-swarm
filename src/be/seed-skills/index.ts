@@ -145,6 +145,8 @@ import kvStorageContent from "../../../templates/skills/kv-storage/content.md" w
 };
 import learningConfig from "../../../templates/skills/learning/config.json" with { type: "text" };
 import learningContent from "../../../templates/skills/learning/content.md" with { type: "text" };
+import linksConfig from "../../../templates/skills/links/config.json" with { type: "text" };
+import linksContent from "../../../templates/skills/links/content.md" with { type: "text" };
 import memoryConfig from "../../../templates/skills/memory/config.json" with { type: "text" };
 import memoryContent from "../../../templates/skills/memory/content.md" with { type: "text" };
 import modernizePrConfig from "../../../templates/skills/modernize-pr/config.json" with {
@@ -343,6 +345,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: implementingConfig, body: implementingContent },
   { config: kvStorageConfig, body: kvStorageContent },
   { config: learningConfig, body: learningContent },
+  { config: linksConfig, body: linksContent },
   { config: memoryConfig, body: memoryContent },
   { config: modernizePrConfig, body: modernizePrContent },
   { config: oneShotConfig, body: oneShotContent },

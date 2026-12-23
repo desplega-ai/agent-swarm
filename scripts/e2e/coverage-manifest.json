@@ -1043,6 +1043,10 @@
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]
     },
+    "links-in-progress": {
+      "description": "store-progress links the task to what `about` names, rejects a wrong entry without blocking the update, nudges once on the first update of a task a person asked for, and lists the links of the task when it completes",
+      "scenarios": ["links-in-progress"]
+    },
     "task-metadata": {
       "description": "Generic task metadata persists across REST, MCP send-task, create-task-plan, and continuations, rejects blobs over 16KB, scrubs secrets at rest, and records opencode providerMeta.nativeAgent",
       "scenarios": ["core-task-metadata"]

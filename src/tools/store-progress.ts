@@ -14,7 +14,6 @@ import {
   updateAgentStatusFromCapacity,
   updateTaskProgress,
 } from "@/be/db";
-import { linkTaskCitations } from "@/be/db/links";
 import { LEARNING_TTL_DAYS } from "@/be/memory/constants";
 import {
   LEARNING_MAX_TAGS,
@@ -35,6 +34,7 @@ import {
 } from "@/be/task-citations";
 import { hasTaskUiSpecCheckRefusal, upsertTaskUiSpec } from "@/be/task-ui-spec";
 import { AgentFsProvider } from "@/fs/agent-fs-provider";
+import { linkProgress } from "@/links/progress";
 import { can } from "@/rbac";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "@/tasks/task-skip";
 import { runTaskTerminalEffects } from "@/tasks/task-terminal-effects";
@@ -169,6 +169,18 @@ export const storeProgressOutputSchema = swarmToolOutputSchema({
     .describe(
       "Present only when this progress text reads as blocked-waiting: milliseconds since the task's prior update. Drives the store-progress nudge toward defer-task.",
     ),
+  linked: z
+    .looseObject({ total: z.number(), links: z.array(z.string()) })
+    .optional()
+    .describe("On completion: what the swarm linked to this task, at most 10."),
+  aboutRejected: z
+    .array(z.string())
+    .optional()
+    .describe("Entries of `about` that were not linked."),
+  nothingLinked: z
+    .boolean()
+    .optional()
+    .describe("First update of a task a person asked for, with no link yet. Drives the nudge."),
   learning: z
     .looseObject({
       status: z.string().optional(),
@@ -193,6 +205,18 @@ function learningSentence(result: TaskLearningResult): string {
   }
   return `Learning not stored: ${result.error}.`;
 }
+
+/**
+ * What agents see for `about`. The parser takes any value, so a bad entry never refuses the
+ * update: `linkProgress` checks each one and reports it.
+ */
+const ABOUT_JSON_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: { url: { type: "string" }, kind: { type: "string" }, ref: { type: "string" } },
+  },
+} as const;
 
 /**
  * Flat MCP input shape for attachments. Its JSON schema is about a third of the
@@ -271,6 +295,14 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .describe(
             "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). An agent-fs ref is a drive path that must exist (never a worker-disk path) or the call is refused. A refused completion lists the problems.",
           ),
+        about: z
+          .unknown()
+          .optional()
+          .meta({
+            ...ABOUT_JSON_SCHEMA,
+            description:
+              "What this work is about, when the swarm cannot see it, as {url} or {kind, ref}: a PR url, or a customer row as kind app-row, ref <appId>/<model>/<rowId>. What you make, change, attach or cite is linked for you. More in the links skill.",
+          }),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
           "Optional rich card next to output. See the ui-spec skill.",
         ),
@@ -327,6 +359,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         failureReason,
         attachments: wireAttachments,
         citations,
+        about,
         uiSpec,
         learning,
         persistMemory,
@@ -534,6 +567,10 @@ export const registerStoreProgressTool = (server: McpServer) => {
         learningWrite?: Promise<TaskLearningResult>;
         /** A sentence about the uiSpec, appended to a successful result message. */
         uiSpecNote?: string;
+        /** The caller may write to the task, also when its completion is refused. */
+        accepted?: boolean;
+        /** An update of a live task that a person asked for. */
+        mayNudgeLinks?: boolean;
       } = {};
       // The full script-action checks (allowlist, scripts, args schemas) run
       // here, before the BEGIN IMMEDIATE below, so they never hold the write
@@ -592,6 +629,9 @@ export const registerStoreProgressTool = (server: McpServer) => {
 
         let updatedTask = existingTask;
         const isTerminal = isTerminalTaskStatus(existingTask.status);
+        attempt.accepted = true;
+        attempt.mayNudgeLinks =
+          Boolean(progress) && !status && !isTerminal && Boolean(existingTask.requestedByUserId);
         // This call's own status can finish the task even though existingTask
         // (its state before this call) is not yet terminal — gate on both so a
         // completing call carrying blocked-waiting-shaped text (e.g. "awaiting
@@ -663,8 +703,6 @@ export const registerStoreProgressTool = (server: McpServer) => {
         // unauthorized batch so citations never block the task update itself.
         if (citations?.length && existingTask.agentId === agent.id) {
           await upsertTaskCitations(taskId, citations);
-          // After the completion below, so a PR that the output names is known by then.
-          getStorage().afterCommit(() => linkTaskCitations(taskId, agent.id));
         }
 
         // A finished task takes no new writes, learnings included.
@@ -983,6 +1021,15 @@ export const registerStoreProgressTool = (server: McpServer) => {
         !("wasForcedOverwrite" in result && result.wasForcedOverwrite);
       if (skipWasFresh && result.task) finalizeSkippedTaskReaction(result.task, "store-progress");
 
+      const linkData = await linkProgress({
+        taskId,
+        agentId: requestInfo.agentId,
+        auditSourceTaskId: requestInfo.auditSourceTaskId,
+        about: decided.accepted ? about : undefined,
+        hasCitations: decided.accepted === true && Boolean(citations?.length),
+        completed: status === "completed" && result.success,
+        mayNudge: result.success && decided.mayNudgeLinks === true,
+      });
       const learningResult = await decided.learningWrite;
       const { success } = result;
       const message = [
@@ -1008,6 +1055,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         typeof result.blockedWaitingElapsedMs === "number"
           ? { blockedWaitingElapsedMs: result.blockedWaitingElapsedMs }
           : {}),
+        ...linkData,
         ...(learningResult ? { learning: learningResult } : {}),
       };
       const warnings = [
