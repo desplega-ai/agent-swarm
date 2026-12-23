@@ -14,6 +14,7 @@ import {
   operationLabel,
   useMayInstall,
 } from "./marketplace-data";
+import { TOAST_PLACE } from "./package-parts";
 
 function permissionText(operations: string[] | null | undefined): string {
   if (!operations) return "Not known to this dashboard";
@@ -41,7 +42,7 @@ function useUpdatePackage(pkg: MarketplacePackage) {
       if (version !== result.extension.activeVersion) {
         await api.activateExtensionVersion(result.extension.id, version);
       }
-      toast.success(`${pkg.title} runs version ${pkg.version}`);
+      toast.success(`${pkg.title} runs version ${pkg.version}`, TOAST_PLACE);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The update failed");
     } finally {

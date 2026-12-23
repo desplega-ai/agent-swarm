@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type {
   Extension,
+  ExtensionCatalogItem,
   ExtensionInstallInput,
   ExtensionInstallSource,
   ExtensionPatchInput,
@@ -176,6 +177,10 @@ export function useDeleteExtension(id: string) {
       // lands the grid would still render the deleted card.
       queryClient.setQueryData<Extension[]>(["extensions"], (list) =>
         list?.filter((extension) => extension.id !== id),
+      );
+      // The catalog names the installation too: a page that reads it would ask for a 404.
+      queryClient.setQueryData<ExtensionCatalogItem[]>(["extension-catalog"], (list) =>
+        list?.map((item) => (item.installed?.id === id ? { ...item, installed: null } : item)),
       );
       invalidate();
       // The record is gone; drop its per-id caches instead of refetching a 404.

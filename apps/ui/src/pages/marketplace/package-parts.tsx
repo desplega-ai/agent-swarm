@@ -53,6 +53,7 @@ import { cn } from "@/lib/utils";
 import { OperatorKeyNote } from "@/pages/settings/extension-runtime-access";
 import {
   hasHooks,
+  type InstalledPackage,
   type MarketplacePackage,
   NEVER_ALLOWED,
   operationLabel,
@@ -491,43 +492,46 @@ function settingValue(setting: PackageSetting, raw: string): unknown {
   return raw;
 }
 
-/** Turns an installed extension on or off, for a person who may. The status badge shows the state to all. */
-export function EnableSwitch({
-  pkg,
-  id,
-  enabled,
-}: {
-  pkg: MarketplacePackage;
-  id: string;
-  enabled: boolean;
-}) {
-  const mayChange = useCan("extension.activate");
+/** The bottom right corner, where toasts show, holds the switch and Manage. */
+export const TOAST_PLACE = { position: "bottom-center" } as const;
+
+/** Turns an installed extension on or off. */
+export function usePackageToggle(pkg: MarketplacePackage, { id, enabled }: InstalledPackage) {
   const enable = useEnableExtension(id);
   const disable = useDisableExtension(id);
   const { setup } = usePackageSetup(pkg);
-  // The note about the setup shows before the switch works.
-  const pending = enable.isPending || disable.isPending || (!enabled && setup === undefined);
+  return {
+    // The note about the setup shows before the controls work.
+    pending: enable.isPending || disable.isPending || (!enabled && setup === undefined),
+    toggle: (next: boolean) =>
+      (next ? enable : disable).mutate(undefined, {
+        onSuccess: () => toast.success(`${pkg.title} is ${next ? "on" : "off"}`, TOAST_PLACE),
+        onError: (err) =>
+          toast.error(err instanceof Error ? err.message : "The change failed", TOAST_PLACE),
+      }),
+  };
+}
+
+/** The on/off switch, for a person who may use it. The status badge shows the state to all. */
+export function EnableSwitch({
+  pkg,
+  installed,
+}: {
+  pkg: MarketplacePackage;
+  installed: InstalledPackage;
+}) {
+  const { enabled } = installed;
+  const mayChange = useCan("extension.activate");
+  const { toggle, pending } = usePackageToggle(pkg, installed);
   if (!mayChange) return null;
-  const control = (
-    <Switch
-      checked={enabled}
-      disabled={pending}
-      aria-label={`Turn ${pkg.title} ${enabled ? "off" : "on"}`}
-      onCheckedChange={(next) => {
-        const mutation = next ? enable : disable;
-        mutation.mutate(undefined, {
-          onSuccess: () => {
-            toast.success(`${pkg.title} is ${next ? "on" : "off"}`);
-            if (next && pkg.enableWarning) toast.warning(pkg.enableWarning);
-          },
-          onError: (err) => toast.error(err instanceof Error ? err.message : "The change failed"),
-        });
-      }}
-    />
-  );
   return (
     <label className="flex h-9 items-center gap-2.5 rounded-md border border-border px-3 text-sm">
-      {control}
+      <Switch
+        checked={enabled}
+        disabled={pending}
+        aria-label={`Turn ${pkg.title} ${enabled ? "off" : "on"}`}
+        onCheckedChange={toggle}
+      />
       {enabled ? "On" : "Off"}
     </label>
   );
@@ -585,7 +589,7 @@ function useInstallFlow(
     try {
       if (installedId) {
         if (!(await turnOn(installedId))) return;
-        toast.success(`${pkg.title} is on`);
+        toast.success(`${pkg.title} is on`, TOAST_PLACE);
         onInstalled?.();
         return;
       }
@@ -602,10 +606,15 @@ function useInstallFlow(
         ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       if (enable && !(await turnOn(result.extension.id))) return;
-      toast.success(`${pkg.title} is installed${enable ? " and on" : ""}`);
+      toast.success(`${pkg.title} is installed${enable ? " and on" : ""}`, TOAST_PLACE);
       // A caller who may not grant: some of its calls are denied until an admin grants them.
       const notice = installGrantsNotice(result);
-      if (notice) toast.warning(`${pkg.title} needs an admin`, { description: notice.reason });
+      if (notice) {
+        toast.warning(`${pkg.title} needs an admin`, {
+          ...TOAST_PLACE,
+          description: notice.reason,
+        });
+      }
       onInstalled?.();
     } catch (err) {
       const detail =
@@ -652,7 +661,7 @@ function useInstallFlow(
 
 type InstallFlow = ReturnType<typeof useInstallFlow>;
 
-/** The inputs of an install: the required settings and the enable choice. */
+/** What the person fills in and must know before the install. */
 function InstallFields({
   pkg,
   flow,
@@ -703,15 +712,32 @@ function InstallFields({
       {flow.setup === undefined ? <Skeleton className="h-16 w-full shrink-0" /> : null}
       <SetupNote setup={flow.setup} onRetry={flow.retrySetup} />
 
+      {pkg.origin === "registry" && operatorTab ? (
+        <OperatorKeyNote action="install from the registry" />
+      ) : null}
+    </>
+  );
+}
+
+/** The enable choice and the error of the install: they stay in view above the buttons. */
+function EnableChoice({ pkg, flow }: { pkg: MarketplacePackage; flow: InstallFlow }) {
+  const id = useId();
+  return (
+    <>
+      {flow.error ? (
+        <AlertCallout tone="error" className="max-h-32 overflow-y-auto">
+          {flow.error}
+        </AlertCallout>
+      ) : null}
       <div className="flex items-start gap-2.5">
         <Checkbox
-          id={`${id}-enable`}
+          id={id}
           checked={flow.enable}
           disabled={flow.frozen}
           onCheckedChange={(checked) => flow.setEnable(checked === true)}
           className="mt-0.5"
         />
-        <Label htmlFor={`${id}-enable`} className="flex flex-col items-start gap-0.5">
+        <Label htmlFor={id} className="flex flex-col items-start gap-0.5">
           Turn it on right after the install
           <span className="text-xs font-normal text-muted-foreground">
             {pkg.permissionsAfterInstall
@@ -720,12 +746,6 @@ function InstallFields({
           </span>
         </Label>
       </div>
-
-      {pkg.origin === "registry" && operatorTab ? (
-        <OperatorKeyNote action="install from the registry" />
-      ) : null}
-
-      {flow.error ? <AlertCallout tone="error">{flow.error}</AlertCallout> : null}
     </>
   );
 }
@@ -858,12 +878,10 @@ function InstallBody({
         <InstallFields pkg={pkg} flow={flow} touch={touch} />
       </div>
 
-      <DialogFooter
-        className={cn(
-          "flex-row justify-end gap-2 border-t border-border pt-3",
-          touch ? "pb-1" : "px-6 pb-5",
-        )}
-      >
+      <div className={cn("flex flex-col gap-3 border-t border-border pt-3 pb-4", !touch && "px-6")}>
+        <EnableChoice pkg={pkg} flow={flow} />
+      </div>
+      <DialogFooter className={cn("flex-row justify-end gap-2", touch ? "pb-1" : "px-6 pb-5")}>
         <Button
           type="button"
           variant="ghost"

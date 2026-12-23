@@ -704,6 +704,78 @@ test("a built-in extension gives way to its registry one, and its page still wor
   }
 });
 
+test("an installed extension shows the state of its setup, and uninstalls from its page", async ({
+  page,
+  api,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await setFlag(api, "true");
+  try {
+    await removeIfInstalled(api, "task-digest");
+    const { extension } = await api.post<{ extension: Row }>("/api/extensions/install", {
+      template: "task-digest",
+    });
+    // No extension of this release has a setup yet: the answer of the server gets one.
+    let setupState: object | null = null;
+    await page.route(`**/api/extensions/${extension.id}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch({ maxRetries: 2 });
+      await route.fulfill({ response, json: { ...(await response.json()), setupState } });
+    });
+    await page.goto("/marketplace/task-digest");
+    await expect(page.getByText("It is installed, and off")).toBeVisible();
+    await page.getByRole("button", { name: "Turn it on" }).click();
+    await expect(page.getByRole("switch", { name: "Turn Task digest off" })).toBeVisible();
+    await expect(page.getByText("It is installed, and off")).toHaveCount(0);
+
+    // The path in the header has the title of the listing, not one made from the name.
+    await expect(page.getByText("Task Digest", { exact: true })).toHaveCount(0);
+
+    const task = { id: randomUUID(), status: "in_progress" };
+    const approval = { id: randomUUID(), title: "Approve the sources", status: "pending" };
+    setupState = { task, approval: null, canRunAgain: false };
+    await page.reload();
+    await expect(page.getByText("The Lead sets it up now")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open task" })).toHaveAttribute(
+      "href",
+      `/tasks/${task.id}`,
+    );
+    setupState = { task, approval, canRunAgain: false };
+    await page.reload();
+    await expect(page.getByText("The setup waits for an approval")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open approval" })).toHaveAttribute(
+      "href",
+      `/approval-requests/${approval.id}`,
+    );
+    setupState = { task: { ...task, status: "failed" }, approval: null, canRunAgain: true };
+    await page.reload();
+    await expect(page.getByText("The setup did not finish")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run setup" })).toBeVisible();
+    setupState = { task: { ...task, status: "completed" }, approval: null, canRunAgain: false };
+    await page.reload();
+    await expect(page.getByRole("switch", { name: "Turn Task digest off" })).toBeVisible();
+    await expect(page.getByText(/^The setup/)).toHaveCount(0);
+
+    // Manage is a sheet in Settings: closing it returns to this page.
+    await page.getByRole("link", { name: "Manage" }).click();
+    await expect(page).toHaveURL(/\/settings\/extensions\//);
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+    await expect(page).toHaveURL(/\/marketplace\/task-digest$/);
+
+    // It is on: the uninstall turns it off first.
+    await page.getByRole("button", { name: "Uninstall Task digest" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Uninstall" }).click();
+    await expect(page.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+    expect(await installedRow(api, "task-digest")).toBeFalsy();
+    await clean.assertClean();
+  } finally {
+    await removeIfInstalled(api, "task-digest");
+    await setFlag(api, "false");
+  }
+});
+
 test("the Giveaway takes an email once, and remembers it", async ({ page, api, seed }) => {
   test.skip(!seed, "remote run without seed");
   await setFlag(api, "true");
@@ -1331,8 +1403,9 @@ test("a person who is not an admin sees a registry extension, and no install", a
     // An installed extension: the state shows, and nothing to change it.
     await api.post("/api/extensions/install", { template: "task-digest" });
     await reader.goto("/marketplace/task-digest");
-    await expect(reader.getByRole("link", { name: "Manage" })).toBeVisible();
+    await expect(reader.getByText("It does nothing until an admin turns it on.")).toBeVisible();
     await expect(reader.getByRole("switch")).toHaveCount(0);
+    await expect(reader.getByRole("button", { name: "Uninstall Task digest" })).toHaveCount(0);
     await reader.goto("/marketplace/slack-reply-gate");
     await expect(reader.getByText("An admin can install it")).toBeVisible();
     await reader.close();

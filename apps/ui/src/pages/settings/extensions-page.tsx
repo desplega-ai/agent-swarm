@@ -1,6 +1,6 @@
 import { AlertTriangle, Blocks, PanelRightOpen, Plus } from "lucide-react";
 import { useRef } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useExtensions } from "@/api/hooks/use-extensions";
 import type { Extension } from "@/api/types";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -111,6 +111,7 @@ function ExtensionCard({ extension, onDetails }: { extension: Extension; onDetai
 export default function ExtensionsPage() {
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
+  const fromMarketplace = useLocation().state?.fromMarketplace === true;
   const { data: extensions, isLoading, error } = useExtensions();
   const installButton = useRef<HTMLButtonElement>(null);
 
@@ -178,7 +179,8 @@ export default function ExtensionsPage() {
 
       <ExtensionDetailSheet
         extensionId={id ?? null}
-        onClose={() => void navigate("/settings/extensions")}
+        // Opened from the page of the extension in the Giveaway: closing returns there.
+        onClose={() => void (fromMarketplace ? navigate(-1) : navigate("/settings/extensions"))}
         focusFallback={sheetFocusFallback}
       />
     </div>

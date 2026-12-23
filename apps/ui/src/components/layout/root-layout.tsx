@@ -86,6 +86,11 @@ function LaterNotifier() {
   return null;
 }
 
+/** The Giveaway has its Install buttons and switches in the corner of this toast. */
+function StarNudge() {
+  return useLocation().pathname.startsWith("/marketplace") ? null : <GitHubStarNudge />;
+}
+
 /** Redirects unconfigured browsers to `/setup`, preserving their entry URL. */
 function UnconfiguredRedirect() {
   const { pathname, search, hash } = useLocation();
@@ -188,7 +193,7 @@ export function RootLayout() {
             skips them, so screenshots show only the page under test. */}
         {!isAgentPreview && (
           <>
-            <GitHubStarNudge />
+            <StarNudge />
             <OrganizationNameDialog key={`organization:${config.apiUrl}`} />
             <LeadCredentialDialog key={config.apiUrl} />
             <FeedbackDialog key={`feedback:${config.apiUrl}`} />
