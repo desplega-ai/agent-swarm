@@ -1,7 +1,9 @@
 /**
  * The one registry of what a link can point at and what a link can say. A PR has the same
  * ref whether its URL, a webhook or a task named it, so everything about it meets in one place.
+ * Refs and URLs are scrubbed here, where they are made, so a stored one and a looked-up one match.
  */
+import { scrubSecrets } from "../utils/secret-scrubber";
 import { repoKey, type VcsLinkRef, vcsRefFromUrl } from "../vcs/refs";
 
 export type ObjectKind =
@@ -35,8 +37,8 @@ export type ObjectRef = { kind: ObjectKind; ref: string; url?: string };
 export function vcsObjectRef(target: VcsLinkRef, url?: string): ObjectRef {
   return {
     kind: target.kind === "issue" ? "issue" : "pull-request",
-    ref: `${repoKey(target.provider, target.repo)}#${target.number}`,
-    url,
+    ref: scrubSecrets(`${repoKey(target.provider, target.repo)}#${target.number}`),
+    url: url && scrubSecrets(url),
   };
 }
 
@@ -47,7 +49,8 @@ export function objectRefFromUrl(url: string): ObjectRef | null {
 }
 
 export function fileRef(orgId: string, driveId: string, path: string): ObjectRef {
-  return { kind: "file", ref: `agent-fs|${orgId}/${driveId}/${path.replace(/^\/+/, "")}` };
+  const file = `agent-fs|${orgId}/${driveId}/${path.replace(/^\/+/, "")}`;
+  return { kind: "file", ref: scrubSecrets(file) };
 }
 
 // Also ends at Markdown emphasis and at the escapes and braces of JSON output.

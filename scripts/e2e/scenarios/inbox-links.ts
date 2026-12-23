@@ -245,13 +245,14 @@ export const inboxLinks: Scenario = {
       expectLinks(await linksOf(ctx, taskId), before, "calls without a proven task");
 
       // ── Attachments and the final output ──
+      const token = `ghp_${"a1B2".repeat(9)}`;
       await expectToolOk(mcp, "store-progress", {
         taskId,
         progress: "attaching",
         attachments: [
           { kind: "agent-fs", name: "report", path: `/${board}`, orgId: org, driveId: drive },
           { kind: "page", name: "page", pageId },
-          { kind: "url", name: "issue", url: `https://github.com/${repo}/issues/3` },
+          { kind: "url", name: "issue", url: `https://github.com/${repo}/issues/3?token=${token}` },
           { kind: "url", name: "site", url: "https://example.com/report" },
         ],
       });
@@ -281,6 +282,14 @@ export const inboxLinks: Scenario = {
           sql`SELECT "toUrl" FROM links WHERE "fromRef" = ${taskId} AND "toRef" = ${`github|${repo.toLowerCase()}#5`}`,
         )?.toUrl === pr(5),
         "the stored URL ends where the PR's URL ends",
+      );
+      const issue = ctx.db.get<{ toUrl: string }>(
+        sql`SELECT "toUrl" FROM links WHERE "fromRef" = ${taskId} AND "toKind" = 'issue'`,
+      );
+      expect(
+        issue?.toUrl.startsWith(`https://github.com/${repo}/issues/3`) &&
+          !issue.toUrl.includes(token),
+        `a secret in a URL is stored: ${issue?.toUrl}`,
       );
 
       // ── A child task inherits the PR of its parent when it is created. ──
