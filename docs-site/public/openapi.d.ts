@@ -4798,7 +4798,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                     q?: string;
                     limit?: number;
                     fields?: "full" | "slim";
@@ -4827,8 +4828,18 @@ export interface paths {
                                 /** @enum {string} */
                                 claudeTransport?: "cli" | "sdk";
                                 onDemand?: boolean;
+                                workerCredential?: components["schemas"]["WorkerCredential"];
                             })[];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -5616,7 +5627,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                 };
                 header?: never;
                 path: {
@@ -5643,7 +5655,17 @@ export interface paths {
                             /** @enum {string} */
                             claudeTransport?: "cli" | "sdk";
                             onDemand?: boolean;
+                            workerCredential?: components["schemas"]["WorkerCredential"];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Agent not found */
@@ -31513,6 +31535,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description A user with this email already exists (user_exists) */
                 409: {
                     headers: {
@@ -31676,7 +31707,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31759,6 +31790,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -31817,6 +31857,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent tokens cannot do this */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -32028,7 +32077,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32142,7 +32191,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32234,6 +32283,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description User or token not found */
                 404: {
                     headers: {
@@ -32311,7 +32369,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32501,7 +32559,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Not allowed to manage roles, or assigning an operator-only role with a user token */
+                /** @description Agent token, not allowed to manage roles, or assigning an operator-only role with a user token */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32752,7 +32810,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33024,7 +33082,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33099,6 +33157,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent tokens cannot do this */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -36061,6 +36128,13 @@ export interface components {
                     detail?: string;
                 }[];
             }[];
+        };
+        /** @description Credential the agent's worker registered with. Only with `include=credential`. */
+        WorkerCredential: {
+            /** @enum {string} */
+            kind: "shared_key" | "worker_token" | "runtime_token" | "unknown";
+            /** Format: date-time */
+            registeredAt: string | null;
         };
         AssetSummary: {
             /** @enum {string} */

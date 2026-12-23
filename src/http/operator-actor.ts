@@ -34,12 +34,13 @@ function extractBearer(req: IncomingMessage): string | null {
 }
 
 /**
- * Resolve the calling operator's `IdentityActor`. Assumes `handleCore` already
- * 401'd unauthenticated requests; on the off chance the header is missing here
- * (e.g. a route mistakenly opted out of api-key gating), we respond with 401
- * and return null so the caller can short-circuit.
+ * Resolve the calling operator's `IdentityActor`. An authenticated agent token
+ * gets a 403: its credential is valid but may not act as the operator. Assumes
+ * `handleCore` already 401'd unauthenticated requests; on the off chance the
+ * header is missing here (e.g. a route mistakenly opted out of api-key gating),
+ * we respond with 401 and return null so the caller can short-circuit.
  *
- * Returns null after writing a 401 response. The caller MUST stop processing
+ * Returns null after writing a 401 or 403 response. The caller MUST stop processing
  * the request when this returns null.
  */
 export function getOperatorActor(req: IncomingMessage, res: ServerResponse): IdentityActor | null {
@@ -53,12 +54,15 @@ export function getOperatorActor(req: IncomingMessage, res: ServerResponse): Ide
   if (isOperatorAuth(auth)) {
     return { kind: "operator", id: auth.fingerprint };
   }
+  if (auth?.kind === "agent") {
+    jsonError(res, "Forbidden: agent tokens cannot do this; use the operator key or a user", 403);
+    return null;
+  }
 
   const rawKey = extractBearer(req);
   const swarmKey = getApiKey();
 
-  // With no swarm key configured there is no operator credential to match, so
-  // a non-user caller (such as an agent session token) is refused here too.
+  // With no swarm key configured there is no operator credential to match.
   if (!swarmKey || !rawKey || !verifyTokenEquality(swarmKey, rawKey)) {
     jsonError(res, "Unauthorized", 401);
     return null;

@@ -269,7 +269,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                     q?: string;
                     limit?: number;
                     fields?: "full" | "slim";
@@ -298,8 +299,18 @@ export interface paths {
                                 /** @enum {string} */
                                 claudeTransport?: "cli" | "sdk";
                                 onDemand?: boolean;
+                                workerCredential?: components["schemas"]["WorkerCredential"];
                             })[];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -854,6 +865,13 @@ export interface components {
             createdAt: string;
             createdBy?: string;
             updatedBy?: string;
+        };
+        /** @description Credential the agent's worker registered with. Only with `include=credential`. */
+        WorkerCredential: {
+            /** @enum {string} */
+            kind: "shared_key" | "worker_token" | "runtime_token" | "unknown";
+            /** Format: date-time */
+            registeredAt: string | null;
         };
     };
     responses: never;
