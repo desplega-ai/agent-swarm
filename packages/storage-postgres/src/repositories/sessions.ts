@@ -705,18 +705,4 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
         AND sc."createdAt" >= ${startTs} AND sc."createdAt" < ${throughTs}
       LIMIT ${KEY_WINDOW_USAGE_MAX_ROWS + 1}`);
   }
-
-  async insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean> {
-    const result = await this.db.run(sql`
-      INSERT INTO pricing
-        (provider, model, token_class, effective_from, price_per_million_usd, "createdAt", "lastUpdatedAt")
-      VALUES (${provider}, ${model}, ${tokenClass}, 0, ${pricePerMillionUsd}, 0, 0)
-      ON CONFLICT DO NOTHING`);
-    return result.changes > 0;
-  }
 }
