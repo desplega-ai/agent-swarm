@@ -3,12 +3,12 @@ import * as z from "zod";
 import { AppRowLinksSchema } from "@/apps/definition";
 import { appDefinitionOutline, readDefinitionPath } from "@/apps/definition-edit";
 import { attachRowLinks, taskReadCheck } from "@/apps/row-links";
-import { type AppRow, AppRowValidationError, listAppRows } from "@/apps/row-store";
+import { type AppRow, AppRowValidationError } from "@/apps/row-store";
 import { appSourcesPath, listAppSources } from "@/apps/sources";
 import { appDefinitionNeedsRepair, getApp } from "@/apps/store";
 import { collectAppSyncStatus } from "@/apps/sync";
 import { getAgentById } from "@/be/db";
-import { AppQueryParamsError, applyQuery } from "@/http/apps";
+import { AppQueryParamsError, selectQueryRows } from "@/http/apps";
 import { can, type RbacPrincipal } from "@/rbac";
 import { appOwnerExtensionId, outOfScope } from "@/tools/extension-scope";
 import {
@@ -198,7 +198,7 @@ export const registerAppQueryTool = (server: McpServer) => {
       if (!model) return toolErr(`Model "${query.model}" not found.`);
       let rows: AppRow[];
       try {
-        rows = applyQuery(await listAppRows(app.id, query.model), query, model, params, queryName);
+        rows = await selectQueryRows(app.id, query, model, params, queryName);
         rows = await attachRowLinks(
           app.id,
           app.definition.models,
