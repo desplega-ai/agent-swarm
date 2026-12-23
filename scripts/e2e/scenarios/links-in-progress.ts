@@ -133,6 +133,16 @@ export const linksInProgress: Scenario = {
         "late about",
       );
 
+      // ── A very long answer: the first 50 things are read, and no more. ──
+      const long = await asked(`many addresses ${ctx.nonce}`);
+      const missing = Array.from({ length: 60 }, () => `${app}/tasks/${crypto.randomUUID()}`);
+      await expectToolOk(mcp, "store-progress", {
+        taskId: long,
+        status: "completed",
+        output: `${missing.join(" ")} ${pr}`,
+      });
+      expect(links(long).length === 0, `links past the cap: ${links(long)}`);
+
       // ── No nudge without a person, or when the first update has `about`. Another agent adds none. ──
       const own = await createAssignedTask(ctx, worker, `no person ${ctx.nonce}`);
       const quiet = await expectToolOk(mcp, "store-progress", { taskId: own, progress: "x" });

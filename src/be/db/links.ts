@@ -75,12 +75,16 @@ async function isOther(taskId: string, { kind, ref }: ObjectRef): Promise<boolea
 export async function linkTaskOutput(taskId: string, output: string | null | undefined) {
   if (!output?.includes("://")) return;
   await linkTask(taskId, "rule:output", async () => {
-    const refs: ObjectRef[] = [];
-    for (const ref of objectRefsInText(output)) if (await isOther(taskId, ref)) refs.push(ref);
-    if (refs.length > MAX_OUTPUT_LINKS) {
-      console.log(`[links] task ${taskId} names ${refs.length} items; kept ${MAX_OUTPUT_LINKS}`);
+    const named = objectRefsInText(output);
+    if (named.length > MAX_OUTPUT_LINKS) {
+      console.log(`[links] task ${taskId} names ${named.length} items; read ${MAX_OUTPUT_LINKS}`);
     }
-    return refs.slice(0, MAX_OUTPUT_LINKS).map((to) => ({ relation: "mentions", to }));
+    const refs: ObjectRef[] = [];
+    // The cap comes first: each record of the swarm costs one lookup.
+    for (const ref of named.slice(0, MAX_OUTPUT_LINKS)) {
+      if (await isOther(taskId, ref)) refs.push(ref);
+    }
+    return refs.map((to) => ({ relation: "mentions", to }));
   });
 }
 
