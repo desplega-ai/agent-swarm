@@ -14,8 +14,7 @@ x-api: &api
   # The image asks every 30 s, so an API that misses the first check waits out half a minute.
   healthcheck:
     interval: 1s
-    start_interval: 1s
-    retries: 45
+    retries: 95
 
 services:
   sqlite:
