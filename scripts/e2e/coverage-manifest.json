@@ -1032,7 +1032,7 @@
       "scenarios": ["core-task-status-kind"]
     },
     "task-links": {
-      "description": "Links record which task made, changed, works on, attached, cites or mentions a PR, issue, file, page, app, app row, script, workflow, dashboard page or web address, with one ref however the object was named; an import of rows links the app; a caller that does not own the task links nothing, secrets in a URL are scrubbed, and a link that fails never fails the task or the tool call",
+      "description": "Links record which task made, changed, works on, attached, cites or mentions a PR, issue, file, page, app, app row, metric, script, workflow, dashboard page or web address, with one ref however the object was named; an import of rows links the app; a caller that does not own the task links nothing, secrets in a URL are scrubbed, and a link that fails never fails the task or the tool call",
       "scenarios": ["inbox-links", "inbox-links-broken"]
     },
     "task-metadata": {

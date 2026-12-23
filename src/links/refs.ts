@@ -9,6 +9,7 @@ import {
   getConfiguredAppUrls,
   getMcpBaseUrl,
   getPublicMcpBaseUrl,
+  getScriptApiBaseUrl,
 } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { repoKey, type VcsLinkRef, vcsRefFromUrl } from "../vcs/refs";
@@ -126,7 +127,7 @@ function swarmRefFromUrl(url: URL): ObjectRef | null {
     }
   }
   // The address of a page on the API: /p/<id>. Its password can be in the query.
-  for (const base of [getPublicMcpBaseUrl(), getMcpBaseUrl()]) {
+  for (const base of [getPublicMcpBaseUrl(), getMcpBaseUrl(), getScriptApiBaseUrl()]) {
     const [shared, page] = pathBelow(url, base) ?? [];
     if (shared === "p" && page)
       return { kind: "page", ref: scrubSecrets(page.replace(/\.json$/, "")) };

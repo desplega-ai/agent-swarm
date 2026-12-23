@@ -32,9 +32,11 @@ const asLines = (links: Link[]) =>
 
 function expectLinks(links: Link[], expected: string[], what: string): void {
   const actual = asLines(links);
+  const missing = expected.filter((line) => !actual.includes(line));
+  const extra = actual.filter((line) => !expected.includes(line));
   expect(
-    JSON.stringify(actual) === JSON.stringify([...expected].sort()),
-    `${what}: expected ${JSON.stringify([...expected].sort())}, got ${JSON.stringify(actual)}`,
+    missing.length + extra.length === 0 && actual.length === expected.length,
+    `${what}: missing ${JSON.stringify(missing)}, extra ${JSON.stringify(extra)}`,
   );
 }
 
@@ -158,6 +160,23 @@ export const inboxLinks: Scenario = {
       const skill = await expectToolOk(mcp, "skill-create", {
         content: `---\nname: links-${ctx.nonce}\ndescription: links\n---\n\nBody.\n`,
       });
+      const metric = {
+        title: "Links",
+        slug: `links-${ctx.nonce}`,
+        definition: {
+          version: 1,
+          widgets: [
+            {
+              id: "count",
+              title: "Count",
+              query: { sql: "SELECT COUNT(*) AS n FROM agents" },
+              viz: { type: "stat", value: "n" },
+            },
+          ],
+        },
+      };
+      const savedMetric = await expectToolOk(mcp, "create_metric", metric);
+      const metricId = asString(savedMetric.data.id, "metric id");
       // ── Rows: a few are linked, an import or a script changes the app. ──
       const appId = asString(app.data.appId, "app id");
       const model = { appId, model: "note" };
@@ -189,6 +208,7 @@ export const inboxLinks: Scenario = {
       const assets = [
         `made page ${pageId}`,
         `made app ${appId}`,
+        `made metric ${metricId}`,
         `made app-row ${appId}/note/${rowId}`,
         `changed app ${appId}`,
         `made script ${scriptId}`,
@@ -223,6 +243,7 @@ export const inboxLinks: Scenario = {
         tab: "Sheet1",
         rows: [["a"]],
       });
+      await expectToolOk(editor, "create_metric", { ...metric, title: "Links v2" });
       await expectToolOk(editor, "app-row-patch", { ...model, rowId, values: { title: "two" } });
       await expectToolOk(editor, "script-run", {
         source: `export default async function (_args: unknown, ctx: any) {
@@ -233,6 +254,7 @@ export const inboxLinks: Scenario = {
         await linksOf(ctx, editorTask),
         [
           `changed page ${pageId}`,
+          `changed metric ${metricId}`,
           `changed app-row ${appId}/note/${rowId}`,
           `changed app ${appId}`,
           `changed file agent-fs|${org}/${drive}/links-${ctx.nonce}.sheet.json`,
@@ -287,6 +309,8 @@ export const inboxLinks: Scenario = {
           { kind: "url", name: "app page", url: `${dashboard}/apps/${appId}/p/main` },
           { kind: "url", name: "usage", url: `${dashboard}/usage?range=7d` },
           { kind: "url", name: "file", url: `${dashboard}/file/~/${org}/${drive}/docs/a%20b.md` },
+          { kind: "url", name: "shared page", url: `${ctx.baseUrl}/p/page-1.json?key=hunter2` },
+          { kind: "url", name: "bad encoding", url: `${dashboard}/scripts/%E0%A4%A` },
           { kind: "url", name: "metric", url: `${dashboard}/usage/metrics/m-1` },
           {
             kind: "url",
@@ -333,6 +357,8 @@ export const inboxLinks: Scenario = {
           `attached ui-page /apps/${appId}/p/main`,
           "attached ui-page /usage?range=7d",
           "attached metric m-1",
+          "attached page page-1",
+          "attached script %E0%A4%A",
           "attached url https://files.example.com/a.pdf?v=2",
           `attached file agent-fs|${org}/${drive}/docs/a b.md`,
           `cites task ${editorTask}`,
