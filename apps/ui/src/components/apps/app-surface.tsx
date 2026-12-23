@@ -117,6 +117,7 @@ import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { useVersionedAppReferences } from "@/hooks/use-versioned-app-references";
 import { useVersionedValue } from "@/hooks/use-versioned-value";
+import { appTitle } from "@/lib/app-title";
 import { getConfig } from "@/lib/config";
 import {
   type ActionHandlerMap,
@@ -1429,14 +1430,14 @@ export function AppSurface({
                 items={shellItems}
                 activePage={activePageName}
                 onNavigate={(href) => navigate(href)}
-                appName={app.name}
+                appName={appTitle(app)}
                 appDescription={app.description ?? undefined}
                 // The default view has no page header above the canvas: the app's own
                 // controls move into the shell header as icon buttons.
                 appActions={
                   mode === "default" ? (
                     <AppHeaderActions
-                      title={app.name}
+                      title={appTitle(app)}
                       appIds={[...definitionsByApp.keys()]}
                       settingsApp={app}
                       sheetHeader={phoneSheetHeader}
@@ -1518,7 +1519,7 @@ export function AppSurface({
         onClickCapture={appVersion.markInteraction}
         data-testid="app-runtime"
         data-theme={appThemeAttr}
-        title={app.name}
+        title={appTitle(app)}
         icon={<LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />}
         // Both keep the CURRENT page (and its params), not the default page.
         exitTo={urlWithMode(location, null)}
@@ -1553,11 +1554,11 @@ export function AppSurface({
         <PageHeader
           // A phone folds the actions into one "more" button beside the
           // description (`PageActions`), so the row stays a single line.
-          title={app.name}
+          title={appTitle(app)}
           description={app.description ?? undefined}
           action={
             <AppHeaderActions
-              title={app.name}
+              title={appTitle(app)}
               appIds={[...definitionsByApp.keys()]}
               settingsApp={app}
               extra={hostActions}
@@ -1727,7 +1728,7 @@ function AppHeaderActions({
       {settingsApp && (
         <AppSettingsDrawer
           appId={settingsApp.id}
-          appName={settingsApp.name}
+          appName={appTitle(settingsApp)}
           appDefaultTheme={settingsApp.definition.theme}
           appIcon={settingsApp.definition.icon}
           open={settingsOpen}

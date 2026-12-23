@@ -179,8 +179,10 @@ const AppSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
-  /** Projected from `definition.icon` (see `extractIcon` in `src/apps/store.ts`). */
+  /** Projected from `definition.icon` (see `extractLooks` in `src/apps/store.ts`). */
   icon: AppIconSchema.optional(),
+  /** Projected from `definition.title`: the name that the dashboard shows. */
+  title: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Whether the caller starred the app (an `app` favorite). */

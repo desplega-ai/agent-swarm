@@ -128,17 +128,17 @@ export async function getApp(id: string): Promise<AppRecord | null> {
   return row ? decodeApp(row) : null;
 }
 
-/** Best-effort `definition.icon` extraction: a malformed or absent value just means no custom icon. */
-function extractIcon(rawDefinitionJson: string): AppIcon | undefined {
+/** Best-effort `definition.icon` and `definition.title`: a malformed or absent value is left out. */
+function extractLooks(rawDefinitionJson: string): { icon?: AppIcon; title?: string } {
   try {
     const parsed: unknown = JSON.parse(rawDefinitionJson);
-    const candidate =
-      typeof parsed === "object" && parsed !== null
-        ? (parsed as Record<string, unknown>).icon
-        : undefined;
-    return AppIconSchema.safeParse(candidate).data;
+    if (typeof parsed !== "object" || parsed === null) return {};
+    const { icon: rawIcon, title: rawTitle } = parsed as Record<string, unknown>;
+    const icon = AppIconSchema.safeParse(rawIcon).data;
+    const title = AppDefinitionSchema.shape.title.safeParse(rawTitle).data;
+    return { ...(icon ? { icon } : {}), ...(title ? { title } : {}) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -146,22 +146,19 @@ export async function listApps(filters?: {
   /** Matches the name or description anywhere, case-insensitive. */
   q?: string;
   limit?: number;
-}): Promise<Array<Omit<AppRecord, "definition"> & { icon?: AppIcon }>> {
+}): Promise<Array<Omit<AppRecord, "definition"> & { icon?: AppIcon; title?: string }>> {
   const rows = await repo().listApps({
     pattern: filters?.q ? `%${literalPrefixPattern(filters.q)}` : undefined,
     limit: filters?.limit,
   });
-  return rows.map((row) => {
-    const icon = extractIcon(row.definition);
-    return {
-      id: row.id,
-      name: row.name,
-      ...(row.description === null ? {} : { description: row.description }),
-      ...(icon ? { icon } : {}),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  });
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    ...(row.description === null ? {} : { description: row.description }),
+    ...extractLooks(row.definition),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
 }
 
 export async function listAppRecords(): Promise<AppRecord[]> {
