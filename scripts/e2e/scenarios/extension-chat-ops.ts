@@ -223,7 +223,10 @@ const extension: SwarmExtension = (api) => {
     const links = await ctx.swarm
       .link_list({ of: { kind: "ui-page", ref: "/usage" } })
       .then((answer) => JSON.stringify(answer), (error) => String(error));
-    return block(JSON.stringify({ success: res?.success, status: res?.status, messageTs: res?.data?.messageTs, links }));
+    const script = JSON.stringify(await ctx.swarm.script_run({
+      source: "export default async (_args: unknown, ctx: any) => ctx.swarm.link_list({ of: { kind: 'ui-page', ref: '/usage' } }).then((answer: unknown) => JSON.stringify(answer), String)",
+    }));
+    return block(JSON.stringify({ success: res?.success, status: res?.status, messageTs: res?.data?.messageTs, links, script }));
   });
 };
 
@@ -239,6 +242,8 @@ type Report = {
   threw?: unknown;
   /** What link-list answered. */
   links?: unknown;
+  /** What link-list answered to a script that the extension ran. */
+  script?: unknown;
   channelId?: string;
   ts?: string;
   messageTs?: string;
@@ -1301,6 +1306,10 @@ export const extensionChatOps: Scenario = {
       expect(
         String(legacyReport.links).includes("Extensions cannot use links"),
         `a legacy extension used link-list: ${legacyReport.links}`,
+      );
+      expect(
+        String(legacyReport.script).includes("Extensions cannot use links"),
+        `a script of a legacy extension used link-list: ${legacyReport.script}`,
       );
 
       // ----------------------------------------------------------- 8. Chat SDK Slack: external channel & MPIM guards

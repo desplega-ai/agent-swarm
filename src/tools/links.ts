@@ -9,6 +9,7 @@ import { driveLookup, fileOnDrive } from "../be/db/links";
 import { getMemoryStore } from "../be/memory";
 import { canReadMemory } from "../be/memory/access";
 import { getStorage } from "../be/storage";
+import { isExtensionAgentId } from "../extensions/dispatcher";
 import {
   fileRef,
   HAND_RELATIONS,
@@ -299,7 +300,8 @@ async function asAgent(
   info: RequestInfo,
   run: (agent: Agent) => Promise<SwarmToolResult>,
 ): Promise<SwarmToolResult> {
-  if (info.callOrigin === "extension") {
+  // A script that an extension runs calls as its agent, not as the extension.
+  if (info.callOrigin === "extension" || isExtensionAgentId(info.agentId)) {
     return toolErr("Extensions cannot use links.", { data: { code: "forbidden" } });
   }
   const agent = info.agentId ? await getAgentById(info.agentId) : null;
