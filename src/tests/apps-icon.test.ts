@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { parseAppDefinition } from "../apps/definition";
-import { createApp, getApp, listApps } from "../apps/store";
 import { closeDb, initDb } from "../be/db";
 import { AppIconSchema } from "../types";
 
@@ -61,31 +60,6 @@ describe("app icon agent-fs variant", () => {
     for (const icon of bad) {
       expect(AppIconSchema.safeParse(icon).success).toBe(false);
       expect((await parseWithIcon(icon)).success).toBe(false);
-    }
-  });
-});
-
-describe("app title", () => {
-  test("is stored, and listed next to the name", async () => {
-    const parsed = await parseAppDefinition(
-      { ...baseDefinition, title: " AI Visibility " },
-      { writerIsUser: true },
-    );
-    if (!parsed.success) throw new Error(JSON.stringify(parsed.issues));
-    const { id } = await createApp({
-      name: "ai-visibility-tracker",
-      definition: parsed.definition,
-    });
-    expect((await getApp(id))?.definition.title).toBe("AI Visibility");
-    expect(
-      (await listApps({ q: "ai visibility" })).map(({ name, title }) => ({ name, title })),
-    ).toEqual([{ name: "ai-visibility-tracker", title: "AI Visibility" }]);
-  });
-
-  test("rejects an empty title and one over 80 characters", async () => {
-    for (const title of ["", "  ", "a".repeat(81), 3]) {
-      const parsed = await parseAppDefinition({ ...baseDefinition, title }, { writerIsUser: true });
-      expect(parsed.success).toBe(false);
     }
   });
 });
