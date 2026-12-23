@@ -2,7 +2,7 @@
   "name": "agent-swarm",
   "displayName": "Agent Swarm",
   "description": "Send tasks to your self-hosted Agent Swarm, then track, steer or cancel them. Includes a skill to install, deploy and operate Agent Swarm with Docker Compose or Kubernetes.",
-  "version": "2.23.0",
+  "version": "2.24.0",
   "author": {
     "name": "desplega.sh",
     "email": "contact@desplega.sh",
