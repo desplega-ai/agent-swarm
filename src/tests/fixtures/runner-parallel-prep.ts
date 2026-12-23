@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { ensureFxSettings } from "../../providers/fx-adapter";
 import type { ProviderSessionConfig } from "../../providers/types";
 import { DEFAULT_MODEL_TIER_MAP, type WorkerNudge } from "../../types";
+import { resetHarnessCliVersionForTests } from "../../utils/harness-cli-version";
 
 const directory = process.argv[2]!;
 const scenario = process.argv[3]!;
@@ -61,7 +62,11 @@ function finish(reason: string): never {
   process.exit(0);
 }
 // A scenario that never reaches its end condition reports what it saw.
-setTimeout(() => finish("deadline"), 8_000);
+setTimeout(() => finish(`deadline, trace: ${trace.join(", ") || "nothing claimed"}`), 8_000);
+
+// Registration otherwise runs the real `<harness> --version`, which may take up
+// to 10 s: longer than the deadline above.
+resetHarnessCliVersionForTests({ pi: null, claude: null, codex: null });
 
 const gate = () => Promise.withResolvers<void>();
 const prepGates = new Map([
