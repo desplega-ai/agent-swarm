@@ -128,11 +128,13 @@ function isFeedbackOn(searchParams: URLSearchParams): boolean {
   return value !== null && value.toLowerCase() !== "0" && value.toLowerCase() !== "false";
 }
 
-/** Compare page content while ignoring view counts and viewer-specific metadata. */
+/** Compare page content while ignoring view counts, the owner and viewer-specific metadata. */
 function pageContentRevision(page: PageListItem): string {
   const ignored = new Set([
     "viewCount",
     "favorite",
+    "agentId",
+    "managedBy",
     "updatedAt",
     "createdAt",
     "api_url",
