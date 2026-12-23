@@ -1555,6 +1555,19 @@
       "exempt": "identifier"
     }
   },
+  "links": {
+    "id": { "exempt": "identifier" },
+    "fromKind": { "exempt": "enum or fixed-format value" },
+    "fromRef": { "exempt": "identifier" },
+    "relation": { "exempt": "enum or fixed-format value" },
+    "toKind": { "exempt": "enum or fixed-format value" },
+    "toRef": "scrubbed",
+    "toUrl": "scrubbed",
+    "writer": { "exempt": "enum or fixed-format value" },
+    "createdAt": { "exempt": "timestamp" },
+    "created_by": { "exempt": "identifier" },
+    "updated_by": { "exempt": "identifier" }
+  },
   "mcp_servers": {
     "id": {
       "exempt": "identifier"

@@ -1147,6 +1147,13 @@
         "reason": "value_type 'string' stores arbitrary non-JSON text"
       }
     },
+    "links": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/links.ts insert binds createdAt from src/be/db/links.ts new Date().toISOString(); no DEFAULT"
+      }
+    },
     "mcp_event_subscriptions": {
       "argumentsJson": {
         "class": "text",

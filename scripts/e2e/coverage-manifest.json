@@ -229,6 +229,7 @@
       "description": "Behavior a second storage engine must match: upgrade from a base-commit database, tasks that hold a historical status or source, the SQLite-to-Postgres data copy, search, LIKE case, text and list order, timestamps, values, error mapping, triggers, concurrent claims, retention, db-query denial and db-query JSON params.",
       "scenarios": [
         "upgrade-base-db",
+        "upgrade-links-backfill",
         "tasks-historical-values",
         "storage-recovery",
         "data-copy",
@@ -1029,6 +1030,10 @@
     "task-status-kind": {
       "description": "Every terminal write records why the task ended in statusKind (agent, error, cascade, runner, user, graceful_shutdown), and status filters still match every kind",
       "scenarios": ["core-task-status-kind"]
+    },
+    "task-links": {
+      "description": "Links record which task made, changed, works on, attached or mentions a PR, issue, file, page, app, script, workflow, schedule or skill, with one ref however the object was named; a caller that does not own the task links nothing, secrets in a URL are scrubbed, and a link that fails never fails the task or the tool call",
+      "scenarios": ["inbox-links", "inbox-links-broken"]
     },
     "task-metadata": {
       "description": "Generic task metadata persists across REST, MCP send-task, create-task-plan, and continuations, rejects blobs over 16KB, scrubs secrets at rest, and records opencode providerMeta.nativeAgent",

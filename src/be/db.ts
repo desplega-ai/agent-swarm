@@ -266,6 +266,7 @@ import {
   getLatestContextVersion,
 } from "./db/context-versions";
 import { decodeKvRow, encodeKvValue, type KvRow } from "./db/kv";
+import { linkTaskAttachment, linkTaskVcs } from "./db/links";
 import { clearAgentModelProfileOnOverrideChange } from "./db/model-profiles";
 import { pageFilter } from "./db/page-search";
 import { parsePageThemeTokens } from "./db/page-theme-tokens";
@@ -1047,6 +1048,7 @@ export async function updateTaskVcs(
       new Date().toISOString(),
     );
     if (updated) {
+      await linkTaskVcs(taskId, vcs.vcsUrl);
       await reconcileTaskPullRequestAttachments(taskId, updated.agentId, [
         updated.output,
         vcs.vcsProvider === "github" ? vcs.vcsUrl : null,
@@ -1106,6 +1108,7 @@ export async function insertTaskAttachment(
 ): Promise<TaskAttachment> {
   return await getStorage().transaction(async () => {
     const attachment = await insertTaskAttachmentRow(input);
+    await linkTaskAttachment(input.taskId, attachment);
     if (attachment.kind === "agent-fs" && attachment.providerId && attachment.providerKey) {
       const task = await getTaskById(input.taskId);
       if (!task) throw new Error(`Task not found while mapping attachment: ${input.taskId}`);
@@ -2467,6 +2470,7 @@ export async function createTaskExtended(
         sourceScriptRunId: options?.workflowRunId ? null : (provenance?.sourceScriptRunId ?? null),
       });
       if (!inserted) throw new Error("Failed to create task");
+      await linkTaskVcs(id, inserted.vcsUrl);
 
       if (routingDecisionSnapshot) {
         try {

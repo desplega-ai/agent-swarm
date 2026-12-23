@@ -14,6 +14,7 @@ import type { EventsRepository } from "./repositories/events";
 import type { ExtensionsRepository } from "./repositories/extensions";
 import type { ImprovementsRepository } from "./repositories/improvements";
 import type { KvRepository } from "./repositories/kv";
+import type { LinksRepository } from "./repositories/links";
 import type { MaintenanceRepository } from "./repositories/maintenance";
 import type { McpServersRepository } from "./repositories/mcp-servers";
 import type { MemoryRepository } from "./repositories/memory";
@@ -69,6 +70,7 @@ export type Repositories = {
   messaging: MessagingRepository;
   promptTemplates: PromptTemplatesRepository;
   agentProfiles: AgentProfilesRepository;
+  links: LinksRepository;
 };
 
 /**

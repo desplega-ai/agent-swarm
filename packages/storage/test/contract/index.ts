@@ -10,6 +10,7 @@ import { eventsContract } from "./events";
 import { extensionsContract } from "./extensions";
 import { improvementsContract } from "./improvements";
 import { kvContract } from "./kv";
+import { linksContract } from "./links";
 import { maintenanceContract } from "./maintenance";
 import { mcpServersContract } from "./mcp-servers";
 import { memoryContract } from "./memory";
@@ -40,6 +41,7 @@ export function runStorageContract(engine: ContractEngine): void {
   clientContract(engine);
   extensionsContract(engine);
   agentProfilesContract(engine);
+  linksContract(engine);
   modelsContract(engine);
   runtimePoolsContract(engine);
   configContract(engine);

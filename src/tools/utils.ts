@@ -30,6 +30,7 @@ import {
 import { getStorage } from "../be/storage";
 import { MCP_OVERFLOW_NAMESPACE, mcpOverflowNamespace } from "../kv-overflow";
 import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "../kv-view";
+import { recordToolLinks } from "../links/from-tool";
 import { withSpan } from "../otel";
 import { COLOR_LITERAL_THRESHOLD } from "../pages/color-literals";
 import type { PermissionVerb } from "../rbac/permissions";
@@ -1456,6 +1457,7 @@ export const createToolRegistrar = (server: McpServer) => {
               durationMs = Date.now() - startedAt;
             }
           }
+          await recordToolLinks(name, effectiveArgs, outcome, requestInfo);
           const result = await finalizeSwarmToolResult(name, outcome, requestInfo);
           dispatchPostToolCall(
             pre.dispatcher,
