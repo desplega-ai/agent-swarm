@@ -24,6 +24,7 @@ import type { BuiltinCatalogEntry } from "../be/extensions/builtin-catalog";
 import { installBuiltinExtensions, seedBuiltInContent } from "../be/extensions/builtin-install";
 import { getExtensionByName, listExtensionRuns, listExtensions } from "../be/extensions/db";
 import { getScript } from "../be/scripts/db";
+import * as typecheck from "../be/scripts/typecheck";
 import { buildSeeders, runSeeders } from "../be/seed";
 import { agentFsProvisionSeeder } from "../be/seed/agent-fs-provision";
 import { createWorkflowsSeeder } from "../be/seed/workflows-seeder";
@@ -40,8 +41,8 @@ const SWITCHES = [
   "SEED_SCHEDULES_ENABLED",
 ] as const;
 /**
- * The switches turned off together, compared with the seeders. Type checks of the seeded scripts
- * take several seconds, so one case has them. The e2e scenario compares the full set.
+ * The switches turned off together, compared with the seeders. One case has the scripts. The e2e
+ * scenario compares the full set.
  */
 const OFF = [
   ["SEED_SCRIPTS_ENABLED"],
@@ -231,10 +232,13 @@ for (const engine of [sqlite(), postgres()])
           await clear();
 
           const provision = spyOn(agentFsProvisionSeeder, "items");
+          const typechecks = spyOn(typecheck, "typecheckScript");
           await seedBuiltInContent();
-          const provisioned = provision.mock.calls.length;
+          const calls = [provision, typechecks].map((spy) => spy.mock.calls.length);
           provision.mockRestore();
-          expect(provisioned).toBe(1);
+          typechecks.mockRestore();
+          // CI type-checked the built-in scripts of this image: 200 ms each on every install.
+          expect(calls).toEqual([1, 0]);
           expect(await assets()).toEqual(seeded);
           expect(await db().query(sql`SELECT id FROM agents`)).toEqual([]);
 

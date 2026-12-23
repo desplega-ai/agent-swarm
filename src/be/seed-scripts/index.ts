@@ -23,7 +23,6 @@ import { computeContentHash } from "../db";
 import { getScript, getScriptVersion, upsertScriptByName } from "../scripts/db";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
-import argsSchemas from "./args-schemas.generated.json";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
 // @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
@@ -105,6 +104,7 @@ import workflowSilentGateScanSrc from "./catalog/workflow-silent-gate-scan.ts" w
   type: "text",
 };
 import workflowSuggestScanSrc from "./catalog/workflow-suggest-scan.ts" with { type: "text" };
+import { ciCheckedScript } from "./ci-checked";
 
 export type SeedScript = {
   name: string;
@@ -708,9 +708,6 @@ export async function scriptMetadataAsSeeded(
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };
 
-/** Written by `bun run build:seed-script-schemas`. A stale entry only costs an extraction. */
-type GeneratedArgsSchema = { contentHash: string; argsJsonSchema: string | null };
-
 /**
  * The one concrete {@link Seeder} wired up today: lands the built-in scripts
  * catalog at `global` scope.
@@ -740,20 +737,18 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
   async apply(item, _action, opts?: SeederRunOptions): Promise<void> {
     const { script } = item;
 
-    const imports = validateScriptImports(script.source);
-    if (!imports.ok) throw new Error(`import check: ${imports.diagnostic}`);
-
     // No typecheck: this image's sources against this image's types cannot fail here and pass
     // in CI, where seed-scripts.test.ts checks every catalog script. It took 7 s per first boot.
+    const checked = ciCheckedScript(script.name, script.source);
+    if (!checked) {
+      const imports = validateScriptImports(script.source);
+      if (!imports.ok) throw new Error(`import check: ${imports.diagnostic}`);
+    }
+
     // upsertScriptByName handles both create and update (and bumps the
     // script_versions history), so a single path serves either action.
     // Seed writes carry no agent and no person on purpose: the audit columns
     // stay NULL so a seeded row is never attributed to whoever booted the API.
-    const generated = (argsSchemas as Record<string, GeneratedArgsSchema | undefined>)[script.name];
-    const argsJsonSchema =
-      generated?.contentHash === item.contentHash
-        ? generated.argsJsonSchema
-        : await extractArgsJsonSchema(script.source);
     await upsertScriptByName({
       name: script.name,
       scope: "global",
@@ -762,7 +757,7 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
       description: script.description,
       intent: script.intent,
       signatureJson: JSON.stringify(extractScriptSignature(script.source)),
-      argsJsonSchema,
+      argsJsonSchema: checked ? checked.argsJsonSchema : await extractArgsJsonSchema(script.source),
       fsMode: "none",
       agentId: null,
       isScratch: false,
