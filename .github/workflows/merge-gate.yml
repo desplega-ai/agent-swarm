@@ -781,11 +781,11 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  # 16 shards on 4 runners, each shard with its own API process, DB file, ports and mocks. A
+  # 20 shards on 5 runners, each shard with its own API process, DB file, ports and mocks. A
   # shard runs consecutive scenario orders, cut by the committed past run times of its engine
   # (scripts/e2e/shard-timings.json, assignShards in scripts/e2e/shard.ts).
   e2e-contract-shard:
-    name: E2E Contract (runner ${{ matrix.runner }}/4)
+    name: E2E Contract (runner ${{ matrix.runner }}/5)
     needs: detect-changes
     # PRs skip the suite when they touch nothing it loads. merge_group (and any
     # other event) always runs it.
@@ -804,7 +804,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4]
+        runner: [1, 2, 3, 4, 5]
 
     steps:
       - name: Checkout repository
@@ -836,7 +836,7 @@ jobs:
       # --coverage writes one lcov per API process (PRs for the changed-lines comment, the merge
       # queue for the coverage-on-main trend in the tracker); a coverage problem never fails it.
       - name: Run E2E contract shards
-        run: bash scripts/e2e/run-shards.sh 16 "$(seq -s ' ' ${{ matrix.runner }} 4 16)" e2e-shard --coverage
+        run: bash scripts/e2e/run-shards.sh 20 "$(seq -s ' ' ${{ matrix.runner }} 5 20)" e2e-shard --coverage
 
       - name: Add E2E job summary
         if: always()
@@ -895,7 +895,7 @@ jobs:
 
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-{1..16}.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-results.json --summary-md e2e-summary.md e2e-shards/e2e-shard-{1..20}.json
 
       - name: Add E2E job summary
         if: always()
@@ -940,10 +940,10 @@ jobs:
           retention-days: 7
 
   # The same black-box contract on Postgres (storage brief, check 2): same scenario list, a
-  # new database per run. 24 shards, 4 per runner as above: the suite takes longer than on
+  # new database per run. 28 shards, 4 per runner as above: the suite takes longer than on
   # SQLite. The merge job applies --strict to the union.
   e2e-postgres-shard:
-    name: E2E Contract on Postgres (runner ${{ matrix.runner }}/6)
+    name: E2E Contract on Postgres (runner ${{ matrix.runner }}/7)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
     # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
@@ -957,7 +957,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6]
+        runner: [1, 2, 3, 4, 5, 6, 7]
 
     steps:
       - name: Checkout repository
@@ -979,7 +979,7 @@ jobs:
           wait "$client"
 
       - name: Run E2E contract shards on Postgres
-        run: bash scripts/e2e/run-shards.sh 24 "$(seq -s ' ' ${{ matrix.runner }} 6 24)" e2e-pg-shard --engine postgres
+        run: bash scripts/e2e/run-shards.sh 28 "$(seq -s ' ' ${{ matrix.runner }} 7 28)" e2e-pg-shard --engine postgres
 
       - name: Add E2E job summary
         if: always()
@@ -1021,7 +1021,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shards (strict coverage gate)
-        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-{1..24}.json
+        run: bun scripts/e2e/merge.ts --strict --json e2e-pg-results.json --summary-md e2e-summary.md e2e-pg-shards/e2e-pg-shard-{1..28}.json
 
       - name: Add E2E job summary
         if: always()
@@ -1933,12 +1933,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # The scenario order check reads the open PRs.
+      pull-requests: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The migration check compares with the event's base commit and the secret scan
-          # needs the base branch history. Blobless: both read few blobs.
+          # The migration and scenario order checks compare with the event's base commit and the
+          # secret scan needs the base branch history. Blobless: both read few blobs.
           fetch-depth: 0
           filter: blob:none
 
@@ -2007,31 +2009,13 @@ jobs:
           esac
           bash scripts/gitleaks.sh "$range"
 
-  # Run on every PR and merge queue group, so a scenario `order` that main or a
-  # queued PR already took fails here in about a minute, not as a queue kick.
-  scenario-order-check:
-    name: Scenario Order Check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The check diffs the base commit against HEAD and origin/main.
-          fetch-depth: 0
-          filter: blob:none
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
+      # A scenario `order` that main or a queued PR already took fails here, not as a queue kick.
       - name: Install dependencies
+        if: ${{ !cancelled() }}
         run: bash scripts/ci-bun-install.sh
 
       - name: Check e2e scenario orders
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -2041,7 +2025,7 @@ jobs:
 
   gate:
     name: Merge Gate
-    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks, scenario-order-check]
+    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks]
     if: always()
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.

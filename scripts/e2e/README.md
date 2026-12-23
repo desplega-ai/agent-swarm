@@ -143,7 +143,7 @@ routes only it would have reached uncovered, so the strict gate can still name t
 
 ### Shards
 
-CI splits the run into 16 shards on SQLite and 24 on Postgres and runs four of them side by
+CI splits the run into 20 shards on SQLite and 28 on Postgres and runs four of them side by
 side on each runner (`run-shards.sh`). A shard is a run of
 consecutive `order`, cut where the slowest shard is fastest by the past run time of each
 scenario on that engine in `shard-timings.json` (`assignShards` in `shard.ts`). A scenario
@@ -160,7 +160,7 @@ starts after one of them sets the same flags before its first scenario (`enterSh
 `run.ts`). A new scenario that leaves process-wide state on for later ones needs a line there.
 
 - A scenario's `needs` stay in its shard: the split never cuts between them.
-- The **Scenario Order Check** fails a PR that adds a scenario when more than 10% of the
+- The scenario order check in **Repository Checks** fails a PR that adds a scenario when more than 10% of the
   scenarios on main have no entry in `shard-timings.json`. Run `bun scripts/e2e/shard-timings.ts`
   and commit the file: it reads the five latest green merge queue runs, or the run ids you pass.
   Do the same when the shards drift apart (the **Merge shards** summary lists each shard's

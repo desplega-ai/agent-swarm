@@ -148,21 +148,21 @@ Authoring details: [scripts/e2e/README.md](../scripts/e2e/README.md#commit-budge
 
 ## CI
 
-`.github/workflows/merge-gate.yml` runs the suite as 24 shards on SQLite, in six **E2E Contract
-(runner r/6)** jobs, and as 32 shards on Postgres, in eight **E2E Contract on Postgres (runner
-r/8)** jobs. Each job runs four shards side by side with `scripts/e2e/run-shards.sh`, because one
-shard keeps a runner about 30% busy: runner r of 6 takes shards r, r+6, r+12 and r+18. Every shard
-has its own API process, database, ports and mocks, and its log lines start with `[<shard>/24]`.
+`.github/workflows/merge-gate.yml` runs the suite as 20 shards on SQLite, in five **E2E Contract
+(runner r/5)** jobs, and as 28 shards on Postgres, in seven **E2E Contract on Postgres (runner
+r/7)** jobs. Each job runs four shards side by side with `scripts/e2e/run-shards.sh`, because one
+shard keeps a runner about 30% busy: runner r of 5 takes shards r, r+5, r+10 and r+15. Every shard
+has its own API process, database, ports and mocks, and its log lines start with `[<shard>/20]`.
 SQLite runner 1 also runs `check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
 quarantine file. It does not gate coverage: alone it covers part of the surface.
 
-The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` on the 24 shard
+The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` on the 20 shard
 results. It unions their calls, tools, node types and state values and computes coverage
 once, so a surface covered in any shard counts. It applies `--strict` and the minimums,
 carries `flaky` and quarantined rows into its summary, and fails when a shard result is
 missing, duplicated or red. It needs no `bun install`. The Merge Gate needs both jobs.
 
-To reproduce a red merge locally, download the six `e2e-contract-shard-<runner>` artifacts and
+To reproduce a red merge locally, download the five `e2e-contract-shard-<runner>` artifacts and
 run the same `merge.ts` command on them. The nightly workflow runs unsharded, plus real
 harness legs.
 
