@@ -108,7 +108,7 @@ same machine, back to back.
 ### In CI
 
 The **E2E Contract** job uploads the merged `e2e-results.json` in the `e2e-contract-results`
-artifact. Each shard's own result is in `e2e-contract-shard-<i>`.
+artifact. Each shard's own result is in `e2e-contract-shard-<i>-attempt-<n>`.
 Download two reports and compare them locally with `bun run e2e:bench`.
 Use runs from the same environment because timing depends on runner load.
 The job uses only `contents: read` permission.
@@ -158,11 +158,11 @@ once, so a surface covered in any shard counts. It applies `--strict` and the mi
 carries `flaky` and quarantined rows into its summary, and fails when a shard result is
 missing, duplicated or red. It needs no `bun install`. The Merge Gate needs both jobs.
 
-To reproduce a red merge locally, download the six `e2e-contract-shard-<i>` artifacts and
+To reproduce a red merge locally, download the six `e2e-contract-shard-<i>-attempt-<n>` artifacts and
 run the same `merge.ts` command on them. The nightly workflow runs unsharded, plus real
 harness legs.
 
-On a PR, each shard also runs with `--coverage` and uploads `e2e-coverage-shard-<i>` (one lcov
+On a PR, each shard also runs with `--coverage` and uploads `e2e-coverage-shard-<i>-attempt-<n>` (one lcov
 per API process). The **E2E Contract** job then runs `diff-coverage.ts --base HEAD^1` (HEAD is
 the PR merge commit) and builds one sticky comment, `<!-- e2e-coverage -->`: covered over
 changed API lines, per file, with the uncovered line ranges. The **E2E Coverage Comment** job
