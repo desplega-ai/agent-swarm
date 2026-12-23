@@ -268,9 +268,8 @@ jobs:
       - name: Check for duplicate lockfile versions
         run: bun dedupe --check
 
-      # The three slow checks run in the background beside the quick ones. A failed
-      # one fails the job at its `wait`. The two promise checks take turns, because
-      # each holds 5 to 7 GB and the runner has 16.
+      # The two slow checks run in the background beside the quick ones. A failed one fails the job
+      # at its `wait`.
       # tsc 5 stays the authority here. Local `tsc:check` (and the prek typecheck
       # hook) run Bun's built-in `bun check`; the step below keeps the tsconfig
       # clean under it.
@@ -287,18 +286,10 @@ jobs:
           echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
           exit $code
 
-      - name: Check floating promises
-        id: floating-promises
+      - name: Check floating promises and promise sinks
+        id: promises
         background: true
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun scripts/check-floating-promises.ts
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
+        run: bun scripts/check-promises.ts
 
       - name: Run Biome linter
         id: lint
@@ -306,22 +297,6 @@ jobs:
           start=$(date +%s%3N)
           set +e
           bun run lint
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
-
-      - name: Wait for the floating promise check
-        wait: floating-promises
-
-      - name: Check promise sinks
-        id: promise-sinks
-        background: true
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun scripts/check-promise-sinks.ts
           code=$?
           set -e
           echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
@@ -1039,13 +1014,11 @@ jobs:
           bun-version-file: package.json
 
       # Side by side. See scripts/start-ci-postgres.sh.
-      - name: Start Postgres (18 and 16) and install dependencies
+      - name: Start Postgres and install dependencies
         run: |
-          bash scripts/start-ci-postgres.sh 18 5432 > /dev/null & pg18=$!
-          bash scripts/start-ci-postgres.sh 16 5433 > /dev/null & pg16=$!
+          bash scripts/start-ci-postgres.sh 18 5432 > /dev/null & postgres=$!
           bash scripts/ci-bun-install.sh
-          wait "$pg18"
-          wait "$pg16"
+          wait "$postgres"
 
       - name: Schema parity (SQLite chain vs Postgres chain)
         run: bun run check:schema-parity
@@ -1073,17 +1046,40 @@ jobs:
       - name: Transaction callbacks
         run: bun run check:tx-callbacks
 
-      # Side by side: each suite has its own server and its own scratch databases. Postgres 16
-      # is the oldest supported version; its output is printed after the first suite's.
-      - name: Repository contract suites (SQLite and Postgres 18, Postgres 16)
+      - name: Repository contract suites (SQLite and Postgres 18)
+        run: bun run test:storage
+
+  # The same contract suite on the oldest supported version. Its own runner: each suite alone
+  # keeps 4 vCPUs busy.
+  storage-checks-postgres-16:
+    name: Storage Engine Checks on Postgres 16
+    needs: detect-changes
+    # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    env:
+      STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # Side by side. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres and install dependencies
         run: |
-          STORAGE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5433/postgres \
-            bun run test:storage:postgres > "$RUNNER_TEMP/pg16.log" 2>&1 &
-          failed=0
-          bun run test:storage || { failed=1; echo "::error::The SQLite and Postgres 18 suite failed"; }
-          wait $! || { failed=1; echo "::error::The Postgres 16 suite failed"; }
-          cat "$RUNNER_TEMP/pg16.log"
-          exit "$failed"
+          bash scripts/start-ci-postgres.sh 16 5432 > /dev/null & postgres=$!
+          bash scripts/ci-bun-install.sh
+          wait "$postgres"
+
+      - name: Repository contract suite (Postgres 16)
+        run: bun run test:storage:postgres
 
   # Reports the run to the results tracker (same secrets as ui-e2e.yml). Its own job so the
   # secrets never share a runner with code from the PR under test: a merge group can hold a
@@ -1197,7 +1193,7 @@ jobs:
           fi
 
   test:
-    name: Run Tests (${{ matrix.shard }}/8)
+    name: Run Tests (${{ matrix.shard }}/5)
     needs: [detect-changes, restore-timings]
     if: needs.detect-changes.outputs.test == 'true'
     # 26.04 by name: scripts/start-ci-postgres.sh uses libraries of that image.
@@ -1210,7 +1206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5]
     # Real Postgres for the read-only checks in src/tests/script-connections-sql.test.ts.
     # Without SQL_CONNECTION_TEST_URL those tests skip, so read-only would go unverified.
 
@@ -1268,7 +1264,7 @@ jobs:
         # (it's a separate bun package with its own deps + its own CI test step in
         # the lint-and-typecheck job). --parallel=4 runs each test file in its own
         # worker process (implies --isolate), 4 at a time per runner; the restored
-        # per-file durations balance files across the 8 shards by total time.
+        # per-file durations balance files across the 5 shards by total time.
         # --timeout 10000 matches ci.yml (main): 4 workers saturate the runner and
         # bunfig.toml no longer sets a global retry.
         # TEST_SCOPE=changed (pull requests, see detect-changes) adds --changed=<base>:
@@ -1295,7 +1291,7 @@ jobs:
           fi
           echo "test scope: $TEST_SCOPE ${TEST_BASE:-}"
           # shellcheck disable=SC2046
-          bun run test:root -- --timeout 10000 --parallel=4 --shard=${{ matrix.shard }}/8 "${scope_args[@]}" \
+          bun run test:root -- --timeout 10000 --parallel=4 --shard=${{ matrix.shard }}/5 "${scope_args[@]}" \
             --update-timings --timings=.bun-test-timings/next/${{ matrix.shard }}.json \
             --reporter=junit --reporter-outfile=.bun-test-results/junit-${{ matrix.shard }}.xml \
             $(ls .bun-test-timings/*.json 2>/dev/null | sed 's/^/--timings=/')
@@ -1360,7 +1356,7 @@ jobs:
           set -euo pipefail
           if [ ! -s "$REPORT" ]; then echo "no JUnit report; skipping"; exit 0; fi
           bun scripts/ci-unit-test-report.ts --junit "$REPORT" --out .bun-test-results/payload.json \
-            --shard ${{ matrix.shard }}/8 --wall-ms "${{ steps.tests.outputs.duration_ms || '0' }}" \
+            --shard ${{ matrix.shard }}/5 --wall-ms "${{ steps.tests.outputs.duration_ms || '0' }}" \
             --status "${{ steps.tests.outputs.status || 'unknown' }}"
           echo "payload=.bun-test-results/payload.json" >> "$GITHUB_OUTPUT"
 
@@ -1408,7 +1404,7 @@ jobs:
               runId:$runId, runAttempt:$attempt, runUrl:$url, workflow:$wf,
               event:$event, actor:$actor,
               actions:[{name:"test:root", group:"tests", durationMs:$dur, status:$status,
-                        shard:{index:$idx, total:8}, job:("test (\($idx)/8)")}]}')
+                        shard:{index:$idx, total:5}, job:("test (\($idx)/5)")}]}')
           curl -sSf --max-time 60 -X POST https://api.desplega.agent-swarm.dev/api/x/script/MJlLzJEoRxWG \
             -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY"
 
@@ -2022,7 +2018,7 @@ jobs:
 
   gate:
     name: Merge Gate
-    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks]
+    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, storage-checks-postgres-16, generated-files, docker-build, ui-image, ui-e2e, ui-lint, repository-checks]
     if: always()
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.
