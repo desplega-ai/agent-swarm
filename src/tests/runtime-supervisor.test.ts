@@ -8,8 +8,10 @@ import {
   getAgentById,
   getDbClient,
   getInjectableGlobalConfigs,
+  getTaskById,
   initDb,
   postMessage,
+  startTask,
   upsertBudget,
   upsertSwarmConfig,
 } from "../be/db";
@@ -30,6 +32,7 @@ import {
   createRuntimeController,
   createRuntimePool,
   getRuntimePool,
+  updateRuntimePool,
 } from "../be/runtime-pools/db";
 import {
   provisionRuntime,
@@ -1124,4 +1127,287 @@ test("per-task runtime survives offer review before a real task finishes", async
   await completeTask(task.id, "done");
   await reconcileOnce();
   expect((await getRuntimeInstanceById(runtime.id))?.status).toBe("active");
+});
+
+/** The pool's runtimes that are not offline, oldest first. */
+async function liveRuntimes(poolId: string) {
+  return (await listRuntimeInstancesForPool(poolId))
+    .filter((r) => r.status !== "offline")
+    .sort((a, b) => startOrder(a.id) - startOrder(b.id));
+}
+const startOrder = (runtimeId: string) =>
+  fake.requests.findIndex((req) => req.runtimeId === runtimeId);
+const imagesOf = async (poolId: string) => (await liveRuntimes(poolId)).map((r) => r.image);
+
+/** An always-on pool whose runtimes serve image "a", idle past any timeout. */
+async function alwaysOn(options: Parameters<typeof setup>[0] = {}, maxTasks = 2) {
+  const { pool, agent } = await setup({ image: "a", minRuntimes: 1, ...options }, maxTasks);
+  await reconcileOnce();
+  for (const runtime of await liveRuntimes(pool.id)) await activate(runtime.id, agent.id);
+  await getDbClient().run("UPDATE runtime_instances SET idle_since = ?", [
+    new Date(Date.now() - 3_600_000).toISOString(),
+  ]);
+  return { pool, agent, old: (await liveRuntimes(pool.id))[0]! };
+}
+
+async function runTask(agentId: string, runtimeId: string) {
+  const task = await createTaskExtended("long task", { agentId });
+  await startTask(task.id);
+  await getDbClient().run(
+    "INSERT INTO active_sessions (id, agentId, taskId, triggerType, runtimeInstanceId) VALUES (?, ?, ?, 'task_assigned', ?)",
+    [crypto.randomUUID(), agentId, task.id, runtimeId],
+  );
+  await getDbClient().run(
+    "UPDATE runtime_instances SET task_id = ?, idle_since = NULL WHERE id = ?",
+    [task.id, runtimeId],
+  );
+  return task;
+}
+
+test.each([
+  { idleMinutes: 1 },
+  { idleMinutes: null },
+  { idleMinutes: null, minRuntimes: 0 },
+])("an image change stops the old runtime only once its replacement registered: %j", async (options) => {
+  const { pool, agent, old } = await alwaysOn({ minRuntimes: 1, maxRuntimes: 1 });
+  await updateRuntimePool(pool.id, { image: "b", ...options });
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  expect(await liveRuntimes(pool.id)).toMatchObject([
+    { id: old.id, status: "active", draining: false },
+    { image: "b", status: "provisioning" },
+  ]);
+  const replacement = (await liveRuntimes(pool.id))[1]!;
+  await activate(replacement.id, agent.id);
+  await reconcileOnce();
+  expect((await getRuntimeInstanceById(old.id))?.draining).toBe(true);
+  expect(fake.terminated).toHaveLength(0);
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  expect(await liveRuntimes(pool.id)).toMatchObject([{ id: replacement.id, draining: false }]);
+  expect(fake.requests).toHaveLength(2);
+});
+
+test("a busy runtime on the old image finishes its task while the replacement takes queued work", async () => {
+  const { pool, agent, old } = await alwaysOn({ maxRuntimes: 1 });
+  const running = await runTask(agent.id, old.id);
+  await createTaskExtended("queued", { agentId: agent.id });
+  await updateRuntimePool(pool.id, { image: "b" });
+  await reconcileOnce();
+  const replacement = (await liveRuntimes(pool.id))[1]!;
+  await activate(replacement.id, agent.id);
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  // Draining: the queued task can only go to the replacement.
+  expect(await liveRuntimes(pool.id)).toMatchObject([
+    { id: old.id, draining: true },
+    { id: replacement.id, image: "b", draining: false },
+  ]);
+  await completeTask(running.id, "done");
+  await getDbClient().run("DELETE FROM active_sessions");
+  await reconcileOnce();
+  expect(await imagesOf(pool.id)).toEqual(["b"]);
+  expect((await getTaskById(running.id))?.status).toBe("completed");
+});
+
+test.each([
+  true,
+  false,
+])("a new image that never registers leaves the old runtime serving, with backoff and no failed task: queued work %p", async (hasWork) => {
+  const { pool, agent, old } = await alwaysOn({ maxRuntimes: 1 });
+  await runTask(agent.id, old.id);
+  const queued = hasWork ? await createTaskExtended("queued", { agentId: agent.id }) : null;
+  await updateRuntimePool(pool.id, { image: "b" });
+  const starts: number[] = [];
+  const begin = Date.now();
+  for (let seconds = 0; seconds <= 3000; seconds += 15) {
+    const now = new Date(begin + seconds * 1000);
+    await getDbClient().run(
+      "UPDATE runtime_instances SET last_seen_at = ? WHERE status = 'active'",
+      [now.toISOString()],
+    );
+    const before = fake.requests.length;
+    await reconcileOnce({ now });
+    if (fake.requests.length > before) starts.push(seconds);
+    expect((await getRuntimeInstanceById(old.id))?.status).toBe("active");
+    expect((await getRuntimeInstanceById(old.id))?.draining).toBe(false);
+  }
+  // 300 s to time out, then 30, 90, 180, 180 s of backoff, then the circuit stays open for 600 s.
+  expect(starts).toEqual([0, 330, 720, 1200, 1680, 2580]);
+  expect((await getRuntimePool(pool.id))?.lastError).toContain("did not register");
+  if (queued) expect((await getTaskById(queued.id))?.status).toBe("pending");
+});
+
+test("failed starts without pending work also keep their backoff", async () => {
+  const { pool, old } = await alwaysOn({ maxRuntimes: 1 });
+  fake.failure = "no such image";
+  await updateRuntimePool(pool.id, { image: "b" });
+  for (let i = 0; i < 5; i++) await reconcileOnce();
+  expect(fake.requests).toHaveLength(2);
+  expect((await getRuntimePool(pool.id))?.lastError).toContain("no such image");
+  expect(await liveRuntimes(pool.id)).toMatchObject([{ id: old.id, draining: false }]);
+});
+
+test("an image changed again or back while the replacement boots drops that replacement", async () => {
+  const { pool, old } = await alwaysOn({ maxRuntimes: 1, idleMinutes: 1 });
+  await updateRuntimePool(pool.id, { image: "b" });
+  await reconcileOnce();
+  await updateRuntimePool(pool.id, { image: "c" });
+  await reconcileOnce();
+  expect(await imagesOf(pool.id)).toEqual(["a", "c"]);
+  await updateRuntimePool(pool.id, { image: "a" });
+  for (let i = 0; i < 3; i++) await reconcileOnce();
+  expect(await liveRuntimes(pool.id)).toMatchObject([{ id: old.id, draining: false }]);
+  expect(fake.requests).toHaveLength(3);
+});
+
+test.each([
+  1,
+  null,
+])("an image changed back after the replacement registered stops the replacement: idleMinutes %p", async (idleMinutes) => {
+  const { pool, agent, old } = await alwaysOn({ maxRuntimes: 1, idleMinutes });
+  await updateRuntimePool(pool.id, { image: "b" });
+  await reconcileOnce();
+  await activate((await liveRuntimes(pool.id))[1]!.id, agent.id);
+  await reconcileOnce();
+  expect((await getRuntimeInstanceById(old.id))?.draining).toBe(true);
+  await updateRuntimePool(pool.id, { image: "a" });
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  expect(await liveRuntimes(pool.id)).toMatchObject([{ id: old.id, draining: false }]);
+  expect(fake.requests).toHaveLength(2);
+});
+
+test("a replacement that dies before the old runtime stopped gives the work back to it", async () => {
+  const { pool, agent, old } = await alwaysOn({ maxRuntimes: 1, idleMinutes: null });
+  await updateRuntimePool(pool.id, { image: "b" });
+  await reconcileOnce();
+  const replacement = (await liveRuntimes(pool.id))[1]!;
+  await activate(replacement.id, agent.id);
+  await reconcileOnce();
+  expect((await getRuntimeInstanceById(old.id))?.draining).toBe(true);
+  fake.runtimes.get(replacement.externalHandle!.externalId)!.status = "exited";
+  await reconcileOnce();
+  expect((await liveRuntimes(pool.id))[0]).toMatchObject({ id: old.id, draining: false });
+});
+
+test("a replacement without credentials does not stop the old runtime", async () => {
+  const { pool, agent, old } = await alwaysOn({ idleMinutes: 1 });
+  await updateRuntimePool(pool.id, { image: "b" });
+  await reconcileOnce();
+  const replacement = (await liveRuntimes(pool.id))[1]!;
+  await activate(replacement.id, agent.id);
+  await getDbClient().run("UPDATE runtime_instances SET credential_ready = 0 WHERE id = ?", [
+    replacement.id,
+  ]);
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  expect(await liveRuntimes(pool.id)).toMatchObject([
+    { id: old.id, draining: false },
+    { id: replacement.id },
+  ]);
+});
+
+test.each([
+  { agents: 1, minRuntimes: 3, maxRuntimes: 3 },
+  { agents: 3, minRuntimes: 1, maxRuntimes: 3 },
+  { agents: 2, minRuntimes: 2, maxRuntimes: 3 },
+  { agents: 3, minRuntimes: 1, maxRuntimes: null },
+])("a pool with several runtimes moves to the new image without a gap: %j", async (options) => {
+  const { agents, ...limits } = options;
+  const { pool, agent } = await setup({ image: "a", idleMinutes: 1, ...limits });
+  for (let i = 1; i < agents; i++)
+    await createPoolAgent(pool.id, { name: `extra-${i}`, maxTasks: 4 });
+  await reconcileOnce();
+  const register = async () => {
+    for (const runtime of await liveRuntimes(pool.id))
+      if (runtime.status === "provisioning") await activate(runtime.id, runtime.agentId);
+  };
+  await register();
+  const size = (await liveRuntimes(pool.id)).length;
+  const servedAtStart = new Set((await liveRuntimes(pool.id)).map((r) => r.agentId));
+  expect(servedAtStart).toContain(agent.id);
+  await updateRuntimePool(pool.id, { image: "b" });
+  for (let i = 0; i < 40; i++) {
+    await reconcileOnce();
+    const live = await liveRuntimes(pool.id);
+    // Without a limit, the next replacement can start while the last old runtime still stops.
+    expect(live.length).toBeLessThanOrEqual(size + (limits.maxRuntimes === null ? 2 : 1));
+    expect(live.filter((r) => r.status === "active").length).toBeGreaterThanOrEqual(size);
+    for (const id of servedAtStart)
+      expect(live.some((r) => r.agentId === id && r.status === "active" && !r.draining)).toBe(true);
+    // A replacement registers one sweep after its start.
+    if (i % 2) await register();
+  }
+  expect(await imagesOf(pool.id)).toEqual(Array(size).fill("b"));
+  expect(fake.requests).toHaveLength(size * 2);
+});
+
+test("old runtimes of two agents that drain together stop one by one in a pool at its limit", async () => {
+  const { pool, agent } = await setup({ image: "a", minRuntimes: 1, maxRuntimes: 3 });
+  const agents = [agent, await createPoolAgent(pool.id, { name: "extra", maxTasks: 4 })];
+  const register = async () => {
+    for (const runtime of await liveRuntimes(pool.id))
+      if (runtime.status === "provisioning") await activate(runtime.id, runtime.agentId);
+  };
+  await reconcileOnce();
+  await register();
+  const changed = await updateRuntimePool(pool.id, { image: "b", minRuntimes: 2 });
+  const controller = await getControllerCommands(controllerId);
+  for (const a of agents)
+    await provisionRuntime(changed, a, controller, await ensureRuntimeOwnerId());
+  await register();
+  await getDbClient().run("UPDATE runtime_instances SET draining = 1 WHERE image = 'a'");
+  for (let i = 0; i < 8; i++) {
+    await reconcileOnce();
+    const active = (await liveRuntimes(pool.id)).filter((r) => r.status === "active");
+    expect(active.length).toBeGreaterThanOrEqual(3);
+    // A replacement registers one sweep after its start.
+    if (i % 2) await register();
+  }
+  expect(await imagesOf(pool.id)).toEqual(["b", "b", "b"]);
+});
+
+test("one broken image is tried for one agent of a pool at a time", async () => {
+  const { pool } = await setup({ image: "a", minRuntimes: 1 });
+  for (let i = 0; i < 3; i++) await createPoolAgent(pool.id, { name: `extra-${i}`, maxTasks: 1 });
+  await reconcileOnce();
+  for (const runtime of await liveRuntimes(pool.id)) await activate(runtime.id, runtime.agentId);
+  await updateRuntimePool(pool.id, { image: "b" });
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  expect(await imagesOf(pool.id)).toEqual(["a", "a", "a", "a", "b"]);
+});
+
+test.each([
+  ["no recorded image", {}],
+  ["a persistent workspace", { workspace: {} }],
+  ["an on-demand pool", { minRuntimes: 0, idleMinutes: 120 }],
+  ["a per-task pool", { lifecycle: "per-task" as const }],
+])("an image change leaves a runtime alone with %s", async (reason, options) => {
+  const { pool, old } = await alwaysOn({ maxRuntimes: 2 });
+  await updateRuntimePool(pool.id, { image: "b", ...options });
+  if (reason === "no recorded image")
+    await getDbClient().run("UPDATE runtime_instances SET image = NULL");
+  if (reason === "a persistent workspace")
+    await getDbClient().run("UPDATE runtime_instances SET workspace_slot = 0");
+  for (let i = 0; i < 4; i++) await reconcileOnce();
+  expect(await liveRuntimes(pool.id)).toMatchObject([{ id: old.id, draining: false }]);
+  expect(fake.requests).toHaveLength(1);
+});
+
+test("an image edit during a start discards that start without a failure", async () => {
+  const { pool, agent } = await setup({ image: "a", minRuntimes: 1 });
+  let release!: () => void;
+  fake.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const sweep = reconcileOnce();
+  try {
+    for (let i = 0; i < 1000 && !fake.requests.length; i++) await Bun.sleep(5);
+    await updateRuntimePool(pool.id, { image: "b" });
+  } finally {
+    release();
+  }
+  await sweep;
+  expect(await liveRuntimes(pool.id)).toHaveLength(0);
+  expect((await getRuntimePool(pool.id))?.consecutiveFailures).toBe(0);
+  await reconcileOnce();
+  await activate((await liveRuntimes(pool.id))[0]!.id, agent.id);
+  for (let i = 0; i < 3; i++) await reconcileOnce();
+  expect(fake.requests.map((req) => req.image)).toEqual(["a", "b"]);
 });

@@ -9888,6 +9888,12 @@
               "null"
             ]
           },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reportedSlots": {
             "type": "integer"
           },
@@ -21231,6 +21237,12 @@
                           "workspaceSlot": {
                             "type": [
                               "integer",
+                              "null"
+                            ]
+                          },
+                          "image": {
+                            "type": [
+                              "string",
                               "null"
                             ]
                           },

@@ -3093,6 +3093,8 @@ export const RuntimeInstanceSchema = z
     taskId: z.string().nullable().optional(),
     /** Persistent workspace slot (lowest free per agent); null without a pool workspace. */
     workspaceSlot: z.number().int().nullable().optional(),
+    /** The pool image it was started from; null for runtimes started before it was recorded. */
+    image: z.string().nullable().optional(),
     /** Runtime-local concurrent task capacity, self-reported at registration. */
     reportedSlots: z.number().int(),
     /** Process-local credential readiness; null when never reported. */

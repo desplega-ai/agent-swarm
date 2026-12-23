@@ -5365,6 +5365,7 @@ export interface paths {
                                 leaseExpiresAt?: string | null;
                                 taskId?: string | null;
                                 workspaceSlot?: number | null;
+                                image?: string | null;
                                 reportedSlots: number;
                                 credentialReady?: boolean | null;
                                 /** Format: date-time */
@@ -38271,6 +38272,7 @@ export interface components {
             leaseExpiresAt?: string | null;
             taskId?: string | null;
             workspaceSlot?: number | null;
+            image?: string | null;
             reportedSlots: number;
             credentialReady?: boolean | null;
             metadata: {

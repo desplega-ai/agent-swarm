@@ -750,6 +750,7 @@ export function runtimePoolsContract(engine: ContractEngine): void {
         controllerId: "c1",
         reportedSlots: 1,
         workspaceSlot: 1,
+        image: "image-a",
         now: T0,
       });
       expect(prov).toMatchObject({
@@ -758,6 +759,7 @@ export function runtimePoolsContract(engine: ContractEngine): void {
         controller_id: "c1",
         provision_requested_at: T0,
         workspace_slot: 1,
+        image: "image-a",
       });
       expect(await repo.isProvisioningRuntimeOf("r2", "a1")).toBe(true);
       expect(await repo.isProvisioningRuntimeOf("r2", "a2")).toBe(false);

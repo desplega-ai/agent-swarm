@@ -156,6 +156,7 @@ export type RuntimeInstanceRow = {
   lease_expires_at: string | null;
   task_id: string | null;
   workspace_slot?: number | null;
+  image?: string | null;
   status: string;
   reported_slots: number;
   credential_ready: number | null;
@@ -433,6 +434,7 @@ export interface RuntimePoolsRepository {
     controllerId: string;
     reportedSlots: number;
     workspaceSlot: number | null;
+    image: string | null;
     now: string;
   }): Promise<RuntimeInstanceRow | null>;
   /** Workspace slots held by the agent's non-offline runtimes. Ascending. */
@@ -1133,13 +1135,14 @@ export abstract class BaseRuntimePoolsRepository implements RuntimePoolsReposito
     controllerId: string;
     reportedSlots: number;
     workspaceSlot: number | null;
+    image: string | null;
     now: string;
   }): Promise<RuntimeInstanceRow | null> {
     return this.db.get<RuntimeInstanceRow>(sql`
       INSERT INTO runtime_instances (id, agent_id, pool_id, controller_id, status,
-        reported_slots, provision_requested_at, workspace_slot)
+        reported_slots, provision_requested_at, workspace_slot, image)
       VALUES (${r.id}, ${r.agentId}, ${r.poolId}, ${r.controllerId}, 'provisioning',
-        ${r.reportedSlots}, ${r.now}, ${r.workspaceSlot})
+        ${r.reportedSlots}, ${r.now}, ${r.workspaceSlot}, ${r.image})
       RETURNING *`);
   }
 
