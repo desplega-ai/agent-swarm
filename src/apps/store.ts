@@ -13,6 +13,12 @@ import {
 
 const repo = () => getStorage().repos.pages;
 
+/**
+ * Every app id: a minted UUID, or a readable id that an import with `keepId` kept.
+ * The id is one segment of the app's realtime namespaces, so it cannot hold a `:`.
+ */
+export const APP_ID_PATTERN = "[A-Za-z0-9_-]{1,64}";
+
 interface AppDbRow {
   id: string;
   name: string;

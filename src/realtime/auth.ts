@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { decodeAppDefinition } from "../apps/store";
+import { APP_ID_PATTERN, decodeAppDefinition } from "../apps/store";
 import { getAgentById, getTaskById } from "../be/db";
 import { canAccessUserNamespace, getUserGrant } from "../be/rbac-roles";
 import { getSessionRoot, sessionAccessForRoot } from "../be/session-shares";
@@ -45,11 +45,12 @@ export type RoomNamespaceOperation =
 const COMB_PRESENCE_NAMESPACE = /^presence:comb:[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$/;
 const COMB_PRESENCE_OPERATIONS = new Set<RoomNamespaceOperation>(["join", "leave", "presence"]);
 const SESSION_PRESENCE_NAMESPACE = /^presence:session:([A-Za-z0-9_-]{1,64})$/;
-const APP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** `presence:app:<appId>:<page>`: who has this app page open. */
-const APP_PRESENCE_NAMESPACE = new RegExp(`^presence:app:(${APP_ID}):([A-Za-z0-9_-]{1,64})$`);
+const APP_PRESENCE_NAMESPACE = new RegExp(
+  `^presence:app:(${APP_ID_PATTERN}):([A-Za-z0-9_-]{1,64})$`,
+);
 /** `app:<appId>`: server events for the app's open surfaces (`rows`). */
-const APP_CHANNEL_NAMESPACE = new RegExp(`^app:(${APP_ID})$`);
+const APP_CHANNEL_NAMESPACE = new RegExp(`^app:(${APP_ID_PATTERN})$`);
 const APP_CHANNEL_OPERATIONS = new Set<RoomNamespaceOperation>(["subscribe", "unsubscribe"]);
 
 function pageNamespace(pageId: string): string | null {

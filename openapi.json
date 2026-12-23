@@ -16323,10 +16323,10 @@
                 "true",
                 "false"
               ],
-              "description": "Keep the bundle's app id instead of minting a new one (409 when it exists)"
+              "description": "Keep the bundle's app id instead of minting a new one (400 when it does not match [A-Za-z0-9_-]{1,64}, 409 when it exists)"
             },
             "required": false,
-            "description": "Keep the bundle's app id instead of minting a new one (409 when it exists)",
+            "description": "Keep the bundle's app id instead of minting a new one (400 when it does not match [A-Za-z0-9_-]{1,64}, 409 when it exists)",
             "name": "keepId",
             "in": "query"
           }

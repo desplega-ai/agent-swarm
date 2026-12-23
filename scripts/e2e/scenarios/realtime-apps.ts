@@ -60,7 +60,9 @@ async function openDashboardSocket(baseUrl: string, ticket: string) {
  * `app:<appId>` and gets a `rows` event after a row write; it joins the page's
  * presence room. Refused: a browser publish into the app channel, any op on an
  * app that does not exist, a non-default presence room, a page the app does
- * not declare. Deleting the app purges its stored presence rooms.
+ * not declare. Deleting the app purges its stored presence rooms. An app imported
+ * with a readable id (`keepId`) gets the same channel and presence room, and
+ * `keepId` refuses an id that cannot be part of a realtime namespace.
  */
 export const realtimeApps: Scenario = {
   name: "realtime-apps",
@@ -174,6 +176,60 @@ export const realtimeApps: Scenario = {
             `an undeclared page is refused: ${JSON.stringify(fake)}`,
           );
         }
+
+        const importApp = (id: string, query = "?keepId=1") =>
+          ctx.api("POST", `/api/apps/import${query}`, {
+            body: {
+              format: "swarm-app-bundle/v1",
+              app: { id, name: `E2E realtime import ${ctx.nonce}`, definition },
+              rows: {},
+              scripts: [],
+            },
+          });
+        const readableId = `e2e_realtime-${ctx.nonce}`;
+        response = await importApp(readableId);
+        expectStatus(response, [201], `import with a readable id: ${response.text.slice(0, 300)}`);
+        try {
+          const channel = await socket.request({
+            op: "subscribe",
+            namespace: `app:${readableId}`,
+            name: "rows",
+          });
+          expect(
+            channel?.type === "result",
+            `subscribe to the channel of a readable id: ${JSON.stringify(channel)}`,
+          );
+          response = await ctx.api("POST", `/api/apps/${readableId}/models/item/rows`, {
+            body: { values: { title: "hello" } },
+          });
+          expectStatus(response, [200, 201], `create a row: ${response.text.slice(0, 200)}`);
+          const rowsEvent = await socket.next(
+            (f) => f.type === "channel" && f.namespace === `app:${readableId}`,
+          );
+          expect(rowsEvent !== null, "a row write sends a rows event to a readable id");
+          const room = await socket.request({
+            op: "join",
+            namespace: `presence:app:${readableId}:home`,
+            name: "default",
+            schemaVersion: 1,
+          });
+          expect(
+            room?.type === "result",
+            `join the presence room of a readable id: ${JSON.stringify(room)}`,
+          );
+        } finally {
+          await ctx.api("DELETE", `/api/apps/${readableId}`);
+        }
+
+        for (const id of [`e2e:${ctx.nonce}`, `e2e/${ctx.nonce}`, "a".repeat(65)]) {
+          response = await importApp(id);
+          expectStatus(response, [400], `keepId refuses the id ${id}`);
+        }
+        // Without keepId the bundle's id is not used, so any id imports.
+        response = await importApp(`e2e:${ctx.nonce}`, "");
+        expectStatus(response, [201], "import without keepId ignores the bundle's id");
+        const mintedId = String(asRecord(asRecord(response.json).app).id);
+        await ctx.api("DELETE", `/api/apps/${mintedId}`);
       } finally {
         socket.ws.close();
       }
