@@ -273,12 +273,60 @@ jobs:
       - name: Check for duplicate lockfile versions
         run: bun dedupe --check
 
+      # The three slow checks run in the background beside the quick ones. A failed
+      # one fails the job at its `wait`. The two promise checks take turns, because
+      # each holds 5 to 7 GB and the runner has 16.
+      # tsc 5 stays the authority here. Local `tsc:check` (and the prek typecheck
+      # hook) run Bun's built-in `bun check`; the step below keeps the tsconfig
+      # clean under it.
+      - name: Run TypeScript type check
+        id: tsc
+        background: true
+        run: |
+          start=$(date +%s%3N)
+          set +e
+          bun run tsc:check:tsc
+          code=$?
+          set -e
+          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
+          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
+          exit $code
+
+      - name: Check floating promises
+        id: floating-promises
+        background: true
+        run: |
+          start=$(date +%s%3N)
+          set +e
+          bun scripts/check-floating-promises.ts
+          code=$?
+          set -e
+          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
+          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
+          exit $code
+
       - name: Run Biome linter
         id: lint
         run: |
           start=$(date +%s%3N)
           set +e
           bun run lint
+          code=$?
+          set -e
+          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
+          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
+          exit $code
+
+      - name: Wait for the floating promise check
+        wait: floating-promises
+
+      - name: Check promise sinks
+        id: promise-sinks
+        background: true
+        run: |
+          start=$(date +%s%3N)
+          set +e
+          bun scripts/check-promise-sinks.ts
           code=$?
           set -e
           echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
@@ -308,21 +356,6 @@ jobs:
             base="$(git rev-parse HEAD^1)"
           fi
           bun run check:unit-test-allowlist --base "$base"
-
-      # tsc 5 stays the authority here. Local `tsc:check` (and the prek typecheck
-      # hook) run Bun's built-in `bun check`; the step below keeps the tsconfig
-      # clean under it.
-      - name: Run TypeScript type check
-        id: tsc
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun run tsc:check:tsc
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
 
       - name: Run TypeScript type check (bun check)
         run: bun run tsc:check
@@ -465,30 +498,6 @@ jobs:
           echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
           exit $code
 
-      - name: Check floating promises
-        id: floating-promises
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun scripts/check-floating-promises.ts
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
-
-      - name: Check promise sinks
-        id: promise-sinks
-        run: |
-          start=$(date +%s%3N)
-          set +e
-          bun scripts/check-promise-sinks.ts
-          code=$?
-          set -e
-          echo "duration_ms=$(( $(date +%s%3N) - start ))" >> "$GITHUB_OUTPUT"
-          echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
-          exit $code
-
       - name: Check API_KEY env-access boundary
         id: api-key-boundary
         run: |
@@ -620,6 +629,9 @@ jobs:
       # src/ must read it through getNodeEnv().
       - name: Check NODE_ENV runtime reads
         run: bash scripts/check-node-env-access.sh
+
+      - name: Wait for the background checks
+        wait-all:
 
       # Same-run calls merge server-side. See agent-fs docs/ci-timings.md.
       # Skipped on merge_group events and forks (no secret); never blocks the gate.
