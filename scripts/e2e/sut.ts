@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { basename } from "node:path";
 import {
   createMigratedPostgresDatabase,
@@ -300,6 +301,9 @@ export async function startSut(
   const env = {
     ...minimalEnv(),
     HOME: homeDir,
+    // Bun keeps transpiled sources under HOME. This user's cache instead of a new, empty one
+    // saves over a second of CPU per API process.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: `${homedir()}/.bun/install/cache/@t@`,
     SWARM_WORKSPACE_DIR: `${homeDir}/workspace`,
     PORT: String(port),
     API_KEY: apiKey,
