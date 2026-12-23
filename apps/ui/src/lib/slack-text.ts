@@ -1,4 +1,6 @@
 import { citationLink, replaceCode } from "../../../../src/utils/task-citations";
+import type { User } from "../api/types";
+import { mentionMarkdown } from "./composer-mentions";
 
 /**
  * Slack text as people read it. Slack-sourced task prompts keep Slack's wire
@@ -68,7 +70,16 @@ export function formatSlackMentions(text: string, nameOf?: SlackNameLookup): str
 
 /** Angle brackets that are already markdown: a link destination `](<...>)` or an autolink `<url>`. */
 const MARKDOWN_ANGLE = /\]\(<[^<>\n]*>|<(?:https?|mailto):[^|>\s]+>/g;
-const HELD = /\uE001(\d+)\uE001/g;
+// Not \uE000 and up: `parsePromptDisplay` marks its own slots from there.
+const HELD = /\uF8FE(\d+)\uF8FE/g;
+
+/** Runs `format` on the text outside code and outside `skip`, which keep their text. */
+function formatProse(markdown: string, skip: RegExp, format: (prose: string) => string): string {
+  const held: string[] = [];
+  const restore = (text: string) => text.replace(HELD, (slot, i) => held[Number(i)] ?? slot);
+  const hold = (part: string) => `\uF8FE${held.push(restore(part)) - 1}\uF8FE`;
+  return restore(format(replaceCode(markdown, hold).replace(skip, hold)));
+}
 
 /**
  * An agent's reply (markdown) with its Slack tokens readable. As
@@ -77,15 +88,41 @@ const HELD = /\uE001(\d+)\uE001/g;
  */
 export function formatSlackReply(markdown: string, nameOf: SlackNameLookup): string {
   if (!markdown.includes("<")) return markdown;
-  const held: string[] = [];
-  const restore = (text: string) => text.replace(HELD, (slot, i) => held[Number(i)] ?? slot);
-  const hold = (part: string) => `\uE001${held.push(restore(part)) - 1}\uE001`;
-  const prose = replaceCode(markdown, hold)
-    .replace(MARKDOWN_ANGLE, hold)
-    .replace(LABELED_LINK, (_match, url: string, label: string) =>
-      citationLink(url, label.trim().replace(/[\\[\]]/g, "\\$&"), "markdown"),
-    );
-  return restore(formatSlackMentions(prose, nameOf));
+  return formatProse(markdown, MARKDOWN_ANGLE, (prose) =>
+    formatSlackMentions(
+      prose.replace(LABELED_LINK, (_match, url: string, label: string) =>
+        citationLink(url, label.trim().replace(/[\\[\]]/g, "\\$&"), "markdown"),
+      ),
+      nameOf,
+    ),
+  );
+}
+
+/** The person linked to a Slack user ID. `undefined` when no person has it. */
+export type SlackPersonLookup = (slackId: string) => Pick<User, "id" | "name"> | undefined;
+
+/** A markdown link's `[label]`, with one level of brackets inside. */
+const LINK_LABEL = /\[(?:\\[\s\S]|[^\\[\]]|\[[^[\]]*\])*\](?=[([])/g;
+/** Any person token but the swarm's own bot, which `formatSlackMentions` removes. */
+const PERSON_MENTION =
+  /<@([A-Z0-9]+)(?:\|([^>]*))?>(?!\s*\(that['’]s you\))(?:\s*\(unknown user\))?/g;
+
+/**
+ * Slack mentions of known people as the composer writes a mention,
+ * `[@Name](/people/<id>)`, which renders as a person chip. Run it before the
+ * formatters above: they make the other tokens readable. Code and link labels
+ * keep their tokens, because a link cannot hold another link.
+ */
+export function linkSlackPeople(markdown: string, personOf: SlackPersonLookup): string {
+  if (!markdown.includes("<@")) return markdown;
+  return formatProse(markdown, LINK_LABEL, (prose) =>
+    prose.replace(PERSON_MENTION, (token, slackId: string, name?: string) => {
+      const person = personOf(slackId);
+      if (!person) return token;
+      const label = name?.trim() || person.name;
+      return mentionMarkdown({ char: "@", label, href: `/people/${person.id}` });
+    }),
+  );
 }
 
 const THREAD_CONTEXT = /<thread_context>([\s\S]*?)<\/thread_context>/g;

@@ -40,15 +40,15 @@ export default defineConfig({
     {
       // iOS soft-keyboard emulation for the composer Enter-key behavior
       // (`pointer: coarse` under `isMobile`/`hasTouch`), and the sessions v2
-      // phone layout (390 px, below the 768 px breakpoint), and the verified
-      // check's tap. Scoped to those specs: every other spec assumes the
+      // phone layout (390 px, below the 768 px breakpoint), and the taps on a
+      // verified check and a person chip. Scoped to those specs: every other spec assumes the
       // desktop chrome layout. Each skips its desktop tests on this project. Forces Chromium
       // (the device descriptor defaults to WebKit, which the `swarm` fixture
       // doesn't support). Chromium's own mobile/touch emulation is what flips
       // `pointer: coarse`, the same signal a real iOS Safari/Chrome tab reports.
       name: "mobile-iphone",
       use: { ...devices["iPhone 13"], browserName: "chromium" },
-      testMatch: /(composer-enter-key|sessions-v2|citation-verifies)\.spec\.ts/,
+      testMatch: /(composer-enter-key|sessions-v2|citation-verifies|session-person-chip)\.spec\.ts/,
     },
   ],
 });
