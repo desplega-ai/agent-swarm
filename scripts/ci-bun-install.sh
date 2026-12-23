@@ -8,6 +8,7 @@
 # install that already fetched some tarballs resumes from the Bun cache.
 #
 # Usage: bash scripts/ci-bun-install.sh [extra bun install args]
+# A job that needs no package of an app leaves it out with --filter '!./apps/<name>'.
 # Env: CI_BUN_INSTALL_ATTEMPTS (default 5), CI_BUN_INSTALL_DELAY seconds (default 5, doubles, max 40).
 set -euo pipefail
 

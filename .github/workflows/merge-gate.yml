@@ -808,7 +808,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+        run: bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
 
       # Static checks run once, on the first shard.
       - name: Check E2E boundary
@@ -961,7 +961,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+        run: bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
 
       - name: Install the PostgreSQL 18 client
         run: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
@@ -1049,7 +1049,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+        run: bash scripts/ci-bun-install.sh --filter '!./apps/*'
 
       - name: Schema parity (SQLite chain vs Postgres chain)
         run: bun run check:schema-parity
@@ -1232,7 +1232,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
-        run: bash scripts/ci-bun-install.sh
+        run: bash scripts/ci-bun-install.sh --filter '!./apps/templates-ui' --filter '!./apps/evals'
 
       # The per-file durations resolved once by restore-timings (see that job for
       # why every shard must read the SAME files). Each shard writes only its own
