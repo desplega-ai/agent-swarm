@@ -47,6 +47,7 @@ const DEFAULT_TICK_BUDGET_MS = 5 * 60 * 1000;
 export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 export const dayStartIso = (day: string): string => `${day}T00:00:00.000Z`;
 const dayStartMs = (day: string): number => Date.parse(dayStartIso(day));
+const dayEndIso = (day: string): string => dayStartIso(utcDay(dayStartMs(day) + DAY_MS));
 
 /**
  * A day is final once computed a full day after it ended: by then the agent
@@ -138,7 +139,7 @@ export async function computeWorkflowDay(
   sql: SavingsSql,
   signal?: AbortSignal,
 ): Promise<WorkflowDay> {
-  const window = { start: dayStartIso(day), end: dayStartIso(utcDay(dayStartMs(day) + DAY_MS)) };
+  const window = { start: dayStartIso(day), end: dayEndIso(day) };
   const buckets: WorkflowBucket[] = [];
   const workflows = await listWorkflows();
   for (const w of workflows) {
@@ -226,7 +227,7 @@ export type ScriptBucket = { scriptName: string; facts: ScriptFacts };
 
 /** Facts of every script name with runs on `day`. */
 export function computeScriptDay(day: string, sql: SavingsSql): Promise<ScriptBucket[]> {
-  const window = { start: dayStartIso(day), end: dayStartIso(utcDay(dayStartMs(day) + DAY_MS)) };
+  const window = { start: dayStartIso(day), end: dayEndIso(day) };
   return computeScriptSlice(window, sql);
 }
 
@@ -327,7 +328,7 @@ export async function refreshWorkflowToday(
   if (!newer) return "skipped";
   const out = await computeWorkflowWindow(
     { id: workflow.id, definition: parseDefinition(workflow.definition) },
-    { start: dayStartIso(day), end: dayStartIso(utcDay(dayStartMs(day) + DAY_MS)) },
+    { start: dayStartIso(day), end: dayEndIso(day) },
     sql,
   );
   if (out.status !== "ok") return "refused";
@@ -399,11 +400,14 @@ export function runSavingsRollupTick(
     stats = { ...stats, ticks: stats.ticks + 1, lastTickAt: new Date(startedAt).toISOString() };
     let computed = 0;
     let pending: { kind: SavingsJobKind; day: string }[] = [];
+    const firstRun: Record<SavingsJobKind, string | null> = { workflow: null, script: null };
     let lastError: string | null = null;
     try {
       const oldest = utcDay(now - (ROLLUP_DAYS - 1) * DAY_MS);
       await savingsRepo().pruneBefore(oldest);
       bumpGeneration();
+      firstRun.workflow = await savingsRepo().findFirstRunStart("workflow");
+      firstRun.script = await savingsRepo().findFirstRunStart("script");
       const wf = await daysToCompute("workflow", now);
       const sc = await daysToCompute("script", now);
       // Newest day first; a day's workflows before its scripts.
@@ -430,15 +434,22 @@ export function runSavingsRollupTick(
     ) {
       const { kind, day } = pending.shift() as { kind: SavingsJobKind; day: string };
       const key = `${kind}:${day}`;
+      // A day that was over before the first run has nothing to scan: about 90 days of
+      // both kinds on a new swarm, one process per scan on SQLite.
+      const end = dayEndIso(day);
+      const first = firstRun[kind];
+      const empty = Date.parse(end) <= now && (first === null || end <= first);
       try {
         // The watermark is taken before the scan: a run that starts during the
         // scan is newer than the marker, so the detail refresh still finds it.
         const scannedAt = new Date(options.now ?? Date.now()).toISOString();
         if (kind === "workflow") {
-          const workflowDay = await computeWorkflowDay(day, sql, controller.signal);
+          const workflowDay = empty
+            ? { buckets: [], links: [] }
+            : await computeWorkflowDay(day, sql, controller.signal);
           await writeWorkflowDay(day, workflowDay, scannedAt);
         } else {
-          const buckets = await computeScriptDay(day, sql);
+          const buckets = empty ? [] : await computeScriptDay(day, sql);
           await writeScriptDay(day, buckets, scannedAt);
         }
         failedAt.delete(key);
