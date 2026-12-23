@@ -4314,11 +4314,13 @@ export async function getSessionCostSummary(opts: {
         : opts.userId
           ? { kind: "user", userId: opts.userId }
           : undefined,
-    // shortcut: totals split by key type, so a pool with plan and pay-as-you-go Mistral keys
-    // counts whole as subscription. Filter by suffix when someone mixes them.
-    subscriptionKeyTypes: mistralPlanKeys.size
-      ? [...SUBSCRIPTION_KEY_TYPES, "MISTRAL_API_KEY"]
-      : SUBSCRIPTION_KEY_TYPES,
+    subscriptionKeyTypes: SUBSCRIPTION_KEY_TYPES,
+    // A Mistral key counts as subscription only when it is on a Vibe plan, so a
+    // pool that mixes plan and pay-as-you-go keys splits by key, as the per-key rows do.
+    subscriptionCredentials: [...mistralPlanKeys].map((keySuffix) => ({
+      keyType: "MISTRAL_API_KEY",
+      keySuffix,
+    })),
   };
   const totalsRow = await getStorage().repos.sessions.costSummaryTotals(filter);
 
