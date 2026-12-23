@@ -800,7 +800,7 @@ jobs:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
     # 4 shards side by side per runner: one shard alone leaves 70% of the 4 vCPUs idle.
-    # Runner r takes shards r, r+4, r+8 and r+12, which mixes scenarios that wait and that work.
+    # Runner r takes shards r, r+5, r+10 and r+15, which mixes scenarios that wait and that work.
     strategy:
       fail-fast: false
       matrix:
@@ -822,15 +822,6 @@ jobs:
           bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18 & postgres=$!
           bash scripts/ci-bun-install.sh
           wait "$postgres"
-
-      # Static checks run once, on the first runner.
-      - name: Check E2E boundary
-        if: matrix.runner == 1
-        run: bash scripts/check-e2e-boundary.sh
-
-      - name: Type check E2E runner
-        if: matrix.runner == 1
-        run: bun run e2e:tsc
 
       # No --strict here: a band alone covers part of the surface. The merge job gates the union.
       # --coverage writes one lcov per API process (PRs for the changed-lines comment, the merge
@@ -946,7 +937,7 @@ jobs:
     name: E2E Contract on Postgres (runner ${{ matrix.runner }}/7)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
-    # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
+    # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 server (a step below).
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -968,15 +959,12 @@ jobs:
         with:
           bun-version-file: package.json
 
-      # Side by side: about 10 s each. Postgres is a step, not a `services:` block: it retries
-      # the Docker Hub pull (403 bursts) and falls back to the Google mirror.
-      - name: Start Postgres, install dependencies and the PostgreSQL 18 client
+      # Side by side. The server comes from apt here, with the client tools: see the script.
+      - name: Start Postgres and install dependencies
         run: |
-          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18 & postgres=$!
-          bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH" & client=$!
+          bash scripts/start-ci-postgres-apt.sh >> "$GITHUB_PATH" & postgres=$!
           bash scripts/ci-bun-install.sh
           wait "$postgres"
-          wait "$client"
 
       - name: Run E2E contract shards on Postgres
         run: bash scripts/e2e/run-shards.sh 28 "$(seq -s ' ' ${{ matrix.runner }} 7 28)" e2e-pg-shard --engine postgres
@@ -2013,6 +2001,14 @@ jobs:
       - name: Install dependencies
         if: ${{ !cancelled() }}
         run: bash scripts/ci-bun-install.sh
+
+      - name: Check E2E boundary
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-e2e-boundary.sh
+
+      - name: Type check E2E runner
+        if: ${{ !cancelled() }}
+        run: bun run e2e:tsc
 
       - name: Check e2e scenario orders
         if: ${{ !cancelled() }}

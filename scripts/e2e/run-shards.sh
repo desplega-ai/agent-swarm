@@ -13,6 +13,10 @@ read -ra shards <<<"${2:?shards to run here}"
 prefix="${3:?result file prefix}"
 shift 3
 
+# Busy and total CPU ticks since boot. Linux only.
+cpu() { [ ! -r /proc/stat ] || awk '/^cpu /{print $2+$3+$4+$6+$7+$8+$9, $2+$3+$4+$5+$6+$7+$8+$9}' /proc/stat; }
+before="$(cpu)"
+
 pids=()
 for shard in "${shards[@]}"; do
   bun run e2e --shard "$shard/$total" --json "$prefix-$shard.json" \
@@ -24,4 +28,7 @@ failed=0
 for i in "${!pids[@]}"; do
   wait "${pids[$i]}" || { failed=1; echo "::error::E2E shard ${shards[$i]}/$total failed"; }
 done
+# How full the machine was: more shards fit on a runner that is far from 100%.
+[ -z "$before" ] || echo "$before $(cpu)" |
+  awk -v s="$SECONDS" -v n="${#shards[@]}" '{printf "CPU %.0f%% busy over %d s with %d shards\n", 100*($3-$1)/($4-$2), s, n}'
 exit "$failed"
