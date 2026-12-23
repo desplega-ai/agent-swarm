@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.24.0] - 2026-12-23
+
+### Added
+- Extensions: a package can ship HTML and SVG pages with `assets.pages`. Install creates each page for signed-in viewers, and the page can call only its own key-value store (#4493).
+- Apps: `PageFrame` takes the page source as `html`, so an app can ship its own page in a closed frame. With `files`, that page can read agent-fs files as the viewer, after the viewer allows each file once per app (#4494, #4497).
+- Workers: `agent-swarm worker-token status` shows which credential each worker uses (#4495), and the agent page shows, creates, rotates and revokes the token of a worker (#4499).
+- Usage: the Mistral Free plan (#4487).
+
+### Changed
+- Models: newer defaults for pi, the Grok Build plan, internal AI, task titles and `raw-llm` nodes when no model is set. Some prices change: internal AI and titles on OpenRouter cost about twice as much per token (#4486).
+- API: a start on Postgres is about a second faster, because seed prices are written and compared in batches (#4471). A new SQLite swarm uses less CPU after its first start (#4476).
+- Worker image: claude-code 2.1.357, codex 0.180.0, amp, vibe 3.2.8, kiro 3.14.0 and agy 1.6.3 (#4485).
+- Docs: TLA+ specs synced with main (#4491).
+
+### Fixed
+- Usage: the totals count only Mistral keys on a plan as subscription, not pay-as-you-go keys in the same pool (#4487).
+- CLI: `connect` keeps the Claude Code hooks that a project already has (#4475).
+- Apps: an app imported with a readable ID, such as `my-board`, gets live updates and presence again. An import with `keepId` refuses an ID with other characters (#4496).
+- Pages: a page can show an image from an object URL, which `appContext.fileUrl` returns on storage without presigned URLs (#4494).
+- CI and tests: Merge Gate takes about 4 minutes instead of 19 (#4470, #4481, #4482, #4483, #4484), a superseded run stops at once (#4489), and a re-run reads the newest E2E results (#4490). Two flaky tests no longer fail merge groups (#4466, #4477).
+
 ## [2.23.0] - 2026-12-23
 
 ### Added
