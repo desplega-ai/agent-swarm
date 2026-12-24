@@ -8,6 +8,7 @@
  * meaningful word with the target's title. Fresh, open and `unknown` targets
  * never flag, so recent status replies and swarms without a VCS token stay quiet.
  */
+import { mayUseVcsTokens } from "../be/worker-credentials";
 import { getCurrentRequestAuth } from "../utils/request-auth-context";
 import {
   admitVcsLinkLookups,
@@ -96,10 +97,10 @@ export async function vcsLinkMismatchWarnings(
   opts: { lookup?: typeof lookupVcsLinkState; now?: number; timeoutMs?: number } = {},
 ): Promise<string[]> {
   try {
-    // Task tokens may not read anything on the swarm's VCS tokens, cached titles included
-    // (the /api/vcs/link-states route refuses them the same way).
+    // Task tokens and scripts may not read anything on the swarm's VCS tokens, cached titles
+    // included (the /api/vcs/link-states route refuses them the same way).
     const auth = getCurrentRequestAuth();
-    if (auth?.kind === "agent" && auth.tokenKind === "task") return [];
+    if (auth?.kind === "agent" && !(await mayUseVcsTokens(auth))) return [];
     const links = new Map<string, { url: string; ref: VcsLinkRef; line: string }>();
     for (const line of text.split("\n").flatMap(sentences)) {
       for (const raw of line.match(URL_RE) ?? []) {
