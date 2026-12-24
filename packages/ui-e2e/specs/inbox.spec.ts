@@ -893,6 +893,9 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await expect(item.getByRole("img", { name: "Workflow" })).toBeVisible();
   await page.keyboard.press("a");
   await expect(page).toHaveURL(new RegExp(`/workflow-runs/${runId}$`));
+  // The address changes before the run is there.
+  await expect(item).toHaveCount(0);
+  await expect(page.getByRole("heading", { name })).toBeVisible();
   await page.goBack();
   await expect(item).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
