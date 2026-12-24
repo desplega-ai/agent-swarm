@@ -2,26 +2,34 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
-import { refreshInbox, useInbox, useInboxStory } from "@/api/hooks/use-inbox";
-import type { InboxItem } from "@/api/types";
+import { type ContextType, useEffect, useRef, useState } from "react";
+import { inboxKey, refreshInbox, useInbox, useInboxStory } from "@/api/hooks/use-inbox";
+import type { InboxItem, InboxResponse } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
+import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { useElementWidth } from "@/hooks/use-element-width";
+import { useStableHandler } from "@/hooks/use-stable-handler";
+import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
+import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview";
 import { useCan } from "@/lib/use-can";
-import { FirstLoad, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
+import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
 import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
-import { InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
-import { Item, type ItemProps } from "./inbox-item";
+import { DetailsButton, InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
+import { Item, type ItemProps, sessionOf } from "./inbox-item";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
+import { SidePanel, useTabRules } from "./inbox-panel";
 import { Receipts } from "./inbox-receipts";
-import { RelatedThings } from "./inbox-source";
+import { OpenThing, RelatedThings } from "./inbox-source";
 import { CenterStage } from "./inbox-stage";
 import { Timeline } from "./inbox-timeline";
 import { useInboxActions, useWhyLeft } from "./use-inbox-actions";
+import { useInboxAddress, useInboxLink } from "./use-inbox-address";
 import { useInboxKeys } from "./use-inbox-keys";
+import { isInPanel, useInboxPanel } from "./use-inbox-panel";
 
 const SNAPPY = [0.2, 0, 0, 1] as const;
 
@@ -41,16 +49,40 @@ export default function InboxPage() {
 
 function InboxOfPerson() {
   const { state, userId } = useCurrentUser();
+  /** The address is for the person who opened it, and not for the next one who is picked here. */
+  const opened = useRef(false);
+  useEffect(() => {
+    if (userId) opened.current = true;
+  }, [userId]);
   if (state === "pending") return <FirstLoad />;
   if (!userId) return <NobodyPicked />;
-  return <InboxView key={userId} userId={userId} />;
+  return <InboxView key={userId} userId={userId} followsLink={!opened.current} />;
 }
 
-function InboxView({ userId }: { userId: string }) {
+/** The open item. */
+interface Pick {
+  /** Its needs, or only the id that a link names. */
+  seeds: string[];
+  /** Its place in the list: the next item takes it when this one leaves. */
+  index: number;
+  /** The item as the list had it last. Not there while only a link names it. */
+  item?: InboxItem;
+}
+const FIRST: Pick = { seeds: [], index: 0 };
+
+function InboxView({ userId, followsLink }: { userId: string; followsLink: boolean }) {
   const queryClient = useQueryClient();
-  const { data, dataUpdatedAt, isError, refetch } = useInbox(userId);
+  const { data, dataUpdatedAt, isError, isFetching, isFetchedAfterMount, refetch } =
+    useInbox(userId);
   const { act, say, undo, close, receipts, hidden, returns } = useInboxActions(userId);
-  const [picked, setPicked] = useState<{ seeds: string[]; index: number } | null>(null);
+  const address = useInboxLink();
+  const [link] = useState(followsLink ? address : null);
+  const [picked, setPicked] = useState<Pick>(link ? { ...FIRST, seeds: [link.item] } : FIRST);
+  const panel = useInboxPanel(link);
+  const { tabOf, tabOfLink } = useTabRules();
+  const [frame, frameWidth] = useElementWidth<HTMLDivElement>();
+  /** The last press was in the panel: the arrow keys scroll there. */
+  const pressed = useRef(false);
   const [filter, setFilter] = useState<Filter>(ALL);
   const [newTask, setNewTask] = useState(false);
   const mayStart = useCan("task.create.own");
@@ -63,19 +95,33 @@ function InboxView({ userId }: { userId: string }) {
   const queue = (data?.items ?? []).filter((item) => !hidden.has(item.id));
   const items = queue.filter((item) => matches(item, filter));
   // A new question of an open session is the same item with a new id: its seeds overlap.
-  const found = items.findIndex((item) => item.seeds.some((seed) => picked?.seeds.includes(seed)));
+  let found = items.findIndex((item) => item.seeds.some((seed) => picked.seeds.includes(seed)));
+  // It left, and the person still reads or writes in its panel: it stays until they go on.
+  const { item: last } = picked;
+  const left = found < 0 && last && !hidden.has(last.id) && panel.isUsedFor(last) ? last : null;
+  if (left) {
+    found = Math.min(picked.index, items.length);
+    items.splice(found, 0, left);
+  }
+  // Only a link names it. A list from an earlier visit cannot say that it does not wait.
+  const isUnknown = found < 0 && !last && picked.seeds.length > 0;
+  const isLoading = !data || (isUnknown && isFetching && !isFetchedAfterMount);
   // The open item left: the next one takes its place.
-  const index = found >= 0 ? found : Math.min(picked?.index ?? 0, items.length - 1);
+  const index = found >= 0 ? found : isUnknown ? -1 : Math.min(picked.index, items.length - 1);
   const selected = items[index];
   useEffect(() => {
-    if (selected) setPicked({ seeds: selected.seeds, index });
+    if (selected) setPicked({ seeds: selected.seeds, index, item: selected });
+    // Nothing shows now: the item that left must not come back with its panel.
+    else setPicked((before) => (before.item ? FIRST : before));
   }, [selected, index]);
   useAnnounceLeft(data?.items, selected, say);
-  const empty = queue.length === 0;
+  const empty = queue.length === 0 && !left;
   useEffect(() => {
+    if (isLoading || !empty) return;
     // The empty page has no filter: the next thing that comes must show.
-    if (empty) setFilter(ALL);
-  }, [empty]);
+    setFilter(ALL);
+    setPicked(FIRST);
+  }, [isLoading, empty]);
   useEffect(() => {
     // New task opens ready to type: its editor is a chunk of its own.
     void import("@/components/sessions/composer-editor").catch(() => {});
@@ -91,16 +137,31 @@ function InboxView({ userId }: { userId: string }) {
   const select = (next: number) => {
     const item = items[next];
     if (!item) return false;
-    setPicked({ seeds: item.seeds, index: next });
+    setPicked({ seeds: item.seeds, index: next, item });
   };
   const show = (item: InboxItem) => {
     if (!matches(item, filter)) setFilter(ALL);
-    setPicked({ seeds: item.seeds, index: 0 });
+    setPicked({ seeds: item.seeds, index: 0, item });
   };
+  useInboxAddress(
+    isLoading || (isUnknown && !empty)
+      ? null
+      : {
+          item: selected?.id,
+          tab: panel.open && selected ? panel.of(selected.seeds).active : null,
+        },
+    (next) => {
+      if (!next?.tab) panel.close();
+      if (!next) return;
+      setFilter(ALL);
+      setPicked({ ...FIRST, seeds: [next.item] });
+      if (next.tab) panel.show([next.item], next.tab, null);
+    },
+  );
   const onFilter = (next: Filter) => {
     setFilter(next);
     // The open item stays when the filter has it. If not, the first one opens.
-    if (selected && !matches(selected, next)) setPicked(null);
+    if (selected && !matches(selected, next)) setPicked(FIRST);
   };
   const takeBack = () => {
     const item = undo();
@@ -119,17 +180,48 @@ function InboxView({ userId }: { userId: string }) {
     say("The lead starts on it", "done");
     void refreshInbox(queryClient);
   };
+  /** A follow-up went out. Its item waits for the agent now, and the next one takes its place. */
+  const onFollowedUp = useStableHandler(async (rootId: string) => {
+    await refreshInbox(queryClient);
+    const waiting = queryClient.getQueryData<InboxResponse>(inboxKey(userId, "queue"))?.items;
+    if (!selected || waiting?.some(({ id }) => id === selected.id)) return;
+    say("Sent. It is in Working now", "done");
+    // The person writes the next message already.
+    if (composerDrafts.get(composerDraftStorageKey(`session:${rootId}`)).trim()) return;
+    setPicked((now) => (now.item?.id === selected.id ? { ...FIRST, index } : now));
+    if (!panel.inline) panel.close();
+  });
+  const openThing: ContextType<typeof OpenThing> = (thing, options) => {
+    if (!selected) return undefined;
+    const tab = tabOf(thing, sessionOf(selected)?.ref);
+    return tab ? () => panel.openTab(selected.seeds, tab, options?.write) : undefined;
+  };
+  const onLink = (target: LinkPreviewTarget, from = selected && sessionOf(selected)?.ref) => {
+    const tab = tabOfLink(target, from);
+    if (tab && selected) panel.openTab(selected.seeds, tab);
+    else window.open(linkPreviewOpenHref(target), "_blank", "noopener");
+  };
+  const toggleDetails = () => {
+    if (!selected) return false;
+    if (panel.open) panel.close();
+    else panel.show(selected.seeds, panel.of(selected.seeds).active, null);
+  };
   const [next, before] = [() => select(index + 1), () => select(index - 1)];
+  const scrolls = () => {
+    const focused = document.activeElement;
+    return focused === document.body ? pressed.current : isInPanel(focused);
+  };
   useInboxKeys({
     j: next,
-    ArrowDown: next,
+    ArrowDown: () => !scrolls() && next(),
     k: before,
-    ArrowUp: before,
+    ArrowUp: () => !scrolls() && before(),
     z: takeBack,
     n: mayStart ? startTask : undefined,
+    d: toggleDetails,
   });
 
-  if (!data) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <FirstLoad />;
+  if (isLoading) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <FirstLoad />;
   const shelves = { userId, counts: data.counts, onBack: show };
   const back = selected && returns.get(selected.id);
   return (
@@ -138,13 +230,18 @@ function InboxView({ userId }: { userId: string }) {
         <InboxHeader
           left={
             <InboxFilter
-              items={queue}
+              items={left ? [...queue, left] : queue}
               truncated={data.truncated}
               filter={filter}
               onFilter={onFilter}
             />
           }
-          right={mayStart ? <NewTaskButton onClick={startTask} /> : null}
+          right={
+            <>
+              {mayStart ? <NewTaskButton onClick={startTask} /> : null}
+              {selected ? <DetailsButton open={panel.open} onClick={toggleDetails} /> : null}
+            </>
+          }
         >
           {selected ? (
             <Stepper
@@ -162,50 +259,81 @@ function InboxView({ userId }: { userId: string }) {
           Not live: the swarm does not answer. You see the last list it sent.
         </output>
       ) : null}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div
-            key={
-              selected
-                ? `${selected.id}:${selected.lane}:${back?.key}`
-                : empty
-                  ? "zero"
-                  : "no-match"
-            }
-            initial={{ opacity: 0, y: shift }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -shift }}
-            transition={{ duration: 0.2, ease: SNAPPY }}
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            {selected ? (
-              <OpenItem
-                item={selected}
-                listAt={dataUpdatedAt}
-                userId={userId}
-                draft={{
-                  values: drafts.current.get(selected.id) ?? {},
-                  onChange: (values) => drafts.current.set(selected.id, values),
-                }}
-                error={back?.error}
-                act={act}
-              />
-            ) : empty ? (
-              <Zero {...shelves} onStarted={onStarted} />
-            ) : (
-              <NoMatch filter={filter} count={queue.length} onClear={() => onFilter(ALL)} />
-            )}
-          </motion.div>
-        </AnimatePresence>
-      </div>
-      <Receipts receipts={receipts} onClose={close} onUndo={takeBack} onShow={show} />
+      <OpenThing.Provider value={openThing}>
+        <LinkPreviewScope>
+          <LinkPreviewOpener open={onLink}>
+            <div
+              ref={frame}
+              onPointerDownCapture={(event) => {
+                pressed.current = isInPanel(event.target as Element);
+              }}
+              className="flex min-h-0 flex-1 overflow-hidden"
+            >
+              <div className="relative flex min-w-0 flex-1 overflow-hidden">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.div
+                    key={
+                      selected
+                        ? `${selected.id}:${selected.lane}:${back?.key}`
+                        : empty
+                          ? "zero"
+                          : isUnknown
+                            ? "gone"
+                            : "no-match"
+                    }
+                    initial={{ opacity: 0, y: shift }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -shift }}
+                    transition={{ duration: 0.2, ease: SNAPPY }}
+                    className="flex min-h-0 min-w-0 flex-1 flex-col"
+                  >
+                    {selected ? (
+                      <OpenItem
+                        item={selected}
+                        // The story of an item that left does not change here any more.
+                        listAt={left ? null : dataUpdatedAt}
+                        userId={userId}
+                        draft={{
+                          values: drafts.current.get(selected.id) ?? {},
+                          onChange: (values) => drafts.current.set(selected.id, values),
+                        }}
+                        error={back?.error}
+                        act={act}
+                      />
+                    ) : empty ? (
+                      <Zero {...shelves} onStarted={onStarted} />
+                    ) : isUnknown ? (
+                      <Gone onShow={() => setPicked(FIRST)} />
+                    ) : (
+                      <NoMatch filter={filter} count={queue.length} onClear={() => onFilter(ALL)} />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+                {/* Next to the panel, and not over its composer. */}
+                <Receipts receipts={receipts} onClose={close} onUndo={takeBack} onShow={show} />
+              </div>
+              {selected ? (
+                <SidePanel
+                  open={panel.open}
+                  frame={frameWidth}
+                  panel={panel}
+                  item={selected}
+                  userId={userId}
+                  onLink={onLink}
+                  onFollowedUp={onFollowedUp}
+                />
+              ) : null}
+            </div>
+          </LinkPreviewOpener>
+        </LinkPreviewScope>
+      </OpenThing.Provider>
       <NewTaskDialog open={newTask} onOpenChange={setNewTask} onStarted={onStarted} />
     </>
   );
 }
 
 /** The item on its line, in the middle of the stage. Its story comes after it. */
-function OpenItem({ listAt, ...props }: ItemProps & { listAt: number }) {
+function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const { item, userId } = props;
   const { data: story } = useInboxStory(userId, item.id, listAt);
   const card = useRef<HTMLElement | null>(null);
@@ -223,10 +351,11 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number }) {
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
   return (
     <CenterStage target={question} label={item.title}>
-      <div className="mx-auto w-full max-w-[47.5rem] px-4 md:px-6">
+      <div className="@container/item mx-auto w-full max-w-[47.5rem] px-4 md:px-6">
         <Timeline item={item} story={story}>
           <article
             ref={card}
+            data-inbox-card=""
             tabIndex={-1}
             aria-label={item.title}
             className="relative rounded-xl border border-primary/40 bg-card shadow-md outline-none"
@@ -260,10 +389,14 @@ function useAnnounceLeft(
 ) {
   const whyLeft = useWhyLeft();
   const open = useRef(selected);
+  /** It can stay open after it left: say it once. */
+  const said = useRef("");
   useEffect(() => {
     const left = open.current;
     open.current = selected;
     if (!left?.approval || !items || items.some(({ id }) => id === left.id)) return;
+    if (said.current === left.id) return;
+    said.current = left.id;
     void whyLeft(left.approval.id).then((text) => text && say(text));
   }, [items, selected, say, whyLeft]);
 }

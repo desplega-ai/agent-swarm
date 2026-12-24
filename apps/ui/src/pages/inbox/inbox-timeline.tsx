@@ -279,7 +279,7 @@ function StopRow({
               ) : (
                 <>
                   <span className="sr-only">{count} events. </span>
-                  <span className="max-w-64 truncate max-sm:sr-only">
+                  <span className="max-w-64 truncate @max-xl/item:sr-only">
                     <ShortText event={last} />
                   </span>
                   <When event={last} />
