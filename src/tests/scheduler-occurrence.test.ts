@@ -12,6 +12,7 @@ import {
 } from "bun:test";
 import { rm } from "node:fs/promises";
 import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
+import { z } from "zod";
 import * as db from "../be/db";
 import {
   type InstallExtensionArgs,
@@ -34,6 +35,7 @@ import {
 } from "../scheduler/scheduler";
 import * as scripts from "../scripts-runtime/loader";
 import { workflowEventBus } from "../workflows/event-bus";
+import { BaseExecutor, type ExecutorResult } from "../workflows/executors/base";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { markLegacyInstallation } from "./fixtures/extensions/load";
 
@@ -51,6 +53,8 @@ let dispatch: ReturnType<typeof spyOn<typeof scheduleTask, "createStandaloneSche
 let scriptDispatch: ReturnType<typeof spyOn<typeof scripts, "runScript">>;
 const templateGlobals = globalThis as typeof globalThis & { __testMigrationTemplate?: Uint8Array };
 let savedTemplate: Uint8Array | undefined;
+/** The scheduler's MAX_CONCURRENT_FIRES. */
+const FIRE_BOUND = 5;
 const fired: ScheduleFiredEvent[] = [];
 const onFired = (event: unknown) => fired.push(event as ScheduleFiredEvent);
 
@@ -371,18 +375,19 @@ test("recovery rejects a snapshot claimed while its due read was pending", async
   }
 });
 
-test("startup waits for recovery before installing a poller, including repeated start calls", async () => {
+test("startup waits for the recovery read before installing a poller, including repeated start calls", async () => {
   await dueSchedule("recurring", true);
   const release = Promise.withResolvers<void>();
-  scriptDispatch.mockImplementation(async () => {
+  const getDue = db.getDueScheduledTasks;
+  const due = spyOn(db, "getDueScheduledTasks").mockImplementationOnce(async () => {
     await release.promise;
-    return scriptSuccess;
+    return getDue();
   });
   const timers = spyOn(globalThis, "setInterval");
   const registry = new ExecutorRegistry();
   try {
     startScheduler(registry, 5);
-    await waitUntil(() => scriptDispatch.mock.calls.length === 1);
+    await waitUntil(() => due.mock.calls.length === 1);
     startScheduler(registry, 5);
     await Bun.sleep(25);
     expect(timers.mock.calls.filter((call) => call[1] === 5)).toHaveLength(0);
@@ -394,6 +399,7 @@ test("startup waits for recovery before installing a poller, including repeated 
   } finally {
     release.resolve();
     stopScheduler();
+    due.mockRestore();
     timers.mockRestore();
   }
 });
@@ -418,11 +424,13 @@ test.each([
   ["polling after stop", "polling", false],
   ["recovery after stop and restart", "recovery", true],
   ["polling after stop and restart", "polling", true],
-] as const)("%s leaves the rest of the old batch due", async (_label, phase, restart) => {
-  const first = await dueSchedule("one_time", true);
-  const second = await dueSchedule("one_time", true);
+] as const)("%s leaves the schedules past the fire bound due", async (_label, phase, restart) => {
+  const running = await Promise.all(
+    Array.from({ length: FIRE_BOUND }, () => dueSchedule("one_time", true)),
+  );
+  const waiting = await dueSchedule("one_time", true);
   const batchFinished = Promise.withResolvers<void>();
-  const snapshot = [first, second];
+  const snapshot = [...running, waiting];
   // Observe both exhaustion and early exit without waiting on a timer.
   Object.assign(snapshot, {
     *[Symbol.iterator]() {
@@ -435,7 +443,7 @@ test.each([
   });
 
   const release = Promise.withResolvers<void>();
-  scriptDispatch.mockImplementationOnce(async () => {
+  scriptDispatch.mockImplementation(async () => {
     await release.promise;
     return scriptSuccess;
   });
@@ -449,7 +457,9 @@ test.each([
   const timers = spyOn(globalThis, "setInterval");
   try {
     startScheduler(new ExecutorRegistry(), 60_000);
-    await waitUntil(() => scriptDispatch.mock.calls.length === 1);
+    await waitUntil(() => scriptDispatch.mock.calls.length === FIRE_BOUND);
+    await Bun.sleep(25);
+    expect(scriptDispatch).toHaveBeenCalledTimes(FIRE_BOUND);
     stopScheduler();
 
     if (restart) {
@@ -465,19 +475,20 @@ test.each([
 
     release.resolve();
     await batchFinished.promise;
-    expect(scriptDispatch).toHaveBeenCalledTimes(1);
-    expect((await db.getScheduledTaskById(first.id))?.enabled).toBe(false);
-    expect(await db.getScheduledTaskById(second.id)).toEqual(second);
+    expect(scriptDispatch).toHaveBeenCalledTimes(FIRE_BOUND);
+    for (const { id } of running) {
+      expect((await db.getScheduledTaskById(id))?.enabled).toBe(false);
+    }
+    expect(await db.getScheduledTaskById(waiting.id)).toEqual(waiting);
     expect(timers.mock.calls.filter((call) => call[1] === 60_000)).toHaveLength(
       phase === "polling" ? 1 : 0,
     );
 
     if (restart) {
       releaseRestart.resolve();
-      // The new timer is installed only after recovery consumes the second occurrence.
-      await waitUntil(() => timers.mock.calls.some((call) => call[1] === 60_001));
-      expect(scriptDispatch).toHaveBeenCalledTimes(2);
-      expect((await db.getScheduledTaskById(second.id))?.enabled).toBe(false);
+      await waitUntil(() => scriptDispatch.mock.calls.length > FIRE_BOUND);
+      expect(scriptDispatch).toHaveBeenCalledTimes(FIRE_BOUND + 1);
+      expect((await db.getScheduledTaskById(waiting.id))?.enabled).toBe(false);
     }
   } finally {
     stopScheduler();
@@ -485,6 +496,106 @@ test.each([
     releaseRestart.resolve();
     due.mockRestore();
     timers.mockRestore();
+  }
+});
+
+/** A workflow node that runs until the test releases it, as a long script node does. */
+class GateExecutor extends BaseExecutor {
+  readonly type = "gate";
+  readonly mode = "instant" as const;
+  readonly configSchema = z.object({});
+  readonly outputSchema = z.object({});
+  entered = 0;
+  readonly release = Promise.withResolvers<void>();
+
+  protected async execute(): Promise<ExecutorResult> {
+    this.entered++;
+    await this.release.promise;
+    return { status: "success", output: {} };
+  }
+}
+
+function gateRegistry() {
+  const gate = new GateExecutor({ db, eventBus: workflowEventBus, interpolate: (text) => text });
+  const registry = new ExecutorRegistry();
+  registry.register(gate);
+  return { gate, registry };
+}
+
+/** A due schedule whose workflow stops at the gate, as its target or through a trigger binding. */
+async function dueGateSchedule(target: "workflow" | "binding", intervalMs = 60_000) {
+  const definition = { nodes: [{ id: "slow", type: "gate", config: {} }] };
+  const name = crypto.randomUUID();
+  // Due before every dueSchedule(), so the poller reaches it first.
+  const due = { name, intervalMs, nextRunAt: new Date(Date.now() - 120_000).toISOString() };
+  if (target === "workflow") {
+    const workflow = await db.createWorkflow({ name, definition });
+    const schedule = await db.createScheduledTask({
+      ...due,
+      targetType: "workflow",
+      workflowId: workflow.id,
+    });
+    return { schedule, workflow };
+  }
+  const schedule = await db.createScheduledTask({ ...due, taskTemplate: "Never created" });
+  const triggers = [{ type: "schedule" as const, scheduleId: schedule.id }];
+  return { schedule, workflow: await db.createWorkflow({ name, definition, triggers }) };
+}
+
+test.each([
+  ["recovery", "workflow"],
+  ["polling", "workflow"],
+  ["polling", "binding"],
+] as const)("%s: a slow workflow (%s) does not hold another due schedule", async (phase, target) => {
+  const { gate, registry } = gateRegistry();
+  const { schedule: slow, workflow } = await dueGateSchedule(target);
+  const other = await dueSchedule();
+  const due = spyOn(db, "getDueScheduledTasks");
+  if (phase === "polling") due.mockResolvedValueOnce([]);
+  try {
+    startScheduler(registry, 60_000);
+    await waitUntil(() => gate.entered === 1);
+    await waitUntil(() => dispatch.mock.calls.length === 1);
+    expect(dispatch.mock.calls[0]![0].id).toBe(other.id);
+    gate.release.resolve();
+    await waitUntil(() => fired.some((event) => event.schedule.id === slow.id));
+    const [run, ...rest] = await db.listWorkflowRuns(workflow.id);
+    expect(run?.status).toBe("completed");
+    expect(rest).toHaveLength(0);
+  } finally {
+    gate.release.resolve();
+    stopScheduler();
+    due.mockRestore();
+  }
+});
+
+test("a slow schedule due again overlaps neither its own run nor, after a restart, the claimed one", async () => {
+  const { gate, registry } = gateRegistry();
+  const { schedule, workflow } = await dueGateSchedule("workflow", 1);
+  const due = spyOn(db, "getDueScheduledTasks");
+  const polls = async (count: number) => {
+    const target = due.mock.calls.length + count;
+    await waitUntil(() => due.mock.calls.length >= target);
+  };
+  try {
+    startScheduler(registry, 5);
+    await waitUntil(() => gate.entered === 1);
+    await polls(3);
+    expect((await db.getDueScheduledTasks()).map((row) => row.id)).toEqual([schedule.id]);
+    stopScheduler();
+    startScheduler(registry, 5);
+    await polls(3);
+    expect(gate.entered).toBe(1);
+    expect(await db.listWorkflowRuns(workflow.id)).toHaveLength(1);
+
+    // The claimed run ends as its own fire, and only then does the next occurrence start.
+    gate.release.resolve();
+    await waitUntil(() => gate.entered >= 2);
+    expect(fired[0]).toMatchObject({ outcome: "dispatched", scheduledFor: schedule.nextRunAt });
+  } finally {
+    gate.release.resolve();
+    stopScheduler();
+    due.mockRestore();
   }
 });
 

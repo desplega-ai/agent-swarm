@@ -1233,10 +1233,11 @@
       "scenarios": ["workflow-savings"]
     },
     "workflow-schedules": {
-      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, scheduleId run filtering, and subscriber failures on recurring schedules",
+      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, scheduleId run filtering, subscriber failures on recurring schedules, and a slow workflow target that does not hold the next due schedule",
       "scenarios": [
         "workflow-schedules",
         "workflow-schedule-subscriber-isolation",
+        "workflow-schedule-slow-target",
         "schedule-runs-filtering"
       ]
     },
