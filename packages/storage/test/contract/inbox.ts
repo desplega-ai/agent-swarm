@@ -191,6 +191,9 @@ export function inboxContract(engine: ContractEngine): void {
       expect(rows[0]!.task).toStartWith("Make it blue y");
       expect(rows[0]!.task).toHaveLength(300);
       expect(rows[1]!.task).toBe("t");
+      await storage.executor.run(sql`UPDATE agent_tasks SET
+        task = ${`${siblings}\n\n[chat] telegram · from: Ana\n\n${thread}\n\nMake it red`} WHERE id = 'root'`);
+      expect((await repo.listSessionTasks(["root"], 9))[1]!.task).toBe("Make it red");
       expect((await repo.listSessionTasks(["root"], 1)).map((row) => row.id)).toEqual(["child"]);
       expect(await repo.listSessionTasks([], 9)).toEqual([]);
 

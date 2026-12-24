@@ -356,7 +356,12 @@ export const inboxTimeline: Scenario = {
       await finish(asked);
       const test = await start(`${thread}\n\nAdd a test for it`, userA, { parentTaskId: asked });
       await finish(test, "No runner");
-      const docs = await start(`${thread}\n\nOnly update the docs`, userA, { parentTaskId: test });
+      // Other chat channels put a line with the sender before them.
+      const docs = await start(
+        `[chat] telegram · private · from: Ana\n\n${thread}\n\nOnly update the docs`,
+        userA,
+        { parentTaskId: test, source: "chat" },
+      );
       await finish(docs);
       const talk = await expectStory(
         userA,

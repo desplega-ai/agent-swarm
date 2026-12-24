@@ -101,6 +101,8 @@ const linksOfSessions = (rootIds: readonly string[]) =>
   sql`session_members m CROSS JOIN links l
     WHERE l."fromKind" = 'task' AND l."fromRef" = m."taskId" AND m."rootId" IN (${sqlList(rootIds)})`;
 
+/** The line that a chat channel puts first: where the message comes from, and who sent it. */
+const CHAT_HEADER = { open: "[chat] ", close: "\n" };
 /** The earlier messages of a thread. Its end is alone on a line: a quoted message can not have it. */
 const THREAD_BLOCK = { open: "<thread_context>", close: "\n</thread_context>" };
 
@@ -210,9 +212,10 @@ export class InboxRepository {
   /** The newest tasks of the sessions, newest first. */
   async listSessionTasks(rootIds: readonly string[], limit: number): Promise<SessionTaskRow[]> {
     if (rootIds.length === 0) return [];
+    const message = afterBlock(afterBlock(sql`prompt`, CHAT_HEADER), THREAD_BLOCK);
     return this.db.query<SessionTaskRow>(sql`
       SELECT id, "rootId", "parentTaskId", "agentId", source, "taskType", status, "statusKind",
-        title, substr(${afterBlock(sql`prompt`, THREAD_BLOCK)}, 1, ${TASK_PREVIEW_LENGTH}) AS task,
+        title, substr(${message}, 1, ${TASK_PREVIEW_LENGTH}) AS task,
         CASE WHEN "parentStatus" = 'failed' AND prompt = "parentPrompt" THEN 1 ELSE 0 END AS "isRetry",
         "askedBy", "failureReason", "createdAt", "finishedAt"
       FROM (
