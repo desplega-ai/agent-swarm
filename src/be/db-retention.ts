@@ -599,7 +599,11 @@ export function runDbRetentionTick(options: DbRetentionTickOptions = {}): Promis
         // Also without any retention key: most PRs of a busy organization are not the swarm's.
         if (!dryRun) {
           try {
-            const rows = await deleteUnlinkedObjectEvents(cutoffBase, abortController.signal);
+            const rows = await deleteUnlinkedObjectEvents(
+              cutoffBase,
+              tickDeadline,
+              abortController.signal,
+            );
             if (rows > 0)
               console.log(`[db-retention] object_events: deleted ${rows} unlinked row(s)`);
           } catch (err) {

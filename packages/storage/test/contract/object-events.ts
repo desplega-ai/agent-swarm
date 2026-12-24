@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ObjectEventRow, ObjectEventsRepository, Storage } from "../../src";
+import type { NewLink, ObjectEventRow, ObjectEventsRepository, Storage } from "../../src";
 import type { ContractEngine } from "./env";
 
 const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}T10:00:00.000Z`;
@@ -78,6 +78,45 @@ export function objectEventsContract(engine: ContractEngine): void {
         if (await repo.hasEvent(`key-${id}`)) kept.push(id);
       }
       expect(kept).toEqual(["linked", "source", "before", "fresh"]);
+    });
+
+    test("open PRs that tasks work on, and PRs with check results from webhooks", async () => {
+      const link = (id: string, over: Partial<NewLink> = {}): NewLink => ({
+        id,
+        fromKind: "task",
+        fromRef: id,
+        relation: "works-on",
+        toKind: "pull-request",
+        toRef: id,
+        toUrl: `https://example.com/${id}`,
+        writer: "rule:task-vcs",
+        createdAt: day(10),
+        ...over,
+      });
+      await storage.repos.links.insertLinks([
+        link("open"),
+        link("second task", { toRef: "open", createdAt: day(12) }),
+        link("made", { relation: "made", createdAt: day(11) }),
+        link("merged"),
+        link("old", { createdAt: day(1) }),
+        link("mentioned", { relation: "mentions" }),
+        link("no url", { toUrl: null }),
+        link("refused", { writer: "rule:refused" }),
+        link("refused and open", { writer: "rule:refused", toRef: "open", createdAt: day(9) }),
+      ]);
+      await repo.insertEvents([
+        event("opened", { ref: "open", verb: "opened" }),
+        event("merge", { ref: "merged", verb: "merged" }),
+        event("check", { ref: "open", verb: "checks-passed" }),
+        event("again", { ref: "open", verb: "checks-failed" }),
+        event("polled", { ref: "made", verb: "checks-passed", source: "poll", createdAt: day(1) }),
+        event("too old", { ref: "old", verb: "checks-passed", createdAt: day(1) }),
+      ]);
+      expect(await repo.listOpenLinkedPulls(day(5), "rule:refused")).toEqual([
+        { ref: "made", url: "https://example.com/made", linkedAt: day(11), hasEvents: true },
+        { ref: "open", url: "https://example.com/open", linkedAt: day(10), hasEvents: true },
+      ]);
+      expect(await repo.listWebhookCheckRefs(day(5))).toEqual(["open"]);
     });
 
     test("links tell if an object, or a kind of object, is linked", async () => {

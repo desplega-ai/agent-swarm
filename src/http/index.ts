@@ -47,6 +47,7 @@ import { readEngineStats } from "../be/storage-root";
 import { readSwarmStateStats } from "../be/swarm-state-stats";
 import { startTaskAutoTitleListener } from "../be/task-auto-title-listener";
 import { initApiTelemetry } from "../be/telemetry-enable";
+import { startVcsLinkPoll, stopVcsLinkPoll } from "../be/vcs-link-poll";
 import { startWorkerNudgeListener } from "../be/worker-nudge-listener";
 import { withRequestWriteScope } from "../be/write-stats";
 import { initBitbucket } from "../bitbucket";
@@ -621,6 +622,9 @@ async function shutdown() {
   // Stop opt-in session, agent-log, and event retention before closing SQLite.
   await stopDbRetention();
 
+  // Stop the poll of linked PRs before closing the database.
+  await stopVcsLinkPoll();
+
   // Stop the automation-savings rollup before closing SQLite.
   await stopSavingsRollup();
 
@@ -1077,6 +1081,9 @@ httpServer
     // Start the opt-in DB retention sweep after config hydration. Every key is
     // read on each tick, so config reloads take effect without a restart.
     await startDbRetention();
+
+    // Read linked PRs whose webhooks do not reach this swarm (first run within a minute).
+    startVcsLinkPoll();
 
     // Hourly automation-savings rollup (backfills 90 days in the background).
     startSavingsRollup(savingsRollupSql);

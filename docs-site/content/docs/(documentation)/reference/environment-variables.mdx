@@ -430,6 +430,7 @@ Run the one-time `bunx @desplega.ai/agent-swarm claude-managed-setup` from your 
 | `GITHUB_APP_INSTALLATION_ID` | API server. Installation whose tokens workers use for `git` and `gh` instead of `GITHUB_TOKEN` (needs `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`). Unset: workers use `GITHUB_TOKEN`. Deployment env only |
 | `GITHUB_APP_REPO_OWNERS` | API server. Comma-separated GitHub owners (user or org logins) whose registered repos get a token for their own App installation. Other repos get `GITHUB_APP_INSTALLATION_ID`. Unset: one installation, as before. Deployment env only |
 | `GITHUB_DISABLE` | Set to `true` to disable GitHub |
+| `VCS_LINK_POLL_MINUTES` | How often the swarm asks each provider about the pull requests its tasks work on (default `15`, `0` to `1440`). It learns that a pull request opened, merged, closed or finished its checks when no webhook says so. Reads at most 50 pull requests per run. `0` turns it off |
 | `GITHUB_URL` | GitHub Enterprise Server web base, e.g. `https://ghe.example.com` (default `https://github.com`). Set on the API and every worker. Deployment env only. See [GitHub Enterprise Server](/docs/integrations/github#github-enterprise-server) |
 | `GITHUB_API_URL` | GitHub REST base override (default derived from `GITHUB_URL`, `<GITHUB_URL>/api/v3` on GHES). Deployment env only |
 

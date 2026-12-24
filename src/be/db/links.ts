@@ -12,19 +12,34 @@ import {
   vcsRefOfUrl,
 } from "../../links/refs";
 import { SERVER_GENERATED_ATTACHMENT_CAPABILITY, type TaskAttachment } from "../../types";
+import { getCurrentRequestAuth } from "../../utils/request-auth-context";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { getSwarmConfigs } from "../db";
 import { getStorage } from "../storage";
 import { githubCitationUrl } from "../task-citations";
+import { registrationCredential } from "../worker-credentials";
 
 const MAX_TEXT_LINKS = 50;
 
 /** The writer of the links that the text of a task gives. */
 export const REQUEST_RULE = "rule:request";
 
+const VCS_RULE = "rule:task-vcs";
+/**
+ * The writer of a PR that an ACP task token or a script named. A task token may not spend the
+ * swarm's VCS tokens, and it can start a script, so the poll in vcs-link-poll.ts does not read
+ * these PRs.
+ */
+export const UNTRUSTED_VCS_RULE = "rule:task-vcs:untrusted";
+
 const PAGE_ID_RE = /\b[0-9a-f]{32}\b/g;
 
-export type TaskLink = { relation: Relation; to: ObjectRef };
+export type TaskLink = {
+  relation: Relation;
+  to: ObjectRef;
+  /** In place of the writer of the whole call. */
+  writer?: string;
+};
 
 /** Store the links a task has, computed by `find`, under the rule that found them. */
 export async function linkTask(
@@ -41,7 +56,7 @@ export async function linkTask(
       if (links.length === 0) return;
       const createdAt = new Date().toISOString();
       await getStorage().repos.links.insertLinks(
-        links.map(({ relation, to }) => ({
+        links.map(({ relation, to, writer: own }) => ({
           id: crypto.randomUUID(),
           fromKind: "task",
           fromRef: taskId,
@@ -49,7 +64,7 @@ export async function linkTask(
           toKind: to.kind,
           toRef: to.ref,
           toUrl: to.url ?? null,
-          writer,
+          writer: own ?? writer,
           createdAt,
           created_by: createdBy,
         })),
@@ -61,12 +76,36 @@ export async function linkTask(
 }
 
 /** The PR or issue in the task's VCS columns. */
-export async function linkTaskVcs(taskId: string, vcsUrl: string | null | undefined) {
+export async function linkTaskVcs(
+  taskId: string,
+  vcsUrl: string | null | undefined,
+  parentTaskId: string | null,
+) {
   if (!vcsUrl) return;
-  await linkTask(taskId, "rule:task-vcs", () => {
+  await linkTask(taskId, VCS_RULE, async () => {
     const to = vcsRefOfUrl(vcsUrl);
-    return to ? [{ relation: "works-on", to }] : [];
+    if (!to) return [];
+    const link = { relation: "works-on" as const, to };
+    // A child has the PR from its parent, whoever creates the child.
+    const inherited =
+      parentTaskId &&
+      (await getStorage().repos.links.findEdge({
+        fromKind: "task",
+        fromRef: parentTaskId,
+        relation: link.relation,
+        toKind: to.kind,
+        toRef: to.ref,
+      }));
+    const isTrusted = inherited ? inherited.writer !== UNTRUSTED_VCS_RULE : await isTrustedCaller();
+    return [{ ...link, writer: isTrusted ? VCS_RULE : UNTRUSTED_VCS_RULE }];
   });
+}
+
+/** The server itself, a person, the shared key or a worker: not a task token, and no script. */
+async function isTrustedCaller(): Promise<boolean> {
+  const auth = getCurrentRequestAuth();
+  if (auth?.kind !== "agent") return auth?.kind !== "guest";
+  return (await registrationCredential(auth)) !== null;
 }
 
 /** Not the task itself, and a record that exists: `/workflows/new` is a form. */

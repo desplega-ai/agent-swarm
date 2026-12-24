@@ -956,6 +956,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("WORKTREE_REAPER_MODE", ["off", "dry-run", "on"]),
   ...boundedIntegerValidators(["WORKTREE_TTL_HOURS"], 1, 2160),
   ...boundedIntegerValidators(["WORKTREE_SWEEP_INTERVAL_MINUTES"], 5, 1440),
+  ...boundedIntegerValidators(["VCS_LINK_POLL_MINUTES"], 0, 1440),
   ...boundedIntegerValidators(
     ["CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS"],
     CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS_BOUNDS.min,
