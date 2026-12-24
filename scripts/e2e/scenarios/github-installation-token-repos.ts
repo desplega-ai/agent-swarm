@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
+import { createAssignedTask } from "./core-helpers";
 import { registerWorker, retireAgent } from "./platformb-helpers";
 
 // Repo-scoped GitHub App tokens (POST /api/github/installation-token with `repo`).
@@ -165,6 +166,47 @@ export const githubInstallationTokenRepos: Scenario = {
       const none = await mint();
       expectStatus(none, [200], "no repo");
       expect(tokenOf(none) === minted(FIXED_INSTALLATION), "no repo gets the fixed installation");
+
+      // A token for one task gets none of this, also not through a script that it starts.
+      reset();
+      const taskId = await createAssignedTask(ctx, agentId, `gh token ${ctx.nonce}`);
+      const session = await ctx.api("POST", "/api/sessions/tokens", {
+        body: { agentId, taskId, ttlMs: 600_000 },
+      });
+      expectStatus(session, [200, 201], "mint a task token");
+      const apiKey = asString(asRecord(session.json).plaintext, "task token");
+      const refs = [{ provider: "github", repo: `${ALLOWED}/app`, kind: "pull", number: 1 }];
+      const paths = [
+        ["/api/github/installation-token", {}],
+        ["/api/vcs/link-states", { refs }],
+      ] as const;
+      for (const [path, body] of paths) {
+        expectStatus(await ctx.api("POST", path, { apiKey, body }), [403], `${path}, task token`);
+      }
+      const script = await ctx.api("POST", "/api/scripts/run", {
+        apiKey,
+        body: {
+          args: { paths },
+          source: `export default async function ({ paths }: any, ctx: any) {
+            const { value } = ctx.stdlib.Redacted;
+            const statuses = [];
+            for (const [path, body] of paths) {
+              const response = await fetch(value(ctx.swarm.config.mcpBaseUrl) + path, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: "Bearer " + value(ctx.swarm.config.apiKey) },
+                body: JSON.stringify(body),
+              });
+              statuses.push(response.status);
+            }
+            return statuses.join();
+          }`,
+        },
+      });
+      expectStatus(script, [200], "the task token runs a script");
+      expect(
+        asRecord(script.json).result === "403,403" && calls().mints === 0,
+        `the script got: ${script.text.slice(0, 300)}`,
+      );
     } finally {
       for (const id of repoIds) await ctx.api("DELETE", `/api/repos/${id}`);
       await retireAgent(ctx, workerId);

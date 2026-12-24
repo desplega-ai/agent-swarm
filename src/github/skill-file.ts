@@ -1,3 +1,4 @@
+import { mayUseVcsTokens } from "../be/worker-credentials";
 import { githubApiUrl, isGitHubEnterprise } from "../utils/github-host";
 import { getCurrentRequestAuth } from "../utils/request-auth-context";
 import { getWorkerInstallationToken } from "./app";
@@ -58,11 +59,10 @@ export async function fetchRemoteSkillFile(
       signal: AbortSignal.timeout(15_000),
     });
 
-  // ACP task tokens never get server-held credentials (see /api/github/installation-token).
   const caller = getCurrentRequestAuth();
-  const taskToken = caller?.kind === "agent" && caller.tokenKind === "task";
-  const auth = taskToken ? null : await getWorkerInstallationToken();
-  const token = taskToken
+  const refused = caller?.kind === "agent" && !(await mayUseVcsTokens(caller));
+  const auth = refused ? null : await getWorkerInstallationToken();
+  const token = refused
     ? undefined
     : auth?.status === "ok"
       ? auth.token
