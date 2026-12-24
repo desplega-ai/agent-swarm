@@ -1292,6 +1292,15 @@ export type InboxItemType =
   | "to_start_template"
   | "notification";
 
+/** Something the inbox names: a pull request, a file, a session, an app and so on. */
+export interface InboxThing {
+  kind: string;
+  ref: string;
+  title: string | null;
+  url: string | null;
+  state: string | null;
+}
+
 /** One thing of `GET /api/inbox` that waits for the person. */
 export interface InboxItem {
   /** `<kind>:<id>` of the newest need, for example `approval:<id>`. */
@@ -1305,13 +1314,7 @@ export interface InboxItem {
   agent: { id: string; name: string } | null;
   /** When the need started, or the last activity of a session or an agent. */
   at: string;
-  main: {
-    kind: string;
-    ref: string;
-    title: string | null;
-    url: string | null;
-    state: string | null;
-  } | null;
+  main: InboxThing | null;
   approval: { id: string; workflowRunId: string | null } | null;
   /** The failed task of a session, when this person may start it again. */
   failedTaskId: string | null;
@@ -1319,6 +1322,55 @@ export interface InboxItem {
   marks: { itemType: InboxItemType; itemId: string }[];
   snoozeUntil: string | null;
   closedReason: "merged" | "closed" | null;
+}
+
+export type InboxVerb =
+  | "started"
+  | "wrote"
+  | "restarted"
+  | "finished"
+  | "failed"
+  | "cancelled"
+  | "asked"
+  | "answered"
+  | "timed-out"
+  | "made"
+  | "changed"
+  | "deleted"
+  | "opened"
+  | "ready"
+  | "reopened"
+  | "closed"
+  | "merged"
+  | "commented"
+  | "resolved"
+  | "approved"
+  | "changes-requested"
+  | "checks-passed"
+  | "checks-failed";
+
+export interface InboxEvent {
+  id: string;
+  at: string;
+  /** The swarm asked for it later: the time can be too late. */
+  approximate: boolean;
+  source: string;
+  /** "You" is the person of the request. */
+  who: string | null;
+  verb: InboxVerb;
+  thing: InboxThing;
+  tone: "good" | "bad" | null;
+  detail: string | null;
+}
+
+/** The story of an item (`GET /api/inbox/items/{kind}/{id}`). */
+export interface InboxStory {
+  /** The newest 100, the oldest first. */
+  events: InboxEvent[];
+  eventsTruncated: boolean;
+  things: InboxThing[];
+  /** What comes after the answer. */
+  next: string[];
 }
 
 export type InboxShelf = "queue" | "working" | "later" | "closed";

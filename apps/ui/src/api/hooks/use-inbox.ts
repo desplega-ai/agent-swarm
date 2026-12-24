@@ -1,7 +1,8 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { taskListTitle } from "@/lib/task-title";
 import { api } from "../client";
-import type { InboxResponse, InboxShelf } from "../types";
+import type { InboxResponse, InboxShelf, InboxStory, InboxThing } from "../types";
 import { LIVE_POLL_MS } from "./live-poll";
 import { SESSION_TREE_KEY } from "./session-query-keys";
 
@@ -28,6 +29,41 @@ export function useInbox(userId: string | null, shelf: InboxShelf = "queue") {
     // The page renders on each answer of the API, also an equal one: "2m ago" must not stand still.
     notifyOnChangeProps: ["data", "dataUpdatedAt", "isError"],
   });
+}
+
+const withSessionTitle = <T extends InboxThing>(thing: T): T =>
+  thing.kind === "task" ? { ...thing, title: taskListTitle({ task: thing.title ?? "" }) } : thing;
+
+function withStoryTitles(story: InboxStory): InboxStory {
+  return {
+    ...story,
+    things: story.things.map(withSessionTitle),
+    events: story.events.map((event) => ({
+      ...event,
+      thing: withSessionTitle(event.thing),
+      detail:
+        event.verb === "wrote" ? taskListTitle({ task: event.detail ?? "" }) || null : event.detail,
+    })),
+  };
+}
+
+/**
+ * What happened around the open item. It is read again after each answer of the list (`listAt`),
+ * because the list knows first that an item left: the story of that one is a 404.
+ */
+export function useInboxStory(userId: string, itemId: string, listAt: number) {
+  const query = useQuery({
+    // Not under "inbox": a write asks for the list only.
+    queryKey: ["inbox-story", userId, itemId],
+    queryFn: () => api.fetchInboxStory(itemId),
+    select: withStoryTitles,
+  });
+  const { refetch } = query;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new answer of the list starts it.
+  useEffect(() => {
+    void refetch({ cancelRefetch: false });
+  }, [refetch, listAt]);
+  return query;
 }
 
 /**

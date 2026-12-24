@@ -95,6 +95,7 @@ import type {
   InboxShelf,
   InboxStateResponse,
   InboxStateUpsertResponse,
+  InboxStory,
   IntegrationsCatalogResponse,
   IntegrationsSurfaceResponse,
   LinkPreview,
@@ -4685,6 +4686,17 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to load the inbox: ${res.status}`);
+    return res.json();
+  }
+
+  /** What happened around an item of the inbox. `itemId` is `<kind>:<id>`. */
+  async fetchInboxStory(itemId: string): Promise<InboxStory> {
+    const cut = itemId.indexOf(":");
+    const path = `${itemId.slice(0, cut)}/${encodeURIComponent(itemId.slice(cut + 1))}`;
+    const res = await fetch(`${this.getBaseUrl()}/api/inbox/items/${path}`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) throw new Error(`Failed to load the inbox item: ${res.status}`);
     return res.json();
   }
 

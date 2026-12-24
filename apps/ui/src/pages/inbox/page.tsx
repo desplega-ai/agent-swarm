@@ -3,9 +3,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { refreshInbox, useInbox } from "@/api/hooks/use-inbox";
+import { refreshInbox, useInbox, useInboxStory } from "@/api/hooks/use-inbox";
 import type { InboxItem } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
+import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -16,7 +17,9 @@ import { InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
 import { Item, type ItemProps } from "./inbox-item";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { Receipts } from "./inbox-receipts";
+import { RelatedThings } from "./inbox-source";
 import { CenterStage } from "./inbox-stage";
+import { Timeline } from "./inbox-timeline";
 import { useInboxActions, useWhyLeft } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
@@ -45,7 +48,7 @@ function InboxOfPerson() {
 
 function InboxView({ userId }: { userId: string }) {
   const queryClient = useQueryClient();
-  const { data, isError, refetch } = useInbox(userId);
+  const { data, dataUpdatedAt, isError, refetch } = useInbox(userId);
   const { act, say, undo, close, receipts, hidden, returns } = useInboxActions(userId);
   const [picked, setPicked] = useState<{ seeds: string[]; index: number } | null>(null);
   const [filter, setFilter] = useState<Filter>(ALL);
@@ -178,6 +181,7 @@ function InboxView({ userId }: { userId: string }) {
             {selected ? (
               <OpenItem
                 item={selected}
+                listAt={dataUpdatedAt}
                 userId={userId}
                 draft={{
                   values: drafts.current.get(selected.id) ?? {},
@@ -200,10 +204,13 @@ function InboxView({ userId }: { userId: string }) {
   );
 }
 
-/** The item on its line, in the middle of the stage. The things around it come with the timeline. */
-function OpenItem(props: ItemProps) {
-  const { item } = props;
+/** The item on its line, in the middle of the stage. Its story comes after it. */
+function OpenItem({ listAt, ...props }: ItemProps & { listAt: number }) {
+  const { item, userId } = props;
+  const { data: story } = useInboxStory(userId, item.id, listAt);
   const card = useRef<HTMLElement | null>(null);
+  /** The question and its answer. What comes under them does not move them. */
+  const question = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     // The focus is on the item that leaves, on its Undo, or was: a keyboard and a screen reader
     // go on from here.
@@ -211,26 +218,31 @@ function OpenItem(props: ItemProps) {
     if (focused === document.body || focused?.closest("article, output, [data-no-match]"))
       card.current?.focus({ preventScroll: true });
   }, []);
+  // The line shows a thing with events already.
+  const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
+  const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
   return (
-    <CenterStage target={card} label={item.title}>
-      <div className="mx-auto flex w-full max-w-[47.5rem] gap-4 px-4 md:px-6">
-        <span aria-hidden className="mt-5 flex size-6 shrink-0 items-center justify-center">
-          <span className="flex size-5 items-center justify-center rounded-full border-2 border-primary bg-background">
-            <span className="size-2 rounded-full bg-primary" />
-          </span>
-        </span>
-        <article
-          ref={card}
-          tabIndex={-1}
-          aria-label={item.title}
-          className="relative flex min-w-0 flex-1 flex-col gap-5 self-start rounded-xl border border-primary/40 bg-card p-5 shadow-md outline-none"
-        >
-          {/* The same light as on a question that waits for you. */}
-          <BorderBeam />
-          {/* Ties the card to its mark on the line. */}
-          <span aria-hidden className="absolute top-[31px] -left-4 h-0.5 w-4 bg-primary/40" />
-          <Item {...props} />
-        </article>
+    <CenterStage target={question} label={item.title}>
+      <div className="mx-auto w-full max-w-[47.5rem] px-4 md:px-6">
+        <Timeline item={item} story={story}>
+          <article
+            ref={card}
+            tabIndex={-1}
+            aria-label={item.title}
+            className="relative rounded-xl border border-primary/40 bg-card shadow-md outline-none"
+          >
+            {/* The same light as on a question that waits for you. */}
+            <BorderBeam />
+            {/* Ties the card to its mark on the line. */}
+            <span aria-hidden className="absolute top-[31px] -left-4 h-0.5 w-4 bg-primary/40" />
+            <div ref={question} className="group/item flex flex-col gap-5 p-5">
+              <Item {...props} />
+            </div>
+            <AnimatedReveal open={things.length > 0}>
+              <RelatedThings things={things} />
+            </AnimatedReveal>
+          </article>
+        </Timeline>
       </div>
     </CenterStage>
   );
