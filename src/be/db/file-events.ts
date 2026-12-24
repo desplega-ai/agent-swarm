@@ -6,7 +6,8 @@
 import { fileRef } from "../../links/refs";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { isoTime } from "../../vcs/object-events";
-import { getAgentById, getTaskById } from "../db";
+import { getTaskById } from "../db";
+import { isAgentFsUserOf } from "../seed/agent-fs-provision";
 import { getStorage } from "../storage";
 import { linkTask } from "./links";
 import { storeObjectEvents } from "./object-events";
@@ -33,17 +34,14 @@ const text = (value: unknown) => (typeof value === "string" && value ? value : u
 
 /**
  * The task that wrote the file, as the worker names it in AGENT_FS_SOURCE. agent-fs does not
- * check that text, so an agent can name only a task of its own.
+ * check that text, so it counts only from the agent-fs user of the task's own agent.
  */
 async function writerTask(data: Values): Promise<string | null> {
   const taskId = /^task:([\w-]{1,64})$/.exec(text(data.source) ?? "")?.[1];
   const task = taskId ? await getTaskById(taskId) : null;
-  if (!task) return null;
-  // The swarm gives each agent an agent-fs user `<agentId>@<domain>`. Another address is a person,
-  // or an agent with an address of its own.
-  const user = text(asValues(data.author).email)?.split(/[@+]/)[0] ?? "";
-  const author = user === task.agentId ? null : await getAgentById(user);
-  return author ? null : task.id;
+  const email = text(asValues(data.author).email);
+  if (!task?.agentId || !email) return null;
+  return (await isAgentFsUserOf(task.agentId, email)) ? task.id : null;
 }
 
 /** Call it for a verified delivery that the swarm has handled. */

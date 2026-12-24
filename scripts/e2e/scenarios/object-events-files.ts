@@ -157,10 +157,26 @@ export const objectEventsFiles: Scenario = {
       await write(1, first, { path: "/fake.md", source: "cron job 7" });
       await write(1, first, { path: "/fake.md", driveId: "another" });
       expect(linksOf("fake.md") + verbs("fake.md") === "", `false links: ${linksOf("fake.md")}`);
-      // A person has no agent behind the address.
+      // A person can edit the shared drive too, and is not the agent of the task.
       const person = { id: "p", email: "robin@example.test", displayName: null };
-      await write(1, first, { path: "/person.md", author: person });
-      expect(linksOf("person.md") === `${first} made rule:agent-fs`, "a person's write for a task");
+      await write(1, first, { path: "/fake.md", author: person });
+      expect(linksOf("fake.md") === "", `a person's write is linked: ${linksOf("fake.md")}`);
+      // The other addresses that an agent can have: after a lost key, and one of its own.
+      const recovered = `${worker}+recovery-${crypto.randomUUID()}@swarm.local`;
+      await write(1, first, { path: "/recovered.md", author: { id: "r", email: recovered } });
+      expect(linksOf("recovered.md") === `${first} made rule:agent-fs`, "a recovered agent user");
+      const email = `coder-${ctx.nonce}@example.test`;
+      expectStatus(
+        await ctx.api("PUT", "/api/config", {
+          body: { scope: "agent", scopeId: worker, key: "AGENT_EMAIL", value: email },
+        }),
+        [200],
+        "give the agent an address of its own",
+      );
+      await write(1, first, { path: "/own.md", author: { id: "o", email: email.toUpperCase() } });
+      expect(linksOf("own.md") === `${first} made rule:agent-fs`, "an agent's own address");
+      await write(1, first, { path: "/fake.md" });
+      expect(linksOf("fake.md") === "", "an address that is no longer the agent's");
 
       // ── Changes without a source, and comments: only on a linked file, and without the text. ──
       const comment = (type: string, path: string) =>
@@ -189,6 +205,18 @@ export const objectEventsFiles: Scenario = {
       expect(linksOf("docs/plan.md") === plan, "a change without a source made a link");
 
       // ── A webhook from an earlier release asks for the new types, and keeps its secret. ──
+      expectStatus(
+        await ctx.api("PUT", "/api/config", {
+          body: {
+            scope: "agent",
+            scopeId: worker,
+            key: "AGENT_EMAIL",
+            value: agentUser(worker).email,
+          },
+        }),
+        [200],
+        "give the agent its first address again",
+      );
       const updates = () => agentFs.ops.filter((op) => op.op === "webhook-update");
       const asOldRelease = async () => {
         agentFs.hooks[0]!.eventTypes = ["file.changed"];
