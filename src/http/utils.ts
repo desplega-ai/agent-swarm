@@ -267,22 +267,22 @@ export function wireHttpSpanLifecycle(
 }
 
 /**
- * Redact invite codes and agent-fs share tokens from logs and traces.
- * Share paths also accept the `/agentfs` proxy prefix.
+ * Redact invite codes, agent-fs invite tokens and share tokens from logs and traces.
+ * Every path also accepts the `/agentfs` proxy prefix.
  */
 export function redactShareTokenInPath(pathname: string): string {
   const segments = pathname.split("/");
-  if (segments[1] === "invite" && segments[2]) {
-    segments[2] = "[REDACTED]";
-    return segments.join("/");
-  }
-  const at = segments[1] === "agentfs" ? 2 : 1;
-  if ((segments[at] === "share" || segments[at] === "site") && segments[at + 1]) {
-    segments[at + 1] = "[REDACTED]";
-    return segments.join("/");
-  }
-  return pathname;
+  // Positions of the non-empty segments, so a repeated slash cannot shift the token.
+  const at = segments.flatMap((segment, i) => (segment ? [i] : []));
+  if (segments[at[0] ?? 0] === "agentfs") at.shift();
+  const [keyword, token] = at;
+  if (keyword === undefined || token === undefined) return pathname;
+  if (!TOKEN_PATH_KEYWORDS.has(segments[keyword] as string)) return pathname;
+  segments[token] = "[REDACTED]";
+  return segments.join("/");
 }
+
+const TOKEN_PATH_KEYWORDS = new Set(["invite", "invites", "share", "site"]);
 
 /**
  * Event-loop path label for an HTTP request: method plus the first three path
@@ -306,7 +306,11 @@ export function safeRequestUrlForLog(rawUrl: string | undefined): string {
   if (!rawUrl) return "";
 
   try {
-    const url = new URL(rawUrl, "http://localhost");
+    // A request target that starts with `//` is a path here, not a protocol-relative URL.
+    const url = new URL(
+      rawUrl.startsWith("/") ? `http://localhost${rawUrl}` : rawUrl,
+      "http://localhost",
+    );
     const pathname = redactShareTokenInPath(url.pathname);
     const params = Array.from(url.searchParams.keys());
     if (params.length === 0) return pathname;
