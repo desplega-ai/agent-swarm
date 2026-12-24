@@ -13,7 +13,7 @@ const getInbox = route({
   pattern: ["api", "inbox"],
   summary: "List what waits for one person",
   description:
-    "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then failed and finished sessions (newest first). `working` holds the sessions that still run, and `later` what the person snoozed. An approval and its session are one item. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
+    "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems and finished work (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
   tags: ["Inbox"],
   query: z.object({
     shelf: InboxShelfSchema.default("queue"),

@@ -238,6 +238,23 @@ export type TaskStatsRow = {
 const TERMINAL = sql`('completed', 'failed', 'cancelled', 'superseded', 'skipped')`;
 
 /**
+ * Whether the session with the root task `r` is hidden from the user: it has another owner, is not
+ * a schedule run, and no active share names the user or everyone.
+ */
+export function hiddenRootSql(userId: string | null): SqlQuery {
+  const otherOwner = userId
+    ? sql`r."requestedByUserId" IS NOT NULL AND r."requestedByUserId" != ${userId}`
+    : sql`r."requestedByUserId" IS NOT NULL`;
+  const shareMatch = userId
+    ? sql`(s."userId" IS NULL OR s."userId" = ${userId})`
+    : sql`s."userId" IS NULL`;
+  return sql`${otherOwner}
+          AND r."scheduleId" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM session_shares s
+            WHERE s."rootTaskId" = r.id AND s."revokedAt" IS NULL AND ${shareMatch})`;
+}
+
+/**
  * The SQL twin of `sessionAccessForRoot` (src/be/session-shares). A session's
  * root is its topmost existing task; the session is hidden when the root has an
  * owner other than the user, is not a schedule run, and no active share names
@@ -249,16 +266,7 @@ export function readableSessionSql(
   taskIdColumn: SqlQuery,
   opts: { nullable?: boolean } = {},
 ): SqlQuery {
-  const otherOwner = userId
-    ? sql`r."requestedByUserId" IS NOT NULL AND r."requestedByUserId" != ${userId}`
-    : sql`r."requestedByUserId" IS NOT NULL`;
-  const shareMatch = userId
-    ? sql`(s."userId" IS NULL OR s."userId" = ${userId})`
-    : sql`s."userId" IS NULL`;
-  const hiddenRoots = sql`${otherOwner}
-          AND r."scheduleId" IS NULL
-          AND NOT EXISTS (SELECT 1 FROM session_shares s
-            WHERE s."rootTaskId" = r.id AND s."revokedAt" IS NULL AND ${shareMatch})`;
+  const hiddenRoots = hiddenRootSql(userId);
   const hidden = dialectFragment((dialect) =>
     dialect.name === "postgres"
       ? // The same set, in a shape the Postgres planner reads by index. The

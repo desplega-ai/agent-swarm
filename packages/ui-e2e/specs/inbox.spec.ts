@@ -12,16 +12,17 @@ type Api = {
   delete: <T>(path: string) => Promise<T>;
 };
 
-/** Sets the flag. `null` removes the key. */
-async function setFlag(api: Api, value: "true" | "false" | null) {
-  if (value) {
-    await api.put("/api/config", { scope: "global", key: FLAG, value, isSecret: false });
-    return;
-  }
+async function removeConfig(api: Api, keys: string[]) {
   const { configs } = await api.get<{ configs: { id: string; key: string }[] }>(
     "/api/config?scope=global",
   );
-  for (const row of configs) if (row.key === FLAG) await api.delete(`/api/config/${row.id}`);
+  for (const row of configs) if (keys.includes(row.key)) await api.delete(`/api/config/${row.id}`);
+}
+
+/** Sets the flag. `null` removes the key. */
+async function setFlag(api: Api, value: "true" | "false" | null) {
+  if (!value) return removeConfig(api, [FLAG]);
+  await api.put("/api/config", { scope: "global", key: FLAG, value, isSecret: false });
 }
 
 /** Other specs share this API: take away the approvals that they left. */
@@ -83,12 +84,20 @@ async function callAs(
   return response.status === 204 ? null : response.json();
 }
 
+/** The merge request of a task, as a worker reports it. */
+interface TaskVcs {
+  vcsProvider: string;
+  vcsRepo: string;
+  vcsNumber: number;
+  vcsUrl: string;
+}
+
 /** Runs sessions of the person as a lead of its own: the result of a worker first goes to the lead. */
 async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
   const name = `inbox-${Date.now()}`;
   const { id: agentId } = await api.post<{ id: string }>("/api/agents", { name, isLead: true });
   const agent = { "X-Agent-ID": agentId };
-  const run = async (title: string, end: Record<string, string>) => {
+  const run = async (title: string, end: Record<string, string>, vcs?: TaskVcs) => {
     const { id } = await api.post<{ id: string }>("/api/tasks", {
       task: title,
       source: "ui",
@@ -99,15 +108,69 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     await expect
       .poll(async () => (await callAs(swarm, agent, "GET", "/api/poll")).trigger?.taskId)
       .toBe(id);
+    if (vcs) await callAs(swarm, agent, "PATCH", `/api/tasks/${id}/vcs`, vcs);
     await callAs(swarm, agent, "POST", `/api/tasks/${id}/finish`, end);
     return id;
   };
   return {
-    finished: (title: string) =>
-      run(title, { status: "completed", output: `The result of **${title}**` }),
+    finished: (title: string, vcs?: TaskVcs) =>
+      run(title, { status: "completed", output: `The result of **${title}**` }, vcs),
     failed: (title: string) =>
       run(title, { status: "failed", failureReason: `No access for ${title}` }),
     close: () => callAs(swarm, agent, "POST", "/close", {}),
+  };
+}
+
+const GITLAB = { GITLAB_WEBHOOK_SECRET: "e2e-inbox", GITLAB_DISABLE: "false" };
+
+/** A merge request, and what GitLab tells the swarm about it. */
+async function mergeRequest(api: Api, swarm: Swarm, title: string) {
+  for (const [key, value] of Object.entries(GITLAB)) {
+    await api.put("/api/config", { scope: "global", key, value, isSecret: false });
+  }
+  const iid = Date.now() % 1_000_000;
+  const project = "https://gitlab.com/acme/shop";
+  const url = `${project}/-/merge_requests/${iid}`;
+  const say = (action: "open" | "merge") =>
+    fetch(`${swarm.apiUrl}/api/gitlab/webhook`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Gitlab-Token": GITLAB.GITLAB_WEBHOOK_SECRET,
+        "X-Gitlab-Event": "Merge Request Hook",
+      },
+      body: JSON.stringify({
+        object_kind: "merge_request",
+        event_type: "merge_request",
+        user: { id: 1, name: "Robin", username: "robin", avatar_url: "" },
+        project: {
+          id: 1,
+          name: "shop",
+          path_with_namespace: "acme/shop",
+          web_url: project,
+          default_branch: "main",
+        },
+        object_attributes: {
+          id: iid,
+          iid,
+          title,
+          description: "",
+          state: action === "merge" ? "merged" : "opened",
+          action,
+          source_branch: "fix",
+          target_branch: "main",
+          url,
+          updated_at: new Date().toISOString(),
+        },
+      }),
+    });
+  // The swarm reads its configuration again a moment after the change.
+  await expect.poll(async () => (await say("open")).status).toBe(200);
+  return {
+    name: `shop!${iid}`,
+    url,
+    vcs: { vcsProvider: "gitlab", vcsRepo: "acme/shop", vcsNumber: iid, vcsUrl: url },
+    merge: async () => expect((await say("merge")).status).toBe(200),
   };
 }
 
@@ -169,7 +232,8 @@ async function expectBigControls(page: Page) {
     .locator("button:visible, a:visible, [role=radio]:visible")
     .evaluateAll((controls) =>
       controls
-        .filter((control) => control.getBoundingClientRect().height < 44)
+        // A control that moves can measure 43.99.
+        .filter((control) => Math.round(control.getBoundingClientRect().height) < 44)
         .map((control) => control.textContent),
     );
   expect(small).toEqual([]);
@@ -472,6 +536,120 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await sessions.close();
 });
 
+test("the filter shows one kind of thing, and the one before is one click away", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  await sessions.failed("Send the plan");
+  await askApproval(api, "Merge the plan");
+  await page.goto("/inbox");
+  await expect(card(page, "Merge the plan")).toBeVisible();
+  const filter = page.getByRole("group", { name: "Filter" });
+
+  // It opens under the pointer, and shows how many things each choice has.
+  await filter.getByRole("button", { name: "All 3" }).hover();
+  for (const name of ["Approvals 1", "Problems 1", "Reviews 1", "Dashboard 2", "Swarm 1"]) {
+    await expect(filter.getByRole("button", { name })).toBeVisible();
+  }
+  await filter.getByRole("button", { name: "Reviews 1" }).click();
+  await expect(card(page, "Write the plan")).toBeVisible();
+  await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible();
+
+  // Back to all: the open item stays open.
+  await filter.getByRole("button", { name: "Back to All, 3" }).click();
+  await expect(page.getByRole("button", { name: "3 of 3" })).toBeVisible();
+  await expect(card(page, "Write the plan")).toBeVisible();
+  await expect(filter.getByRole("button", { name: "Back to Reviews, 1" })).toBeVisible();
+  await page.mouse.move(700, 500);
+  await expect(filter.getByRole("button", { name: "Problems 1" })).toHaveCount(0);
+
+  // The same with the keyboard. Escape changes nothing.
+  await page.keyboard.press("f");
+  await expect(filter.getByRole("button", { name: "Problems 1" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(filter.getByRole("button", { name: "Problems 1" })).toHaveCount(0);
+  await page.keyboard.press("f");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(filter.getByRole("button", { name: "Problems 1" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(filter.getByRole("button", { name: "Problems 1" })).toBeFocused();
+  await expect(card(page, "Send the plan")).toBeVisible();
+
+  // The last problem leaves: the page says so, and Undo brings it back.
+  const clear = page.getByRole("heading", { name: "Problems: all clear" });
+  await page.keyboard.press("e");
+  await expect(clear).toBeVisible();
+  await expect(page.getByText("2 other things need you.")).toBeVisible();
+  // The item is gone, not on its way out.
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await page.keyboard.press("z");
+  await expect(card(page, "Send the plan")).toBeVisible();
+  await page.keyboard.press("e");
+  await expect(clear).toBeVisible();
+  await page.getByRole("button", { name: "Show all" }).click();
+  await expect(card(page, "Merge the plan")).toBeFocused();
+  await expect(filter.getByRole("button", { name: "All 2" })).toBeVisible();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("sessions on one merge request are one item, which closes when it is merged", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [first, second] = [`Find the bug ${suffix}`, `Fix the bug ${suffix}`];
+  try {
+    const mr = await mergeRequest(api, swarm, "Fix the cart");
+    await sessions.finished(first, mr.vcs);
+    await sessions.finished(second, mr.vcs);
+    await page.goto("/inbox");
+    const item = card(page, second);
+    await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible();
+    await expect(item.getByRole("img", { name: "GitLab" })).toBeVisible();
+    await expect(item.getByRole("link", { name: `${mr.name} Fix the cart` })).toHaveAttribute(
+      "href",
+      mr.url,
+    );
+    await expect(item.getByText("Open", { exact: true })).toBeVisible();
+    await expect(item.getByRole("link", { name: /^2 sessions/ })).toBeVisible();
+
+    await mr.merge();
+    await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
+    await page.getByRole("button", { name: "1 closed" }).click();
+    const shelf = page.getByRole("dialog", { name: "Closed" });
+    await expect(shelf.getByText(`Merged just now: ${mr.name}`)).toBeVisible();
+    await shelf.getByRole("button", { name: `Bring back: ${second}` }).click();
+    await expect(shelf).toHaveCount(0);
+    await expect(item.getByText("Merged", { exact: true })).toBeVisible();
+
+    // Done answers for both sessions.
+    await page.keyboard.press("e");
+    await expect(item).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const person = { "X-Swarm-User-Id": seed!.user.id };
+        const { counts } = await callAs(swarm, person, "GET", "/api/inbox");
+        return counts.queue + counts.closed;
+      }, NEXT_POLL)
+      .toBe(0);
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
 test("a new task starts from the inbox, and an item that comes does not lose its text", async ({
   page,
   api,
@@ -527,6 +705,14 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   ).toBeVisible();
   await expectBigControls(page);
 
+  // The filter opens with a tap, and a tap elsewhere closes it.
+  const filter = page.getByRole("group", { name: "Filter" });
+  await filter.getByRole("button", { name: "All 3" }).click();
+  await expect(filter.getByRole("button", { name: "Reviews 1" })).toBeVisible();
+  await expectBigControls(page);
+  await page.mouse.click(330, 700);
+  await expect(filter.getByRole("button", { name: "Reviews 1" })).toHaveCount(0);
+
   await page.getByRole("button", { name: "1 of 3" }).click();
   await page
     .getByRole("dialog")
@@ -545,8 +731,11 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
     .getByRole("dialog")
     .getByRole("button", { name: /^Tomorrow/ })
     .click();
-  await expect(result).toHaveCount(0);
   const undo = receipt(page, "Back on").getByRole("button", { name: "Undo" });
+  await expect(undo).toBeVisible();
+  // The sheet hides the page while it closes, and then the item is on its way out.
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(result).toHaveCount(0);
   expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await undo.click();
   await expect(result).toBeVisible();

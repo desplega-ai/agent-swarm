@@ -1,18 +1,18 @@
-/** The header of the inbox: Prev, the queue, and Next around the exact center. */
+/** The header of the inbox: the filter, then Prev, the queue, and Next around the exact center. */
 
 import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
-import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { hasTime, SourceTile } from "./inbox-item";
+import { hasTime } from "./inbox-item";
 import { Shelves, type ShelvesProps } from "./inbox-shelves";
+import { SourceMark, SourceTile, sourceLabel } from "./inbox-source";
 
 const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
   { id: "blocking", label: "Waiting on you" },
@@ -21,10 +21,18 @@ const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
 ];
 
 /** The bar at the top. It keeps its height while the items load. */
-export function InboxHeader({ children, right }: { children?: ReactNode; right?: ReactNode }) {
+export function InboxHeader({
+  left,
+  children,
+  right,
+}: {
+  left?: ReactNode;
+  children?: ReactNode;
+  right?: ReactNode;
+}) {
   return (
     <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b px-2 md:px-4">
-      <div />
+      <div className="flex min-w-0 items-center">{left}</div>
       <div className="flex min-w-0 items-center justify-center">{children}</div>
       <div className="flex min-w-0 items-center justify-end">{right}</div>
     </header>
@@ -79,7 +87,7 @@ function Step({
         <span className="text-muted-foreground @max-6xl/bar:hidden">Next</span>
       )}
       <span className="contents @max-4xl/bar:hidden">
-        <TaskSourceMark source={item.source} />
+        <SourceMark source={item.source} />
         <span className="max-w-24 truncate @6xl/bar:max-w-32 @7xl/bar:max-w-60">{item.title}</span>
       </span>
       {prev ? null : (
@@ -147,7 +155,7 @@ function QueueRow({
   onOpen: () => void;
   onPick: () => void;
 }) {
-  const source = taskSourceLabel(item.source);
+  const source = sourceLabel(item.source);
   return (
     <button
       type="button"

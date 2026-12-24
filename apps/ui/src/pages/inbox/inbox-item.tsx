@@ -1,6 +1,7 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
@@ -15,8 +16,6 @@ import {
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { RelativeTime } from "@/components/shared/relative-time";
-import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
-import { TASK_STATUS_TEXT, TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
@@ -25,21 +24,9 @@ import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn, normalizeNewlines } from "@/lib/utils";
 import { LaterButton } from "./inbox-later";
+import { MainLink, SourceTile, StateLabel, sourceLabel } from "./inbox-source";
 import { type Act, markItem } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
-
-/** Where the item comes from: the provider's logo on a tile. */
-export function SourceTile({ source }: { source: string }) {
-  return (
-    <span
-      role="img"
-      aria-label={taskSourceLabel(source)}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md border bg-card text-foreground"
-    >
-      <TaskSourceMark source={source} />
-    </span>
-  );
-}
 
 const TIME_LABEL = { blocking: "Asked", problem: "Failed", review: "Finished", outside: "Asked" };
 
@@ -78,30 +65,40 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
       <div className="flex flex-col gap-3">
         <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
           <SourceTile source={item.source} />
-          {session ? (
-            <Link
-              to={session}
-              aria-keyshortcuts="O"
-              className="shrink-0 rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:flex max-md:h-11 max-md:items-center"
-            >
-              {taskSourceLabel(item.source)}
-            </Link>
+          {item.main ? (
+            <MainLink main={item.main} />
           ) : (
-            <span className="shrink-0">{taskSourceLabel(item.source)}</span>
+            <SessionLink to={session} className="shrink-0">
+              {sourceLabel(item.source)}
+            </SessionLink>
           )}
-          {item.lane === "problem" ? (
-            <span
-              className={cn("flex shrink-0 items-center gap-1.5 text-xs", TASK_STATUS_TEXT.failed)}
-            >
-              <TaskStatusIcon variant="failed" className="size-3.5" /> Failed
-            </span>
-          ) : null}
+          <StateLabel
+            state={item.lane === "problem" ? "failed" : item.main?.state}
+            compact={item.main !== null}
+          />
           {hasTime(item) ? (
-            <span className="min-w-0 truncate text-muted-foreground">
+            <SessionLink
+              // Next to the main thing, this is the way to the session.
+              to={item.main ? session : undefined}
+              className={cn(
+                "text-muted-foreground",
+                item.main ? "shrink-0" : "min-w-0 truncate",
+                // On a phone the name of the main thing needs the room. Only a question has no
+                // other button that opens the session.
+                item.main && !item.approval && "max-md:hidden",
+              )}
+            >
               {/* On a phone the line has room for the time only. */}
-              {item.agent ? <span className="max-md:hidden">{item.agent.name}, </span> : null}
-              <RelativeTime at={item.at} label={TIME_LABEL[item.lane ?? "blocking"]} />
-            </span>
+              <span className="max-md:hidden">
+                {item.main || !item.agent ? null : `${item.agent.name}, `}
+                {item.sessionCount > 1 ? `${item.sessionCount} sessions, ` : null}
+              </span>
+              <RelativeTime
+                at={item.at}
+                label={TIME_LABEL[item.lane ?? "blocking"]}
+                focusable={!item.main || !session}
+              />
+            </SessionLink>
           ) : null}
           <span className="ml-auto md:pl-2">
             <LaterButton
@@ -115,7 +112,8 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
           </span>
         </div>
         <h1 className="text-2xl font-semibold text-balance wrap-anywhere">{item.title}</h1>
-        {item.why ? (
+        {/* The line above names the main thing already. */}
+        {item.why && item.why !== item.main?.title ? (
           <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
             <Streamdown
               components={MARKDOWN_IMAGE_COMPONENTS}
@@ -145,6 +143,31 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
         ) : null}
       </section>
     </>
+  );
+}
+
+/** Opens the newest session of the item. Plain text when there is none to open. */
+function SessionLink({
+  to,
+  className,
+  children,
+}: {
+  to: string | undefined;
+  className: string;
+  children: ReactNode;
+}) {
+  if (!to) return <span className={className}>{children}</span>;
+  return (
+    <Link
+      to={to}
+      aria-keyshortcuts="O"
+      className={cn(
+        "rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:flex max-md:h-11 max-md:items-center",
+        className,
+      )}
+    >
+      {children}
+    </Link>
   );
 }
 

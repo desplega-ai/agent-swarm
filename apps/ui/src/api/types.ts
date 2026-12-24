@@ -1298,7 +1298,7 @@ export interface InboxItem {
   id: string;
   seeds: string[];
   lane: "blocking" | "problem" | "review" | "outside" | null;
-  /** A task source, `workflow` or `swarm`. */
+  /** The provider of `main`, for example `github` or `file`. Without one: a task source, `workflow` or `swarm`. */
   source: string;
   title: string;
   why: string | null;

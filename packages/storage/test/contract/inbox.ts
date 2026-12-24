@@ -1,0 +1,153 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { type InboxRepository, type NewLink, type Storage, sql } from "../../src";
+import type { ContractEngine } from "./env";
+
+const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}T10:00:00.000Z`;
+const JOINS = ["works-on", "changed"];
+const pull = (n: number) => ({ kind: "pull-request", ref: `github|acme/app#${n}` });
+const page = (id: string) => ({ kind: "page", ref: id });
+
+export function inboxContract(engine: ContractEngine): void {
+  describe(`inbox repository [${engine.name}]`, () => {
+    let storage: Storage;
+    let repo: InboxRepository;
+
+    const task = (id: string, over: { parent?: string; owner?: string; schedule?: string } = {}) =>
+      storage.executor.run(sql`
+        INSERT INTO agent_tasks (id, task, status, "createdAt", "lastUpdatedAt", "parentTaskId",
+          "requestedByUserId", "scheduleId")
+        VALUES (${id}, 't', 'completed', ${day(1)}, ${day(1)}, ${over.parent ?? null},
+          ${over.owner ?? null}, ${over.schedule ?? null})`);
+    const link = (taskId: string, to: { kind: string; ref: string }, over: Partial<NewLink> = {}) =>
+      storage.repos.links.insertLinks([
+        {
+          id: crypto.randomUUID(),
+          fromKind: "task",
+          fromRef: taskId,
+          relation: "works-on",
+          toKind: to.kind,
+          toRef: to.ref,
+          toUrl: null,
+          writer: "rule:task-vcs",
+          createdAt: day(10),
+          ...over,
+        },
+      ]);
+    const event = (
+      id: string,
+      object: { kind: string; ref: string },
+      verb: string,
+      occurredAt: string,
+    ) =>
+      storage.repos.objectEvents.insertEvents([
+        {
+          id,
+          ...object,
+          verb,
+          actor: null,
+          occurredAt,
+          source: "webhook",
+          data: `{"title":"${id}"}`,
+          dedupKey: id,
+          createdAt: day(20),
+        },
+      ]);
+
+    beforeEach(async () => {
+      storage = await engine.fresh();
+      repo = storage.repos.inbox;
+    });
+    afterEach(async () => {
+      await engine.release(storage);
+    });
+
+    test("the objects of a session come from all its tasks, newest first, five per kind", async () => {
+      await task("root");
+      await task("child", { parent: "root" });
+      await task("other");
+      await link("root", pull(1), { toUrl: "https://example.com/1", createdAt: day(9) });
+      await link("child", pull(1), { relation: "changed", createdAt: day(12) });
+      await link("child", pull(2), { createdAt: day(11) });
+      await link("child", pull(3), { relation: "attached", createdAt: day(13) });
+      for (let n = 1; n <= 6; n++) await link("root", page(`p${n}`), { createdAt: day(n) });
+      await link("other", pull(9));
+
+      const rows = await repo.listSessionObjects(["root", "gone"], JOINS);
+      expect(rows.map((row) => [row.rootId, row.ref])).toEqual([
+        ["root", pull(1).ref],
+        ["root", pull(2).ref],
+        ...[6, 5, 4, 3, 2].map((n) => ["root", `p${n}`]),
+      ]);
+      expect(rows[0]).toEqual({
+        rootId: "root",
+        ...pull(1),
+        url: "https://example.com/1",
+        linkedAt: day(12),
+      });
+      expect(await repo.listSessionObjects([], JOINS)).toEqual([]);
+    });
+
+    test("only sessions that the person can read count, each once, up to the limit", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO users (id, name) VALUES ('me', 'Me'), ('them', 'Them')`,
+      );
+      await task("mine", { owner: "me" });
+      await task("mine-2", { parent: "mine", owner: "me" });
+      await task("nobody");
+      await task("theirs", { owner: "them" });
+      await task("theirs-2", { parent: "theirs" });
+      await task("run", { owner: "them", schedule: "nightly" });
+      await task("shared", { owner: "them" });
+      await storage.repos.sessions.insertShare({
+        id: "share",
+        rootTaskId: "shared",
+        userId: "me",
+        access: "read",
+        createdAt: day(1),
+        actor: "them",
+      });
+      for (const id of ["mine", "mine-2", "nobody", "theirs", "theirs-2", "run", "shared"]) {
+        await link(id, page("p1"));
+      }
+      await link("mine", page("p2"), { relation: "attached" });
+
+      const count = async (userId: string, limit = 9) =>
+        (await repo.countObjectSessions([page("p1"), page("p2")], JOINS, userId, limit))
+          .toSorted((a, b) => a.ref.localeCompare(b.ref))
+          .map((row) => row.sessions);
+      expect(await count("me")).toEqual([4, 0]);
+      expect(await count("them")).toEqual([4, 0]);
+      expect(await count("me", 2)).toEqual([2, 0]);
+      expect(await repo.countObjectSessions([], JOINS, "me", 9)).toEqual([]);
+    });
+
+    test("the newest event of the wanted verbs, per object", async () => {
+      await event("opened", pull(1), "opened", day(1));
+      await event("merged", pull(1), "merged", day(5));
+      await event("comment", pull(1), "commented", day(6));
+      // Stored later, but it happened before the merge.
+      await event("closed", pull(1), "closed", day(4));
+      await event("issue", { ...pull(1), kind: "issue" }, "closed", day(7));
+      await event("red", pull(2), "checks-failed", day(2));
+
+      const states = await repo.listNewestEvents(
+        [pull(1), pull(2), pull(3)],
+        ["opened", "merged", "closed"],
+      );
+      expect(states).toEqual([
+        { ...pull(1), verb: "merged", occurredAt: day(5), data: '{"title":"merged"}' },
+      ]);
+      const checks = await repo.listNewestEvents([pull(1), pull(2)], ["checks-failed"]);
+      expect(checks.map((row) => [row.ref, row.verb])).toEqual([[pull(2).ref, "checks-failed"]]);
+      expect(await repo.listNewestEvents([], ["opened"])).toEqual([]);
+    });
+
+    test("more objects than one statement takes", async () => {
+      await event("last", pull(450), "opened", day(1));
+      const many = Array.from({ length: 450 }, (_, i) => pull(i + 1));
+      expect((await repo.listNewestEvents(many, ["opened"])).map((row) => row.ref)).toEqual([
+        pull(450).ref,
+      ]);
+    });
+  });
+}
