@@ -1536,15 +1536,16 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await page.keyboard.press("Escape");
   await item.getByRole("link", { name: "Ask for a change" }).click();
   const field = await followUp(panel, "Make it");
-  // On Linux it must not paste the last selection into that text too.
-  await page.evaluate(() =>
-    document.addEventListener("paste", () => document.body.setAttribute("data-pasted", ""), true),
-  );
+  const body = page.locator("body");
+  await body.evaluate((element) => {
+    element.addEventListener("paste", () => element.setAttribute("data-pasted", ""), true);
+  });
   await tabs.filter({ hasText: "plan.md" }).click({ button: "middle" });
   await expect(tabs).toHaveText(["Details", title]);
-  await expect(page.locator("[data-pasted]")).toHaveCount(0);
   await field.pressSequentially(" short");
   await expect(field).toHaveText("Make it short");
+  // On Linux, a middle click also pastes where the focus is.
+  await expect(body).not.toHaveAttribute("data-pasted");
 
   // The details come back with their button.
   await panel.getByRole("button", { name: "Close Details" }).click();

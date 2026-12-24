@@ -318,9 +318,9 @@ function Tab({
     <div
       ref={ref}
       role="presentation"
-      // A middle click closes, as in a browser. The press must not start autoscroll, and on Linux
-      // the release must not paste the last selection into a text in progress.
+      // A middle click closes, as in a browser. The press must not start autoscroll.
       onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+      // On Linux, the release would paste into the text that has the focus.
       onMouseUp={(event) => event.button === 1 && event.preventDefault()}
       onAuxClick={(event) => event.button === 1 && onClose()}
       className={cn(
