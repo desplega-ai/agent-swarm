@@ -326,6 +326,7 @@ async function unreadPages(
     `Digest skipped the oldest mention: ${dm[0]?.content}`,
   );
   const second = await expectToolOk(reader, "read-messages", page);
+  expect(second.message.includes("1 more unread"), "Missing unread count for the channel");
   expect(
     asRecords(second.data, "messages")[0]?.id === ids[1] && second.data.unreadCount === 1,
     "A limited channel read skipped the second message or consumed the third",
@@ -334,6 +335,39 @@ async function unreadPages(
   expect(
     asRecords(third.data, "messages")[0]?.id === ids[2] && third.data.unreadCount === 0,
     "The last page should drain the channel",
+  );
+
+  // A reply between pages must not acknowledge the mention that woke the reader.
+  for (let i = 1; i <= 20; i++) {
+    await expectToolOk(poster, "post-message", { channel, content: `chatter ${i}` });
+  }
+  await Bun.sleep(2);
+  const mention = await expectToolOk(poster, "post-message", {
+    channel,
+    content: "please follow up",
+    mentions: [readerId],
+  });
+  const backlog = await expectToolOk(reader, "read-messages", { unreadOnly: true });
+  const firstPage = asRecords(backlog.data, "messages").filter(
+    (m) => m.channelId === asRecord(mention.data.posted).channelId,
+  );
+  expect(
+    firstPage.length === 20 && firstPage[19]?.content === "chatter 20",
+    "Expected the first 20 posts",
+  );
+  await expectToolOk(reader, "post-message", { channel, content: "checking now" });
+  const followUp = await expectToolOk(reader, "read-messages", { channel, unreadOnly: true });
+  const remaining = asRecords(followUp.data, "messages");
+  expect(
+    remaining.length === 1 && remaining[0]?.id === asRecord(mention.data.posted).id,
+    `Reply skipped a pending mention or returned the reader's own post: ${JSON.stringify(remaining)}`,
+  );
+  expect(followUp.data.unreadCount === 0, "The second page should drain the channel");
+  const pending =
+    Number(backlog.data.totalUnreadCount) - asRecords(backlog.data, "messages").length;
+  expect(
+    pending >= 1 && backlog.message.includes(`${pending} more unread`),
+    "Missing unread count for the digest",
   );
 }
 

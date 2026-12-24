@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getChannelById, getChannelByName, postMessage, updateReadState } from "@/be/db";
+import { acknowledgeOwnPost, getChannelById, getChannelByName, postMessage } from "@/be/db";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 const PostedMessageSchema = z.looseObject({
@@ -58,8 +58,7 @@ export const registerPostMessageTool = (server: McpServer) => {
           mentions,
         });
 
-        // Auto-mark channel as read after posting (so you don't see your own message as unread)
-        await updateReadState(requestInfo.agentId, targetChannel.id);
+        await acknowledgeOwnPost(requestInfo.agentId, posted);
 
         return toolOk(`Posted message to #${targetChannel.name}.`, {
           data: { yourAgentId: requestInfo.agentId, posted },

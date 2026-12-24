@@ -48,8 +48,12 @@ function unreadPage(rows: ChannelMessage[], limit: number) {
   return { messages: rows.slice(0, limit), minLimit };
 }
 
-function readHint(minLimit: number): string {
-  return minLimit ? ` Messages share a timestamp. Use limit >= ${minLimit} to mark them read.` : "";
+function readHint(minLimit: number, remaining: number): string {
+  const more = remaining > 0 ? ` ${remaining} more unread message(s) beyond this page.` : "";
+  const tied = minLimit
+    ? ` Messages share a timestamp. Use limit >= ${minLimit} to mark them read.`
+    : "";
+  return more + tied;
 }
 
 export const registerReadMessagesTool = (server: McpServer) => {
@@ -132,8 +136,9 @@ export const registerReadMessagesTool = (server: McpServer) => {
             (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
           );
 
+          const hint = readHint(minLimit, totalUnreadCount - allMessages.length);
           return toolOk(
-            `Found ${allMessages.length} unread message(s) across all channels.${readHint(minLimit)}`,
+            `Found ${allMessages.length} unread message(s) across all channels.${hint}`,
             {
               details: renderMessages(allMessages),
               data: {
@@ -159,6 +164,7 @@ export const registerReadMessagesTool = (server: McpServer) => {
 
         let messages: ChannelMessage[] = [];
         let minLimit = 0;
+        let remaining = 0;
 
         if (mentionsOnly) {
           // Get messages that mention this agent
@@ -170,6 +176,7 @@ export const registerReadMessagesTool = (server: McpServer) => {
         } else if (unreadOnly) {
           const unread = await getUnreadMessages(requestInfo.agentId, targetChannel.id);
           ({ messages, minLimit } = unreadPage(unread, limit));
+          remaining = unread.length - messages.length;
         } else {
           // Get regular messages with filters
           messages = await getChannelMessages(targetChannel.id, {
@@ -189,7 +196,7 @@ export const registerReadMessagesTool = (server: McpServer) => {
         const allUnread = await getUnreadMessages(requestInfo.agentId, targetChannel.id);
 
         return toolOk(
-          `Found ${messages.length} message(s) in #${targetChannel.name}${unreadOnly ? " (unread)" : ""}${mentionsOnly ? " (mentions)" : ""}.${readHint(minLimit)}`,
+          `Found ${messages.length} message(s) in #${targetChannel.name}${unreadOnly ? " (unread)" : ""}${mentionsOnly ? " (mentions)" : ""}.${readHint(minLimit, remaining)}`,
           {
             details: renderMessages(messages),
             data: {
