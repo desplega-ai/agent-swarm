@@ -18,7 +18,8 @@ import { cleanupStack, hmacSignature, putConfig, reloadConfig } from "./platform
 // mock host as its API. A `pull_request.closed` webhook only names a candidate: it wakes the waiter
 // when the stub says the PR merged, and leaves the wait pending when it does not. A wait that
 // reaches its ceiling is marked fired, so it stops counting toward the per-agent cap. A task-scoped
-// token is refused, and an agent holds at most 20 pending event waits (timer-only defers still work).
+// token is refused, also through a script that it starts, and an agent holds at most 20 pending
+// event waits (timer-only defers still work).
 
 type EventWaitRow = {
   status: string;
@@ -259,26 +260,49 @@ export const deferWakePrMerged: Scenario = {
         body: { agentId: workerId, taskId: tokenTask, ttlMs: 600_000 },
       });
       expectStatus(minted, [200, 201], "mint task-scoped token");
+      const taskToken = String(asRecord(minted.json).plaintext);
+      const tokenWait = {
+        ...base(tokenTask),
+        wakeOn: { event: "vcs.pr.merged", source: "github", match: { repo, number: 4 } },
+      };
       const scoped = await ctx.connectMcp(workerId, {
-        apiKey: String(asRecord(minted.json).plaintext),
+        apiKey: taskToken,
         headers: { "X-Source-Task-Id": tokenTask },
       });
       try {
-        await expectToolError(
-          scoped,
-          "defer-task",
-          {
-            ...base(tokenTask),
-            wakeOn: { event: "vcs.pr.merged", source: "github", match: { repo, number: 4 } },
-          },
-          "task-scoped token",
-        );
+        await expectToolError(scoped, "defer-task", tokenWait, "task-scoped token");
       } finally {
         await scoped.close();
       }
       expect(
         (await readTask(ctx, tokenTask)).status === "in_progress",
         "A refused task-token deferral must leave the task running",
+      );
+
+      // A script that the task token starts has a token of its own, and is refused the same way.
+      const script = await ctx.api("POST", "/api/scripts/run", {
+        apiKey: taskToken,
+        body: {
+          args: tokenWait,
+          source: `export default async function (args: any, ctx: any) {
+            return await ctx.swarm.task_defer(args);
+          }`,
+        },
+      });
+      expectStatus(script, [200], "the task token runs a script");
+      const scriptDefer = asRecord(asRecord(script.json).result);
+      expect(
+        scriptDefer.success === false &&
+          String(scriptDefer.message).includes("a script cannot defer on an external event"),
+        `The script's deferral was not refused: ${script.text.slice(0, 300)}`,
+      );
+      expect(
+        ctx.llm.requestsTo("/pulls/4").length === 0,
+        "A refused deferral must not read the PR",
+      );
+      expect(
+        (await readTask(ctx, tokenTask)).status === "in_progress",
+        "A refused script deferral must leave the task running",
       );
 
       // The per-agent cap: 20 pending waits, the 21st is refused, a timer-only defer still works.
