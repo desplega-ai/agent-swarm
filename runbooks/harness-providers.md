@@ -1,6 +1,6 @@
 # Harness providers runbook
 
-Operational rules for editing or adding harness providers (claude, codex, opencode, pi, devin, acp, dsh, cursor, amp, grok, fx, future).
+Operational rules for editing or adding harness providers (claude, codex, opencode, pi, devin, acp, dsh, cursor, amp, grok, fx, vibe, future).
 
 ## Supported providers
 
@@ -18,6 +18,7 @@ Operational rules for editing or adding harness providers (claude, codex, openco
 | Cursor | `cursor` | `CursorAdapter` | In-process `@cursor/sdk` local runtime; inference on Cursor's hosted models with `CURSOR_API_KEY`. See [Cursor](#cursor-cursor) below |
 | Grok | `grok` | `GrokAdapter` | Grok Build plan (`GROK_BUILD_API_KEY`): in-process `@cursor/sdk`, shared with `CursorAdapter`. API keys: xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`) on the shared ACP client; `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models. See [Grok](#grok-grok) below |
 | fx | `fx` | `FxAdapter` | Vercel Labs' fx as an ACP server (`fx acp`) on the shared ACP client; `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `AI_GATEWAY_API_KEY` by model route. See [fx](#fx-fx) below |
+| Mistral Vibe | `vibe` | `VibeAdapter` | `vibe-acp` on the shared ACP client; pooled `MISTRAL_API_KEY`; a fresh `VIBE_HOME` per session. See [Mistral Vibe](#mistral-vibe-vibe) below |
 
 ## Subscription-first credentials
 
@@ -520,6 +521,62 @@ the context preamble). Developer-preview compatibility can change.
 Verified against the [upstream headless documentation](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.2/packages/bundle/headless/README.md)
 and the installed CLI's top-level and headless help.
 
+## Mistral Vibe (`vibe`)
+
+`VibeAdapter` (`src/providers/vibe-adapter.ts`) runs `vibe-acp` on the shared ACP
+client with a fresh `VIBE_HOME` per session. Operator guide:
+[Provider Auth: Mistral Vibe](/docs/guides/provider-auth/vibe).
+
+- **Steering.** `steerModes: ["steer"]`, measured against vibe-acp 3.2.9
+  (`src/providers/vibe-steering.ts`). vibe-acp refuses a second `session/prompt`
+  while a turn runs (-31010), so the message goes through Vibe's hooks. Each
+  `VIBE_HOME` gets a `hooks.toml` with a `post_llm` and a `post_agent` hook,
+  both `match = "main"`, a private inbox directory and the hook script. The
+  command is `bun --no-env-file --no-install --config=/dev/null <script> <inbox> <hook name>`;
+  both worker images ship `/usr/local/bin/bun`, so it runs in the full and the
+  slim image.
+  - `post_llm` fires after each model response. Its `deny` with the messages as
+    `reason` makes Vibe **discard that response**: its text has already streamed
+    into the session log and the task's output text, but its tool calls never
+    run, and Vibe calls the model again with the messages as a user message.
+    Vibe's usage leaves out the tokens of
+    the discarded response, so the task's token counts and cost are low by one
+    response per delivery.
+  - `post_agent` fires as the turn ends. Its `deny` discards that last response
+    in the same way, tokens included, and the turn continues.
+  - A `post_tool` hook cannot carry a message: Vibe calls swarm MCP tools inside
+    `run_typescript`, and the hook's text is lost for those calls.
+  - Messages waiting together go in one delivery, in arrival order. The two
+    hooks share Vibe's 3 retries per turn, and a fourth `deny` is silently
+    dropped, so the hook stops after 3 deliveries; a later message waits and is
+    promoted when the session ends. A swarm task is one turn.
+  - A subagent never takes a message: `match = "main"` keeps the hooks off
+    subagents, and the script also exits on a `parent_session_id`.
+  - **Delivered** needs evidence the model received the message. The hook names
+    the messages it took in its `system_message`, which Vibe shows as a hook
+    notice only after it parsed the `deny`. The message counts once model output
+    (text, reasoning or a tool call; not Vibe's own warnings or its compaction
+    entry) follows that notice. A message the hook never took, a hook that fails or
+    times out after taking one (Vibe keeps the response), and a turn that ends
+    after the notice with no more model output all settle undeliverable, and the
+    runner promotes them to a follow-up task.
+  - Known limit: another `post_llm` or `post_agent` hook that denies spends the
+    same 3 retries, and Vibe then shows our notice but drops the text. If the
+    response it kept calls a tool, that call reads as model output and the
+    message is reported delivered. A repository's `.vibe/hooks.toml` cannot cause
+    this: a fresh `VIBE_HOME` trusts no folder, so Vibe does not load it. Only a
+    managed hook installed in the worker image can.
+  - Known limit: a message still waiting when the agent's `store-progress`
+    completes the task is promoted by the API, and the hook may still hand it to
+    the model before the session ends.
+  - A broken or slow hook never fails the task: the hooks are not `strict`, so a
+    failure or the 5 second timeout leaves the response as it was. A session
+    whose hook cannot be installed (no `bun`) refuses steering instead.
+  - Vibe's changelog (3.1.3) says a retry the turn has no step left for fails
+    the turn. A swarm session sets no turn limit, so Vibe's default (1000 model
+    calls) applies.
+- **Resume.** None: `canResume` false.
+
 ## Cursor (`cursor`)
 
 Set `HARNESS_PROVIDER=cursor` and `CURSOR_API_KEY` (a Cursor user or
@@ -762,6 +819,7 @@ Both post only when the system prompt or tool set changed, and only with a `runn
 | `claude` SDK | `query.interrupt()`, then redirect | Yes | Keeps the same task/session and queued input; both modes honor the explicit disable switch. |
 | `codex` | Native `turn/steer` | Adapter queue | The per-task app-server receives steering over JSON-RPC. `steer` interrupts the active turn. `queue` starts after that turn ends. See below. |
 | `fx` | Native `_meta.fx.steer` prompt | No | A second `session/prompt` with `_meta.fx.steer: true`, absorbed at the next tool boundary without cancelling. Only `_meta.fx.steering: "absorbed"` counts as delivered; anything else is undeliverable and is promoted to a follow-up. Advertises `["steer"]`. |
+| `vibe` | Hook `deny` | No | vibe-acp refuses a second `session/prompt` mid-turn (-31010). A `post_llm` or `post_agent` hook in the session's `VIBE_HOME` hands waiting messages to Vibe as one user message; a delivery discards the response the model just gave and its tool calls. At most 3 deliveries per turn. Advertises `["steer"]`. See [Mistral Vibe](#mistral-vibe-vibe). |
 | `acp` | No | No | ACP has one in-flight `session/prompt` and no queue primitive; `session/cancel` is a full abort, not an interrupt. Advertises `[]`. |
 
 The server-side `PROVIDER_STEER_CAPABILITIES` map in `src/types.ts` must deep-equal each adapter's `traits.steerModes ?? []`. `src/tests/provider-steering-capabilities.test.ts` iterates the canonical `ProviderNameSchema` list through `createProviderAdapter()` and names the offending provider on drift. Adding a provider requires updating the schema, factory, adapter traits, and capability map together.

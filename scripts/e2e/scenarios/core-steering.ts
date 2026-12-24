@@ -130,6 +130,21 @@ async function outcomes(ctx: ScenarioContext) {
     "422 lacks the unsupported-mode reason",
   );
 
+  // vibe supports steer only: the message reaches the live session.
+  const vibe = await registerWorker(ctx, "steer-vibe", { harness_provider: "vibe" });
+  const vibeTask = await runningTask(ctx, vibe, `steer vibe ${ctx.nonce}`);
+  expect(
+    JSON.stringify(asRecord(await readTask(ctx, vibeTask)).supportedSteerModes) ===
+      JSON.stringify(["steer"]),
+    "A vibe task does not advertise steer only",
+  );
+  result = await steer(ctx, vibeTask, { message: `vibe steer ${ctx.nonce}`, mode: "steer" });
+  expect(
+    result.outcome === "steered" && result.effectiveMode === "steer" && !("degradedFrom" in result),
+    `vibe steer outcome ${JSON.stringify(result)}`,
+  );
+  await cancelQuietly(ctx, vibeTask);
+
   // A harness with no steering primitive promotes the message to a follow-up task.
   const acpTask = await runningTask(ctx, acp, `steer acp ${ctx.nonce}`);
   result = await steer(ctx, acpTask, { message: `acp promote ${ctx.nonce}` });

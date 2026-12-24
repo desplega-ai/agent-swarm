@@ -84,7 +84,7 @@ async function waitFor(check: () => boolean): Promise<void> {
  */
 function writeFakeVibe(
   dir: string,
-  mode: "ok" | "out-of-allowance" | "no-session" | "home-gone",
+  mode: "ok" | "out-of-allowance" | "no-session" | "home-gone" | "script",
 ): string {
   const agentPath = join(dir, "fake-vibe-agent.ts");
   writeFileSync(
@@ -102,7 +102,9 @@ const capture = {
   env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(VIBE_|MISTRAL_|XAI_|OPENROUTER_|ANTHROPIC_|OPENAI_|CLAUDE_)/.test(k))),
   configToml: read("config.toml"),
   agentsMd: read("AGENTS.md"),
+  hooksToml: read("hooks.toml"),
   options: {},
+  received: [],
 };
 const save = () => writeFileSync("capture.json", JSON.stringify(capture));
 // vibe-acp 3.2.7 advertises these two selects (plus \`thinking\`) on session/new.
@@ -139,6 +141,7 @@ class FakeVibe {
     return { configOptions: CONFIG_OPTIONS };
   }
   async prompt(params) {
+    if (${JSON.stringify(mode)} === "script") return this.runScript(params.sessionId);
     if (${JSON.stringify(mode)} === "out-of-allowance") {
       throw new RequestError(-31001, "You're out of Vibe allowance. It resets on December 1, 2026.", { reason: "usage_limit" });
     }
@@ -148,6 +151,43 @@ class FakeVibe {
     return { stopReason: "end_turn" };
   }
   async cancel() {}
+  // Plays script.json from the cwd: model output, hook runs and pauses the test releases.
+  async runScript(sessionId) {
+    const update = (u) => this.connection.sessionUpdate({ sessionId, update: u });
+    for (const step of JSON.parse(readFileSync("script.json", "utf8"))) {
+      if (step.update) await update(step.update);
+      if (step.chunk) await update({ sessionUpdate: "agent_message_chunk", messageId: "assistant-1", content: { type: "text", text: step.chunk } });
+      if (step.wait) {
+        writeFileSync("waiting-" + step.wait, "");
+        while (!existsSync(step.wait)) await Bun.sleep(10);
+      }
+      if (step.fail) throw new RequestError(-32603, "model call failed");
+      if (step.hook) await this.runHook(step, update);
+    }
+    return { stopReason: "end_turn" };
+  }
+  // Runs the hooks.toml hook of one type the way vibe-acp 3.2.9 does: payload
+  // on stdin, a deny's reason becomes a user message, and a notice shows its
+  // system_message, or the failure.
+  async runHook(step, update) {
+    const hook = Bun.TOML.parse(read("hooks.toml")).hooks.find((h) => h.type === step.hook);
+    const proc = Bun.spawn(["sh", "-c", hook.command], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    proc.stdin.write(JSON.stringify({ session_id: "vibe-session-1", hook_event_name: step.hook, agent_name: "default", turn_id: "turn-1", parent_session_id: step.parent ?? null }));
+    proc.stdin.end();
+    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    let notice = null;
+    if (code !== 0) notice = err.trim() || out.trim() || "exited with code " + code;
+    else if (out.trim()) {
+      const parsed = JSON.parse(out);
+      if (parsed.decision === "deny") {
+        capture.received.push(parsed.reason);
+        save();
+        notice = parsed.system_message || "Asked the model to try again";
+      }
+    }
+    if (step.lateUpdate) await update(step.lateUpdate);
+    if (notice) await update({ sessionUpdate: "agent_thought_chunk", messageId: "hook-notice-1", content: { type: "text", text: "[" + hook.name + "] " + notice } });
+  }
 }
 ${serveFakeAcpAgent("FakeVibe")}
 `,
@@ -159,11 +199,11 @@ ${serveFakeAcpAgent("FakeVibe")}
 }
 
 describe("VibeAdapter", () => {
-  test("is the vibe provider on the ACP client, with no steering", async () => {
+  test("is the vibe provider on the ACP client, steer only", async () => {
     const adapter = await createProviderAdapter("vibe");
     expect(adapter).toBeInstanceOf(VibeAdapter);
     expect(adapter.name).toBe("vibe");
-    expect(adapter.traits.steerModes).toEqual([]);
+    expect(adapter.traits.steerModes).toEqual(["steer"]);
     expect(await adapter.canResume("any")).toBe(false);
   });
 
@@ -385,5 +425,275 @@ describe("VibeAdapter", () => {
       advertisedModelId([{ id: "thinking", type: "select", currentValue: "high" }]),
     ).toBeUndefined();
     expect(advertisedModelId(undefined)).toBeUndefined();
+  });
+});
+
+describe("Vibe live steering", () => {
+  type Step =
+    | { chunk: string }
+    | { wait: string }
+    | { hook: "post_llm" | "post_agent"; parent?: string; lateUpdate?: object }
+    | { update: object }
+    | { fail: true };
+
+  /** A scripted session; `release(name)` lets the fake past `{ wait: name }`. */
+  async function scriptedSession(steps: Step[]) {
+    const dir = makeTempDir();
+    const cwd = makeTempDir();
+    writeFileSync(join(cwd, "script.json"), JSON.stringify(steps));
+    const stub = await startTokenStub();
+    const session = await new VibeAdapter().createSession(
+      baseConfig({
+        apiUrl: stub.apiUrl,
+        cwd,
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: makeTempDir(),
+          VIBE_BINARY: writeFakeVibe(dir, "script"),
+          MISTRAL_API_KEY: "mistral-test-key",
+        },
+      }),
+    );
+    const steer = (text: string) => session.deliverSteering!({ mode: "steer", text });
+    const reached = (name: string) => waitFor(() => existsSync(join(cwd, `waiting-${name}`)));
+    const release = async (name: string) => {
+      await reached(name);
+      writeFileSync(join(cwd, name), "");
+    };
+    const capture = () => JSON.parse(readFileSync(join(cwd, "capture.json"), "utf8"));
+    const finish = async () => {
+      const result = await session.waitForCompletion();
+      // The session revokes its MCP token after it settles; let that land first.
+      await Bun.sleep(50);
+      stub.server.close();
+      return result;
+    };
+    return { session, steer, reached, release, capture, finish };
+  }
+
+  /** Resolves to "open" when the promise has not settled within a moment. */
+  async function settledYet<T>(promise: Promise<T>): Promise<T | "open"> {
+    return Promise.race([promise, Bun.sleep(100).then(() => "open" as const)]);
+  }
+
+  test("installs main-agent post_llm and post_agent hooks in VIBE_HOME", async () => {
+    const run = await scriptedSession([{ chunk: "done" }]);
+    await run.finish();
+    const hooks = Bun.TOML.parse(run.capture().hooksToml) as {
+      hooks: { type: string; match: string; timeout: number }[];
+    };
+    expect(hooks.hooks.map((h) => [h.type, h.match, h.timeout])).toEqual([
+      ["post_llm", "main", 5],
+      ["post_agent", "main", 5],
+    ]);
+  });
+
+  test("a message sent during a turn rides post_llm; delivered once the model answers", async () => {
+    const run = await scriptedSession([
+      { chunk: "draft" },
+      { wait: "go" },
+      { hook: "post_llm" },
+      { wait: "answer" },
+      { chunk: "redirected" },
+    ]);
+    await run.reached("go");
+    const delivery = run.steer("[steering m1] From user: stop and summarise");
+    await run.release("go");
+    await run.reached("answer");
+    // Vibe took the hook's deny, but no model output proves the model read it yet.
+    expect(await settledYet(delivery)).toBe("open");
+    expect(run.capture().received).toEqual(["[steering m1] From user: stop and summarise"]);
+    await run.release("answer");
+    expect(await delivery).toEqual({ delivered: true, mode: "steer" });
+    expect((await run.finish()).isError).toBe(false);
+  });
+
+  test("a message that arrives as the turn ends rides post_agent", async () => {
+    const run = await scriptedSession([
+      { chunk: "all done" },
+      { hook: "post_llm" },
+      { wait: "go" },
+      { hook: "post_agent" },
+      { chunk: "one more thing" },
+    ]);
+    await run.reached("go");
+    const delivery = run.steer("also update the docs");
+    await run.release("go");
+    expect(await delivery).toEqual({ delivered: true, mode: "steer" });
+    expect(run.capture().received).toEqual(["also update the docs"]);
+    await run.finish();
+  });
+
+  test("messages waiting together go in one delivery, in order", async () => {
+    const run = await scriptedSession([{ wait: "go" }, { hook: "post_llm" }, { chunk: "ok" }]);
+    await run.reached("go");
+    const first = run.steer("first");
+    const second = run.steer("second");
+    await run.release("go");
+    expect(await Promise.all([first, second])).toEqual([
+      { delivered: true, mode: "steer" },
+      { delivered: true, mode: "steer" },
+    ]);
+    expect(run.capture().received).toEqual(["first\n\nsecond"]);
+    await run.finish();
+  });
+
+  test("a fourth delivery in one turn is never attempted; the message is promoted", async () => {
+    const steps: Step[] = [];
+    for (const n of [1, 2, 3, 4])
+      steps.push({ wait: `go${n}` }, { hook: "post_llm" }, { chunk: `r${n}` });
+    const run = await scriptedSession(steps);
+    const results: Promise<unknown>[] = [];
+    for (const n of [1, 2, 3, 4]) {
+      await run.reached(`go${n}`);
+      results.push(run.steer(`m${n}`));
+      await run.release(`go${n}`);
+    }
+    expect((await run.finish()).isError).toBe(false);
+    expect(await Promise.all(results)).toEqual([
+      { delivered: true, mode: "steer" },
+      { delivered: true, mode: "steer" },
+      { delivered: true, mode: "steer" },
+      {
+        delivered: false,
+        reason: "The Vibe turn ended before its hook delivered the steering message",
+      },
+    ]);
+    expect(run.capture().received).toEqual(["m1", "m2", "m3"]);
+  });
+
+  test("a session that ends with a message waiting reports it undelivered", async () => {
+    const run = await scriptedSession([{ wait: "go" }, { chunk: "finished" }]);
+    await run.reached("go");
+    const delivery = run.steer("too late");
+    await run.release("go");
+    await run.finish();
+    expect(await delivery).toEqual({
+      delivered: false,
+      reason: "The Vibe turn ended before its hook delivered the steering message",
+    });
+    // A finished session takes no more messages.
+    expect(await run.steer("later")).toMatchObject({ delivered: false });
+  });
+
+  test("a turn that fails after the hook took a message reports it undelivered", async () => {
+    const run = await scriptedSession([{ wait: "go" }, { hook: "post_llm" }, { fail: true }]);
+    await run.reached("go");
+    const delivery = run.steer("redirect");
+    await run.release("go");
+    expect((await run.finish()).isError).toBe(true);
+    expect(await delivery).toEqual({
+      delivered: false,
+      reason: "The Vibe turn ended before the model answered the steering message",
+    });
+  });
+
+  // Vibe shows the notice, then drops the text, when another hook spent the retry budget.
+  test("a clean turn end after the notice is not evidence; the message is undelivered", async () => {
+    const run = await scriptedSession([{ chunk: "done" }, { wait: "go" }, { hook: "post_agent" }]);
+    await run.reached("go");
+    const delivery = run.steer("redirect");
+    await run.release("go");
+    expect((await run.finish()).isError).toBe(false);
+    expect(await delivery).toEqual({
+      delivered: false,
+      reason: "The Vibe turn ended before the model answered the steering message",
+    });
+  });
+
+  test("Vibe's own compaction entry and warnings after the notice are not model output", async () => {
+    const run = await scriptedSession([
+      { wait: "go" },
+      { hook: "post_llm" },
+      {
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "checkpoint-1",
+          title: "Compaction",
+          kind: "think",
+          status: "in_progress",
+          _meta: { checkpoint_kind: "compaction" },
+        },
+      },
+      {
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          messageId: "0b0e7a52-7a1f-4a53-9d0c-1f6f3c1c2f11",
+          content: { type: "text", text: "MCP OAuth login is required" },
+        },
+      },
+      { fail: true },
+    ]);
+    await run.reached("go");
+    const delivery = run.steer("redirect");
+    await run.release("go");
+    await run.finish();
+    expect(await delivery).toMatchObject({ delivered: false });
+  });
+
+  test("a late failure notice of one hook leaves the message the other hook took", async () => {
+    const run = await scriptedSession([
+      { wait: "go" },
+      {
+        hook: "post_agent",
+        lateUpdate: {
+          sessionUpdate: "agent_thought_chunk",
+          messageId: "hook-notice-0",
+          content: { type: "text", text: "[swarm-steering-llm] timed out" },
+        },
+      },
+      { chunk: "redirected" },
+    ]);
+    await run.reached("go");
+    const delivery = run.steer("redirect");
+    await run.release("go");
+    expect(await delivery).toEqual({ delivered: true, mode: "steer" });
+    await run.finish();
+  });
+
+  test("a subagent never takes a message", async () => {
+    const run = await scriptedSession([
+      { wait: "go" },
+      { hook: "post_llm", parent: "vibe-session-1" },
+      { hook: "post_agent", parent: "vibe-session-1" },
+      { chunk: "subagent done" },
+    ]);
+    await run.reached("go");
+    const delivery = run.steer("for the main agent");
+    await run.release("go");
+    await run.finish();
+    expect(await delivery).toMatchObject({ delivered: false });
+    expect(run.capture().received).toEqual([]);
+  });
+
+  test("a hook error never fails the task; what it took is reported undelivered at once", async () => {
+    const run = await scriptedSession([
+      { wait: "go" },
+      { hook: "post_llm" },
+      { wait: "end" },
+      { chunk: "carried on" },
+    ]);
+    await run.reached("go");
+    // The hook claims the message, then cannot record the turn's count.
+    mkdirSync(join(run.capture().vibeHome, "swarm-steering", "turn"));
+    const delivery = run.steer("redirect");
+    await run.release("go");
+    const result = await delivery;
+    expect(result).toMatchObject({ delivered: false });
+    expect((result as { reason: string }).reason).toStartWith("The Vibe steering hook failed:");
+    await run.release("end");
+    expect((await run.finish()).isError).toBe(false);
+    expect(run.capture().received).toEqual([]);
+  });
+
+  test("queue is refused: Vibe steers only", async () => {
+    const run = await scriptedSession([{ wait: "go" }, { chunk: "ok" }]);
+    await run.reached("go");
+    expect(await run.session.deliverSteering!({ mode: "queue", text: "later" })).toEqual({
+      delivered: false,
+      reason: "vibe supports steer only, not queue",
+    });
+    await run.release("go");
+    await run.finish();
   });
 });

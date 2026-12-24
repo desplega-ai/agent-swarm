@@ -12,11 +12,13 @@ import type {
   ProviderSessionConfig,
   ProviderTraits,
 } from "./types";
+import { VibeSteeringInbox } from "./vibe-steering";
 
 /**
  * Mistral Vibe (`vibe-acp`) on the swarm's ACP client, built like the grok
  * harness: spawn, swarm MCP injection, permissions and events come from
- * {@link ACPAdapter}. This adapter adds the per-session `VIBE_HOME`.
+ * {@link ACPAdapter}. This adapter adds the per-session `VIBE_HOME` and live
+ * steering through Vibe's hooks (see `vibe-steering.ts`).
  *
  * Auth is one pooled `MISTRAL_API_KEY` (`VIBE_AUTH_MECHANISM=api_key`), so a
  * vibe task never receives a key from another provider's pool.
@@ -77,10 +79,8 @@ export class VibeAdapter implements ProviderAdapter {
     // `skill_paths` points Vibe at ~/.claude/skills.
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
-    steerModes: [],
+    steerModes: ["steer"],
   };
-
-  private readonly acp = new ACPAdapter({ providerName: "vibe", target: vibeTargetProfile });
 
   async createSession(config: ProviderSessionConfig): Promise<ProviderSession> {
     const env = { ...process.env, ...config.env };
@@ -100,11 +100,19 @@ export class VibeAdapter implements ProviderAdapter {
       if (config.systemPrompt?.trim()) {
         await Bun.write(join(vibeHome, "AGENTS.md"), config.systemPrompt, { mode: 0o600 });
       }
-      const session = await this.acp.createSession({
+      const inbox = await VibeSteeringInbox.prepare(vibeHome, env);
+      const acp = new ACPAdapter({
+        providerName: "vibe",
+        target: { ...vibeTargetProfile, steer: inbox.steer },
+      });
+      const session = await acp.createSession({
         ...config,
         env: { ...config.env, MISTRAL_API_KEY: apiKey, VIBE_HOME: vibeHome },
       });
-      void session.waitForCompletion().finally(() => removeVibeHome(vibeHome));
+      void session.waitForCompletion().finally(() => {
+        inbox.close();
+        return removeVibeHome(vibeHome);
+      });
       return session;
     } catch (error) {
       await removeVibeHome(vibeHome);
