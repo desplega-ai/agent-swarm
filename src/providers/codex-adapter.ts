@@ -91,7 +91,6 @@ import { pruneCodexRollouts } from "./codex-rollouts";
 import { resolveCodexPrompt } from "./codex-skill-resolver";
 import { createCodexSwarmEventHandler } from "./codex-swarm-events";
 import { readPkgVersion } from "./harness-version";
-import { buildOtelTraceparentEnv } from "./otel-env";
 import {
   applyReasoningEffort,
   effectiveReasoningEffort,
@@ -2236,13 +2235,6 @@ export async function createInProcessCodexSession(
       ? { NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS }
       : {}),
     ...(config.env ?? {}),
-    // Gated cross-service OTel linking: when SWARM_ENABLE_HARNESS_OTEL (or
-    // the deprecated SWARM_ENABLE_CLAUDE_CODE_OTEL alias) is on, inject
-    // TRACEPARENT from the active worker span so Codex's spans nest under
-    // our worker.session trace. Codex's Rust OTEL SDK reads W3C trace
-    // context from the env via the default tracecontext propagator.
-    // Returns {} (no-op) when off; spread last so the computed value wins.
-    ...buildOtelTraceparentEnv(config.env ?? process.env),
     SWARM_CODEX_APP_SERVER: "1",
   };
   if (gateway) {
@@ -2389,15 +2381,6 @@ export interface CodexSubprocessInput {
   modelCatalog?: RuntimeCatalog;
   config: ProviderSessionConfig;
   skillsDir?: string;
-  /**
-   * W3C TRACEPARENT for the parent `worker.session.create` span. Captured in
-   * the parent (where the OTel span context is live) and forwarded so the
-   * subprocess can pass it on to Codex via env. We deliberately do NOT use
-   * `buildOtelTraceparentEnv` inside the subprocess — it would build from a
-   * fresh tracer with no active span. The runner forwards what the parent
-   * captured here back into `config.env` before starting the app-server.
-   */
-  parentOtelEnv?: Record<string, string>;
 }
 
 /**
@@ -2434,10 +2417,6 @@ class CodexSubprocessSession implements ProviderSession {
       config,
       ...(row ? { modelCatalog: { openai: { models: { [model]: row } } } } : {}),
       skillsDir,
-      // Capture the parent's OTel TRACEPARENT here, in the span context the
-      // runner established. The subprocess can't reconstruct it on its own
-      // since its OTel tracer doesn't share the parent's active-span state.
-      parentOtelEnv: buildOtelTraceparentEnv(config.env ?? process.env),
     };
 
     const apiKey = getApiKey();

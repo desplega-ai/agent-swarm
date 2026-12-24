@@ -16,7 +16,6 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { deriveDefaultRoute, routeCredentialStatus } from "@desplega/model-routing";
-import { type Span, trace } from "@opentelemetry/api";
 import {
   contextBoundNoteMarkerPath,
   contextStatePath,
@@ -61,7 +60,7 @@ import {
 } from "./claude-flag-settings";
 import { ClaudeUsageAccumulator, normalizeClaudeMessage } from "./claude-session-events";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
-import { buildOtelTraceparentEnv, isHarnessOtelEnabled } from "./otel-env";
+import { isHarnessOtelEnabled } from "./otel-env";
 import { applyReasoningEffort, type ReasoningEffort } from "./reasoning-effort";
 import type {
   CostData,
@@ -692,11 +691,9 @@ export async function createSessionMcpConfig(
  * `{}` and spawn behavior is unchanged.
  *
  * When on:
- *  - Injects a W3C `TRACEPARENT` (+ `TRACESTATE` when non-empty) derived from
- *    the active worker span (see `buildOtelTraceparentEnv`). Claude Code reads
- *    `TRACEPARENT` in `-p` mode and parents its `claude_code.interaction` span
- *    to it instead of starting a fresh root — so claude's spans nest inside
- *    our `worker.session` trace.
+ *  - The runner has put `TRACEPARENT` in `config.env` (`buildOtelTraceparentEnv`).
+ *    Claude Code reads it in `-p` mode and parents its `claude_code.interaction`
+ *    span to it instead of starting a fresh root.
  *  - Pins privacy-safe defaults (prompt / tool-detail / tool-content logging
  *    off, account UUID off). These are Claude-Code-specific. `scrubSecrets`
  *    does NOT run on Claude Code's exported OTEL payloads, so these stay off.
@@ -708,7 +705,6 @@ export async function createSessionMcpConfig(
  */
 export function buildClaudeCodeOtelEnv(
   sourceEnv: Record<string, string | undefined>,
-  activeSpan: Span | undefined = trace.getActiveSpan(),
 ): Record<string, string> {
   if (!isHarnessOtelEnabled(sourceEnv)) {
     return {};
@@ -727,8 +723,6 @@ export function buildClaudeCodeOtelEnv(
       otelEnv[key] = value;
     }
   }
-
-  Object.assign(otelEnv, buildOtelTraceparentEnv(sourceEnv, activeSpan));
 
   return otelEnv;
 }
