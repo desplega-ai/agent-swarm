@@ -12,6 +12,7 @@ import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useElementWidth } from "@/hooks/use-element-width";
+import { useInboxRealtime } from "@/hooks/use-inbox-realtime";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
 import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview";
@@ -72,8 +73,11 @@ const FIRST: Pick = { seeds: [], index: 0 };
 
 function InboxView({ userId, followsLink }: { userId: string; followsLink: boolean }) {
   const queryClient = useQueryClient();
-  const { data, dataUpdatedAt, isError, isFetching, isFetchedAfterMount, refetch } =
-    useInbox(userId);
+  const { data, dataUpdatedAt, isError, isFetching, isFetchedAfterMount, refetch } = useInbox(
+    userId,
+    "queue",
+    useInboxRealtime(userId),
+  );
   const { act, say, undo, close, receipts, hidden, returns } = useInboxActions(userId);
   const address = useInboxLink();
   const [link] = useState(followsLink ? address : null);
@@ -342,10 +346,10 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   /** The question and its answer. What comes under them does not move them. */
   const question = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    // The focus is on the item that leaves, on its Undo, or was: a keyboard and a screen reader
-    // go on from here.
+    // The focus is on the item that leaves, on its Undo, or on the page around it: a keyboard and
+    // a screen reader go on from here.
     const focused = document.activeElement;
-    if (focused === document.body || focused?.closest("article, output, [data-no-match]"))
+    if (focused?.contains(card.current) || focused?.closest("article, output, [data-no-match]"))
       card.current?.focus({ preventScroll: true });
   }, []);
   // The line shows a thing with events already.

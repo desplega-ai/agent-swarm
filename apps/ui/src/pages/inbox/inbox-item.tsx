@@ -1,13 +1,14 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight } from "lucide-react";
+import { useIsPresent } from "motion/react";
 import { type ReactNode, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
 import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
-import type { ApprovalQuestion, InboxItem } from "@/api/types";
+import type { ApprovalQuestion, InboxItem, InboxThing } from "@/api/types";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
 import {
   MARKDOWN_IMAGE_COMPONENTS,
@@ -25,7 +26,14 @@ import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn, normalizeNewlines } from "@/lib/utils";
 import { LaterButton } from "./inbox-later";
-import { MainLink, SourceTile, StateLabel, sourceLabel, useOpenThing } from "./inbox-source";
+import {
+  MainLink,
+  SourceTile,
+  StateLabel,
+  sourceLabel,
+  ThingLink,
+  useOpenThing,
+} from "./inbox-source";
 import { type Act, markItem } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
@@ -33,7 +41,7 @@ export const TIME_LABEL = {
   blocking: "Asked",
   problem: "Failed",
   review: "Finished",
-  outside: "Asked",
+  outside: "Happened",
 };
 
 /** An agent without credentials has no start: its time is only its last report. */
@@ -64,6 +72,7 @@ export interface ItemProps {
 
 export function Item({ item, userId, draft, error, act }: ItemProps) {
   const session = sessionOf(item);
+  const place = placeOf(item);
   const { open } = useOpenThing(session);
   useInboxKeys({ o: session && open });
   return (
@@ -134,6 +143,8 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
         ) : null}
         {item.approval ? (
           <ApprovalAnswer item={item} approvalId={item.approval.id} draft={draft} act={act} />
+        ) : place ? (
+          <PlaceAnswer item={item} userId={userId} place={place} session={session} act={act} />
         ) : session ? (
           <SessionAnswer item={item} userId={userId} session={session} act={act} />
         ) : item.agent ? (
@@ -203,6 +214,70 @@ function LinkAnswer({ to, children }: { to: string; children: string }) {
   );
 }
 
+/** Where to look at what a person said, and at a run that failed. Its answer is only Done. */
+function placeOf({ lane, main, marks, source }: InboxItem) {
+  const run = marks.find(({ itemType }) => itemType === "workflow_run");
+  if (run) {
+    const thing = { kind: "workflow-run", ref: run.itemId, title: null, url: null, state: null };
+    return { thing, label: "Open run" };
+  }
+  if (lane !== "outside" || !main) return null;
+  return {
+    thing: main,
+    label: main.kind === "file" ? "Open file" : `Open on ${sourceLabel(source)}`,
+  };
+}
+
+const ANSWERS = "flex flex-wrap items-center gap-2 px-5 py-3 max-md:*:h-11";
+
+function PlaceAnswer({
+  item,
+  userId,
+  place: { thing, label },
+  session,
+  act,
+}: Pick<ItemProps, "item" | "userId" | "act"> & {
+  place: { thing: InboxThing; label: string };
+  session: ReturnType<typeof sessionOf>;
+}) {
+  const { to, open } = useOpenThing(thing);
+  const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
+  const hasAddress = to !== "" || thing.url !== null;
+  useInboxKeys({ a: hasAddress ? open : undefined, r: done, e: done });
+  return (
+    <div className={ANSWERS}>
+      {hasAddress ? (
+        <Button asChild size="sm">
+          <ThingLink thing={thing} aria-keyshortcuts="A">
+            {label} <KeyHint tone="inverted">A</KeyHint>
+          </ThingLink>
+        </Button>
+      ) : null}
+      <Button
+        size="sm"
+        variant={hasAddress ? "outline" : "default"}
+        aria-keyshortcuts="R E"
+        onClick={done}
+      >
+        Done <KeyHint tone={hasAddress ? "default" : "inverted"}>R</KeyHint>
+      </Button>
+      {session ? <OpenSession session={session} /> : null}
+    </div>
+  );
+}
+
+/** At the end of the answers. */
+function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessionOf>> }) {
+  const { to, onClick } = useOpenThing(session);
+  return (
+    <Button asChild size="sm" variant="ghost" className="-mr-2.5 ml-auto">
+      <Link to={to} onClick={onClick} aria-keyshortcuts="O">
+        Open session <KeyHint>O</KeyHint>
+      </Link>
+    </Button>
+  );
+}
+
 /** A result: it is good, or it needs a change. A problem: try again, or close it. */
 function SessionAnswer({
   item,
@@ -212,7 +287,6 @@ function SessionAnswer({
 }: Pick<ItemProps, "item" | "userId" | "act"> & {
   session: NonNullable<ReturnType<typeof sessionOf>>;
 }) {
-  const look = useOpenThing(session);
   const change = useOpenThing(session, { write: true });
   const mayStart = useCan("task.create.own");
   const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
@@ -232,7 +306,7 @@ function SessionAnswer({
     e: done,
   });
   return (
-    <div className="flex flex-wrap items-center gap-2 px-5 py-3 max-md:*:h-11">
+    <div className={ANSWERS}>
       {problem ? (
         <>
           {retry ? (
@@ -261,11 +335,7 @@ function SessionAnswer({
           </Button>
         </>
       )}
-      <Button asChild size="sm" variant="ghost" className="-mr-2.5 ml-auto">
-        <Link to={look.to} onClick={look.onClick} aria-keyshortcuts="O">
-          Open session <KeyHint>O</KeyHint>
-        </Link>
-      </Button>
+      <OpenSession session={session} />
     </div>
   );
 }
@@ -287,6 +357,7 @@ function ApprovalAnswer({
   const { data: request, isError } = useSessionApprovalRequest(approvalId);
   const whoami = useWhoami(true);
   const answer = useApprovalAnswer(approvalId);
+  const isPresent = useIsPresent();
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
   if (request ? eachMustAnswer && whoami.isPending : !isError) {
@@ -317,6 +388,8 @@ function ApprovalAnswer({
     >
       <QuestionFlow
         embedded
+        // The only form of the page. One that leaves does not take the keys of the next one.
+        alwaysListens={isPresent}
         // The item shows the description of the first question as its reason.
         questions={first ? [{ ...first, description: undefined }, ...others] : []}
         initialValues={draft.values}

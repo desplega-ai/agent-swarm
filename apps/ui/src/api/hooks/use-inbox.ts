@@ -18,14 +18,17 @@ function withTitles(response: InboxResponse): InboxResponse {
   return { ...response, items };
 }
 
-/** One shelf of this person's inbox (`GET /api/inbox`). Nothing is sent without a person. */
-export function useInbox(userId: string | null, shelf: InboxShelf = "queue") {
+/**
+ * One shelf of this person's inbox (`GET /api/inbox`). Nothing is sent without a person. While the
+ * list is `live` (see `useInboxRealtime`), the poll is only for what the swarm does not tell.
+ */
+export function useInbox(userId: string | null, shelf: InboxShelf = "queue", live = false) {
   return useQuery({
     queryKey: inboxKey(userId, shelf),
     queryFn: () => api.fetchInbox(shelf),
     select: withTitles,
     enabled: userId !== null,
-    refetchInterval: LIVE_POLL_MS,
+    refetchInterval: live ? 60_000 : LIVE_POLL_MS,
     // The page renders on each answer of the API, also an equal one: "2m ago" must not stand still.
     notifyOnChangeProps: ["data", "dataUpdatedAt", "isError"],
   });

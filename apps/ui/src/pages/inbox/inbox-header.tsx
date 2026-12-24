@@ -19,6 +19,7 @@ export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
   { id: "blocking", label: "Waiting on you" },
   { id: "problem", label: "Problems" },
   { id: "review", label: "To review" },
+  { id: "outside", label: "From people" },
 ];
 
 /** The bar at the top. It keeps its height while the items load. */
