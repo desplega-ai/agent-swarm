@@ -1,7 +1,7 @@
 ---------------------------- MODULE Heartbeat ----------------------------
 (***************************************************************************)
 (* Server-side heartbeat + the task lifecycle it races with, as the code   *)
-(* behaves on main @ 0408c963. Every action maps to file:line and the SQL  *)
+(* behaves on main @ 3f508178. Every action maps to file:line and the SQL  *)
 (* guard it models in ACTIONS.md. Time is abstracted: `stale[t]` means     *)
 (* "lastUpdatedAt older than the stall threshold", and `Age` sets it.     *)
 (*                                                                         *)
@@ -486,9 +486,15 @@ WakeRelease(t) ==
                    cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* recordProvisionFailure: after the last provisioning attempt, failTask on the
-\* agent's oldest ready pending task (WHERE status NOT IN terminal).
+\* agent's oldest ready pending task (WHERE status NOT IN terminal, in one
+\* transaction with the pending read). The owner may be alive: the provision
+\* that fails may be one more runtime beside a live one, for work its slots do
+\* not cover, for a token rotation or, since #4513, for a new pool image. In the
+\* last case no task fails while the agent has a live runtime on the old image
+\* (hasOutdated). The image is not a variable, so that skip is not modeled: it
+\* only removes behaviors from this action.
 ProvisionFail(t) ==
-    /\ RUNTIME_POOLS /\ apiUp /\ st[t] = "pending" /\ own[t] # None /\ ~alive[own[t]]
+    /\ RUNTIME_POOLS /\ apiUp /\ st[t] = "pending" /\ own[t] # None
     /\ st' = [st EXCEPT ![t] = "failed"]
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
                    cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
@@ -496,6 +502,8 @@ ProvisionFail(t) ==
 \* recoverRuntime -> recoverSessions -> remediateTaskForDeadRuntime: a runtime
 \* declared dead (supervisor, socket-disconnect check) has each in_progress task
 \* it held remediated with no staleness gate. Its process no longer runs t.
+\* Since #4513 the supervisor also stops a runtime that still boots on an image
+\* the pool has left, then recovers what it claimed: WorkerCrash, then this.
 \* The lastUpdatedAt CAS reads the row right before the write, so read and
 \* write are one step; supersede and resume are collapsed as in DrainHandoff
 \* (HbRepair closes a crash between them). The session row is deleted.
