@@ -2,8 +2,10 @@ import type { Locator, Page, Response } from "@playwright/test";
 import { expect, test } from "../fixtures";
 
 const FLAG = "AS_FF_NEW_INBOX";
-/** The page asks again every 10 s. An answer goes out after 5 s. */
+/** Without live updates, the page asks again every 10 s. An answer goes out after 5 s. */
 const NEXT_POLL = { timeout: 20_000 };
+/** An event goes out after 1 s, and the page waits up to 1 s more before it reads. */
+const LIVE = { timeout: 3_500 };
 
 type Api = {
   get: <T>(path: string) => Promise<T>;
@@ -133,17 +135,17 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
   const iid = Date.now() % 1_000_000;
   const project = "https://gitlab.com/acme/shop";
   const url = `${project}/-/merge_requests/${iid}`;
-  const say = (action: "open" | "approved" | "merge") =>
+  const send = (kind: "merge_request" | "note", event: Record<string, unknown>) =>
     fetch(`${swarm.apiUrl}/api/gitlab/webhook`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Gitlab-Token": GITLAB.GITLAB_WEBHOOK_SECRET,
-        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Event": kind === "note" ? "Note Hook" : "Merge Request Hook",
       },
       body: JSON.stringify({
-        object_kind: "merge_request",
-        event_type: "merge_request",
+        object_kind: kind,
+        event_type: kind,
         user: { id: 1, name: "Robin", username: "robin", avatar_url: "" },
         project: {
           id: 1,
@@ -152,19 +154,20 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
           web_url: project,
           default_branch: "main",
         },
-        object_attributes: {
-          id: iid,
-          iid,
-          title,
-          description: "",
-          state: action === "merge" ? "merged" : "opened",
-          action,
-          source_branch: "fix",
-          target_branch: "main",
-          url,
-          updated_at: new Date().toISOString(),
-        },
+        ...event,
       }),
+    });
+  const mr = { iid, title, source_branch: "fix", target_branch: "main", url };
+  const say = (action: "open" | "approved" | "merge") =>
+    send("merge_request", {
+      object_attributes: {
+        id: iid,
+        ...mr,
+        description: "",
+        state: action === "merge" ? "merged" : "opened",
+        action,
+        updated_at: new Date().toISOString(),
+      },
     });
   // The swarm reads its configuration again a moment after the change.
   await expect.poll(async () => (await say("open")).status).toBe(200);
@@ -174,6 +177,15 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
     vcs: { vcsProvider: "gitlab", vcsRepo: "acme/shop", vcsNumber: iid, vcsUrl: url },
     approve: async () => expect((await say("approved")).status).toBe(200),
     merge: async () => expect((await say("merge")).status).toBe(200),
+    /** Robin writes a comment. Returns its address. */
+    comment: async (note: string) => {
+      const [id, created_at] = [Date.now(), new Date().toISOString()];
+      const comment = { id, note, url: `${url}#note_${id}`, created_at, action: "create" };
+      const noted = { ...comment, noteable_type: "MergeRequest", system: false };
+      const { status } = await send("note", { merge_request: mr, object_attributes: noted });
+      expect(status).toBe(200);
+      return comment.url;
+    },
   };
 }
 
@@ -208,6 +220,10 @@ function countInboxCalls(page: Page) {
   });
   return calls;
 }
+
+/** The page then finds out by itself, every 10 s. */
+const withoutChannel = (page: Page) =>
+  page.route(/\/api\/realtime\/ticket$/, (route) => route.abort());
 
 const sidebarEntry = (page: Page) =>
   page
@@ -245,11 +261,17 @@ const receipt = (page: Page, text: string) => page.locator("output", { hasText: 
 
 const sidePanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
 
-/** Writes a follow-up in the composer of an open session tab. */
-async function followUp(panel: Locator, text: string) {
+/** The composer of an open session tab. */
+async function panelComposer(panel: Locator) {
   const field = panel.getByRole("textbox", { name: "Follow up" });
   // The editor replaced the plain field that stands in while it loads.
   await expect(field).toHaveAttribute("contenteditable", "true");
+  return field;
+}
+
+/** Writes a follow-up in it. */
+async function followUp(panel: Locator, text: string) {
+  const field = await panelComposer(panel);
   await expect(field).toBeFocused();
   await field.pressSequentially(text);
   return field;
@@ -467,6 +489,7 @@ test("the inbox says it when the swarm does not answer, and when somebody was fi
   await askApproval(api, "Merge the second one");
   let down = true;
   await page.route(/\/api\/inbox\?/, (route) => (down ? route.abort() : route.fallback()));
+  await withoutChannel(page);
   await page.goto("/inbox");
   await expect(page.getByText("The inbox did not load")).toBeVisible(NEXT_POLL);
   down = false;
@@ -729,6 +752,335 @@ test("sessions on one merge request are one item, which closes when it is merged
         return counts.queue + counts.closed;
       }, NEXT_POLL)
       .toBe(0);
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("what a person says brings a Done item back, without a reload", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Fix the bug ${Date.now()}`;
+  try {
+    const mr = await mergeRequest(api, swarm, "Fix the cart");
+    await sessions.finished(title, mr.vcs);
+    await page.goto("/inbox");
+    await expect(card(page, title)).toBeFocused();
+    await page.keyboard.press("e");
+    const empty = page.getByRole("heading", { name: "Nothing needs you" });
+    const sent = page.waitForResponse(/\/api\/inbox-state\/bulk$/);
+    await expect(empty).toBeVisible();
+    await sent;
+
+    const address = await mr.comment("Private words");
+    const item = card(page, `robin commented on ${mr.name}`);
+    await expect(item).toBeVisible(LIVE);
+    await expect(item.getByRole("link", { name: "Open on GitLab" })).toHaveAttribute(
+      "href",
+      address,
+    );
+    await expect(item.getByRole("link", { name: `${mr.name} Fix the cart` })).toBeVisible();
+    await expect(page.getByText("Private words")).toHaveCount(0);
+    const line = page.getByRole("list", { name: "Timeline" });
+    await expect(line.getByText(`robin commented on ${mr.name}`).first()).toBeVisible();
+
+    // It has a filter of its own, and its place in the queue and in the details.
+    await page.getByRole("button", { name: "1 of 1" }).click();
+    const queue = page.getByRole("dialog", { name: "What waits for you" });
+    await expect(queue.getByRole("region", { name: "From people" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(queue).toHaveCount(0);
+    await page.keyboard.press("f");
+    await page
+      .getByRole("group", { name: "Filter" })
+      .getByRole("button", { name: "People 1" })
+      .click();
+    await expect(item).toBeVisible();
+    await page.keyboard.press("d");
+    await expect(sidePanel(page).getByRole("region", { name: "Facts" })).toContainText(
+      "From people",
+    );
+    await page.keyboard.press("d");
+
+    // A opens it at the provider. The session is there too.
+    await page.evaluate(() => {
+      window.open = (url) => {
+        document.title = `Opened ${url}`;
+        return null;
+      };
+    });
+    await page.keyboard.press("a");
+    await expect(page).toHaveTitle(`Opened ${address}`);
+    await page.keyboard.press("o");
+    await expect(sidePanel(page).getByRole("tab", { name: title })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(sidePanel(page)).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectBigControls(page);
+    await item.getByRole("button", { name: "Done" }).click();
+    await expect(empty).toBeVisible();
+    await clean.assertClean();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("a comment on a file opens the file in the panel", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  await fakeAgentFs(page, swarm, { "/plan.md": "# The plan\n\nThree steps." });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  // This swarm has no agent-fs that could tell about a comment.
+  await page.route(/\/api\/inbox\?/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const item of body.items) {
+      const file = { kind: "file", ref: "agent-fs|acme/main/plan.md", title: "plan.md" };
+      item.lane = "outside";
+      item.source = "file";
+      item.title = "Robin commented on plan.md";
+      item.main = { ...file, url: null, state: null };
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/inbox");
+  const item = card(page, "Robin commented on plan.md");
+  await expect(item.getByRole("link", { name: "Open file" })).toHaveAttribute(
+    "href",
+    "/file/~/acme/main/plan.md",
+  );
+  await page.keyboard.press("a");
+  await expect(sidePanel(page).getByRole("heading", { name: "The plan" })).toBeVisible();
+  await expect(item).toBeVisible();
+  await sessions.close();
+});
+
+test("a workflow that failed is a problem until it is Done", async ({ page, api, clean }) => {
+  await setFlag(api, "true");
+  const name = `nightly-${Date.now()}`;
+  const { id } = await api.post<{ id: string }>("/api/workflows", {
+    name,
+    definition: {
+      nodes: [
+        {
+          id: "a",
+          type: "script",
+          config: { runtime: "bash", script: "echo hi" },
+          inputSchema: {
+            type: "object",
+            required: ["trigger"],
+            properties: { trigger: { type: "object", required: ["ready"] } },
+          },
+        },
+      ],
+    },
+  });
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  const { runId } = await api.post<{ runId: string }>(`/api/workflows/${id}/trigger`, {});
+  const item = card(page, `${name} failed`);
+  await expect(item).toBeVisible(LIVE);
+  await expect(item.getByText("Input schema validation failed")).toBeVisible();
+  await expect(item.getByRole("img", { name: "Workflow" })).toBeVisible();
+  await page.keyboard.press("a");
+  await expect(page).toHaveURL(new RegExp(`/workflow-runs/${runId}$`));
+  await page.goBack();
+  await expect(item).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectBigControls(page);
+  await item.getByRole("button", { name: "Done" }).click();
+  await expect(item).toHaveCount(0);
+  await expect(receipt(page, "Marked done")).toBeVisible();
+  await clean.assertClean();
+});
+
+test("the poll waits while the channel is there, and goes on without it", async ({ page, api }) => {
+  await setFlag(api, "true");
+  await askApproval(api, "Merge it");
+  let tell = () => {};
+  let hangUp = async () => {};
+  await page.routeWebSocket(/\/api\/realtime\?/, (socket) => {
+    const channel = { namespace: "inbox", name: "changed" };
+    tell = () => socket.send(JSON.stringify({ type: "channel", ...channel }));
+    hangUp = () => socket.close();
+    socket.onMessage((raw) => {
+      const { id, op, ...asked } = JSON.parse(String(raw));
+      if (op !== "subscribe") return;
+      expect(asked).toEqual(channel);
+      tell();
+      socket.send(JSON.stringify({ id, type: "result" }));
+    });
+  });
+  let reads = 0;
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname === "/api/inbox") reads += 1;
+  });
+  /** Also waits for a read that must not come, and until the page has the answer. */
+  const expectReads = async (count: number) => {
+    await expect.poll(() => reads).toBe(count);
+    await page.waitForTimeout(300);
+    expect(reads).toBe(count);
+  };
+  await page.clock.install();
+  await page.goto("/inbox");
+  await expect(card(page, "Merge it")).toBeVisible();
+  // The first event reads what the page missed before it was connected.
+  await page.clock.fastForward(3_000);
+  await expectReads(2);
+  await page.clock.fastForward(50_000);
+  await expectReads(2);
+  // Events in a row are one read.
+  for (let n = 0; n < 5; n++) tell();
+  await page.waitForTimeout(100);
+  await page.clock.fastForward(3_000);
+  await expectReads(3);
+  await page.clock.fastForward(62_000);
+  await expectReads(4);
+
+  await withoutChannel(page);
+  await hangUp();
+  await page.waitForTimeout(300);
+  await page.clock.fastForward(11_000);
+  await expectReads(5);
+});
+
+test("the keys answer the question that is open, and J and K go to the next item", async ({
+  page,
+  api,
+}) => {
+  await setFlag(api, "true");
+  const first = await askApproval(api, "Merge the first one");
+  await askApproval(api, "Which name is best?", {
+    questions: [
+      {
+        id: "name",
+        type: "single-select",
+        label: "The name",
+        options: ["Acme", "Zenith"].map((label) => ({ value: label.toLowerCase(), label })),
+        required: true,
+      },
+    ],
+  });
+  await page.goto("/inbox");
+  const merge = card(page, "Merge the first one");
+  const name = card(page, "Which name is best?");
+  const approve = merge.getByRole("radio", { name: "Approve" });
+  const reject = merge.getByRole("radio", { name: "Reject" });
+  await expect(merge).toBeFocused();
+
+  // The pointer and the focus are not on the form. A and R only select.
+  await page.keyboard.press("a");
+  await expect(approve).toBeChecked();
+  await page.keyboard.press("r");
+  await expect(reject).toBeChecked();
+  await expect(merge).toBeFocused();
+
+  // J goes to the next item and K back. The answer is still there.
+  await page.keyboard.press("j");
+  await expect(name).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.keyboard.press("2");
+  await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
+  await page.keyboard.press("k");
+  await expect(merge).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(reject).toBeChecked();
+
+  // A press on the text around the item: the keys work, and the next item takes the focus.
+  await page.getByText("Agent continues").click();
+  await expect(page.locator("main:focus")).toHaveCount(1);
+  await page.keyboard.press("a");
+  await expect(approve).toBeChecked();
+  await page.keyboard.press("j");
+  await expect(name).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.keyboard.press("k");
+  await expect(merge).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+
+  // A text field somewhere else keeps its keys.
+  await page.keyboard.press("n");
+  const field = page.getByRole("dialog").getByRole("textbox", { name: "New task" });
+  await expect(field).toHaveAttribute("contenteditable", "true");
+  await field.pressSequentially("r");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(approve).toBeChecked();
+
+  const { approvalRequest } = await api.get<{ approvalRequest: { status: string } }>(
+    `/api/approval-requests/${first}`,
+  );
+  expect(approvalRequest.status).toBe("pending");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(receipt(page, "Approved")).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
+});
+
+test("a live update does not move or lose what the person does", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Name the product ${Date.now()}`;
+  try {
+    const mr = await mergeRequest(api, swarm, "Fix the cart");
+    const sourceTaskId = await sessions.finished(title, mr.vcs);
+    await mr.approve();
+    await askApproval(api, "Which name is best?", {
+      sourceTaskId,
+      questions: [{ id: "name", type: "text", label: "The name", required: true }],
+    });
+    // So wide that the panel does not make the item narrow.
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto("/inbox");
+    const item = card(page, "Which name is best?");
+    const panel = sidePanel(page);
+    const line = page.getByRole("list", { name: "Timeline" });
+    await item.getByRole("textbox").fill("Acme");
+    await line.getByRole("button", { name: /earlier$/ }).click();
+    await line.getByRole("link", { name: "this session" }).first().click();
+    const message = await panelComposer(panel);
+    await message.pressSequentially("Make it");
+    await page.waitForTimeout(600);
+    const place = await topOf(item);
+
+    const other = await askApproval(api, "Merge the other one");
+    await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible(LIVE);
+    await expect(message).toBeFocused();
+    await message.pressSequentially(" short");
+    await expect(message).toHaveText("Make it short");
+    await expect(item.getByRole("textbox")).toHaveValue("Acme");
+    await expect(line.getByRole("button", { name: /^Hide/ })).toBeVisible();
+    expect(await topOf(item)).toBeCloseTo(place, 0);
+
+    // Enter with a modifier sends the message, and not the answer under the pointer.
+    await item.getByRole("button", { name: "Submit" }).hover();
+    const sent = page.waitForResponse(
+      (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
+    );
+    await page.keyboard.press("ControlOrMeta+Enter");
+    const { id } = await (await sent).json();
+    await expect(item.getByRole("textbox")).toHaveValue("Acme");
+    await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible();
+
+    // Somebody else answers the other one: it leaves the list, and the open item stays.
+    await answerAs(api, other);
+    await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible(LIVE);
+    await expect(item).toBeVisible();
+    await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
   } finally {
     await removeConfig(api, Object.keys(GITLAB));
     await sessions.close();
@@ -1371,6 +1723,7 @@ test("an item that leaves does not take the text away that the person writes", a
   const suffix = Date.now();
   const title = `Write the letter ${suffix}`;
   const id = await sessions.finished(title);
+  await withoutChannel(page);
   await page.goto(`/inbox?item=task:${id}`);
   await expect(card(page, title)).toBeFocused();
   await page.keyboard.press("r");
