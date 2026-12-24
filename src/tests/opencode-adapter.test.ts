@@ -523,7 +523,7 @@ test("partial deployment facts do not acquire a discovery-sourced output from SD
   }
 });
 
-test("asymmetric gateway limits start with capped output and the same conservative telemetry window", async () => {
+test("native agent sessions retain discovered limits, capped output and conservative telemetry", async () => {
   const server = Bun.serve({
     port: 0,
     fetch: () =>
@@ -542,12 +542,14 @@ test("asymmetric gateway limits start with capped output and the same conservati
       [],
       testConfig({
         model: "openrouter/example-asymmetric-chat",
+        taskMetadata: { nativeAgent: "reviewer" },
         env: {
           OPENROUTER_BASE_URL: baseURL,
           OPENROUTER_API_KEY: "synthetic-asymmetric-key",
           PROVIDER_MODEL_DISCOVERY: JSON.stringify({ openrouter: { mode: "litellm", baseURL } }),
         },
       }),
+      { agents: { reviewer: { id: "reviewer", mode: "primary", hidden: false } } },
     );
     try {
       expect(configOf(host).provider.openrouter.models["example-asymmetric-chat"].limit).toEqual({
@@ -564,6 +566,7 @@ test("asymmetric gateway limits start with capped output and the same conservati
         contextPercent: 50,
       });
       const init = emitted.find((event) => event.type === "session_init");
+      expect(init?.type === "session_init" && init.providerMeta).toEqual({ nativeAgent: "reviewer" });
       expect(init?.type === "session_init" && init.harnessVariantMeta?.modelLimits).toMatchObject({
         output: 32000,
         discovered: { input: 32000, output: 64000 },
