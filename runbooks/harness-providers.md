@@ -532,7 +532,7 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
   while a turn runs (-31010), so the message goes through Vibe's hooks. Each
   `VIBE_HOME` gets a `hooks.toml` with a `post_llm` and a `post_agent` hook,
   both `match = "main"`, a private inbox directory and the hook script. The
-  command is `bun --no-env-file --no-install --config=/dev/null <script> <inbox> <hook name>`;
+  command is `bun --no-env-file --no-install --config=/dev/null <script> <inbox>`;
   both worker images ship `/usr/local/bin/bun`, so it runs in the full and the
   slim image.
   - `post_llm` fires after each model response. Its `deny` with the messages as
@@ -557,9 +557,10 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
     notice only after it parsed the `deny`. The message counts once model output
     (text, reasoning or a tool call; not Vibe's own warnings or its compaction
     entry) follows that notice. A message the hook never took, a hook that fails or
-    times out after taking one (Vibe keeps the response), and a turn that ends
-    after the notice with no more model output all settle undeliverable, and the
-    runner promotes them to a follow-up task.
+    times out (Vibe keeps the response), and a turn that ends after the notice
+    with no more model output all settle undeliverable when the session ends, and
+    the runner promotes them to a follow-up task. vibe-acp sends no
+    `user_message_chunk` for a hook's message, so that is not usable evidence.
   - Known limit: another `post_llm` or `post_agent` hook that denies spends the
     same 3 retries, and Vibe then shows our notice but drops the text. If the
     response it kept calls a tool, that call reads as model output and the
@@ -572,9 +573,11 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
   - A broken or slow hook never fails the task: the hooks are not `strict`, so a
     failure or the 5 second timeout leaves the response as it was. A session
     whose hook cannot be installed (no `bun`) refuses steering instead.
-  - Vibe's changelog (3.1.3) says a retry the turn has no step left for fails
-    the turn. A swarm session sets no turn limit, so Vibe's default (1000 model
-    calls) applies.
+  - A `deny` on the last model call a turn has fails the turn. Vibe allows 1000
+    calls when the client sets no `max_turns`, and the swarm sets none, so the
+    hook counts the calls and stops delivering from call 990; a later message is
+    promoted. If the adapter ever sets `max_turns`, `VIBE_STEER_CALL_LIMIT` must
+    follow it.
 - **Resume.** None: `canResume` false.
 
 ## Cursor (`cursor`)
