@@ -691,6 +691,10 @@
       "description": "The API's requests to agent-fs (MCP tool, file upload and download, agent provisioning, /agentfs proxy, scripts on both executors) send a traceparent that names its swarm span in the caller's trace; no baggage, no trace header to another host or with OTel off",
       "scenarios": ["platform-otel-agent-fs"]
     },
+    "otel-path-redaction": {
+      "description": "Invite and share tokens in a request path are redacted from API output and from exported spans and log records, and a route with no token stays readable",
+      "scenarios": ["platform-otel-path-redaction"]
+    },
     "primitive-boards": {
       "description": "board-create/get/list/add/update/remove round trip, refusals (unknown id, invalid elements, agent-fs 409s, stock save without swarm.id) and ctx.boards in both executors over an agent-fs stub",
       "scenarios": ["knowledge-boards"]
