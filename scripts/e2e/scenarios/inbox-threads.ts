@@ -9,21 +9,13 @@ import {
   expectToolOk,
   registerWorker,
 } from "./core-helpers";
-import { hmacSignature } from "./platform-helpers";
+import { codeHosts, pr, REPO, SECRET } from "./inbox-helpers";
 
 type Item = Record<string, unknown>;
 
-const SECRET = "inbox-threads-secret";
-const REPO = "acme/shop";
 const PROJECT = "https://gitlab.com/acme/app";
 const DAY_MS = 86_400_000;
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
-const pr = (n: number) => ({
-  vcsProvider: "github",
-  vcsRepo: REPO,
-  vcsNumber: n,
-  vcsUrl: `https://github.com/${REPO}/pull/${n}`,
-});
 const MR = {
   vcsProvider: "gitlab",
   vcsRepo: "acme/app",
@@ -170,34 +162,11 @@ export const inboxThreads: Scenario = {
         );
       };
 
-      const send = async (path: string, headers: Record<string, string>, rawBody: string) =>
-        expectStatus(await ctx.api("POST", path, { apiKey: null, headers, rawBody }), [200], path);
-      const github = (n: number, action: string, over: object = {}) => {
-        const now = new Date().toISOString();
-        const body = JSON.stringify({
-          action,
-          repository: { full_name: REPO },
-          sender: { login: "octocat" },
-          pull_request: {
-            number: n,
-            title: `Fix the checkout, part ${n}`,
-            body: "",
-            html_url: pr(n).vcsUrl,
-            user: { login: "octocat" },
-            head: { ref: "fix", sha: "sha-1" },
-            base: { ref: "main" },
-            created_at: now,
-            updated_at: now,
-            closed_at: now,
-            ...over,
-          },
-        });
-        const signature = hmacSignature(SECRET, body);
-        const headers = { "X-GitHub-Event": "pull_request", "X-Hub-Signature-256": signature };
-        return send("/api/github/webhook", headers, body);
-      };
+      const hosts = codeHosts(ctx);
+      const github = (n: number, action: string, over: Record<string, unknown> = {}) =>
+        hosts.github("pull_request", { action, pull_request: hosts.pull(n, over) });
       const pipeline = (id: number, status: string) =>
-        send(
+        hosts.send(
           "/api/gitlab/webhook",
           { "X-Gitlab-Token": SECRET },
           JSON.stringify({

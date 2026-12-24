@@ -5213,6 +5213,204 @@
         ],
         "description": "What the sessions of this item are about. Sessions with the same main thing are one item."
       },
+      "InboxDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/InboxItem"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InboxEvent"
+                },
+                "description": "The newest 100, the oldest first"
+              },
+              "eventsTruncated": {
+                "type": "boolean",
+                "description": "True when older events can exist"
+              },
+              "things": {
+                "type": "array",
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/InboxThing"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "relation": {
+                          "type": "string",
+                          "enum": [
+                            "works-on",
+                            "made",
+                            "changed",
+                            "attached",
+                            "about",
+                            "uses",
+                            "cites",
+                            "mentions"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "relation"
+                      ]
+                    }
+                  ]
+                },
+                "description": "What else the sessions worked on, made, changed or named. At most 50."
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "rootId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "draft",
+                        "backlog",
+                        "unassigned",
+                        "offered",
+                        "reviewing",
+                        "pending",
+                        "in_progress",
+                        "paused",
+                        "completed",
+                        "failed",
+                        "cancelled",
+                        "superseded",
+                        "skipped"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "description": "Its last activity"
+                    }
+                  },
+                  "required": [
+                    "rootId",
+                    "title",
+                    "status",
+                    "at"
+                  ]
+                },
+                "description": "The newest 20 sessions about the main thing that the person may read"
+              },
+              "next": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What comes after the answer"
+              }
+            },
+            "required": [
+              "events",
+              "eventsTruncated",
+              "things",
+              "sessions",
+              "next"
+            ]
+          }
+        ]
+      },
+      "InboxEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "approximate": {
+            "type": "boolean",
+            "description": "The swarm asked for it later: the time can be too late"
+          },
+          "source": {
+            "type": "string",
+            "description": "Where it happened: a provider, \"file\", \"page\", a task source or \"swarm\""
+          },
+          "who": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A person, an agent or a login. \"You\" is the person of the request."
+          },
+          "verb": {
+            "type": "string",
+            "enum": [
+              "started",
+              "wrote",
+              "restarted",
+              "finished",
+              "failed",
+              "cancelled",
+              "asked",
+              "answered",
+              "timed-out",
+              "made",
+              "changed",
+              "deleted",
+              "opened",
+              "ready",
+              "reopened",
+              "closed",
+              "merged",
+              "commented",
+              "resolved",
+              "approved",
+              "changes-requested",
+              "checks-passed",
+              "checks-failed"
+            ]
+          },
+          "thing": {
+            "$ref": "#/components/schemas/InboxThing"
+          },
+          "tone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "good",
+              "bad",
+              null
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The start of a message, a reason, or the part of the work that ended"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "approximate",
+          "source",
+          "who",
+          "verb",
+          "thing",
+          "tone",
+          "detail"
+        ]
+      },
       "InboxItemState": {
         "type": "object",
         "properties": {
@@ -34385,6 +34583,96 @@
           },
           "403": {
             "description": "Agents have no inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/items/{kind}/{id}": {
+      "get": {
+        "summary": "Read one inbox item with its timeline",
+        "description": "The item of `GET /api/inbox` with the need `<kind>:<id>` (one of its `seeds`). It adds what happened in its sessions and to the things they worked on, the other things around it, and what comes next. It has only what the person may read. The request must act for a person, as in `GET /api/inbox`.",
+        "tags": [
+          "Inbox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "task",
+                "approval",
+                "agent"
+              ]
+            },
+            "required": true,
+            "name": "kind",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item, its events and its things",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or the request acts for no person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agents have no inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not in the inbox of this person",
             "content": {
               "application/json": {
                 "schema": {

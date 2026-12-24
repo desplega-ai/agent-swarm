@@ -1,6 +1,8 @@
 import type { SqlExecutor } from "../executor";
-import { sql, sqlJoin, sqlList } from "../sql";
-import { hiddenRootSql } from "./tasks";
+import { dialectFragment, sql, sqlJoin, sqlList } from "../sql";
+import type { ObjectEventRow } from "./object-events";
+import { SESSION_TEXT_CHARS } from "./sessions";
+import { hiddenRootSql, TASK_PREVIEW_LENGTH, TASK_SIBLING_BLOCK } from "./tasks";
 
 /** A thing that sessions worked on, with the kind and ref of `links`. */
 export type InboxObject = { kind: string; ref: string };
@@ -17,6 +19,56 @@ export type NewestEventRow = InboxObject & {
   verb: string;
   occurredAt: string;
   data: string | null;
+};
+
+/** A task of a session, as far as the timeline tells it. */
+export type SessionTaskRow = {
+  id: string;
+  rootId: string;
+  parentTaskId: string | null;
+  agentId: string | null;
+  source: string;
+  taskType: string | null;
+  status: string;
+  statusKind: string | null;
+  title: string | null;
+  /** The start of the prompt. */
+  task: string;
+  /** The person who asked for this task, and not only for the one before it. */
+  askedBy: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
+/** A failure of a task, or a new start after one. */
+export type TaskRestartRow = {
+  id: string;
+  taskId: string;
+  agentId: string | null;
+  newValue: string;
+  metadata: string | null;
+  createdAt: string;
+};
+
+export type SessionApprovalRow = {
+  id: string;
+  title: string;
+  status: string;
+  sourceTaskId: string;
+  createdByAgentId: string | null;
+  /** JSON: who answered, and how. */
+  approvals: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+};
+
+export type SessionLinkRow = InboxObject & {
+  taskId: string;
+  relation: string;
+  url: string | null;
+  linkedAt: string;
 };
 
 /** Newest objects that one session returns per kind. */
@@ -38,6 +90,27 @@ const asked = (objects: readonly InboxObject[]) =>
     sql`, `,
   )})`;
 
+/*
+ * SQLite has no statistics here, and then it can read all links of all tasks through the unique
+ * index. So the sessions come first (it keeps the order of a CROSS JOIN), and the reads that start
+ * at an object do not name `fromKind`: the join with `session_members` leaves only tasks.
+ */
+const linksOfSessions = (rootIds: readonly string[]) =>
+  sql`session_members m CROSS JOIN links l
+    WHERE l."fromKind" = 'task' AND l."fromRef" = m."taskId" AND m."rootId" IN (${sqlList(rootIds)})`;
+
+const { open: SIBLINGS_OPEN, close: SIBLINGS_CLOSE } = TASK_SIBLING_BLOCK;
+const siblingsEnd = dialectFragment((dialect) =>
+  dialect.name === "postgres"
+    ? sql`strpos(t.task, ${SIBLINGS_CLOSE})`
+    : sql`instr(t.task, ${SIBLINGS_CLOSE})`,
+);
+/** The start of the prompt of `t`, after the generated block that names the tasks next to it. */
+const promptStart = sql`substr(CASE
+          WHEN substr(t.task, 1, ${SIBLINGS_OPEN.length}) = ${SIBLINGS_OPEN} AND ${siblingsEnd} > 0
+          THEN substr(t.task, ${siblingsEnd} + ${SIBLINGS_CLOSE.length})
+          ELSE t.task END, 1, ${TASK_PREVIEW_LENGTH})`;
+
 /** What the inbox reads about the things its sessions worked on. */
 export class InboxRepository {
   constructor(private readonly db: SqlExecutor) {}
@@ -56,9 +129,7 @@ export class InboxRepository {
             FROM (
               SELECT m."rootId", l."toKind" AS kind, l."toRef" AS ref, MAX(l."toUrl") AS url,
                 MAX(l."createdAt") AS "linkedAt"
-              FROM session_members m
-              JOIN links l ON l."fromKind" = 'task' AND l."fromRef" = m."taskId"
-              WHERE m."rootId" IN (${sqlList(ids)}) AND l.relation IN (${sqlList(relations)})
+              FROM ${linksOfSessions(ids)} AND l.relation IN (${sqlList(relations)})
               GROUP BY m."rootId", l."toKind", l."toRef"
             ) o
           ) ranked
@@ -87,7 +158,7 @@ export class InboxRepository {
             SELECT DISTINCT r.id FROM links l
             JOIN session_members m ON m."taskId" = l."fromRef"
             JOIN agent_tasks r ON r.id = m."rootId"
-            WHERE l."toKind" = asked.kind AND l."toRef" = asked.ref AND l."fromKind" = 'task'
+            WHERE l."toKind" = asked.kind AND l."toRef" = asked.ref
               AND l.relation IN (${sqlList(relations)}) AND NOT (${hiddenRootSql(userId)})
             LIMIT ${limit}) seen) AS sessions
           FROM asked`),
@@ -113,5 +184,118 @@ export class InboxRepository {
       ),
     );
     return rows.flat();
+  }
+
+  /** The sessions that link to the object and that `userId` can read, the last active one first. */
+  async listObjectSessions(
+    { kind, ref }: InboxObject,
+    relations: readonly string[],
+    userId: string,
+    limit: number,
+  ): Promise<string[]> {
+    const rows = await this.db.query<{ rootId: string }>(sql`
+      SELECT s."rootId" FROM session_summaries s
+      JOIN agent_tasks r ON r.id = s."rootId"
+      WHERE s."rootId" IN (
+          SELECT m."rootId" FROM links l JOIN session_members m ON m."taskId" = l."fromRef"
+          WHERE l."toKind" = ${kind} AND l."toRef" = ${ref}
+            AND l.relation IN (${sqlList(relations)}))
+        AND NOT (${hiddenRootSql(userId)})
+      ORDER BY s."lastActivityAt" DESC, s."rootId" LIMIT ${limit}`);
+    return rows.map((row) => row.rootId);
+  }
+
+  /** The newest tasks of the sessions, newest first. */
+  async listSessionTasks(rootIds: readonly string[], limit: number): Promise<SessionTaskRow[]> {
+    if (rootIds.length === 0) return [];
+    return this.db.query<SessionTaskRow>(sql`
+      SELECT t.id, m."rootId", t."parentTaskId", t."agentId", t.source, t."taskType", t.status,
+        t."statusKind", t.title, ${promptStart} AS task,
+        CASE WHEN t."requestedByUserIdInherited" = ${false} THEN t."requestedByUserId" END AS "askedBy",
+        substr(t."failureReason", 1, ${SESSION_TEXT_CHARS}) AS "failureReason",
+        t."createdAt", t."finishedAt"
+      FROM session_members m JOIN agent_tasks t ON t.id = m."taskId"
+      WHERE m."rootId" IN (${sqlList(rootIds)})
+      ORDER BY t."createdAt" DESC, t.id DESC LIMIT ${limit}`);
+  }
+
+  /**
+   * When the tasks failed, and when they started again after that, newest first. A task that
+   * starts again keeps no end of its own. No filter on `eventType`: with one, SQLite can read all
+   * status changes of all tasks through its index.
+   */
+  async listTaskRestarts(taskIds: readonly string[], limit: number): Promise<TaskRestartRow[]> {
+    if (taskIds.length === 0) return [];
+    return this.db.query<TaskRestartRow>(sql`
+      SELECT id, "taskId", "agentId", "newValue", metadata, "createdAt" FROM agent_log
+      WHERE "taskId" IN (${sqlList(taskIds)}) AND ("newValue" = 'failed'
+        OR ("oldValue" = 'failed' AND "newValue" IN ('pending', 'unassigned')))
+      ORDER BY "createdAt" DESC, id DESC LIMIT ${limit}`);
+  }
+
+  /** The newest questions that tasks of the sessions asked, in any state, newest first. */
+  async listSessionApprovals(
+    rootIds: readonly string[],
+    limit: number,
+  ): Promise<SessionApprovalRow[]> {
+    if (rootIds.length === 0) return [];
+    return this.db.query<SessionApprovalRow>(sql`
+      SELECT a.id, a.title, a.status, a."sourceTaskId", a."createdByAgentId", a.approvals,
+        a."resolvedBy", a."createdAt", a."resolvedAt"
+      FROM session_members m JOIN approval_requests a ON a."sourceTaskId" = m."taskId"
+      WHERE m."rootId" IN (${sqlList(rootIds)})
+      ORDER BY a."createdAt" DESC, a.id DESC LIMIT ${limit}`);
+  }
+
+  /** The newest links from the sessions to things of these kinds, newest first. */
+  async listSessionLinks(
+    rootIds: readonly string[],
+    kinds: readonly string[],
+    limit: number,
+  ): Promise<SessionLinkRow[]> {
+    if (rootIds.length === 0) return [];
+    return this.db.query<SessionLinkRow>(sql`
+      SELECT l."fromRef" AS "taskId", l.relation, l."toKind" AS kind, l."toRef" AS ref,
+        l."toUrl" AS url, l."createdAt" AS "linkedAt"
+      FROM ${linksOfSessions(rootIds)} AND l."toKind" IN (${sqlList(kinds)})
+      ORDER BY l."createdAt" DESC, l.id DESC LIMIT ${limit}`);
+  }
+
+  /** The newest events of all the objects together, newest first. */
+  async listNewestEventsOf(
+    objects: readonly InboxObject[],
+    limit: number,
+  ): Promise<ObjectEventRow[]> {
+    if (objects.length === 0) return [];
+    // One index range per object: a file that changes each minute has thousands of events.
+    const ranges = objects.map(
+      ({ kind, ref }) => sql`
+        SELECT * FROM (
+          SELECT id, kind, ref, verb, actor, "occurredAt", source, data, "dedupKey", "createdAt"
+          FROM object_events WHERE kind = ${kind} AND ref = ${ref}
+          ORDER BY "occurredAt" DESC, "createdAt" DESC, id DESC LIMIT ${limit}) newest`,
+    );
+    return this.db.query<ObjectEventRow>(sql`
+      SELECT * FROM (${sqlJoin(ranges, sql` UNION ALL `)}) found
+      ORDER BY "occurredAt" DESC, "createdAt" DESC, id DESC LIMIT ${limit}`);
+  }
+
+  async listPersonNames(userIds: readonly string[]): Promise<{ id: string; name: string }[]> {
+    if (userIds.length === 0) return [];
+    return this.db.query<{ id: string; name: string }>(
+      sql`SELECT id, name FROM users WHERE id IN (${sqlList(userIds)})`,
+    );
+  }
+
+  /** The people behind the names that a provider uses. */
+  async listPeopleByLogin(
+    kind: string,
+    logins: readonly string[],
+  ): Promise<{ login: string; userId: string; name: string }[]> {
+    if (logins.length === 0) return [];
+    return this.db.query<{ login: string; userId: string; name: string }>(sql`
+      SELECT x."externalId" AS login, u.id AS "userId", u.name
+      FROM user_external_ids x JOIN users u ON u.id = x."userId"
+      WHERE x.kind = ${kind} AND x."externalId" IN (${sqlList(logins)})`);
   }
 }

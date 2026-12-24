@@ -1063,6 +1063,10 @@
       "description": "GET /api/inbox puts the sessions on one PR, or on a page that at most 8 sessions changed, into one item with its provider, title and state; to attach the same file or a second PR joins nothing; private sessions of others change neither an item nor a count; Later, Done and a question act on the whole item; failed checks are a problem until they pass; a merged or closed PR moves finished work to Closed for 14 days, a reopened PR or \"back\" returns it, and a failed session stays a problem",
       "scenarios": ["inbox-threads"]
     },
+    "inbox-timeline": {
+      "description": "GET /api/inbox/items/{kind}/{id} gives one item with its story in time order: a session starts, a person writes, tasks fail, start again and finish, questions are asked and answered, and what a code host or agent-fs told about its things; a redelivery, or a close that the webhook and the poll both saw, is one event; the newest 100 events, with eventsTruncated; private sessions, memories and apps that the role may not open are in no part of the answer; an item of somebody else is 404",
+      "scenarios": ["inbox-timeline"]
+    },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]

@@ -1,11 +1,18 @@
 /** Reads what the sessions of an inbox are about: the PR, the issue, the page and so on. */
-import { isVcsObject, mainObjectOf, objectKey, THREAD_LIMIT } from "../../inbox/threads";
+import {
+  isVcsObject,
+  mainObjectOf,
+  objectKey,
+  type SessionObject,
+  THREAD_LIMIT,
+} from "../../inbox/threads";
 import { type ObjectKind, RELATION_NAMES, RELATIONS } from "../../links/refs";
 import { isRbacEnabled } from "../../rbac";
 import { getUserGrant } from "../rbac-roles";
 import { getStorage } from "../storage";
 
-const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
+/** The relations that say what a session worked on. */
+export const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
 const STATE_VERBS = ["opened", "ready", "reopened", "closed", "merged"];
 const CHECK_VERBS = ["checks-passed", "checks-failed"];
 /** The kinds with a name that the session groups can look up too. */
@@ -52,7 +59,15 @@ export async function mainObjectsOf(
     return main ? [{ ...main, rootId }] : [];
   });
 
-  const things = unique(mains);
+  const things = await describeThings(unique(mains));
+  return new Map(
+    mains.map(({ rootId, url, ...main }) => [rootId, { ...things.get(objectKey(main))!, url }]),
+  );
+}
+
+/** The things with their title and state, by `objectKey`. */
+export async function describeThings(things: SessionObject[]): Promise<Map<string, MainObject>> {
+  const { inbox } = getStorage().repos;
   const tracked = things.filter(isVcsObject);
   const [states, checks, names] = await Promise.all([
     inbox.listNewestEvents(tracked, STATE_VERBS),
@@ -62,12 +77,12 @@ export async function mainObjectsOf(
   const stateOf = new Map(states.map((event) => [objectKey(event), event]));
   const checksOf = new Map(checks.map((event) => [objectKey(event), event]));
   return new Map(
-    mains.map(({ rootId, kind, ref, url }) => {
+    things.map(({ kind, ref, url }) => {
       const key = objectKey({ kind, ref });
       const state = stateOf.get(key);
       const check = checksOf.get(key);
       return [
-        rootId,
+        key,
         {
           kind,
           ref,
@@ -92,11 +107,11 @@ function titleOf(data: string | null | undefined): string | undefined {
   return data ? (JSON.parse(data) as { title?: string }).title : undefined;
 }
 
-const isOfApp = ({ kind }: { kind: string }) =>
+export const isOfApp = ({ kind }: { kind: string }) =>
   kind === "app" || kind === "app-row" || kind === "app-query";
 
 /** The rule of `GET /api/apps/{id}` for a person. */
-async function canOpenApps(userId: string): Promise<boolean> {
+export async function canOpenApps(userId: string): Promise<boolean> {
   if (!isRbacEnabled()) return true;
   const { grantsAll, verbs } = await getUserGrant(userId);
   return grantsAll || verbs.has("app.use") || verbs.has("app.read");
