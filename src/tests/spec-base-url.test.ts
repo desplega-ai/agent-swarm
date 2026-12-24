@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { getDbClient } from "../be/db";
 import { runMigrations } from "../be/migrations/runner";
 import {
@@ -11,7 +11,6 @@ import {
 } from "../be/script-connections";
 
 const createdConnectionIds: string[] = [];
-const MIGRATION_DB_PATH = "./test-base-url-provenance-migration.sqlite";
 
 function openapiSpec(server?: string) {
   return JSON.stringify({
@@ -29,22 +28,11 @@ function openapiSpec(server?: string) {
   });
 }
 
-function removeDbFiles(path: string) {
-  for (const suffix of ["", "-wal", "-shm"]) {
-    try {
-      unlinkSync(path + suffix);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-  }
-}
-
 afterEach(async () => {
   setOpenapiSpecFetchForTesting(null);
   for (const id of createdConnectionIds.splice(0)) {
     await getDbClient().run("DELETE FROM script_connections WHERE id = ?", [id]);
   }
-  removeDbFiles(MIGRATION_DB_PATH);
 });
 
 describe("extractSpecBaseUrl", () => {
@@ -213,10 +201,10 @@ describe("OpenAPI base URL provenance", () => {
 });
 
 describe("migration 117 consolidated connections-redesign schema", () => {
-  // This fixture applies the complete migration history, which can exceed ten seconds in parallel CI.
   test("gives existing script connection rows the user source default", () => {
-    removeDbFiles(MIGRATION_DB_PATH);
-    const database = new Database(MIGRATION_DB_PATH, { create: true });
+    // In memory: on a file, replaying the whole migration history waits on one
+    // fsync per step, which timed out on a slow CI disk.
+    const database = new Database(":memory:");
     try {
       database.run(`
         CREATE TABLE _migrations (
@@ -284,5 +272,5 @@ describe("migration 117 consolidated connections-redesign schema", () => {
     } finally {
       database.close();
     }
-  }, 30_000);
+  });
 });
