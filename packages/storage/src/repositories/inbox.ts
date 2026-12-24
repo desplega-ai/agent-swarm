@@ -21,6 +21,31 @@ export type NewestEventRow = InboxObject & {
   data: string | null;
 };
 
+export type PersonEventRow = NewestEventRow & {
+  actor: string;
+  /** When the swarm stored it. A provider can send an event again hours later. */
+  createdAt: string;
+};
+
+/** Whose events count, and since when. */
+export type PersonEventFilter = {
+  since: string;
+  /** The person who looks: what they did themselves does not count. */
+  userId: string;
+  /** Names at the provider that do not count, in lower case. */
+  exceptActors: readonly string[];
+};
+
+/** A workflow whose newest run with a result failed. */
+export type FailedWorkflowRow = {
+  id: string;
+  name: string;
+  runId: string;
+  /** The start of the error. */
+  error: string | null;
+  failedAt: string;
+};
+
 /** A task of a session, as far as the timeline tells it. */
 export type SessionTaskRow = {
   id: string;
@@ -115,6 +140,12 @@ function afterBlock(text: SqlQuery, { open, close }: { open: string; close: stri
           THEN ltrim(substr(${text}, ${end} + ${close.length}), ${"\n "}) ELSE ${text} END`;
 }
 
+/** Who commented on a file: the swarm stores it for a person only. See `recordFileWebhook`. */
+const personOf = (data: SqlQuery) =>
+  dialectFragment((dialect) =>
+    dialect.name === "postgres" ? sql`(${data}::jsonb ->> 'person')` : sql`(${data} ->> 'person')`,
+  );
+
 /** What the inbox reads about the things its sessions worked on. */
 export class InboxRepository {
   constructor(private readonly db: SqlExecutor) {}
@@ -188,6 +219,56 @@ export class InboxRepository {
       ),
     );
     return rows.flat();
+  }
+
+  /**
+   * The newest event with one of the `verbs` of each object that another person caused. The
+   * filter is in the query: a comment of a bot must not hide the one of a person before it.
+   */
+  async listNewestPersonEvents(
+    objects: readonly InboxObject[],
+    verbs: readonly string[],
+    { since, userId, exceptActors }: PersonEventFilter,
+  ): Promise<PersonEventRow[]> {
+    const isExcepted = exceptActors.length
+      ? sql`lower(n.actor) IN (${sqlList(exceptActors)})`
+      : sql`1 = 0`;
+    const rows = await Promise.all(
+      batches(objects).map((some) =>
+        // A review with a text is two events of one time. By name, its result comes first.
+        this.db.query<PersonEventRow>(sql`
+          WITH ${asked(some)}
+          SELECT e.kind, e.ref, e.verb, e.actor, e."occurredAt", e."createdAt", e.data FROM asked
+          JOIN object_events e ON e.id = (
+            SELECT n.id FROM object_events n
+            WHERE n.kind = asked.kind AND n.ref = asked.ref AND n."occurredAt" >= ${since}
+              AND n.verb IN (${sqlList(verbs)}) AND n.actor IS NOT NULL
+              AND lower(n.actor) NOT LIKE '%[bot]' AND NOT (${isExcepted})
+              AND (n.kind <> 'file' OR ${personOf(sql`n.data`)} <> ${userId})
+            ORDER BY n."occurredAt" DESC, n.verb, n."createdAt" DESC, n.id DESC LIMIT 1)`),
+      ),
+    );
+    return rows.flat();
+  }
+
+  /**
+   * The workflows whose newest run with a result failed after `since`, newest first. A run that
+   * was skipped or cancelled has no result. It starts at the failures, which are few.
+   */
+  listFailedWorkflows(since: string, limit: number): Promise<FailedWorkflowRow[]> {
+    return this.db.query<FailedWorkflowRow>(sql`
+      SELECT w.id, w.name, failed.id AS "runId", failed."finishedAt" AS "failedAt",
+        substr(failed.error, 1, ${SESSION_TEXT_CHARS}) AS error
+      FROM (
+        SELECT r.id, r."workflowId", r.error, r."startedAt", r."finishedAt", ROW_NUMBER() OVER (
+          PARTITION BY r."workflowId" ORDER BY r."startedAt" DESC, r.id DESC) AS place
+        FROM workflow_runs r WHERE r.status = 'failed' AND r."finishedAt" >= ${since}
+      ) failed
+      JOIN workflows w ON w.id = failed."workflowId"
+      WHERE failed.place = 1 AND NOT EXISTS (
+        SELECT 1 FROM workflow_runs n WHERE n."workflowId" = failed."workflowId"
+          AND n.status = 'completed' AND n."startedAt" > failed."startedAt")
+      ORDER BY failed."finishedAt" DESC, failed.id LIMIT ${limit}`);
   }
 
   /** The sessions that link to the object and that `userId` can read, the last active one first. */
