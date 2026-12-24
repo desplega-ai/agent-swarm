@@ -40,6 +40,7 @@ import "./checklist";
 import "./fs";
 import "./github-token";
 import "./heartbeat";
+import "./inbox";
 import "./inbox-state";
 import "./integrations";
 import "./kv";

@@ -1043,6 +1043,10 @@
       "description": "Links record which task made, changed, works on, attached, cites or mentions a PR, issue, file, page, app, app row, metric, script, workflow, dashboard page or web address, with one ref however the object was named; an import of rows links the app; a caller that does not own the task links nothing, secrets in a URL are scrubbed, and a link that fails never fails the task or the tool call",
       "scenarios": ["inbox-links", "inbox-links-broken"]
     },
+    "inbox-read": {
+      "description": "GET /api/inbox gives a person the approvals they can answer, oldest first, then agents without credentials; an approval that names nobody goes to the people of its session, or to everybody when it has no owner; a vote removes it for the voter and an answer for everybody; a request without a person gets 400 and an agent 403",
+      "scenarios": ["inbox-read"]
+    },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]

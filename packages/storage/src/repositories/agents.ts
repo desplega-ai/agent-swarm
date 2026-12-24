@@ -63,6 +63,11 @@ export type AgentRow = {
   sourceAgentProfileRevision: number | null;
 };
 
+export type CredentialWaitRow = Pick<
+  AgentRow,
+  "id" | "name" | "credentialMissing" | "cred_status" | "lastUpdatedAt"
+>;
+
 export type NewAgent = {
   id: string;
   name: string;
@@ -443,6 +448,8 @@ export interface AgentsRepository {
   firstAgentCreatedAt(): Promise<string | null>;
   /** `id` and `name` of the agents among `ids`. Ordered by id. */
   listAgentNamesByIds(ids: readonly string[]): Promise<{ id: string; name: string }[]>;
+  /** Up to `limit` non-extension agents in `waiting_for_credentials`. Ordered by name, then id. */
+  listCredentialWaits(limit: number): Promise<CredentialWaitRow[]>;
   /** `isLead`, `provider`, `harness_provider` of the agents among `ids`. Ordered by id. */
   listSteeringFieldsByIds(
     ids: readonly string[],
@@ -1087,6 +1094,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return this.db.query<{ id: string; name: string }>(
       sql`SELECT id, name FROM agents WHERE id IN (${sqlList(ids)}) ORDER BY id`,
     );
+  }
+
+  listCredentialWaits(limit: number): Promise<CredentialWaitRow[]> {
+    return this.db.query<CredentialWaitRow>(sql`
+      SELECT id, name, "credentialMissing", cred_status, "lastUpdatedAt" FROM agents
+       WHERE status = 'waiting_for_credentials' AND ${this.notExtensionAgent()}
+       ORDER BY name, id LIMIT ${limit}`);
   }
 
   async listSteeringFieldsByIds(

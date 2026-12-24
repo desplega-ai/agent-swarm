@@ -396,6 +396,7 @@ export {
   isExtensionAgent,
   isPoolAffinityEnforcementEnabled,
   listAgentsWithCredStatusByProvider,
+  listCredentialWaits,
   MAX_EMPTY_POLLS,
   NOT_EXTENSION_AGENT_SQL,
   ReservedAgentRoleError,
