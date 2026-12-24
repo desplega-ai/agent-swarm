@@ -17,7 +17,7 @@ import { scrubSecrets } from "../../utils/secret-scrubber";
 import { getSwarmConfigs } from "../db";
 import { getStorage } from "../storage";
 import { githubCitationUrl } from "../task-citations";
-import { registrationCredential } from "../worker-credentials";
+import { mayUseVcsTokens } from "../worker-credentials";
 
 const MAX_TEXT_LINKS = 50;
 
@@ -96,16 +96,11 @@ export async function linkTaskVcs(
         toKind: to.kind,
         toRef: to.ref,
       }));
-    const isTrusted = inherited ? inherited.writer !== UNTRUSTED_VCS_RULE : await isTrustedCaller();
+    const isTrusted = inherited
+      ? inherited.writer !== UNTRUSTED_VCS_RULE
+      : await mayUseVcsTokens(getCurrentRequestAuth());
     return [{ ...link, writer: isTrusted ? VCS_RULE : UNTRUSTED_VCS_RULE }];
   });
-}
-
-/** The server itself, a person, the shared key or a worker: not a task token, and no script. */
-async function isTrustedCaller(): Promise<boolean> {
-  const auth = getCurrentRequestAuth();
-  if (auth?.kind !== "agent") return auth?.kind !== "guest";
-  return (await registrationCredential(auth)) !== null;
 }
 
 /** Not the task itself, and a record that exists: `/workflows/new` is a form. */

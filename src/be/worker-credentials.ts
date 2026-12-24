@@ -31,6 +31,16 @@ export async function registrationCredential(
   return (await isScriptRunToken(auth.tokenId)) ? null : "worker_token";
 }
 
+/**
+ * Whether the caller may use what the server reads with its own VCS tokens. An agent may only
+ * with a worker's credential: an ACP task token gets none of it, and a script that the token
+ * starts has a token of its own, so no script gets it either.
+ */
+export async function mayUseVcsTokens(auth: HttpRequestAuth | null): Promise<boolean> {
+  if (auth?.kind !== "agent") return auth?.kind !== "guest";
+  return (await registrationCredential(auth)) !== null;
+}
+
 export async function recordRegistrationCredential(
   agentId: string,
   credential: RegistrationCredential,
