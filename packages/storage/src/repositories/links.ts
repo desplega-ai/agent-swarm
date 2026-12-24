@@ -126,6 +126,24 @@ export class LinksRepository {
     return row !== null;
   }
 
+  /** Whether any link, in either direction, names the object. */
+  async isLinked(kind: string, ref: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT id FROM links WHERE "toKind" = ${kind} AND "toRef" = ${ref}
+      UNION ALL
+      SELECT id FROM links WHERE "fromKind" = ${kind} AND "fromRef" = ${ref}
+      LIMIT 1`);
+    return row !== null;
+  }
+
+  /** Whether a link stored at or after `since` points at an object whose ref starts with `prefix`. */
+  async hasLinksSince(kind: string, prefix: string, since: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT id FROM links WHERE "toKind" = ${kind} AND "createdAt" >= ${since}
+        AND substr("toRef", 1, ${prefix.length}) = ${prefix} LIMIT 1`);
+    return row !== null;
+  }
+
   /** Whether the swarm itself linked a task to the object. */
   async hasTaskLinkTo(kind: string, ref: string): Promise<boolean> {
     const row = await this.db.get(sql`

@@ -195,6 +195,13 @@ export const linksInProgress: Scenario = {
       });
       const sentId = asString(asRecord(byAgent.data.task).id, "sent task id");
       expect(links(sentId).join() === named, `links of a delegated task: ${links(sentId)}`);
+      const byAddress = await asked(`Read ${app}/pages/${pageId}`);
+      expect(
+        links(byAddress).join() === `mentions page ${pageId} rule:request`,
+        `links of a page by its address: ${links(byAddress)}`,
+      );
+      const system = await createAssignedTask(ctx, worker, text, { source: "system" });
+      expect(links(system).length === 0, `links of a system task: ${links(system)}`);
 
       // ── No nudge without a person, or when the first update has `about`. Another agent adds none. ──
       const own = await createAssignedTask(ctx, worker, `no person ${ctx.nonce}`);
