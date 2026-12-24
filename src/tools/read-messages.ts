@@ -32,6 +32,26 @@ function renderMessages(messages: ChannelMessage[]): string | undefined {
     .join("\n");
 }
 
+// A read mark covers everything through its timestamp. Only acknowledge a
+// contiguous prefix, keeping a group at the page boundary together if possible.
+function unreadPage(rows: ChannelMessage[], limit: number) {
+  if (rows.length <= limit) return { messages: rows, minLimit: 0 };
+  const boundary = rows[limit]!.createdAt;
+  let end = limit;
+  while (end > 0 && rows[end - 1]!.createdAt === boundary) end--;
+  if (end > 0) return { messages: rows.slice(0, end), minLimit: 0 };
+
+  // Even the first millisecond exceeds the limit. The storage guard leaves
+  // it unread, so tell the caller how to make progress without skipping rows.
+  let minLimit = limit + 1;
+  while (rows[minLimit]?.createdAt === boundary) minLimit++;
+  return { messages: rows.slice(0, limit), minLimit };
+}
+
+function readHint(minLimit: number): string {
+  return minLimit ? ` Messages share a timestamp. Use limit >= ${minLimit} to mark them read.` : "";
+}
+
 export const registerReadMessagesTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "read-messages",
@@ -84,39 +104,45 @@ export const registerReadMessagesTool = (server: McpServer) => {
           const allChannels = await getAllChannels();
           let allMessages: Awaited<ReturnType<typeof getUnreadMessages>> = [];
           let totalUnreadCount = 0;
+          let minLimit = 0;
 
           for (const ch of allChannels) {
             const unreadMessages = await getUnreadMessages(requestInfo.agentId, ch.id);
             totalUnreadCount += unreadMessages.length;
 
             // Add channel name to messages for context
-            const messagesWithChannel = unreadMessages.slice(-limit).map((msg) => ({
+            const page = unreadPage(unreadMessages, limit);
+            minLimit = Math.max(minLimit, page.minLimit);
+            const messagesWithChannel = page.messages.map((msg) => ({
               ...msg,
               agentName: msg.agentName ? `${msg.agentName} in #${ch.name}` : `#${ch.name}`,
             }));
             allMessages = allMessages.concat(messagesWithChannel);
 
             // Update read state if requested
-            const newest = unreadMessages.at(-1);
+            const newest = page.messages.at(-1);
             if (markAsRead && newest) {
               await updateReadState(requestInfo.agentId, newest.channelId, newest);
               await releaseMentionProcessing(requestInfo.agentId, [ch.id]); // Release processing claim
             }
           }
 
-          // Sort by createdAt and limit
+          // The limit applies per channel.
           allMessages.sort(
             (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
           );
 
-          return toolOk(`Found ${allMessages.length} unread message(s) across all channels.`, {
-            details: renderMessages(allMessages),
-            data: {
-              yourAgentId: requestInfo.agentId,
-              messages: allMessages,
-              totalUnreadCount,
+          return toolOk(
+            `Found ${allMessages.length} unread message(s) across all channels.${readHint(minLimit)}`,
+            {
+              details: renderMessages(allMessages),
+              data: {
+                yourAgentId: requestInfo.agentId,
+                messages: allMessages,
+                totalUnreadCount,
+              },
             },
-          });
+          );
         }
 
         // Find channel by name or ID
@@ -132,27 +158,24 @@ export const registerReadMessagesTool = (server: McpServer) => {
         }
 
         let messages: ChannelMessage[] = [];
+        let minLimit = 0;
 
         if (mentionsOnly) {
           // Get messages that mention this agent
-          messages = await getMentionsForAgent(requestInfo.agentId, {
+          const mentions = await getMentionsForAgent(requestInfo.agentId, {
             unreadOnly,
             channelId: targetChannel.id,
           });
+          messages = mentions.slice(0, limit);
         } else if (unreadOnly) {
-          // Get unread messages only
-          messages = await getUnreadMessages(requestInfo.agentId, targetChannel.id);
+          const unread = await getUnreadMessages(requestInfo.agentId, targetChannel.id);
+          ({ messages, minLimit } = unreadPage(unread, limit));
         } else {
           // Get regular messages with filters
           messages = await getChannelMessages(targetChannel.id, {
             limit,
             since,
           });
-        }
-
-        // Mentions arrive newest first, unread messages oldest first.
-        if ((unreadOnly || mentionsOnly) && messages.length > limit) {
-          messages = mentionsOnly ? messages.slice(0, limit) : messages.slice(-limit);
         }
 
         // Mentions are newest first. Both other reads are chronological.
@@ -166,7 +189,7 @@ export const registerReadMessagesTool = (server: McpServer) => {
         const allUnread = await getUnreadMessages(requestInfo.agentId, targetChannel.id);
 
         return toolOk(
-          `Found ${messages.length} message(s) in #${targetChannel.name}${unreadOnly ? " (unread)" : ""}${mentionsOnly ? " (mentions)" : ""}.`,
+          `Found ${messages.length} message(s) in #${targetChannel.name}${unreadOnly ? " (unread)" : ""}${mentionsOnly ? " (mentions)" : ""}.${readHint(minLimit)}`,
           {
             details: renderMessages(messages),
             data: {
