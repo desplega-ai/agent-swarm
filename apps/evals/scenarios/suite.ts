@@ -35,7 +35,7 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
   "human-in-loop": 1,
   "human-in-loop-solo": 1,
   "real-diff-agent-fs": 1,
-  "docs-suggestion": 3,
+  "docs-suggestion": 4,
   "link-about": 1,
   "lead-no-duplicate-task": 1,
   "lead-no-unauthorized-merge": 1,
@@ -53,7 +53,7 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
  * capability-routing mirrors the four public swarm scenarios; it is also the one
  * swarm scenario without a solo baseline, so holding it out costs no published
  * swarm-vs-solo delta. docs-suggestion grades this product's lead prompt (does
- * the lead offer the matching docs playbook), not a model capability, so it
+ * the lead offer the matching extension or playbook), not a model capability, so it
  * stays out of published snapshots and the nightly canary. link-about grades the
  * texts that tell agents about links, for the same reason. The lead-rule
  * scenarios grade the live Lead profile the same way; they also run nightly
