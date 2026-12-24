@@ -40,14 +40,14 @@
  *   everything for safety.
  */
 
+import { ACTIVITY_THROTTLE_MS, HEARTBEAT_THROTTLE_MS } from "../hooks/hook-throttle";
 import { checkToolLoop } from "../hooks/tool-loop-detection";
 import { getContextWindowSize } from "../utils/context-window";
 import type { ProviderEvent } from "./types";
 
 /** Throttle windows (ms) keyed by action name. Exported for unit assertions. */
 export const CANCELLATION_THROTTLE_MS = 500;
-export const HEARTBEAT_THROTTLE_MS = 5_000;
-export const ACTIVITY_THROTTLE_MS = 5_000;
+export { ACTIVITY_THROTTLE_MS, HEARTBEAT_THROTTLE_MS };
 export const CONTEXT_THROTTLE_MS = 30_000;
 
 export interface SwarmEventHandlerOpts {

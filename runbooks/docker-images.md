@@ -172,7 +172,11 @@ The nginx base in `Dockerfile.ui` uses a digest that Dependabot updates.
 
 ### 4c. The worker binary is bytecode-compiled; the API binary is not
 
-`Dockerfile.worker` builds `agent-swarm` with `bun build --compile --bytecode --format=esm` (Bun 1.4 lifted the CJS-only restriction for bytecode). Measured on Bun 1.4.0: `agent-swarm help` 388 ms -> 81 ms, binary 103 MB -> ~245 MB, build 0.3 s -> 0.9 s. The worker binary runs on every container start and on every hook invocation (`src/hooks/hook.ts` goes through the same binary), so the startup win repeats per session; +140 MB on a 2.1-4.3 GB image is 3-7 %. The API binary (`Dockerfile`) stays plain: ~300 ms saved once per boot is not worth +75 MB on a 380 MB image. If you flip that decision, update this section and the size baseline above.
+`Dockerfile.worker` builds `agent-swarm` with `bun build --compile --bytecode --format=esm` (Bun 1.4 lifted the CJS-only restriction for bytecode). Measured on Bun 1.4.0: `agent-swarm help` 388 ms -> 81 ms, binary 103 MB -> ~245 MB, build 0.3 s -> 0.9 s. The worker binary runs on every container start and on most hook events, so the startup win repeats per session; +140 MB on a 2.1-4.3 GB image is 3-7 %. The API binary (`Dockerfile`) stays plain: ~300 ms saved once per boot is not worth +75 MB on a 380 MB image. If you flip that decision, update this section and the size baseline above.
+
+### 4d. Claude's tool hooks do not run the binary
+
+`PreToolUse` and `PostToolUse` fire on every Claude tool call, and loading the binary was most of their start-up. `Dockerfile.worker` builds `src/hooks/hook.ts` a second time, as a split bundle in `/usr/local/lib/agent-swarm/claude-tool-hook`, and registers those two events to run it with `bun --no-env-file --no-install --config=/dev/null`. Keep the three flags: without them a `.env` or `bunfig.toml` in the checked-out repo reaches the hook. A module that only one event needs goes behind `await import(...)`; `src/tests/hook-import-graph.test.ts` fails when the entry chunk grows. The other hook events and `codex-hook` still run `agent-swarm`.
 
 ### 5. Cleanup goes in the SAME `RUN` as the install
 

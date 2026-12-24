@@ -80,6 +80,9 @@ COPY tsconfig.json ./
 # --compile-autoload-package-json lets modules loaded from disk at runtime
 # (the global `@opencode/sdk`) resolve their own node_modules imports.
 RUN bun build ./src/cli.tsx ./src/providers/pi-binary-root/src/extensions/codemode/worker.ts --root ./src/providers/pi-binary-root --compile --bytecode --format=esm --compile-autoload-package-json --compile-exec-argv='--expose-gc' --outfile ./agent-swarm
+# PreToolUse and PostToolUse run on every Claude tool call, and loading the full binary is most of
+# their start-up. Those two run this split bundle instead: an event loads only the chunks it needs.
+RUN bun build ./src/hooks/hook.ts --target=bun --splitting --outdir ./claude-tool-hook
 
 # ─── Stage: worker-base — minimal system + all harness CLIs ──────────────────
 FROM ubuntu:24.04 AS worker-base
@@ -284,6 +287,8 @@ RUN mkdir -p /home/worker/.wts \
     && echo '{"defaults":{"autoTmux":false,"autoClaude":false}}' > /home/worker/.wts/config.json
 
 # Setup .claude directory and settings
+# The PreToolUse/PostToolUse hook command ignores the checked-out repo's .env and bunfig.toml
+# (--no-env-file, --config): a repo file must not be able to reconfigure or skip the guards.
 RUN mkdir -p /home/worker/.claude/commands /home/worker/.claude/agents \
     && echo '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true}' > /home/worker/.claude.json \
     && echo '{ \
@@ -302,8 +307,8 @@ RUN mkdir -p /home/worker/.claude/commands /home/worker/.claude/agents \
   "hooks": { \
     "SessionStart": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
     "UserPromptSubmit": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
-    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/bun --no-env-file --no-install --config=/dev/null /usr/local/lib/agent-swarm/claude-tool-hook/hook.js"}]}], \
+    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/bun --no-env-file --no-install --config=/dev/null /usr/local/lib/agent-swarm/claude-tool-hook/hook.js"}]}], \
     "PreCompact": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
     "Stop": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}] \
   } \
@@ -502,6 +507,7 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+COPY --from=builder /build/claude-tool-hook /usr/local/lib/agent-swarm/claude-tool-hook
 # The binary embeds the Space Mono font for chat card images; its OFL asks that
 # the copyright and license ship with it.
 COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
@@ -1006,6 +1012,7 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+COPY --from=builder /build/claude-tool-hook /usr/local/lib/agent-swarm/claude-tool-hook
 # The binary embeds the Space Mono font for chat card images; its OFL asks that
 # the copyright and license ship with it.
 COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
