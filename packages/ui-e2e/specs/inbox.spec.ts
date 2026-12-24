@@ -248,6 +248,39 @@ test("the inbox says it when the swarm does not answer, and when somebody was fi
   await expect(page.getByText("Not live: the swarm does not answer.")).toHaveCount(0);
 });
 
+test("the keyboard reaches a control under the fold of a tall item, and it stays in view", async ({
+  page,
+  api,
+}) => {
+  await setFlag(api, "true");
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const reason = Array.from({ length: 30 }, (_, i) => `Reason ${i + 1}.`).join("\n\n");
+  await askApproval(api, "Merge the long one", {
+    questions: [
+      { id: "go", type: "approval", label: "Merge now?", description: reason, required: true },
+    ],
+  });
+  await page.goto("/inbox");
+  const item = card(page, "Merge the long one");
+  const approve = item.getByRole("radio", { name: "Approve" });
+  await expect(item).toBeFocused();
+  await expect(approve).not.toBeInViewport();
+  // The time of the item and the marks of the form come first.
+  for (let stop = 0; stop < 6; stop += 1) {
+    await page.keyboard.press("Tab");
+    if (await approve.evaluate((radio) => radio === document.activeElement)) break;
+  }
+  await expect(approve).toBeFocused();
+  // Longer than the move back to the top of the item.
+  await page.waitForTimeout(600);
+  await expect(approve).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Space");
+  await expect(approve).toBeChecked();
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(600);
+  await expect(item.locator(":focus")).toBeInViewport({ ratio: 1 });
+});
+
 test("on a phone, the queue opens from below and each control is 44 px high", async ({
   page,
   api,

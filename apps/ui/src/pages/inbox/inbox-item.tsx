@@ -112,9 +112,11 @@ function ApprovalAnswer({
   onAnswered: (request: ApprovalRequest) => void;
 }) {
   const { data: request, isError } = useSessionApprovalRequest(id);
-  const asOperator = useWhoami(true).data?.kind === "operator";
+  const whoami = useWhoami(true);
   const answer = useApprovalAnswer(id);
-  if (!request && !isError) {
+  const { users, policy } = request?.approvers ?? {};
+  const eachMustAnswer = policy === "all" && !!users?.length;
+  if (request ? eachMustAnswer && whoami.isPending : !isError) {
     return (
       <div aria-hidden className="flex flex-col gap-3 p-5">
         <Skeleton className="h-5 w-48" />
@@ -124,8 +126,7 @@ function ApprovalAnswer({
     );
   }
   // The shared key answers as "operator". That never counts when each listed person must answer.
-  const { users, policy } = request?.approvers ?? {};
-  const uncounted = asOperator && policy === "all" && !!users?.length;
+  const uncounted = eachMustAnswer && whoami.data?.kind === "operator";
   if (!request || uncounted || !hasInlineForm(request)) {
     return <Footer to={`/approval-requests/${id}`}>Open the request</Footer>;
   }

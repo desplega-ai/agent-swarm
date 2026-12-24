@@ -50,14 +50,20 @@ export function CenterStage({
     const box = item.getBoundingClientRect();
     const all = content.getBoundingClientRect();
     const above = box.top - all.top;
-    const center = box.height <= room - EDGE * 2 ? (room - box.height) / 2 : EDGE;
+    const fits = box.height <= room - EDGE * 2;
+    const center = fits ? (room - box.height) / 2 : EDGE;
     // Room to bring the item to its place, also when little stands around it.
     const before = Math.max(EDGE, center - above);
     const after = Math.max(EDGE, room - center - (all.bottom - box.top));
     top.current.style.height = `${before}px`;
     bottom.current.style.height = `${after}px`;
+    // The part of the item that must stay in view: a field in use, or any control of a tall item.
+    const focus = document.activeElement;
+    const inside = focus instanceof HTMLElement && focus !== item && item.contains(focus);
+    const typing = inside && focus.matches('input, textarea, [contenteditable="true"]');
     return {
       y: center,
+      focus: inside && (typing || !fits) ? focus : null,
       now: box.top - view.getBoundingClientRect().top,
       scrollFor: (to: number) => before + above - to,
     };
@@ -94,14 +100,9 @@ export function CenterStage({
       if (frame.current !== null) return;
       const at = measure();
       if (!at) return;
-      const typing = document.activeElement;
-      if (
-        typing instanceof HTMLElement &&
-        target.current?.contains(typing) &&
-        typing.matches('input, textarea, [contenteditable="true"]')
-      ) {
-        // Do not move the page under someone who types. Only keep the whole field in view.
-        const box = typing.getBoundingClientRect();
+      if (at.focus) {
+        // Do not move the page under someone who answers. Only keep the whole control in view.
+        const box = at.focus.getBoundingClientRect();
         const under = box.bottom - (view.getBoundingClientRect().bottom - EDGE);
         if (under > 0) view.scrollTop += under;
         return;
@@ -113,7 +114,10 @@ export function CenterStage({
     for (const element of [view, body.current, target.current])
       if (element) observer.observe(element);
     // A field can grow while someone types in it: take the center back after.
-    const left = () => requestAnimationFrame(() => held.current && glide());
+    const left = () =>
+      requestAnimationFrame(() => {
+        if (held.current && !measure()?.focus) glide();
+      });
     view.addEventListener("focusout", left);
     return () => {
       stop();
