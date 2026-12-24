@@ -96,5 +96,5 @@ async function inboxViewer(
   // The shared key answers approvals as "operator", whichever person is picked.
   const { userId } = actor;
   const voteKeys = authUserId(getRequestAuth(req)) ? [userId] : [userId, "operator"];
-  return { userId, voteKeys, changesOwnerless: await mayChangeOwnerless(req) };
+  return { userId, principal, voteKeys, changesOwnerless: await mayChangeOwnerless(req) };
 }

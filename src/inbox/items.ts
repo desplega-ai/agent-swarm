@@ -13,6 +13,7 @@ import {
   type SessionPageRow,
 } from "../be/db/session-tree";
 import { rowToAgentTaskSummary } from "../be/db/tasks/read";
+import { getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getUserSections } from "../be/rbac-roles";
 import {
   getSessionRoots,
@@ -30,8 +31,10 @@ import { userApprovalResponder } from "../http/person-responder";
 import { OBJECT_KINDS } from "../links/refs";
 import { isRbacEnabled } from "../rbac";
 import type { DashboardSectionId } from "../rbac/sections";
+import type { RbacPrincipal } from "../rbac/types";
 import { type InboxItemState, InboxItemTypeSchema } from "../types";
 import { z } from "../utils/zod-openapi";
+import { ontologyRunReadError } from "../workflows/ontology-access";
 import { groupByMain, objectKey, sourceOfObject } from "./threads";
 
 /** The most rows one read of the inbox loads per kind of need. */
@@ -154,6 +157,8 @@ type Marks = ReadonlyMap<string, InboxItemState>;
 
 export type InboxViewer = {
   userId: string;
+  /** Who the request is for the access checks of workflow runs: the person, or the shared key. */
+  principal: RbacPrincipal;
   /** The names under which approvals store an answer of this request. */
   voteKeys: readonly string[];
   /** Whether the request may start a task again in a session that nobody owns. */
@@ -191,7 +196,7 @@ async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   const [approvals, credentials, workflows, mine, failed, snoozed, done] = await Promise.all([
     shows("approvals") ? approvalAsks(viewer, shows("sessions")) : NO_ASKS,
     shows("agents") ? credentialAsks() : NO_ASKS,
-    shows("workflows") ? workflowAsks(userId) : NO_ASKS,
+    shows("workflows") ? workflowAsks(viewer) : NO_ASKS,
     sessions({ tree: true, mine: true, triage: "open" }),
     sessions({ status: "failed", triage: "open" }),
     sessions({ triage: "later" }),
@@ -665,7 +670,7 @@ async function credentialAsks(): Promise<Asks> {
 }
 
 /** Workflows that fail, without the runs that this person marked Done. The next failure is new. */
-async function workflowAsks(userId: string): Promise<Asks> {
+async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
   const { inbox } = getStorage().repos;
   const rows = await inbox.listFailedWorkflows(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1);
   if (rows.length === 0) return NO_ASKS;
@@ -675,10 +680,9 @@ async function workflowAsks(userId: string): Promise<Asks> {
     itemIds: rows.map((row) => row.runId),
   });
   const putAway = new Set(marks.filter(isPutAway).map((mark) => mark.itemId));
-  const asks = rows
-    .slice(0, FAILED_RUN_LIMIT)
-    .filter((row) => !putAway.has(row.runId))
-    .map(({ id, name, runId, error, failedAt }) => {
+  const open = rows.slice(0, FAILED_RUN_LIMIT).filter((row) => !putAway.has(row.runId));
+  const asks = await Promise.all(
+    open.map(async ({ id, name, runId, error, failedAt }) => {
       const item: InboxItem = {
         ...BASE_ITEM,
         lane: "problem",
@@ -686,12 +690,19 @@ async function workflowAsks(userId: string): Promise<Asks> {
         seeds: [`workflow:${id}`],
         source: "workflow",
         title: `${name} failed`,
-        why: error?.split("\n")[0] ?? null,
+        why: error && (await readsRun(principal, runId)) ? error.split("\n")[0]! : null,
         agent: null,
         at: failedAt,
         marks: [{ itemType: "workflow_run", itemId: runId }],
       };
       return { id: item.id, item };
-    });
+    }),
+  );
   return { asks, truncated: rows.length > FAILED_RUN_LIMIT };
+}
+
+/** An error can repeat the row or task that started the run, so it has the access rule of the run. */
+async function readsRun(principal: RbacPrincipal, runId: string) {
+  const run = await getWorkflowRunSummary(runId);
+  return !!run && !(await ontologyRunReadError(principal, run));
 }
