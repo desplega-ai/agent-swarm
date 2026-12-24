@@ -253,7 +253,8 @@ export class InboxRepository {
 
   /**
    * The workflows whose newest run with a result failed after `since`, newest first. A run that
-   * was skipped or cancelled has no result. It starts at the failures, which are few.
+   * was skipped or cancelled has no result. It starts at the failures, which are few. The list of
+   * statuses is the condition of the partial index: without it SQLite reads every failure ever.
    */
   listFailedWorkflows(since: string, limit: number): Promise<FailedWorkflowRow[]> {
     return this.db.query<FailedWorkflowRow>(sql`
@@ -263,6 +264,7 @@ export class InboxRepository {
         SELECT r.id, r."workflowId", r.error, r."startedAt", r."finishedAt", ROW_NUMBER() OVER (
           PARTITION BY r."workflowId" ORDER BY r."startedAt" DESC, r.id DESC) AS place
         FROM workflow_runs r WHERE r.status = 'failed' AND r."finishedAt" >= ${since}
+          AND r.status IN ('completed', 'failed', 'skipped', 'cancelled')
       ) failed
       JOIN workflows w ON w.id = failed."workflowId"
       WHERE failed.place = 1 AND NOT EXISTS (
