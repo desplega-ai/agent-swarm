@@ -13,6 +13,7 @@ import type { ConfigRepository } from "./repositories/config";
 import type { EventsRepository } from "./repositories/events";
 import type { ExtensionsRepository } from "./repositories/extensions";
 import type { ImprovementsRepository } from "./repositories/improvements";
+import type { InboxRepository } from "./repositories/inbox";
 import type { KvRepository } from "./repositories/kv";
 import type { LinksRepository } from "./repositories/links";
 import type { MaintenanceRepository } from "./repositories/maintenance";
@@ -73,6 +74,7 @@ export type Repositories = {
   agentProfiles: AgentProfilesRepository;
   links: LinksRepository;
   objectEvents: ObjectEventsRepository;
+  inbox: InboxRepository;
 };
 
 /**

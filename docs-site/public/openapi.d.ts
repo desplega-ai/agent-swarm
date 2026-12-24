@@ -11630,7 +11630,7 @@ export interface paths {
         };
         /**
          * List what waits for one person
-         * @description The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then failed and finished sessions (newest first). `working` holds the sessions that still run, and `later` what the person snoozed. An approval and its session are one item. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
+         * @description The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems and finished work (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
          */
         get: {
             parameters: {
@@ -37046,7 +37046,7 @@ export interface components {
              * @enum {string|null}
              */
             lane: "blocking" | "problem" | "review" | "outside" | null;
-            /** @description Where the need comes from: "slack", "schedule", "workflow", "swarm" and others */
+            /** @description The provider of the main thing, for example "github", "file" or "page". Without one, where the work started: "slack", "schedule", "workflow", "swarm" and others. */
             source: string;
             /** @description The question. For a session without a title: the start of its first prompt. */
             title: string;
@@ -37056,7 +37056,7 @@ export interface components {
                 id: string;
                 name: string;
             } | null;
-            /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. */
+            /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. */
             at: string;
             main: components["schemas"]["InboxThing"];
             approval: {
@@ -37076,13 +37076,19 @@ export interface components {
             /** @enum {string|null} */
             closedReason: "merged" | "closed" | null;
         };
+        /** @description What the sessions of this item are about. Sessions with the same main thing are one item. */
         InboxThing: {
             /** @enum {string} */
             kind: "agent" | "app" | "app-query" | "app-row" | "approval" | "file" | "issue" | "memory" | "metric" | "page" | "pull-request" | "repo" | "schedule" | "script" | "script-run" | "skill" | "task" | "ui-page" | "url" | "user" | "workflow" | "workflow-run";
             ref: string;
             title: string | null;
+            /** @description Only for things outside the swarm */
             url: string | null;
-            state: string | null;
+            /**
+             * @description Of a pull request or an issue, when the swarm knows it
+             * @enum {string|null}
+             */
+            state: "open" | "merged" | "closed" | null;
         } | null;
         InboxItemState: {
             id: string;

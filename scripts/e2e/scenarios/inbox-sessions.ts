@@ -293,7 +293,7 @@ export const inboxSessions: Scenario = {
       expectStatus(cleared, [200], "Done for the whole list in Sessions");
       await expectShelf(userA, "queue", ["failed of A"], "only the open question waits");
       const count = asRecord((await read(userA)).counts);
-      expect(Number(count.closed) === 0, "nothing goes to Closed yet");
+      expect(Number(count.closed) === 0, "a session without a pull request is on Closed");
     } finally {
       for (const id of approvals) {
         await ctx.api("POST", `/api/approval-requests/${id}/cancel`, { body: {} });

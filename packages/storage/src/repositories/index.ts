@@ -7,6 +7,7 @@ export * from "./config";
 export * from "./events";
 export * from "./extensions";
 export * from "./improvements";
+export * from "./inbox";
 export * from "./kv";
 export * from "./links";
 export * from "./maintenance";

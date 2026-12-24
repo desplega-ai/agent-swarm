@@ -1,0 +1,126 @@
+/** Reads what the sessions of an inbox are about: the PR, the issue, the page and so on. */
+import { isVcsObject, mainObjectOf, objectKey, THREAD_LIMIT } from "../../inbox/threads";
+import { type ObjectKind, RELATION_NAMES, RELATIONS } from "../../links/refs";
+import { isRbacEnabled } from "../../rbac";
+import { getUserGrant } from "../rbac-roles";
+import { getStorage } from "../storage";
+
+const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
+const STATE_VERBS = ["opened", "ready", "reopened", "closed", "merged"];
+const CHECK_VERBS = ["checks-passed", "checks-failed"];
+/** The kinds with a name that the session groups can look up too. */
+const NAMED_KINDS = ["app", "page", "schedule", "script", "workflow"] as const;
+
+export type MainObject = {
+  kind: ObjectKind;
+  ref: string;
+  /** Only for things outside the swarm. The dashboard builds the others from the ref. */
+  url: string | null;
+  title: string | null;
+  /** A PR or an issue without an event has none. */
+  state: "open" | "merged" | "closed" | null;
+  /** When it got this state. */
+  stateAt: string | null;
+  /** When the checks failed, if the newest result of a PR is a failure. */
+  checksFailedAt: string | null;
+};
+
+/** The main object of each session that has one. All sessions must be ones that `userId` can read. */
+export async function mainObjectsOf(
+  userId: string,
+  rootIds: string[],
+): Promise<Map<string, MainObject>> {
+  const { inbox } = getStorage().repos;
+  const rows = await inbox.listSessionObjects(rootIds, JOINING);
+  const mayOpenApps = !rows.some(isOfApp) || (await canOpenApps(userId));
+  const linked = rows
+    .filter((row) => mayOpenApps || !isOfApp(row))
+    .map((row) => ({ ...row, kind: row.kind as ObjectKind }));
+  const bySession = Map.groupBy(linked, (row) => row.rootId);
+
+  // A PR or an issue wins without a count.
+  const shareable = [...bySession.values()].filter((objects) => !objects.some(isVcsObject)).flat();
+  const counts = await inbox.countObjectSessions(
+    unique(shareable),
+    JOINING,
+    userId,
+    THREAD_LIMIT + 1,
+  );
+  const sessions = new Map(counts.map((row) => [objectKey(row), row.sessions]));
+  const mains = [...bySession].flatMap(([rootId, objects]) => {
+    const main = mainObjectOf(objects, sessions);
+    return main ? [{ ...main, rootId }] : [];
+  });
+
+  const things = unique(mains);
+  const tracked = things.filter(isVcsObject);
+  const [states, checks, names] = await Promise.all([
+    inbox.listNewestEvents(tracked, STATE_VERBS),
+    inbox.listNewestEvents(tracked, CHECK_VERBS),
+    namesOf(things),
+  ]);
+  const stateOf = new Map(states.map((event) => [objectKey(event), event]));
+  const checksOf = new Map(checks.map((event) => [objectKey(event), event]));
+  return new Map(
+    mains.map(({ rootId, kind, ref, url }) => {
+      const key = objectKey({ kind, ref });
+      const state = stateOf.get(key);
+      const check = checksOf.get(key);
+      return [
+        rootId,
+        {
+          kind,
+          ref,
+          url,
+          title: titleOf(state?.data) ?? titleOf(check?.data) ?? names.get(key) ?? null,
+          state: state ? stateName(state.verb) : null,
+          stateAt: state?.occurredAt ?? null,
+          checksFailedAt: check?.verb === "checks-failed" ? check.occurredAt : null,
+        },
+      ];
+    }),
+  );
+}
+
+const unique = <T extends { kind: string; ref: string }>(objects: T[]) => [
+  ...new Map(objects.map((object) => [objectKey(object), object])).values(),
+];
+
+const stateName = (verb: string) => (verb === "merged" || verb === "closed" ? verb : "open");
+
+function titleOf(data: string | null | undefined): string | undefined {
+  return data ? (JSON.parse(data) as { title?: string }).title : undefined;
+}
+
+const isOfApp = ({ kind }: { kind: string }) =>
+  kind === "app" || kind === "app-row" || kind === "app-query";
+
+/** The rule of `GET /api/apps/{id}` for a person. */
+async function canOpenApps(userId: string): Promise<boolean> {
+  if (!isRbacEnabled()) return true;
+  const { grantsAll, verbs } = await getUserGrant(userId);
+  return grantsAll || verbs.has("app.use") || verbs.has("app.read");
+}
+
+/** Names by `objectKey`: a row of an app has the name of its app, and a file its last part. */
+async function namesOf(things: { kind: string; ref: string }[]): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  for (const thing of things) {
+    if (thing.kind === "file") names.set(objectKey(thing), thing.ref.split("/").at(-1)!);
+  }
+  await Promise.all(
+    NAMED_KINDS.map(async (kind) => {
+      const wanted = things.filter((thing) => (isOfApp(thing) ? "app" : thing.kind) === kind);
+      if (wanted.length === 0) return;
+      const idOf = ({ ref }: { ref: string }) => ref.split("/")[0]!;
+      const ids = [...new Set(wanted.map(idOf))];
+      const rows = await getStorage().repos.sessions.listResourceNames(kind, ids);
+      const nameOf = new Map(rows.map((row) => [row.id, row.name]));
+      for (const thing of wanted) {
+        const name = nameOf.get(idOf(thing).toLowerCase());
+        if (name) names.set(objectKey(thing), name);
+      }
+    }),
+  );
+  return names;
+}
