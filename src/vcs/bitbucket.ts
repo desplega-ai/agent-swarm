@@ -44,7 +44,11 @@ export function parseBitbucketRepoUrl(url: string): { workspace: string; repoSlu
     .filter(Boolean);
   const [workspace, repoSlug] = parts;
   if (!workspace || !repoSlug) return null;
-  return { workspace: decodeURIComponent(workspace), repoSlug: decodeURIComponent(repoSlug) };
+  try {
+    return { workspace: decodeURIComponent(workspace), repoSlug: decodeURIComponent(repoSlug) };
+  } catch {
+    return null;
+  }
 }
 
 /** `workspace/repo_slug` for a Bitbucket Cloud remote, or null. */

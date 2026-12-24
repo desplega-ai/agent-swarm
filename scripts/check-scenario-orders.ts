@@ -13,6 +13,9 @@
  *      Fails: the queue would kick the PR.
  *   3. With --open-prs: against orders other open PRs add. Fails when the other PR has
  *      auto-merge on (it is about to land), warns otherwise.
+ *   4. With --open-prs, on a branch that adds a scenario: fails when more than 10% of the
+ *      scenarios have no time in scripts/e2e/shard-timings.json. The E2E shards are cut by
+ *      those times, so they drift apart as scenarios land without one.
  *
  * --sweep (push to main): comments on every open PR whose added order main now owns.
  * --dry-run with --sweep prints the comments instead of posting them.
@@ -23,6 +26,7 @@
  */
 import { $ } from "bun";
 import { loadScenarios, NON_SCENARIO_FILES, scenarioFiles, scenariosIn } from "./e2e/scenarios/registry";
+import { TIMINGS_PATH, type Timings } from "./e2e/shard-timings";
 
 const SCENARIOS_PATH = "scripts/e2e/scenarios/";
 
@@ -74,6 +78,16 @@ export function collisions(ours: AddedOrder[], theirs: AddedOrder[]): Collision[
   return out;
 }
 
+/**
+ * How many scenarios the shard split has no run time for, when that is too many. `added` is
+ * how many of them this branch adds: they have not run on main yet, so no refresh covers them.
+ */
+export function staleTimings(names: string[], timings: Timings, added: number): number | null {
+  const missing = names.filter((name) => !(name in timings.postgres && name in timings.sqlite));
+  const landed = missing.length - added;
+  return landed > names.length * 0.1 ? landed : null;
+}
+
 async function git(...args: string[]): Promise<string> {
   return (await $`git ${args}`.quiet()).stdout.toString();
 }
@@ -116,8 +130,9 @@ function describe(c: Collision, where: string): string {
 }
 
 async function checkBranch(openPrs: boolean): Promise<number> {
+  let names: string[];
   try {
-    await loadScenarios();
+    names = (await loadScenarios()).map((scenario) => scenario.name);
   } catch (error) {
     console.log(`::error::${(error as Error).message}`);
     return 1;
@@ -138,6 +153,13 @@ async function checkBranch(openPrs: boolean): Promise<number> {
   }
 
   if (openPrs && ours.length > 0) {
+    const stale = staleTimings(names, await Bun.file(TIMINGS_PATH).json(), ours.length);
+    if (stale !== null) {
+      console.log(
+        `::error::${stale} of ${names.length} e2e scenarios have no run time in scripts/e2e/shard-timings.json, so the E2E shards are uneven. Run \`bun scripts/e2e/shard-timings.ts\` and commit the file.`,
+      );
+      failed = 1;
+    }
     const repo = process.env.REPO || "desplega-ai/agent-swarm";
     const self = Number(process.env.PR_NUMBER || 0);
     for (const pr of await openScenarioPrs(repo)) {

@@ -1,14 +1,25 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById, getTaskById, recordSlackMessage } from "@/be/db";
-import { can } from "@/rbac";
+import { extensionActorId } from "@/extensions/principal";
+import { can, type RbacPrincipal } from "@/rbac";
 import { getSlackApp } from "@/slack/app";
 import { buildMrkdwnSectionBlocks, findReservedActionId } from "@/slack/blocks";
 import { withAutoJoin } from "@/slack/channel-join";
 import { resolveSlackConversationId } from "@/slack/dm";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  extensionSlackChannelLookupRefusal,
+  extensionSlackChannelRefusal,
+} from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 export const registerSlackStartThreadTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -40,23 +51,50 @@ export const registerSlackStartThreadTool = (server: McpServer) => {
       }),
     },
     async ({ channelId: requestedChannelId, message, blocks }, requestInfo, _meta) => {
-      if (!requestInfo.agentId) {
-        return toolErr("Agent ID not found.");
-      }
-
-      const agent = await getAgentById(requestInfo.agentId);
-      if (!agent) {
-        return toolErr("Agent not found.");
+      const extension = requestExtension(requestInfo);
+      let caller: {
+        principal: RbacPrincipal;
+        username: string;
+        icon: ReturnType<typeof getAgentSlackIcon>;
+        actorId: string;
+      };
+      if (extension) {
+        caller = {
+          principal: extension,
+          username: extension.name,
+          icon: {},
+          actorId: extensionActorId(extension),
+        };
+      } else {
+        if (!requestInfo.agentId) {
+          return toolErr("Agent ID not found.");
+        }
+        const agent = await getAgentById(requestInfo.agentId);
+        if (!agent) {
+          return toolErr("Agent not found.");
+        }
+        caller = {
+          principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead },
+          username: getAgentDisplayName(agent),
+          icon: getAgentSlackIcon(agent),
+          actorId: agent.id,
+        };
       }
 
       const decision = can({
-        principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead },
+        principal: caller.principal,
         verb: "integration.slack.thread.start",
         resource: { kind: "none" },
         source: "mcp",
       });
       if (!decision.allow) {
-        return toolErr("Posting to Slack channels requires lead privileges.");
+        return extension
+          ? toolErr(`Forbidden: ${decision.reason}`, { data: { code: "forbidden" } })
+          : toolErr("Posting to Slack channels requires lead privileges.");
+      }
+      if (extension) {
+        const channelRefusal = extensionSlackChannelRefusal(requestedChannelId);
+        if (channelRefusal) return channelRefusal;
       }
 
       const reservedActionId = findReservedActionId(blocks);
@@ -79,6 +117,11 @@ export const registerSlackStartThreadTool = (server: McpServer) => {
         return toolErr(`Failed to open a DM with ${requestedChannelId}: ${errorMsg}`);
       }
 
+      if (extension) {
+        const lookupRefusal = await extensionSlackChannelLookupRefusal(app.client, channelId);
+        if (lookupRefusal) return lookupRefusal;
+      }
+
       const blockReason = await getChannelBlockReason(app.client, channelId);
       if (blockReason) {
         return toolErr(externalChannelToolError(channelId, blockReason));
@@ -94,8 +137,8 @@ export const registerSlackStartThreadTool = (server: McpServer) => {
             text: slackMessage, // Fallback for notifications
             unfurl_links: false,
             unfurl_media: false,
-            username: getAgentDisplayName(agent),
-            ...getAgentSlackIcon(agent),
+            username: caller.username,
+            ...caller.icon,
             // biome-ignore lint/suspicious/noExplicitAny: MCP accepts arbitrary valid Block Kit JSON
             blocks: messageBlocks as any,
           }),
@@ -121,7 +164,7 @@ export const registerSlackStartThreadTool = (server: McpServer) => {
           kind: "agent",
           taskId: sourceTask?.id,
           finalized: true,
-          actorId: agent.id,
+          actorId: caller.actorId,
         });
 
         return toolOk("Thread started successfully.", {

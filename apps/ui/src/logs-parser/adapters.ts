@@ -1261,6 +1261,10 @@ function cursorTool(name: string, args: unknown): { name: string; input: unknown
     const server = asString(args.providerIdentifier) ?? "agent-swarm";
     return { name: `mcp__${server}__${args.toolName}`, input: args.args ?? {} };
   }
+  // The viewer reads a file search's target from claude's `pattern`.
+  if (name === "glob" && isRecord(args)) {
+    return { name: "Glob", input: { ...args, pattern: args.globPattern } };
+  }
   return { name: CURSOR_TOOL_NAMES[name] ?? name, input: args ?? {} };
 }
 
@@ -1339,7 +1343,7 @@ export function normalizeCursor(ordered: DecodedRecord[]): NormalizedItem[] {
               .map((p) => `${asString(p.id)}=${asString(p.value)}`)
               .join(", ")
           : "";
-        const subtype = `cursor · ${asString(model.id) ?? "?"}${params ? ` · ${params}` : ""}`;
+        const subtype = `${asString(ev.provider) ?? "cursor"} · ${asString(model.id) ?? "?"}${params ? ` · ${params}` : ""}`;
         items.push(
           makeItem(d, "lifecycle", {
             role: "system",
@@ -1350,7 +1354,15 @@ export function normalizeCursor(ordered: DecodedRecord[]): NormalizedItem[] {
       }
       case "thinking": {
         const thought = asString(ev.text);
-        if (thought) items.push(makeItem(d, "reasoning", { role: "assistant", text: thought }));
+        if (!thought) break;
+        // Streamed in small chunks too: one row until another event adds a row.
+        const last = items.at(-1);
+        if (last?.kind === "reasoning") {
+          last.text = `${last.text ?? ""}${thought}`;
+          last.coveredRecIds = [...(last.coveredRecIds ?? []), d.rec.id];
+        } else {
+          items.push(makeItem(d, "reasoning", { role: "assistant", text: thought }));
+        }
         break;
       }
       case "user": {

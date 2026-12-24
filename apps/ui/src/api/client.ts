@@ -32,6 +32,7 @@ import type {
   ApprovalRequestsResponse,
   AppUserConfigResponse,
   AppUserConfigValue,
+  AssetDetachResult,
   AssetEntityType,
   AssetKeyAuditResult,
   AssetKeyMapping,
@@ -60,13 +61,21 @@ import type {
   DurableObjectEntry,
   EventDefinition,
   Extension,
+  ExtensionActivateResult,
+  ExtensionAssetKind,
   ExtensionBundle,
   ExtensionCatalogItem,
+  ExtensionContent,
   ExtensionDeleteResult,
   ExtensionInstallInput,
   ExtensionInstallResult,
+  ExtensionInstallSource,
   ExtensionPatchInput,
+  ExtensionRegistryDetail,
+  ExtensionRegistryList,
   ExtensionRun,
+  ExtensionRuntimeGrants,
+  ExtensionRuntimeGrantsChange,
   ExtensionVersion,
   FavoriteItemType,
   FavoriteSetResponse,
@@ -160,6 +169,7 @@ import type {
   ScriptVersion,
   SessionCostsResponse,
   SessionDetailResponse,
+  SessionExtrasResponse,
   SessionLog,
   SessionLogsResponse,
   SessionMoveResult,
@@ -219,6 +229,7 @@ import type {
   UsersResponse,
   VcsLinkState,
   WhoamiResponse,
+  WorkerToken,
   Workflow,
   WorkflowRun,
   WorkflowRunParent,
@@ -549,6 +560,90 @@ async function credentialResponse<T>(res: Response, label: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+/**
+ * A write that the managed lock refused (409 `managed_by_extension`): an extension
+ * manages the asset, and the write changes a package field or deletes it. Detach
+ * the asset (`api.detachAsset`) to change it.
+ */
+export class ManagedAssetError extends Error {
+  readonly kind: ExtensionAssetKind;
+  readonly assetId: string;
+  readonly extensionId: string;
+  readonly extensionName: string;
+  /** The package fields the write changes. Empty for a delete. */
+  readonly fields: string[];
+  constructor(body: {
+    error: string;
+    kind: ExtensionAssetKind;
+    id: string;
+    extensionId: string;
+    extensionName: string;
+    fields?: string[];
+  }) {
+    super(body.error);
+    this.name = "ManagedAssetError";
+    this.kind = body.kind;
+    this.assetId = body.id;
+    this.extensionId = body.extensionId;
+    this.extensionName = body.extensionName;
+    this.fields = body.fields ?? [];
+  }
+}
+
+/**
+ * The error of a refused asset write: `ManagedAssetError` for the managed lock,
+ * otherwise an Error with the server's `error` text, or `label` and the status.
+ */
+async function assetWriteError(res: Response, label: string): Promise<Error> {
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.status === 409 && body.code === "managed_by_extension") {
+    return new ManagedAssetError(
+      body as unknown as ConstructorParameters<typeof ManagedAssetError>[0],
+    );
+  }
+  return new Error(
+    typeof body.error === "string" && body.error ? body.error : `${label}: ${res.status}`,
+  );
+}
+
+/**
+ * `POST /api/extensions/{id}/activate-version` answered 409
+ * `runtime_grants_missing`: the version would run as the extension without a
+ * grant for `operations`, after the grants of the call. Nothing changed.
+ * `granted` is the grant list that the version has now: only to show it and to
+ * check the grant limit, never to build a replace. `ungranted` is what its code
+ * uses without a grant now. A forced activation grants none of it.
+ */
+export class RuntimeGrantsMissingError extends Error {
+  readonly version: number;
+  readonly operations: string[];
+  readonly granted: string[];
+  readonly ungranted: string[];
+  constructor(
+    message: string,
+    version: number,
+    operations: string[],
+    granted: string[],
+    ungranted: string[],
+  ) {
+    super(message);
+    this.name = "RuntimeGrantsMissingError";
+    this.version = version;
+    this.operations = operations;
+    this.granted = granted;
+    this.ungranted = ungranted;
+  }
+}
+
+/** Parse a worker token route response, or throw the server's own error text. */
+async function workerTokenResponse<T>(res: Response, label: string): Promise<T> {
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || `${label} (${res.status})`);
+  }
+  return (await res.json()) as T;
+}
+
 /** Unwrap the `{ extension }` envelope every extension lifecycle route answers with. */
 async function extractExtension(res: Response, label: string): Promise<Extension> {
   if (!res.ok) {
@@ -804,6 +899,49 @@ class ApiClient {
     return res.json();
   }
 
+  /**
+   * An agent route with `include=credential`. Null when this API does not serve it (400, an
+   * older release) or this viewer may not read it (403): a normal answer, not a failure.
+   */
+  private async fetchWithCredential<T>(path: string): Promise<T | null> {
+    const url = `${this.getBaseUrl()}${path}?include=credential`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (res.status === 400 || res.status === 403) return null;
+    if (!res.ok) throw new Error(`Failed to fetch worker credentials: ${res.status}`);
+    return res.json();
+  }
+
+  async fetchAgentsWithCredential(): Promise<Agent[] | null> {
+    return (await this.fetchWithCredential<AgentsResponse>("/api/agents"))?.agents ?? null;
+  }
+
+  fetchAgentWithCredential(id: string): Promise<Agent | null> {
+    return this.fetchWithCredential(`/api/agents/${encodeURIComponent(id)}`);
+  }
+
+  /** Create the agent's own token. The plaintext comes back once. Null: it already has one. */
+  async createWorkerToken(agentId: string): Promise<WorkerToken | null> {
+    const url = `${this.getBaseUrl()}/api/agents/${encodeURIComponent(agentId)}/token`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (res.status === 409) return null;
+    return workerTokenResponse<WorkerToken>(res, "Failed to create the token");
+  }
+
+  /** Replace the agent's own token. The plaintext comes back once. Null: it has none. */
+  async rotateWorkerToken(agentId: string): Promise<WorkerToken | null> {
+    const url = `${this.getBaseUrl()}/api/agents/${encodeURIComponent(agentId)}/token/rotate`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (res.status === 404) return null;
+    return workerTokenResponse<WorkerToken>(res, "Failed to rotate the token");
+  }
+
+  /** Revoke every active token of the agent. `revoked` is 0 when it had none. */
+  async revokeWorkerToken(agentId: string): Promise<{ revoked: number }> {
+    const url = `${this.getBaseUrl()}/api/agents/${encodeURIComponent(agentId)}/token`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return workerTokenResponse<{ revoked: number }>(res, "Failed to revoke the token");
+  }
+
   async fetchAgentRuntimeInstances(id: string): Promise<AgentRuntimeInstancesResponse> {
     const url = `${this.getBaseUrl()}/api/agents/${id}/runtime-instances`;
     const res = await fetch(url, { headers: this.getHeaders() });
@@ -890,7 +1028,8 @@ class ApiClient {
       | "amp"
       | "grok"
       | "fx"
-      | "antigravity";
+      | "antigravity"
+      | "vibe";
     /** Ignored when `profile` is set. */
     model?: string | null;
     allowCustomModel?: boolean;
@@ -1357,13 +1496,13 @@ class ApiClient {
   /** Complete an Antigravity Google OAuth flow with the pasted authorization code or URL. */
   async completeAntigravityAuth(
     flowId: string,
-    code: string,
+    input: string | number,
   ): Promise<import("./types").AntigravityAuthCompleteResponse> {
     const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}/complete`;
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ code }),
+      body: JSON.stringify(typeof input === "number" ? { plan: input } : { code: input }),
     });
     if (!res.ok) {
       const err = await res
@@ -1380,6 +1519,26 @@ class ApiClient {
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
     if (!res.ok) return { cancelled: false };
     return res.json();
+  }
+
+  /** Start a Grok Build browser sign-in. The API waits for the approval and saves the key. */
+  async startGrokBuildAuth(): Promise<import("./types").GrokBuildAuthStartResponse> {
+    const url = `${this.getBaseUrl()}/api/grok-build/auth`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders(), body: "{}" });
+    return credentialResponse(res, "Could not start the Grok sign-in");
+  }
+
+  async fetchGrokBuildAuth(flowId: string): Promise<import("./types").GrokBuildAuthStatusResponse> {
+    const url = `${this.getBaseUrl()}/api/grok-build/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    return credentialResponse(res, "Could not check the Grok sign-in");
+  }
+
+  /** `cancelled` is false when the sign-in had already ended or its key was being saved. */
+  async cancelGrokBuildAuth(flowId: string): Promise<{ cancelled: boolean }> {
+    const url = `${this.getBaseUrl()}/api/grok-build/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return credentialResponse(res, "Could not cancel the Grok sign-in");
   }
 
   /** The stored Antigravity Google accounts (`antigravity_oauth_<n>` slots), sorted by slot. */
@@ -1787,20 +1946,14 @@ class ApiClient {
       headers: { ...this.getHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to update schedule: ${res.status}`);
-    }
+    if (!res.ok) throw await assetWriteError(res, "Failed to update schedule");
     return res.json();
   }
 
   async deleteSchedule(id: string): Promise<{ success: boolean }> {
     const url = `${this.getBaseUrl()}/api/schedules/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to delete schedule: ${res.status}`);
-    }
+    if (!res.ok) throw await assetWriteError(res, "Failed to delete schedule");
     return res.json();
   }
 
@@ -2002,14 +2155,14 @@ class ApiClient {
       headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
-    if (!res.ok) throw new Error(`Failed to update workflow: ${res.status}`);
+    if (!res.ok) throw await assetWriteError(res, "Failed to update workflow");
     return res.json();
   }
 
   async deleteWorkflow(id: string): Promise<void> {
     const url = `${this.getBaseUrl()}/api/workflows/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to delete workflow: ${res.status}`);
+    if (!res.ok) throw await assetWriteError(res, "Failed to delete workflow");
   }
 
   async triggerWorkflow(
@@ -2342,8 +2495,14 @@ class ApiClient {
     if (!res.ok) {
       const error = (await res.json().catch(() => ({}))) as {
         error?: string;
+        code?: string;
         diagnostics?: string[];
       };
+      if (res.status === 409 && error.code === "managed_by_extension") {
+        throw new ManagedAssetError(
+          error as unknown as ConstructorParameters<typeof ManagedAssetError>[0],
+        );
+      }
       const detail = error.diagnostics?.length ? `: ${error.diagnostics.join("; ")}` : "";
       throw new Error(`${error.error || `Failed to save script (${res.status})`}${detail}`);
     }
@@ -2351,6 +2510,24 @@ class ApiClient {
   }
 
   // ── Extensions ──
+
+  /**
+   * Detach an asset from the extension that manages it. The asset becomes the
+   * user's: every field is editable, and extension upgrades skip it.
+   */
+  async detachAsset(kind: ExtensionAssetKind, id: string): Promise<AssetDetachResult> {
+    const url = `${this.getBaseUrl()}/api/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/detach`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+      throw new Error(
+        typeof body.error === "string" && body.error
+          ? body.error
+          : `Failed to detach the ${kind}: ${res.status}`,
+      );
+    }
+    return (await res.json()) as AssetDetachResult;
+  }
 
   async fetchExtensions(): Promise<Extension[]> {
     const url = `${this.getBaseUrl()}/api/extensions`;
@@ -2400,16 +2577,50 @@ class ApiClient {
     return data.extensions;
   }
 
-  /** Install (or stage a new version of) a catalog template by name. */
+  /** The extensions of the remote registry. */
+  async fetchExtensionRegistry(): Promise<ExtensionRegistryList> {
+    const url = `${this.getBaseUrl()}/api/extensions/registry`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to fetch the extension registry: ${res.status}`);
+    return res.json();
+  }
+
+  /** One extension of the remote registry, or null when the registry does not have it. */
+  async fetchRegistryExtension(name: string): Promise<ExtensionRegistryDetail | null> {
+    const url = `${this.getBaseUrl()}/api/extensions/registry/${encodeURIComponent(name)}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    // 400: the text is not a valid extension name.
+    if (res.status === 404 || res.status === 400) return null;
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(err.message || `Failed to fetch the extension: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** The files that an install of this registry version stores. */
+  async fetchRegistryExtensionContent({
+    name,
+    version,
+    contentHash,
+  }: NonNullable<ExtensionInstallSource["registry"]>): Promise<ExtensionContent> {
+    const query = new URLSearchParams({ contentHash });
+    const url = `${this.getBaseUrl()}/api/extensions/registry/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}?${query}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(err.message || `The server answered ${res.status}.`);
+    }
+    return res.json();
+  }
+
+  /** Install (or stage a new version of) a catalog template or a registry extension. */
   async installExtension(input: ExtensionInstallInput): Promise<ExtensionInstallResult> {
     const url = `${this.getBaseUrl()}/api/extensions/install`;
-    const body: ExtensionInstallInput = { template: input.template };
-    if (input.priority !== undefined) body.priority = input.priority;
-    if (input.config !== undefined) body.config = input.config;
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify(body),
+      body: JSON.stringify(input),
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as {
@@ -2419,7 +2630,7 @@ class ApiClient {
       };
       const message =
         err.error === "extension_validation_failed"
-          ? "Bundle validation failed"
+          ? "Extension validation failed"
           : err.message || err.error || `Failed to install extension (${res.status})`;
       throw new ExtensionInstallError(message, err.diagnostics ?? []);
     }
@@ -2452,20 +2663,87 @@ class ApiClient {
     return extractExtension(res, "Failed to enable extension");
   }
 
+  async runExtensionSetup(id: string): Promise<void> {
+    const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/setup/run`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to run the setup (${res.status})`);
+    }
+  }
+
   async disableExtension(id: string): Promise<Extension> {
     const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/disable`;
     const res = await fetch(url, { method: "POST", headers: this.getHeaders() });
     return extractExtension(res, "Failed to disable extension");
   }
 
-  async activateExtensionVersion(id: string, version: number): Promise<Extension> {
+  /**
+   * Activate a stored version. An admin's activation grants what its code uses
+   * in the same step (`autoGranted`). A version that would still run as the
+   * extension without grants for operations its code uses throws
+   * `RuntimeGrantsMissingError`, unless `force` is set.
+   */
+  async activateExtensionVersion(
+    id: string,
+    version: number,
+    force = false,
+  ): Promise<ExtensionActivateResult> {
     const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/activate-version`;
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ version }),
+      body: JSON.stringify(force ? { version, force: true } : { version }),
     });
-    return extractExtension(res, "Failed to activate extension version");
+    if (res.status === 409) {
+      const body = (await res
+        .clone()
+        .json()
+        .catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        version?: number;
+        operations?: string[];
+        granted?: string[];
+        ungranted?: string[];
+      };
+      if (body.error === "runtime_grants_missing") {
+        throw new RuntimeGrantsMissingError(
+          body.message ?? "The version needs runtime grants",
+          body.version ?? version,
+          body.operations ?? [],
+          body.granted ?? [],
+          body.ungranted ?? [],
+        );
+      }
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to activate extension version (${res.status})`);
+    }
+    return (await res.json()) as ExtensionActivateResult;
+  }
+
+  /**
+   * Add and remove runtime grants of one stored version (admin only). The server changes only
+   * the named operations, under the extension row lock: a grant that another admin set or
+   * revoked meanwhile stays as it is.
+   */
+  async changeExtensionRuntimeGrants(
+    id: string,
+    input: ExtensionRuntimeGrantsChange,
+  ): Promise<ExtensionRuntimeGrants> {
+    const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(id)}/runtime-grants`;
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || `Failed to save runtime grants (${res.status})`);
+    }
+    return (await res.json()) as ExtensionRuntimeGrants;
   }
 
   // ── Runtime pools ──
@@ -3282,17 +3560,14 @@ class ApiClient {
       headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({ error: "Failed to update skill" }));
-      throw new Error(error.error || `Failed to update skill: ${res.status}`);
-    }
+    if (!res.ok) throw await assetWriteError(res, "Failed to update skill");
     return res.json();
   }
 
   async deleteSkill(id: string): Promise<{ success: boolean }> {
     const url = `${this.getBaseUrl()}/api/skills/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to delete skill: ${res.status}`);
+    if (!res.ok) throw await assetWriteError(res, "Failed to delete skill");
     return res.json();
   }
 
@@ -4304,14 +4579,22 @@ class ApiClient {
   }
 
   /** The error carries the HTTP `status` (403: the caller has no access to this session). */
-  async getSession(rootTaskId: string): Promise<SessionDetailResponse> {
-    const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}`;
+  async getSession(rootTaskId: string, view?: "core"): Promise<SessionDetailResponse> {
+    const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}${view ? `?view=${view}` : ""}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) {
       throw Object.assign(new Error(`Failed to fetch session: ${res.status}`), {
         status: res.status,
       });
     }
+    return res.json();
+  }
+
+  /** What `getSession(id, "core")` leaves out, for every task of the session in one request. */
+  async getSessionExtras(rootTaskId: string): Promise<SessionExtrasResponse> {
+    const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}/extras`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to fetch session extras: ${res.status}`);
     return res.json();
   }
 

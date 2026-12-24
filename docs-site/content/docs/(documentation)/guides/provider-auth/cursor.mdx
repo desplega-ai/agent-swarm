@@ -40,7 +40,7 @@ You can also store `CURSOR_API_KEY` as a swarm secret instead of the worker envi
 
 The models a key can use depend on its account and team. `Cursor.models.list()` returns that list, and the dashboard model picker offers a curated subset. A custom model id still works.
 
-- **Vendor models** use the vendor's own id: `claude-sonnet-5-5`, `gpt-5.4-mini`, `gemini-3.5-flash`, `grok-4.6`.
+- **Vendor models** use the vendor's own id: `claude-sonnet-5-6`, `gpt-5.4-mini`, `gemini-3.5-flash`, `grok-4.6`.
 - **Composer** (`composer-2.5`) is Cursor's own model. `composer-2` is retired, and Cursor reroutes it to Composer 2.5.
 - **Auto** (`default`) lets Cursor pick the model for each request.
 
@@ -49,9 +49,9 @@ Without an explicit model, the swarm picks by tier:
 | Tier | Model |
 |---|---|
 | `smol` | `gpt-5.6-luna` |
-| `regular` | `claude-sonnet-5-5` |
-| `smart` | `claude-opus-5-5` |
-| `ultra` | `claude-fable-5-1` |
+| `regular` | `claude-sonnet-5-6` |
+| `smart` | `claude-opus-5-6` |
+| `ultra` | `claude-fable-5-2` |
 
 Override a tier on the worker with `MODEL_TIER_<TIER>`, for example `MODEL_TIER_REGULAR=composer-2.5`. Reasoning effort maps onto the model's own parameter (`reasoning_effort`, `reasoning`, or `effort`) when the model has one.
 

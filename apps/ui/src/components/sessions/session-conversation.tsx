@@ -1,9 +1,8 @@
 /**
- * Sessions surface: the conversation of one session: the live timeline, a
- * "Latest" jump button, and the composer (follow-up, steering, attachments).
- * The `/sessions/:rootTaskId` page, the sessions v2 pane, and the contextual
- * session panel all render this, so they behave the same. `timeline` picks
- * the legacy task tree or the v2 turn timeline (plan D15).
+ * Sessions surface: the conversation of one session: the live turn timeline,
+ * a "Latest" jump button, and the composer (follow-up, steering, attachments).
+ * The sessions pane, the phone detail screen, the contextual session panel,
+ * and app-page threads all render this, so they behave the same.
  */
 
 import { ChevronDown, Lock } from "lucide-react";
@@ -11,6 +10,7 @@ import {
   memo,
   type ReactNode,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,9 +18,9 @@ import {
   useState,
 } from "react";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
-import { sessionErrorStatus, useSession } from "@/api/hooks/use-sessions";
+import { sessionErrorStatus, useSession, useSessionExtras } from "@/api/hooks/use-sessions";
 import { useSteeringEnabled } from "@/api/hooks/use-stats";
-import type { AgentTask, SessionApproval } from "@/api/types";
+import type { AgentTask, SessionApproval, SessionDetailResponse } from "@/api/types";
 import { TurnTimeline } from "@/components/sessions-v2/pane/turn-timeline";
 import { EmptyState } from "@/components/shared/empty-state";
 import { TaskComposer, type TaskComposerProps } from "@/components/shared/task-composer";
@@ -43,7 +43,6 @@ import { ComposerReadOnlyNotice } from "./composer-dock";
 import { PendingFollowUps, usePendingFollowUps } from "./pending-follow-ups";
 import { SessionPaneActiveProvider } from "./session-pane-active";
 import { useSessionPresenceContext } from "./session-presence";
-import { SessionTimeline } from "./session-timeline";
 
 export interface SessionConversationProps {
   rootTaskId: string;
@@ -53,8 +52,6 @@ export interface SessionConversationProps {
   scrollClassName?: string;
   /** Extra composer action-row buttons; see `TaskComposerProps.renderActions`. */
   renderComposerActions?: TaskComposerProps["renderActions"];
-  /** `turns`: the sessions v2 turn timeline. `legacy`: the task tree of the legacy view. */
-  timeline?: "legacy" | "turns";
   /**
    * The phone composer: the one-line bar with 44 px buttons (`TaskComposer
    * bar`), and classes for its dock (the safe-area inset).
@@ -72,9 +69,9 @@ export interface SessionConversationProps {
   onFollowUp?: TaskComposerProps["onFollowUp"];
   /** Files the caller's follow-up takes; see `TaskComposerProps.followUpAttachments`. */
   followUpAttachments?: TaskComposerProps["followUpAttachments"];
-  /** The person's words in a wrapped task prompt; see `TurnTimeline`. Turns timeline only. */
+  /** The person's words in a wrapped task prompt; see `TurnTimeline`. */
   requestText?: (task: AgentTask) => string | null;
-  /** The files sent with a wrapped task prompt; see `TurnTimeline`. Turns timeline only. */
+  /** The files sent with a wrapped task prompt; see `TurnTimeline`. */
   requestFiles?: (task: AgentTask) => ReactNode;
   /** Controlled composer draft. Omit both to keep the draft in the composer. */
   value?: string;
@@ -101,7 +98,6 @@ export const SessionConversation = memo(function SessionConversation({
   showInternalHandoffs = false,
   scrollClassName,
   renderComposerActions,
-  timeline = "legacy",
   composer: composerLayout,
   steerTarget = "lead",
   steerSource,
@@ -127,17 +123,21 @@ export const SessionConversation = memo(function SessionConversation({
   } = useSession(rootTaskId, {
     poll: active ? "pane" : "off",
   });
+  // The timeline renders after the frame that shows the click (the row, the
+  // header, a skeleton) and never blocks input: React renders a deferred value
+  // in slices. Each poll and the late extras reach it the same way.
+  const deferred = useDeferredValue<SessionDetailResponse | null | undefined>(detail, null);
+  const shown = deferred?.root.id === rootTaskId ? deferred : undefined;
   // A 403 wins over cached data, so a viewer whose share was revoked loses
   // the conversation on the next poll instead of keeping a stale copy.
   const noAccess = sessionErrorStatus(error) === 403;
   const { viewers, setTyping } = useSessionPresenceContext();
   const typing = typingLabel(viewers);
-  const turns = timeline === "turns";
   const typingViewers = useMemo(() => {
     const filtered = viewers.filter((viewer) => viewer.typing);
     return filtered.length > 0 ? filtered : EMPTY_VIEWERS;
   }, [viewers]);
-  const approvals = detail?.approvals?.length ? detail.approvals : EMPTY_APPROVALS;
+  const approvals = shown?.approvals?.length ? shown.approvals : EMPTY_APPROVALS;
 
   // Typing = the composer has focus and holds text. The steer box and the
   // follow-up dock swap under a typing user, so track both on a wrapper.
@@ -171,8 +171,8 @@ export const SessionConversation = memo(function SessionConversation({
   // existing task's status/output updates. Stable when polling returns the
   // same data, so auto-scroll doesn't fire on no-op refetches.
   const chainSignature = useMemo(
-    () => detail?.chain.map((t) => `${t.id}:${t.status}:${t.lastUpdatedAt}`).join(",") ?? "",
-    [detail?.chain],
+    () => shown?.chain.map((t) => `${t.id}:${t.status}:${t.lastUpdatedAt}`).join(",") ?? "",
+    [shown?.chain],
   );
 
   // Sessions steers only the latest *lead* task (decision 6). The `any` rule
@@ -183,7 +183,7 @@ export const SessionConversation = memo(function SessionConversation({
     (anyAgent ? canSteerAnyAgentTask(latestLeafTask) : canSteerSessionTask(latestLeafTask));
 
   // Optimistic follow-ups (text only, never with `onFollowUp`): sending or failed.
-  const pendingFollowUps = usePendingFollowUps(rootTaskId, detail?.chain);
+  const pendingFollowUps = usePendingFollowUps(rootTaskId, shown?.chain);
   const pendingSignature = pendingFollowUps
     .map((item) => `${item.mutationId}:${item.status}`)
     .join(",");
@@ -192,23 +192,22 @@ export const SessionConversation = memo(function SessionConversation({
   const citations = useComposerCitations(canCite ? rootTaskId : undefined);
 
   // The turn timeline also grows with a typing bubble and an approval line.
-  const flowSignature = turns
-    ? `${typingViewers.map((viewer) => viewer.id).join(",")}|${(detail?.approvals ?? []).map((approval) => approval.id).join(",")}|${pendingSignature}`
-    : pendingSignature;
+  const flowSignature = `${typingViewers.map((viewer) => viewer.id).join(",")}|${approvals.map((approval) => approval.id).join(",")}|${pendingSignature}`;
 
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const { isFollowing, scrollToBottom, recheck } = useAutoScroll(scrollEl, [
+  const { isFollowing, scrollToBottom, recheck, unfollow } = useAutoScroll(scrollEl, [
     chainSignature,
     flowSignature,
   ]);
 
-  // Turns: open each session at its newest line at once. A smooth scroll from
+  // Open each session at its newest line at once. A smooth scroll from
   // the top passes the follow threshold, so the Latest strip would flash.
   // While hidden in the LRU pane cache (`display: none`), browsers reset
   // `scrollTop` to 0: save it on scroll and restore it when switching back.
   const openedAt = useRef<string | null>(null);
   const wasActive = useRef(active);
   const userScrolled = useRef(false);
+  const pinned = useRef(false);
   const savedScroll = useRef<{ top: number; following: boolean }>({ top: 0, following: true });
 
   useEffect(() => {
@@ -227,7 +226,7 @@ export const SessionConversation = memo(function SessionConversation({
     if (!active || !scrollEl) return;
     const returning = !wasActive.current;
     wasActive.current = true;
-    if (turns && detail?.root.id === rootTaskId && openedAt.current !== rootTaskId) {
+    if (shown && openedAt.current !== rootTaskId) {
       openedAt.current = rootTaskId;
       userScrolled.current = false;
       scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -245,23 +244,23 @@ export const SessionConversation = memo(function SessionConversation({
     return () => {
       wasActive.current = false;
     };
-  }, [active, turns, scrollEl, detail, rootTaskId]);
+  }, [active, scrollEl, shown, rootTaskId]);
 
   // Markdown, attachments, and logs keep growing the timeline after that
   // first jump, which left it short of the end. Hold the bottom while the
   // content settles, until the person scrolls, clicks, or types in it.
-  const pinFor = active && turns && detail && !userScrolled.current ? rootTaskId : null;
+  const pinFor = active && shown && !userScrolled.current ? rootTaskId : null;
   useEffect(() => {
     if (!pinFor || !scrollEl?.firstElementChild) return;
-    let pinned = true;
+    pinned.current = true;
     const release = () => {
-      pinned = false;
+      pinned.current = false;
       userScrolled.current = true;
     };
     const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const name of events) scrollEl.addEventListener(name, release, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (pinned && scrollEl.clientHeight > 0) scrollEl.scrollTop = scrollEl.scrollHeight;
+      if (pinned.current && scrollEl.clientHeight > 0) scrollEl.scrollTop = scrollEl.scrollHeight;
     });
     observer.observe(scrollEl.firstElementChild);
     return () => {
@@ -269,6 +268,13 @@ export const SessionConversation = memo(function SessionConversation({
       for (const name of events) scrollEl.removeEventListener(name, release);
     };
   }, [pinFor, scrollEl]);
+
+  // A link to an older task scrolls to it: nothing may pull the view back to the end.
+  const leaveBottom = useCallback(() => {
+    pinned.current = false;
+    userScrolled.current = true;
+    unfollow();
+  }, [unfollow]);
 
   const handleComposerValueChange = useCallback(
     (next: string) => {
@@ -289,16 +295,16 @@ export const SessionConversation = memo(function SessionConversation({
           ref={setScrollEl}
           className={cn(
             "absolute inset-0 overflow-auto px-6 py-6",
-            // Turns: while scrolled up, the "Latest" pill gets its own strip
+            // While scrolled up, the "Latest" pill gets its own strip
             // above the composer, so it never covers a message or the typing
             // bubble (SPEC R10.4).
-            turns && !isFollowing && "bottom-11",
+            !isFollowing && "bottom-11",
             scrollClassName,
           )}
           // The cut above the strip fades instead of slicing a message.
-          style={turns && !isFollowing ? SCROLLED_UP_FADE : undefined}
+          style={!isFollowing ? SCROLLED_UP_FADE : undefined}
         >
-          {isLoading ? (
+          {isLoading || (detail && !shown && !noAccess) ? (
             <div className={cn("flex flex-col gap-3", CHAT_COLUMN)}>
               <Skeleton className="h-20 w-full" />
               <Skeleton className="h-16 w-full" />
@@ -306,30 +312,25 @@ export const SessionConversation = memo(function SessionConversation({
             </div>
           ) : noAccess ? (
             <SessionNoAccess />
-          ) : detail ? (
-            turns ? (
-              <TurnTimeline
-                rootTaskId={rootTaskId}
-                chain={detail.chain}
-                approvals={approvals}
-                showHandoffs={showInternalHandoffs}
-                typing={typingViewers}
-                onLayoutChange={recheck}
-                requestText={requestText}
-                requestFiles={requestFiles}
-              />
-            ) : (
-              <SessionTimeline
-                rootTaskId={rootTaskId}
-                chain={detail.chain}
-                showInternalHandoffs={showInternalHandoffs}
-              />
-            )
+          ) : shown ? (
+            <TurnTimeline
+              rootTaskId={rootTaskId}
+              chain={shown.chain}
+              approvals={approvals}
+              showHandoffs={showInternalHandoffs}
+              typing={typingViewers}
+              onLayoutChange={recheck}
+              onJump={leaveBottom}
+              requestText={requestText}
+              requestFiles={requestFiles}
+            />
           ) : (
             <p className="text-xs text-muted-foreground">
               Couldn't load this session. It may have been deleted, or the API server is offline.
             </p>
           )}
+          {/* After the timeline: its effects run first, so a transcript is asked for before these. */}
+          {shown?.extrasOmitted ? <SessionExtras rootTaskId={rootTaskId} /> : null}
           {noAccess ? null : (
             <PendingFollowUps
               rootTaskId={rootTaskId}
@@ -347,10 +348,9 @@ export const SessionConversation = memo(function SessionConversation({
           />
         ) : null}
 
-        {/* "Back to bottom", only when the user has scrolled up. Legacy: on
-            the composer's top edge (half over the log's bottom padding).
-            Turns: in the strip the timeline frees, 10 px above the composer
-            box (the dock's 8 px top padding plus 2 px). */}
+        {/* "Back to bottom", only when the user has scrolled up. It sits in
+            the strip the timeline frees, 10 px above the composer box (the
+            dock's 8 px top padding plus 2 px). */}
         {!isFollowing ? (
           <Button
             type="button"
@@ -361,7 +361,7 @@ export const SessionConversation = memo(function SessionConversation({
               "absolute left-1/2 z-10 h-8 -translate-x-1/2 rounded-full px-3 shadow-sm bg-card",
               // A touch screen: a 44 px tap area around the 32 px pill (UX review R9).
               "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5",
-              turns ? "bottom-0.5" : "bottom-0 translate-y-1/2",
+              "bottom-0.5",
             )}
             aria-label="Jump to latest"
           >
@@ -371,19 +371,10 @@ export const SessionConversation = memo(function SessionConversation({
         ) : null}
       </div>
 
-      {turns ? (
-        // The typing bubble in the timeline is decoration. Its words go here.
-        <p aria-live="polite" className="sr-only">
-          {typing ?? ""}
-        </p>
-      ) : typing ? (
-        <p
-          aria-live="polite"
-          className={cn("shrink-0 px-6 pt-2 text-xs text-muted-foreground", CHAT_COLUMN)}
-        >
-          {typing}
-        </p>
-      ) : null}
+      {/* The typing bubble in the timeline is decoration. Its words go here. */}
+      <p aria-live="polite" className="sr-only">
+        {typing ?? ""}
+      </p>
 
       {canType ? composerNotice : null}
       {/* Composer dock pinned to bottom. A read-only share gets a notice
@@ -431,6 +422,12 @@ export const SessionConversation = memo(function SessionConversation({
     </SessionPaneActiveProvider>
   );
 });
+
+/** Fills the session's files, citations, UI specs and steering messages in, after its text shows. */
+function SessionExtras({ rootTaskId }: { rootTaskId: string }) {
+  useSessionExtras(rootTaskId);
+  return null;
+}
 
 /** A session that exists but was not shared with this viewer (HTTP 403). */
 export function SessionNoAccess() {

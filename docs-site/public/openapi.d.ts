@@ -405,330 +405,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/agents/{id}/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Delete an agent into agent_history
-         * @description Appends the agent row to `agent_history`, revokes its session tokens, and deletes the row. Refused with 409 while the agent is the lead, an extension identity, not offline, pool-bound, holds open tasks or enabled schedules, or owns skills, MCP servers or inboxes.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        reason: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Agent deleted */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            event: components["schemas"]["AgentHistoryEvent"];
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Operator or user credentials required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Agent not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description A blocker refuses the delete */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                            code: string;
-                            blockers: {
-                                code: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agents/{id}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Restore a deleted agent from agent_history
-         * @description Reinserts the latest deleted snapshot under the same id. Rows a cascading foreign key removed on delete do not come back.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        reason: string;
-                        newName?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Agent restored */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            agent: components["schemas"]["Agent"];
-                            event: components["schemas"]["AgentHistoryEvent"];
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Operator or user credentials required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description No deleted agent with this id */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description The agent exists, or its name is taken */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                            code: string;
-                            blockers: {
-                                code: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agent-history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List agent delete and restore events
-         * @description Newest first, at most 500. Filter by `agentId`.
-         */
-        get: {
-            parameters: {
-                query?: {
-                    agentId?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Events */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            events: components["schemas"]["AgentHistoryEvent"][];
-                        };
-                    };
-                };
-                /** @description Operator or user credentials required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/mcp-bridge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Generic MCP tool proxy for the scripts SDK bridge */
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
-                    "X-Runtime-Instance-ID"?: string;
-                    /** @description Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. */
-                    "Idempotency-Key"?: string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        tool: string;
-                        /** @default {} */
-                        args?: {
-                            [key: string]: unknown;
-                        };
-                        parentScriptRunId?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Tool result */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Invalid tool name or args */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Tool not in SDK allowlist */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Tool not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description A call with the same Idempotency-Key is still running */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/used-by": {
         parameters: {
             query?: never;
@@ -1521,6 +1197,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1554,6 +1232,8 @@ export interface paths {
                                 resolvedAt: string | null;
                                 timeoutSeconds: number | null;
                                 expiresAt: string | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1768,6 +1448,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -1950,6 +1632,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -2135,6 +1819,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -2338,6 +2024,8 @@ export interface paths {
                                     /** @description Telegram: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
+                                /** @description Actor ID of the extension that created this request, when created by an extension. */
+                                createdByAgentId?: string | null;
                                 createdBy?: string;
                                 createdAt: string;
                                 updatedAt: string;
@@ -2745,6 +2433,7 @@ export interface paths {
                                     orgId?: string;
                                     driveId?: string;
                                 };
+                                title?: string;
                                 createdAt: string;
                                 updatedAt: string;
                                 favorite: boolean;
@@ -3125,6 +2814,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -3262,7 +2960,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
-                    /** @description Keep the bundle's app id instead of minting a new one (409 when it exists) */
+                    /** @description Keep the bundle's app id instead of minting a new one (400 when it does not match [A-Za-z0-9_-]{1,64}, 409 when it exists) */
                     keepId?: "0" | "1" | "true" | "false";
                 };
                 header?: never;
@@ -3429,6 +3127,7 @@ export interface paths {
                                 }[];
                                 createdAt: string;
                                 updatedAt: string;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             };
                             syncStatus?: {
                                 [key: string]: {
@@ -3577,6 +3276,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Definition needs repair. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -3615,6 +3323,15 @@ export interface paths {
                 };
                 /** @description App not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3742,6 +3459,15 @@ export interface paths {
                 };
                 /** @description App not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Definition needs repair. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4351,6 +4077,8 @@ export interface paths {
                                     durationMs: number;
                                     invokedBy?: string;
                                     error?: string;
+                                    /** @enum {string} */
+                                    code?: "too_many_runs";
                                     /** @enum {boolean} */
                                     skipped?: true;
                                     /** @enum {boolean} */
@@ -4362,7 +4090,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid action input, stale script reference, or parentTaskId on a non-task action */
+                /** @description Invalid action input, stale script reference, or parentTaskId on a non-task action. `code: extension_script_not_runnable` when the action names a script of a principal-mode extension that cannot run as that extension */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -4389,8 +4117,17 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description App definition needs repair */
+                /** @description App definition needs repair, or the origin guard refused the call (the action is already in the caller's origin chain, or the chain is at its hop limit) */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description `code: too_many_runs`: the action runs an extension script as its extension, and the extension has no free run slot. Nothing ran: try again later */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4544,6 +4281,8 @@ export interface paths {
                                 durationMs: number;
                                 invokedBy?: string;
                                 error?: string;
+                                /** @enum {string} */
+                                code?: "too_many_runs";
                                 /** @enum {boolean} */
                                 skipped?: true;
                                 /** @enum {boolean} */
@@ -4552,7 +4291,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Unknown model or source, or no model declares a source */
+                /** @description Unknown model or source, or no model declares a source. `code: extension_script_not_runnable` when a selected source names a script of a principal-mode extension that cannot run as that extension (the app is not one that the extension manages, the extension is disabled, or the script changed) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -4681,6 +4420,370 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp-bridge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generic MCP tool proxy for the scripts SDK bridge */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
+                    "X-Runtime-Instance-ID"?: string;
+                    /** @description Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. */
+                    "Idempotency-Key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        tool: string;
+                        /** @default {} */
+                        args?: {
+                            [key: string]: unknown;
+                        };
+                        parentScriptRunId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Tool result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid tool name or args */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Tool not in SDK allowlist */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Tool not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description A call with the same Idempotency-Key is still running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete an agent into agent_history
+         * @description Appends the agent row to `agent_history`, revokes its session tokens, and deletes the row. Refused with 409 while the agent is the lead, an extension identity, not offline, pool-bound, holds open tasks or enabled schedules, or owns skills, MCP servers or inboxes.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Agent deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            event: components["schemas"]["AgentHistoryEvent"];
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Operator or user credentials required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description A blocker refuses the delete */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            code: string;
+                            blockers: {
+                                code: string;
+                                message: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a deleted agent from agent_history
+         * @description Reinserts the latest deleted snapshot under the same id. Rows a cascading foreign key removed on delete do not come back.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                        newName?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Agent restored */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            agent: components["schemas"]["Agent"];
+                            event: components["schemas"]["AgentHistoryEvent"];
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Operator or user credentials required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description No deleted agent with this id */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The agent exists, or its name is taken */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            code: string;
+                            blockers: {
+                                code: string;
+                                message: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agent delete and restore events
+         * @description Newest first, at most 500. Filter by `agentId`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    agentId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Events */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            events: components["schemas"]["AgentHistoryEvent"][];
+                        };
+                    };
+                };
+                /** @description Operator or user credentials required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List installed agent profiles
+         * @description Reusable worker profiles that extensions install. No file text: read one profile for its defaults and files. `available` is false while the managing extension is disabled.
+         */
+        get: operations["agentProfiles_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview an agent profile
+         * @description The exact defaults and file text of the current revision: what a worker created from it with this revision gets. The setup script is copied only when the creator asks for it.
+         */
+        get: operations["agentProfiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents": {
         parameters: {
             query?: never;
@@ -4695,7 +4798,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                     q?: string;
                     limit?: number;
                     fields?: "full" | "slim";
@@ -4724,8 +4828,18 @@ export interface paths {
                                 /** @enum {string} */
                                 claudeTransport?: "cli" | "sdk";
                                 onDemand?: boolean;
+                                workerCredential?: components["schemas"]["WorkerCredential"];
                             })[];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -4749,9 +4863,9 @@ export interface paths {
                         capabilities?: string[];
                         maxTasks?: number;
                         /** @enum {string} */
-                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                         /** @enum {string} */
-                        harness_provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        harness_provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                         runtimeInstanceId?: string;
                         modelTierOverrides?: {
                             [key: string]: {
@@ -4847,7 +4961,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        harness_provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        harness_provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                     };
                 };
             };
@@ -4967,7 +5081,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        harness_provider: "claude" | "codex" | "pi" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        harness_provider: "claude" | "codex" | "pi" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                         model?: string | null;
                         /** @default false */
                         allow_custom_model?: boolean;
@@ -5251,6 +5365,7 @@ export interface paths {
                                 leaseExpiresAt?: string | null;
                                 taskId?: string | null;
                                 workspaceSlot?: number | null;
+                                image?: string | null;
                                 reportedSlots: number;
                                 credentialReady?: boolean | null;
                                 /** Format: date-time */
@@ -5513,7 +5628,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    include?: "tasks";
+                    /** @description `tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it. */
+                    include?: "tasks" | "credential";
                 };
                 header?: never;
                 path: {
@@ -5540,7 +5656,17 @@ export interface paths {
                             /** @enum {string} */
                             claudeTransport?: "cli" | "sdk";
                             onDemand?: boolean;
+                            workerCredential?: components["schemas"]["WorkerCredential"];
                         };
+                    };
+                };
+                /** @description `include=credential` without the operator key or `agent.token.manage` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Agent not found */
@@ -5594,9 +5720,9 @@ export interface paths {
                             status: "idle" | "busy" | "offline" | "waiting_for_credentials";
                             missing: string[];
                             /** @enum {string|null} */
-                            provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+                            provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
                             /** @enum {string|null} */
-                            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+                            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
                             credStatus: components["schemas"]["AgentCredStatus"] | null;
                             lastCheckedAt: string;
                         };
@@ -5765,9 +5891,9 @@ export interface paths {
                                 status: "idle" | "busy" | "offline" | "waiting_for_credentials";
                                 missing: string[];
                                 /** @enum {string|null} */
-                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
                                 /** @enum {string|null} */
-                                harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+                                harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
                                 credStatus: components["schemas"]["AgentCredStatus"] | null;
                                 lastCheckedAt: string;
                             }[];
@@ -6241,6 +6367,26 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/assets/{kind}/{id}/detach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Detach an asset from its extension
+         * @description Takes a script, schedule, workflow, skill, app or page out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. An agent that detaches a page becomes its owner, also when a person detached it before. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).
+         */
+        post: operations["assets_detach_from_extension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/budgets": {
@@ -7006,7 +7152,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        code: string;
+                        code?: string;
+                        plan?: number;
                         slot?: number;
                     };
                 };
@@ -7020,10 +7167,11 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            status: "complete" | "failed" | "expired";
+                            status: "complete" | "failed" | "expired" | "select_plan";
                             slot?: number;
                             email?: string | null;
                             error?: string;
+                            plans?: string[];
                         };
                     };
                 };
@@ -7159,7 +7307,7 @@ export interface paths {
                                 suffix: string | null;
                                 email: string | null;
                                 /** @enum {string|null} */
-                                authMethod: "consumer" | "enterprise" | null;
+                                authMethod: "consumer" | "enterprise" | "gcp" | null;
                                 tier: string | null;
                                 /** @enum {string} */
                                 status: "ok" | "needs_login" | "unchecked";
@@ -7214,7 +7362,7 @@ export interface paths {
                                 suffix: string | null;
                                 email: string | null;
                                 /** @enum {string|null} */
-                                authMethod: "consumer" | "enterprise" | null;
+                                authMethod: "consumer" | "enterprise" | "gcp" | null;
                                 tier: string | null;
                                 /** @enum {string} */
                                 status: "ok" | "needs_login" | "unchecked";
@@ -7292,7 +7440,7 @@ export interface paths {
                                 suffix: string | null;
                                 email: string | null;
                                 /** @enum {string|null} */
-                                authMethod: "consumer" | "enterprise" | null;
+                                authMethod: "consumer" | "enterprise" | "gcp" | null;
                                 tier: string | null;
                                 /** @enum {string} */
                                 status: "ok" | "needs_login" | "unchecked";
@@ -7320,175 +7468,6 @@ export interface paths {
                 };
             };
         };
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/comb/review-batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Send agent-fs comments to the swarm as one task
-         * @description Comb's 'Send to swarm'. The server reads each comment again from agent-fs with its bootstrap key, skips replies, resolved comments, and comments already sent, and creates one task. An optional parentTaskId attaches it as a follow-up for the parent’s agent. Without a parent assignee it routes to the lead. Each sent comment gets a `[comb:sent task=<id>]` reply from the swarm service account. A comment is sent at most once. An optional `note` from the sender goes into the task text. When an earlier send lost its reply, the batch posts that reply again (`repaired`). Answers 404 while COMB_ENABLED is off.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        /** Format: uuid */
-                        parentTaskId?: string;
-                        orgId: string;
-                        driveId: string;
-                        commentIds: string[];
-                        scopePath: string;
-                        note?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description No new task: the batch only posted missing 'sent' replies again */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            taskId: string | null;
-                            sent: string[];
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                            repaired: {
-                                id: string;
-                                taskId: string;
-                            }[];
-                            /** @enum {string} */
-                            lead?: "online" | "offline" | "none";
-                        };
-                    };
-                };
-                /** @description Task created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            taskId: string | null;
-                            sent: string[];
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                            repaired: {
-                                id: string;
-                                taskId: string;
-                            }[];
-                            /** @enum {string} */
-                            lead?: "online" | "offline" | "none";
-                        };
-                    };
-                };
-                /** @description Invalid body, or not the swarm drive */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Caller cannot create tasks */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Comb is not enabled */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Nothing to send (every comment was skipped) */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                        };
-                    };
-                };
-                /** @description Task creation blocked by an extension */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description agent-fs could not read a comment */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description agent-fs or the swarm drive is not set up, or an operator disabled a Comb review template */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                            skipped: {
-                                id: string;
-                                /** @enum {string} */
-                                reason: "not-found" | "reply" | "resolved" | "already-sent";
-                                taskId?: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7865,7 +7844,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex" | "antigravity";
+                                source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8121,6 +8100,7 @@ export interface paths {
                             success: true;
                             availableIndices: number[];
                             rejectedIndices?: number[];
+                            expiredIndices: number[];
                             totalKeys: number;
                             modelBlockedIndices?: number[];
                             earliestModelResetAt?: string | null;
@@ -8233,7 +8213,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex" | "antigravity";
+                                        source?: "claude" | "codex" | "antigravity" | "grok" | "mistral";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;
@@ -8313,6 +8293,7 @@ export interface paths {
                                 lastAuthFailureAt: string | null;
                                 lastValidationError: string | null;
                                 lastValidationFailedAt: string | null;
+                                expiresAt: string | null;
                                 modelLimits: {
                                     model: string;
                                     window: string;
@@ -8873,6 +8854,7 @@ export interface paths {
                                     /** Format: date-time */
                                     resetsAt: string | null;
                                 } | null;
+                                expiresAt: string | null;
                             }[];
                         };
                     };
@@ -8942,6 +8924,7 @@ export interface paths {
                                     /** Format: date-time */
                                     resetsAt: string | null;
                                 } | null;
+                                expiresAt: string | null;
                             }[];
                             checks: {
                                 suffix: string;
@@ -9039,6 +9022,7 @@ export interface paths {
                                     /** Format: date-time */
                                     resetsAt: string | null;
                                 } | null;
+                                expiresAt: string | null;
                             }[];
                         };
                     };
@@ -9072,6 +9056,344 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/grok-build/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a Grok Build browser sign-in */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description Sign-in started. Open the URL in a browser and approve it. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            flowId: string;
+                            /** Format: uri */
+                            authorizationUrl: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The pool comes from the deployment env */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Too many sign-ins are pending */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Grok Build did not start the sign-in */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/grok-build/auth/{flowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the status of a Grok Build browser sign-in */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    flowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sign-in status. An unknown sign-in reads as expired. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "pending" | "complete" | "failed" | "expired" | "cancelled";
+                            email: string | null;
+                            keyExpiresAt: string | null;
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Cancel a pending Grok Build browser sign-in */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    flowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description False when the sign-in had already ended or was being saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cancelled: boolean;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/comb/review-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send agent-fs comments to the swarm as one task
+         * @description Comb's 'Send to swarm'. The server reads each comment again from agent-fs with its bootstrap key, skips replies, resolved comments, and comments already sent, and creates one task. An optional parentTaskId attaches it as a follow-up for the parent’s agent. Without a parent assignee it routes to the lead. Each sent comment gets a `[comb:sent task=<id>]` reply from the swarm service account. A comment is sent at most once. An optional `note` from the sender goes into the task text. When an earlier send lost its reply, the batch posts that reply again (`repaired`). Answers 404 while COMB_ENABLED is off.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        parentTaskId?: string;
+                        orgId: string;
+                        driveId: string;
+                        commentIds: string[];
+                        scopePath: string;
+                        note?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description No new task: the batch only posted missing 'sent' replies again */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            taskId: string | null;
+                            sent: string[];
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                            repaired: {
+                                id: string;
+                                taskId: string;
+                            }[];
+                            /** @enum {string} */
+                            lead?: "online" | "offline" | "none";
+                        };
+                    };
+                };
+                /** @description Task created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            taskId: string | null;
+                            sent: string[];
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                            repaired: {
+                                id: string;
+                                taskId: string;
+                            }[];
+                            /** @enum {string} */
+                            lead?: "online" | "offline" | "none";
+                        };
+                    };
+                };
+                /** @description Invalid body, or not the swarm drive */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller cannot create tasks */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Comb is not enabled */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Nothing to send (every comment was skipped) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Task creation blocked by an extension */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description agent-fs could not read a comment */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description agent-fs or the swarm drive is not set up, or an operator disabled a Comb review template */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            skipped: {
+                                id: string;
+                                /** @enum {string} */
+                                reason: "not-found" | "reply" | "resolved" | "already-sent";
+                                taskId?: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9640,8 +9962,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Install an extension from the catalog or an inline bundle
-         * @description Installs the named `template` from `GET /api/extensions/catalog`, or an inline `manifest` plus `files`. Inline bundles are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own bundles. A new extension is always disabled; activation remains lead/operator-only.
+         * Install an extension from the catalog, the registry or inline
+         * @description Installs the named `template` from `GET /api/extensions/catalog`, one version of a `registry` extension from `GET /api/extensions/registry`, or an inline `manifest` plus `files`. Only an admin may install from the registry (the `extension.grant` rule): every other caller gets 403 `registry_install_requires_admin` with the marketplace link to give to an admin. The server fetches that version, computes its content hash again, and refuses another hash than the `contentHash` sent (409 `registry_content_mismatch`). Inline installs are rejected with `inline_install_disabled` unless `EXTENSION_ALLOW_INLINE_INSTALL` is on, and then only lead, operator, and dashboard-user callers may send them (workers get 403). Any authenticated agent can install a catalog draft owned by its agent ID. Workers can update only their own extensions. A new extension is always disabled; activation remains lead/operator-only. A new extension runs as itself (`identityMode: principal`), with only its runtime grants. Install is consent: when the caller may grant (`extension.grant`), or the content is exactly the catalog entry of its name in this image, the install grants the installed version the supported operations its code uses, in the same transaction (`autoGranted`). An installation from before the extension principal (`identityMode: legacy`) keeps acting through its `ext:` agent until a version stored since then becomes active. When the operator key, a dashboard user or a Lead that may activate installs a new version of an enabled extension, it becomes active at once. Without consent, it keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). The new version stays staged instead, and the current version keeps running, when it uses an unsupported operation, or one that the extension does not have yet and nobody consented to, or when nobody consented and its code makes a call that the scan cannot match to a grant, or, on the first upgrade of a legacy installation, uses an operation that reaches less as an extension (`waitingOperations` names them all). On that first upgrade, a call that the scan cannot match keeps the version staged for an admin too, because no rollback undoes the move to `principal`. When someone other than a Lead installed it, the Lead gets one task to repair such calls and the unsupported ones. An admin can then grant the staged version, or activate it with `POST /api/extensions/{id}/activate-version`.
          */
         post: operations["extensions_install"];
         delete?: never;
@@ -9659,6 +9981,83 @@ export interface paths {
         };
         /** List predefined extensions available to install */
         get: operations["extensions_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/catalog/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one predefined extension from the catalog
+         * @description Returns one predefined catalog extension with its resolved listing, manifest, files, README, and installed state.
+         */
+        get: operations["extensions_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/registry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List extensions of the remote registry
+         * @description Asks the registry at `EXTENSION_REGISTRY_URL`, and adds the installed state. It answers 200 also when the registry is down or off: `status` says so and `extensions` is empty. An extension with the name of a catalog or built-in extension is left out, because it cannot be installed.
+         */
+        get: operations["extensions_registry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/registry/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one extension of the remote registry */
+        get: operations["extensions_registry_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/registry/{name}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the files of one registry extension version
+         * @description Returns the content that an install of this version stores, so that a person can read it first. The server computes its content hash again and refuses another hash than `contentHash`.
+         */
+        get: operations["extensions_registry_version"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9708,7 +10107,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get an extension bundle */
+        /** Get an extension */
         get: operations["extensions_get"];
         put?: never;
         post?: never;
@@ -9724,6 +10123,26 @@ export interface paths {
          * @description Workers may edit their own disabled extensions. Leads, operators, and dashboard users retain access to all extensions.
          */
         patch: operations["extensions_update"];
+        trace?: never;
+    };
+    "/api/extensions/{id}/setup/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the setup of an extension again
+         * @description Runs what is left of a setup that nobody finished. A `setup.script` that has not completed runs again, unless it is running, and the Lead gets the setup task after it succeeds. Else a new setup task is created after a cancelled or timed-out approval, a failed or cancelled task, or when there is no task yet. Concurrent calls start one run. Available to everyone who may enable extensions.
+         */
+        post: operations["extensions_setup_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/extensions/{id}/versions": {
@@ -9811,13 +10230,45 @@ export interface paths {
         put?: never;
         /**
          * Activate an extension version
-         * @description Activates a stored version. Available to leads, operators, and dashboard users.
+         * @description Activates a stored version. Available to leads, operators, and dashboard users. The version runs with only its own runtime grants (`runtimeOperations`), when the installation is in principal mode or becomes it: a legacy installation (`identityMode: legacy`) moves to principal mode when the version was stored since the extension principal (`identityMode: principal` in `GET /api/extensions/{id}/versions`), and its KV state moves with it. It never moves back, and activating an older legacy version keeps a legacy installation legacy. Activation is consent: without `force`, when the caller may grant (`extension.grant`), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses and is not granted, in the same transaction (`autoGranted`). Without consent, an upgrade (a version above the active one) keeps the grants that the extension already has for the operations its code uses (`carriedGrants`). A rollback keeps none. A version that would still run as the extension with operations it is not granted (an unsupported operation, or one that the extension does not have yet), or with a call that the scan cannot match to a grant (without consent, or when the activation moves a legacy installation to principal mode), is refused with 409 `runtime_grants_missing`, which lists them: an admin grants them to that version first with `PUT /api/extensions/{id}/runtime-grants`, or send `force: true` to activate it without them.
          */
         post: operations["extensions_activate_version"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/{id}/runtime-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the runtime grants of an extension
+         * @description Returns the operations granted to the active version and its content hash, and those prepared for a staged version. Readable like the other extension routes. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         */
+        get: operations["extensions_runtime_grants_get"];
+        /**
+         * Replace the runtime grants of an extension
+         * @description Replaces the grants of one stored version with `operations` (at most 64). The list is complete: an operation that the version has or that its code uses, and that the list leaves out, counts as removed, so an upgrade does not keep it. For a staged version, a list without `task-content-read` always counts as its removal, and the active version keeps its own grant. An empty list revokes that version's grants. Send `version` and `contentHash` of the version you reviewed: `activeVersion` and `activeContentHash` of `GET /api/extensions/{id}/runtime-grants`, its `staged` version before an upgrade, or any other stored version from `GET /api/extensions/{id}/versions` before a rollback. The grants bind to that version and content. When another version becomes active, the grants of every other version are deleted, and the grants prepared for the newly active version apply. An upgrade without an admin also keeps the grants that the extension already has, except an operation that this call, `PATCH` or `DELETE` removed. An old version never gets its old grants back. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         */
+        put: operations["extensions_runtime_grants_replace"];
+        post?: never;
+        /**
+         * Revoke the runtime grants of an extension
+         * @description Deletes every grant of the installation, for all versions. With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.
+         */
+        delete: operations["extensions_runtime_grants_revoke"];
+        options?: never;
+        head?: never;
+        /**
+         * Add or remove runtime grants of an extension version
+         * @description Adds `add` to and removes `remove` from the grants of one stored version, in one write under the extension row lock. A grant that the call does not name stays as it is, also one that another admin set or revoked since you read the grants: a client that grants what is missing sends only the additions. The version and content hash rules are those of `PUT`. The version holds at most 64 grants after the change: a larger result changes nothing (400). With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. The dashboard on the operator key acts as the user picked in it (`X-Swarm-User-Id`, ignored with an `X-Agent-ID`) when that user is an active admin. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403. Supported operations: `db-query`, `get-config`, `get-tasks`, `slack-post`, `system-one-decide`, `send-task`, `get-task-details`, `list-workflows`, `get-workflow`, `list-workflow-runs`, `get-workflow-run`, `trigger-workflow`, `retry-workflow-run`, `script-run`, `app-list`, `app-get`, `app-query`, `app-rows-list`, `app-row-get`, `app-row-create`, `app-rows-create`, `app-row-patch`, `app-row-delete`, `app-rows-delete`, `memory-search`, `memory-get`, `memory-read-swarm`, `memory-store`, `memory-edit`, `memory-delete`, `task-content-read`, `slack-start-thread`, `slack-update`, `chat-post`, `request-human-input`, `cancel-approval-request`, and `kv-namespace:ext:<namespace>` for one exact shared KV namespace. An extension in principal mode (`identityMode: principal`) gets exactly these operations, plus its own KV state, which needs no grant. A legacy installation still acts through its `ext:` agent and ignores them, until a version stored since the extension principal becomes active.
+         */
+        patch: operations["extensions_runtime_grants_change"];
         trace?: never;
     };
     "/api/favorites": {
@@ -12422,7 +12873,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead */
+                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead, or agentId uses the reserved extension: prefix */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -14373,7 +14824,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                    harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                 };
                 header?: never;
                 path?: never;
@@ -14392,7 +14843,7 @@ export interface paths {
                                 id: string;
                                 name: string;
                                 /** @enum {string} */
-                                harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                 model: string;
                                 /** @enum {string|null} */
                                 effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14444,7 +14895,7 @@ export interface paths {
                     "application/json": {
                         name: string;
                         /** @enum {string} */
-                        harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                         model: string;
                         /** @enum {string|null} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14469,7 +14920,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                             model: string;
                             /** @enum {string|null} */
                             effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14565,7 +15016,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                             model: string;
                             /** @enum {string|null} */
                             effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14707,7 +15158,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                             model: string;
                             /** @enum {string|null} */
                             effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14870,7 +15321,7 @@ export interface paths {
                         "application/json": {
                             tiers: {
                                 /** @enum {string} */
-                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                 /** @enum {string} */
                                 tier: "smol" | "regular" | "smart" | "ultra";
                                 key: string;
@@ -16322,10 +16773,10 @@ export interface paths {
                                 hint?: string;
                                 action_url?: string;
                                 /** @enum {string} */
-                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                 providers?: {
                                     /** @enum {string} */
-                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                     /** @enum {string} */
                                     state: "unverified" | "configured" | "verified";
                                     workers: number;
@@ -16447,7 +16898,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                     };
                 };
             };
@@ -16626,7 +17077,7 @@ export interface paths {
                             signals: {
                                 providers: {
                                     /** @enum {string} */
-                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                     /** @enum {string} */
                                     state: "unverified" | "configured" | "verified";
                                     workers: number;
@@ -16883,7 +17334,7 @@ export interface paths {
                             signals: {
                                 providers: {
                                     /** @enum {string} */
-                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                     /** @enum {string} */
                                     state: "unverified" | "configured" | "verified";
                                     workers: number;
@@ -17710,7 +18161,7 @@ export interface paths {
                                 resolvedProfile?: string;
                                 modelGroup?: string;
                                 /** @enum {string} */
-                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                 requestedByUserId?: string;
                                 progress?: string;
                                 /** Format: date-time */
@@ -17820,6 +18271,11 @@ export interface paths {
                         /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
                         continueModelGroup?: boolean;
                         draft?: boolean;
+                        /**
+                         * @description Initial status. `backlog` parks the task with no owner (no Lead default): no agent can claim it from the pool until it is moved out of the backlog. Exclusive with agentId, offeredTo, draft and continueModelGroup.
+                         * @enum {string}
+                         */
+                        status?: "backlog";
                         /** @description Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`. */
                         slackChannelId?: string;
                         /** @description Slack thread ts in `slackChannelId` the task posts into. */
@@ -18208,7 +18664,7 @@ export interface paths {
                     } | {
                         claudeSessionId: string;
                         /** @enum {string} */
-                        provider?: "claude" | "codex" | "pi" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        provider?: "claude" | "codex" | "pi" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                         model?: string;
                         /** @enum {string|null} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -19020,7 +19476,7 @@ export interface paths {
                                 resolvedProfile?: string;
                                 modelGroup?: string;
                                 /** @enum {string} */
-                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                 requestedByUserId?: string;
                                 progress?: string;
                                 /** Format: date-time */
@@ -19176,7 +19632,7 @@ export interface paths {
                         failureReason?: string;
                         force?: boolean;
                         /** @enum {string} */
-                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                         claimEpoch?: number;
                     };
                 };
@@ -19951,6 +20407,7 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 favorite: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 api_url: string;
                                 app_url: string;
                             }[];
@@ -20178,6 +20635,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Payload too large */
                 413: {
                     headers: {
@@ -20211,6 +20677,15 @@ export interface paths {
                 };
                 /** @description Page not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -20276,6 +20751,7 @@ export interface paths {
                             createdAt: string;
                             updatedAt: string;
                             favorite: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                             api_url: string;
                             app_url: string;
                         };
@@ -21679,7 +22155,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                 };
@@ -21707,7 +22183,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                 };
@@ -21770,7 +22246,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                 };
@@ -21822,7 +22298,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                     effectiveFrom: string;
@@ -22882,6 +23358,7 @@ export interface paths {
                                 updatedBy?: string;
                                 favorite: boolean;
                                 taskTemplatePreview: string;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[] | {
                                 /** Format: uuid */
                                 id: string;
@@ -22950,6 +23427,7 @@ export interface paths {
                                 createdBy?: string;
                                 updatedBy?: string;
                                 favorite: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[];
                             count: number;
                         };
@@ -23095,7 +23573,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name */
+                /** @description Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23342,6 +23820,7 @@ export interface paths {
                             createdBy?: string;
                             updatedBy?: string;
                             favorite?: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -23480,6 +23959,7 @@ export interface paths {
                             createdBy?: string;
                             updatedBy?: string;
                             favorite?: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         } | null;
                     };
                 };
@@ -23510,7 +23990,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name */
+                /** @description Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -23548,6 +24028,15 @@ export interface paths {
                 };
                 /** @description Schedule not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -23686,6 +24175,7 @@ export interface paths {
                             createdBy?: string;
                             updatedBy?: string;
                             favorite?: boolean;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         } | null;
                     };
                 };
@@ -23716,7 +24206,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Duplicate name */
+                /** @description Duplicate name. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -24528,7 +25018,7 @@ export interface paths {
                         credentialKeyType?: string | null;
                         credentialKeySuffix?: string | null;
                         /** @enum {string|null} */
-                        harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+                        harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
                         totalCostUsd: number;
                         harnessCostBilled?: boolean;
                         estimated?: boolean;
@@ -24555,7 +25045,7 @@ export interface paths {
                         }[];
                         isError?: boolean;
                         /** @enum {string} */
-                        provider?: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
+                        provider?: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | "system-one";
                         createdAt?: number;
                     };
                 };
@@ -25616,7 +26106,7 @@ export interface paths {
         put?: never;
         /**
          * Mint an agent-bound worker token
-         * @description Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given. Fails with 409 when the agent already holds an active token.
+         * @description Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given, with the given role. An existing agent keeps its name and role. Fails with 409 when the agent already holds an active token.
          */
         post: operations["agents_mintWorkerToken"];
         /**
@@ -25734,7 +26224,7 @@ export interface paths {
                                     /** @enum {string} */
                                     effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                                     /** @enum {string} */
-                                    provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                                    provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
                                     requestedByUserId?: string;
                                     progress?: string;
                                     /** Format: date-time */
@@ -26144,7 +26634,10 @@ export interface paths {
         /** Get a session — root task + the entire descendant chain */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description `core` leaves out what `GET /api/sessions/{rootTaskId}/extras` returns: `citations` is empty, `uiSpec` is null, `attachments` and `steeringMessages` are absent, and `extrasOmitted` is true. Omit it for the full response. */
+                    view?: "core";
+                };
                 header?: never;
                 path: {
                     rootTaskId: string;
@@ -26265,6 +26758,122 @@ export interface paths {
                             readState?: "unread" | "read" | "later" | "done";
                             lastActivityAt?: string;
                             shares?: components["schemas"]["SessionShares"];
+                            /** @enum {boolean} */
+                            extrasOmitted?: true;
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The caller has no access to this session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Root task not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{rootTaskId}/extras": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the extras of every task in a session
+         * @description What `view=core` leaves out of `GET /api/sessions/{rootTaskId}`: citations, UI spec, attachments and steering messages, by task id, for the same tasks.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    rootTaskId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Extras by task id */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: {
+                                [key: string]: {
+                                    citations: {
+                                        index: number;
+                                        /** @enum {string} */
+                                        kind: "task" | "memory" | "github" | "slack" | "agent-fs" | "page" | "script-run" | "url";
+                                        ref: string;
+                                        label?: string | null;
+                                        quote?: string | null;
+                                        general?: boolean;
+                                        verifies?: string | null;
+                                        resolvedUrl: string | null;
+                                        /** @enum {string} */
+                                        verified: "true" | "false" | "unchecked";
+                                    }[];
+                                    uiSpec: {
+                                        spec: {
+                                            root: string;
+                                            elements: {
+                                                [key: string]: unknown;
+                                            };
+                                            state?: {
+                                                [key: string]: unknown;
+                                            };
+                                        };
+                                        actions?: {
+                                            [key: string]: {
+                                                /** @enum {string} */
+                                                kind: "follow_up";
+                                                prompt: string;
+                                            } | {
+                                                /** @enum {string} */
+                                                kind: "script";
+                                                script: string;
+                                                args?: {
+                                                    [key: string]: unknown;
+                                                };
+                                            };
+                                        };
+                                        fallbackText: string;
+                                    } | null;
+                                    attachments: components["schemas"]["TaskAttachment"][];
+                                    steeringMessages: components["schemas"]["SteeringMessage"][];
+                                };
+                            };
                         };
                     };
                 };
@@ -26489,7 +27098,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            skills: components["schemas"]["Skill"][];
+                            skills: (components["schemas"]["Skill"] & {
+                                managedBy?: components["schemas"]["ManagedBy"];
+                            })[];
                             total: number;
                         };
                     };
@@ -26769,7 +27380,9 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Skill"];
+                        "application/json": components["schemas"]["Skill"] & {
+                            managedBy?: components["schemas"]["ManagedBy"];
+                        };
                     };
                 };
                 /** @description Skill not found */
@@ -26808,7 +27421,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            skill: components["schemas"]["Skill"];
+                            skill: components["schemas"]["Skill"] & {
+                                managedBy?: components["schemas"]["ManagedBy"];
+                            };
                         };
                     };
                 };
@@ -26823,6 +27438,15 @@ export interface paths {
                 };
                 /** @description Skill not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -26868,6 +27492,15 @@ export interface paths {
                 };
                 /** @description Skill not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -26992,6 +27625,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -27094,6 +27736,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -27125,6 +27776,15 @@ export interface paths {
                 };
                 /** @description Skill or file not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -28600,6 +29260,23 @@ export interface paths {
                                     lastErrorAt?: string;
                                     lastSuccessAt?: string;
                                 };
+                                objectEvents?: {
+                                    at: string;
+                                    rowsDeleted: number;
+                                    batches: number;
+                                    durationMs: number;
+                                    dryRun: boolean;
+                                    cumulativeRowsDeleted: number;
+                                    /** @enum {string} */
+                                    outcome: "converged" | "budget_exhausted" | "error";
+                                    drained: boolean;
+                                    backlogRemaining: number;
+                                    batchSize: number;
+                                    slowestStatementMs: number;
+                                    lastError?: string;
+                                    lastErrorAt?: string;
+                                    lastSuccessAt?: string;
+                                };
                             };
                         };
                     };
@@ -28719,6 +29396,7 @@ export interface paths {
                                 createdBy?: string;
                                 updatedBy?: string;
                                 favorite?: boolean;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[] | {
                                 /** Format: uuid */
                                 id: string;
@@ -28787,6 +29465,7 @@ export interface paths {
                                 updatedBy?: string;
                                 favorite: boolean;
                                 taskTemplatePreview: string;
+                                managedBy?: components["schemas"]["ManagedBy"];
                             }[];
                         };
                     };
@@ -30874,6 +31553,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description A user with this email already exists (user_exists) */
                 409: {
                     headers: {
@@ -31037,7 +31725,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31120,6 +31808,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -31178,6 +31875,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent tokens cannot do this */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -31389,7 +32095,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31503,7 +32209,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31595,6 +32301,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent tokens cannot do this */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description User or token not found */
                 404: {
                     headers: {
@@ -31672,7 +32387,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31862,7 +32577,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Not allowed to manage roles, or assigning an operator-only role with a user token */
+                /** @description Agent token, not allowed to manage roles, or assigning an operator-only role with a user token */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32113,7 +32828,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32385,7 +33100,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                /** @description Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32460,6 +33175,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent tokens cannot do this */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -33273,7 +33997,10 @@ export interface paths {
                             updatedBy?: string;
                             favorite: boolean;
                             nodeCount: number;
-                        }[] | (components["schemas"]["Workflow"] & Record<string, never>)[];
+                            managedBy?: components["schemas"]["ManagedBy"];
+                        }[] | (components["schemas"]["Workflow"] & {
+                            managedBy?: components["schemas"]["ManagedBy"];
+                        })[];
                     };
                 };
             };
@@ -33445,6 +34172,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33518,6 +34246,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             edges: components["schemas"]["WorkflowEdge"][];
                         };
                     };
@@ -33698,6 +34427,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33721,6 +34451,15 @@ export interface paths {
                 };
                 /** @description Workflow not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -33759,6 +34498,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         options?: never;
@@ -33790,6 +34538,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33813,6 +34562,15 @@ export interface paths {
                 };
                 /** @description Workflow not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -33889,6 +34647,7 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Workflow"] & {
                             warnings?: string[];
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -33912,6 +34671,15 @@ export interface paths {
                 };
                 /** @description Workflow or node not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -34760,7 +35528,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create an offline agent in a pool */
+        /**
+         * Create an offline agent in a pool
+         * @description With `agentProfile`, the new worker copies the selected revision of an installed agent profile once (GET /api/agent-profiles/{id}): 403 without agent_profile.read or from a page session, 404 for an unknown profile, 409 when the revision is no longer current or its extension is disabled, 422 when the stored profile content is invalid. The setup script is copied only with `includeSetupScript`, which needs the right to write a setup script.
+         */
         post: operations["runtime_createAgent"];
         delete?: never;
         options?: never;
@@ -35091,7 +35862,7 @@ export interface components {
             requestedByUserId?: string;
             swarmVersion?: string;
             /** @enum {string} */
-            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
             providerMeta?: {
                 [key: string]: unknown;
             };
@@ -35112,10 +35883,32 @@ export interface components {
             sourceAgentId?: string;
             role?: string;
             /** @enum {string} */
-            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
             /** @default [] */
             capabilities: string[];
             leadOnly?: boolean;
+        };
+        SwarmConfig: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            scope: "global" | "agent" | "repo";
+            scopeId: string | null;
+            key: string;
+            value: string;
+            isSecret: boolean;
+            envPath: string | null;
+            description: string | null;
+            createdAt: string;
+            lastUpdatedAt: string;
+            encrypted: boolean;
+            exportToEnv: boolean;
+        };
+        ManagedBy: {
+            extensionId: string;
+            extensionName: string;
+            /** @enum {string} */
+            state: "managed" | "replaced";
         };
         AgentHistoryEvent: {
             id: string;
@@ -35139,6 +35932,8 @@ export interface components {
             runtimePoolId?: string | null;
             runtimeProvisionAttempts?: number;
             runtimeProvisionRetryAt?: string | null;
+            sourceAgentProfileId?: string | null;
+            sourceAgentProfileRevision?: number | null;
             description?: string;
             role?: string;
             /** @default [] */
@@ -35154,9 +35949,9 @@ export interface components {
             /** Format: date-time */
             lastActivityAt?: string;
             /** @enum {string} */
-            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
             /** @enum {string|null} */
-            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
             credentialMissing?: string[] | null;
             credStatus?: components["schemas"]["AgentCredStatus"] | null;
             avatar?: {
@@ -35205,6 +36000,8 @@ export interface components {
             opencodeGo?: components["schemas"]["AgentOpencodeGoStatus"];
             piModelIds?: string[];
             acp?: components["schemas"]["AgentAcpStatus"];
+            /** @enum {string} */
+            claudeTransport?: "cli" | "sdk";
         };
         /** @default null */
         AgentCredStatusLiveTest: {
@@ -35236,7 +36033,7 @@ export interface components {
              * @default null
              * @enum {string|null}
              */
-            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
             reportedAt: number;
             /** @enum {string} */
             reasoningEffort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -35308,21 +36105,32 @@ export interface components {
             /** @enum {string} */
             type: "app";
         };
-        SwarmConfig: {
-            /** Format: uuid */
+        AgentProfileSummary: {
             id: string;
-            /** @enum {string} */
-            scope: "global" | "agent" | "repo";
-            scopeId: string | null;
-            key: string;
-            value: string;
-            isSecret: boolean;
-            envPath: string | null;
-            description: string | null;
+            name: string;
+            description: string;
+            revision: number;
+            available: boolean;
+            hasSetupScript: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
             createdAt: string;
-            lastUpdatedAt: string;
-            encrypted: boolean;
-            exportToEnv: boolean;
+            updatedAt: string;
+        };
+        AgentProfile: components["schemas"]["AgentProfileSummary"] & {
+            sourceTemplateName: string;
+            agentDefaults: {
+                role: string;
+                capabilities: string[];
+                maxTasks: number;
+            };
+            files: {
+                claudeMd: string;
+                soulMd: string;
+                identityMd: string;
+                toolsMd: string;
+                heartbeatMd: string;
+                setupScript: string;
+            };
         };
         ProfileCheckResult: {
             agentId: string;
@@ -35338,6 +36146,13 @@ export interface components {
                     detail?: string;
                 }[];
             }[];
+        };
+        /** @description Credential the agent's worker registered with. Only with `include=credential`. */
+        WorkerCredential: {
+            /** @enum {string} */
+            kind: "shared_key" | "worker_token" | "runtime_token" | "unknown";
+            /** Format: date-time */
+            registeredAt: string | null;
         };
         AssetSummary: {
             /** @enum {string} */
@@ -35495,6 +36310,29 @@ export interface components {
             lastError: string | null;
             agentId: string | null;
             createdByAgentId: string | null;
+            /**
+             * @description How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.
+             * @enum {string}
+             */
+            identityMode: "legacy" | "principal";
+            /**
+             * @description Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: installed by an admin from the remote extension registry. `legacy`: installed before provenance was recorded.
+             * @enum {string}
+             */
+            source: "legacy" | "builtin" | "catalog" | "inline" | "registry";
+            /** @description The one-time setup task that the Lead got for this installation, if any. */
+            setupTaskId?: string | null;
+            /** @description The one-time setup script of this installation. Null until its first run starts. */
+            setupScript?: {
+                /** @enum {string} */
+                status: "running" | "completed" | "failed";
+                /** @description The script run (`GET /api/script-runs/{id}`) once it ends. */
+                runId: string;
+                /** @description While `running`: after this time the API that runs it is gone, and it runs again. */
+                leaseUntil?: string;
+                /** @description While `failed`: why. The next enable runs it again. */
+                error?: string;
+            } | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -35506,11 +36344,12 @@ export interface components {
             /** @enum {string} */
             runtime: "api" | "worker";
             assets: {
-                hooks: string;
+                /** @description Relative file path of the hooks file. Optional: an extension can ship only assets. */
+                hooks?: string;
                 scripts?: {
                     /** @description Global script name. Must start with `<extension name>-`. */
                     name: string;
-                    /** @description Bundle path of the script source. */
+                    /** @description Relative file path of the script source. */
                     file: string;
                     description: string;
                     /** @description Defaults to `description`. */
@@ -35520,23 +36359,78 @@ export interface components {
                     /** @description Schedule name. Must start with `<extension name>-`. */
                     name: string;
                     description?: string;
-                    /** @description Name of a script declared in `assets.scripts`. */
-                    script: string;
+                    /** @description Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`. */
+                    script?: string;
+                    /** @description Target: the `name` of a workflow file declared in `assets.workflows`. */
+                    workflow?: string;
+                    /** @description Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
+                    task?: string;
+                    /** @description `task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage. */
+                    taskType?: string;
+                    /** @description `task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them. */
+                    tags?: string[];
+                    /**
+                     * @description `task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.
+                     * @enum {string}
+                     */
+                    modelTier?: "smol" | "regular" | "smart" | "ultra";
                     cronExpression?: string;
                     intervalMs?: number;
                     timezone?: string;
+                    /** @description `script` targets only: the script arguments. */
                     args?: {
                         [key: string]: unknown;
                     };
+                    /** @description Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value. */
+                    placeholders?: string[];
+                    /** @description Integrations that must be set up before it runs. */
+                    requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
                 }[];
                 workflows?: {
-                    /** @description Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
+                    /** @description Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
                     file: string;
                 }[];
                 skills?: {
-                    /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    /** @description Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
                     dir: string;
                 }[];
+                /** @description Reusable worker profiles. Installing one creates no agent and runs no setup script. */
+                agentProfiles?: {
+                    /** @description Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name. */
+                    name: string;
+                    /** @description Relative directory path holding the template `config.json` and the files that its `files` map declares. */
+                    dir: string;
+                }[];
+                /** @description Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows. */
+                apps?: {
+                    /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
+                    file: string;
+                }[];
+                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust. */
+                pages?: {
+                    /** @description The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`. */
+                    name: string;
+                    title: string;
+                    /** @description Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`). */
+                    file: string;
+                    description?: string;
+                    /** @description Theme preset ID. Leave it out to follow the theme of the viewer. */
+                    theme?: string;
+                }[];
+            };
+            /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
+            setup?: {
+                /** @description A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat. */
+                script?: {
+                    /** @description The name of a script in `assets.scripts`. */
+                    name: string;
+                    /** @description Fixed arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                };
+                /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+                task?: string;
             };
             /** Format: uri */
             homepage?: string;
@@ -35544,11 +36438,33 @@ export interface components {
             /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
             toolSources?: ("mcp" | "native")[];
         };
+        /** @description What the installed version uses and is granted (`runtimeOperations.version`): the stored version that holds the installed content. That is the newest one, or the active one when the install repeats its content after a rollback. Null when its snapshot is missing. */
+        ExtensionVersionRuntimeOperations: {
+            version: number;
+            contentHash: string;
+            /** @description Grantable runtime operations that the version's hook and script code uses, from a syntax scan of its source: `ctx.swarm.<method>(` or `swarm.<method>(` calls, shared `kv-namespace:ext:<namespace>` arguments, and `task-content-read` when a task hook reads full task content or cannot be proven to read only reduced fields. Comments and strings name nothing. An install or activation with consent grants these operations. The grants decide each call and hook payload at run time. */
+            used: string[];
+            /** @description Operations granted to this version and content hash */
+            granted: string[];
+            /** @description Used operations without a grant. In principal mode each call to one is denied, and the denial counts toward auto-disable. An install or activation with consent (an admin caller, or catalog content of this image) grants them in the same step. An admin can also grant them with PUT /api/extensions/{id}/runtime-grants, also before activating a version. */
+            ungranted: string[];
+            /** @description Operations that the code names and no grant allows. They are always denied in principal mode. */
+            unsupported: string[];
+            /** @description Uses of `ctx.swarm` that the scan cannot match to a grant, each with its code, place and reason: an aliased or computed call, a KV or memory call whose namespace or scope no grant covers or the code does not show, a `kv_get` or `config_get` call with options that an extension gets another answer for, and another API client of a script `ctx` (`ctx.sheets`). In principal mode they may be denied. A version with one stays staged without consent, and also with consent on the first upgrade of a legacy installation. */
+            unmapped: string[];
+        } | null;
         ExtensionInstallBody: {
             /** @description Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`. */
             template?: string;
+            /** @description One version of an extension in the remote registry (`GET /api/extensions/registry`). Only an admin may send it. Mutually exclusive with the other sources. */
+            registry?: {
+                name: string;
+                version: string;
+                /** @description The `listing.contentHash` that the admin reviewed. The install is refused when the content of the registry has another hash. */
+                contentHash: string;
+            };
             manifest?: components["schemas"]["ExtensionManifest"] & unknown;
-            /** @description Inline bundle files keyed by relative path. Requires `manifest`. */
+            /** @description Inline extension files keyed by relative path. Requires `manifest`. */
             files?: {
                 [key: string]: string;
             };
@@ -35573,6 +36489,353 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+            /** @description The extension is installed from the catalog with an older version. */
+            updateAvailable: boolean;
+            listing: components["schemas"]["ResolvedExtensionListing"];
+            setup: components["schemas"]["ExtensionSetup"];
+        };
+        ResolvedExtensionListing: {
+            /** @description Extension slug matching manifest.name. */
+            name: string;
+            /** @description Display title shown in the marketplace. */
+            title: string;
+            category?: string;
+            tags?: string[];
+            /** @description Up to three short lines describing what the extension does. */
+            highlights?: string[];
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            icon?: string;
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            cover?: string;
+            related?: string[];
+            featured?: boolean;
+            featuredRank?: number;
+            /** @description What an administrator must know before enabling the extension. The marketplace install dialog shows it and leaves enable unchecked. */
+            enableWarning?: string;
+            example?: components["schemas"]["ExtensionExample"];
+            /** @description Short description from the extension manifest. */
+            description: string;
+            /** @description Latest published semantic version. */
+            version: string;
+            /** @description Publisher name set by the registry or catalog build. */
+            publisher: string;
+            /** @description True when verified by the registry or built-in catalog. */
+            verified: boolean;
+            /**
+             * @description Origin of this extension listing.
+             * @enum {string}
+             */
+            source: "catalog" | "registry";
+            media?: components["schemas"]["ExtensionListingMedia"];
+            pricing: components["schemas"]["ExtensionListingPricing"];
+            needs: components["schemas"]["ExtensionListingNeed"][];
+            settings?: components["schemas"]["ExtensionListingSetting"][];
+            hooks?: components["schemas"]["ExtensionListingHook"][];
+            /** @description Hook event names subscribed by extension hooks. Open strings for forward compatibility. */
+            events: string[];
+            /** @description Runtime operations the extension code uses (including kv-namespace:ext:<namespace> grants). Open strings for forward compatibility. */
+            operations: string[];
+            /** @description Assets computed from the manifest and merged with author preview overrides. */
+            assets: components["schemas"]["ExtensionListingAsset"][];
+            accent?: components["schemas"]["ExtensionListingAccent"];
+            /** @description Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting. */
+            contentHash: string;
+            /** @description Fuzzy search relevance score. Present only when query `q` is supplied. */
+            score?: number;
+        };
+        ExtensionExample: ({
+            /**
+             * @description Example graph schema version 1.
+             * @enum {number}
+             */
+            version: 1;
+            nodes: (({
+                id: string;
+                /** @enum {string} */
+                type: "event";
+                /** @enum {string} */
+                eventKind: "slack" | "github" | "task" | "schedule" | "tool";
+                header: string;
+                meta?: string;
+                body: string;
+                code?: string;
+                /** @enum {string} */
+                taskState?: "new" | "completed" | "failed";
+                /** @enum {string} */
+                origin?: "slack" | "github";
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                id: string;
+                /** @enum {string} */
+                type: "extension";
+                verb: string;
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                id: string;
+                /** @enum {string} */
+                type: "result";
+                /** @description Effect kind (v1 values: refused, modified, message, report, incident, comment, routed, item). Open string for forward compatibility. */
+                resultKind: string;
+                /** @enum {string} */
+                tone: "blocked" | "allowed" | "done";
+                badge: string;
+                tag?: string;
+                body: string;
+                preview?: string;
+                diff?: string;
+                metrics?: ({
+                    label: string;
+                    /** @enum {string} */
+                    tone?: "ok" | "error" | "neutral";
+                } & {
+                    [key: string]: unknown;
+                })[];
+                detail?: string;
+            } & {
+                [key: string]: unknown;
+            }))[];
+            edges: ({
+                id: string;
+                source: string;
+                target: string;
+                /** @enum {string} */
+                tone: "incoming" | "blocked" | "allowed" | "done";
+                label?: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+        } & {
+            [key: string]: unknown;
+        }) | ({
+            /** @description Future example format version accepted as open JSON. */
+            version: number;
+        } & {
+            [key: string]: unknown;
+        });
+        ExtensionListingMedia: {
+            screenshots?: (string)[];
+            video?: {
+                /** Format: uri */
+                url: string;
+            } | {
+                youtube: {
+                    id: string;
+                    start?: number;
+                };
+            };
+        };
+        ExtensionListingPricing: {
+            /** @enum {string} */
+            kind: "free" | "paid";
+            label?: string;
+        };
+        ExtensionListingNeed: {
+            /** @description Requirement kind (v1 values: secret, integration, subscription). Open string for forward compatibility. */
+            kind: string;
+            label: string;
+            note?: string;
+            integration?: string;
+            keys?: string[];
+        };
+        ExtensionListingSetting: {
+            key: string;
+            hint: string;
+            /** @enum {string} */
+            type: "text" | "number" | "boolean";
+            required?: boolean;
+            placeholder?: string;
+            default?: string | number | boolean;
+            advanced?: boolean;
+        };
+        ExtensionListingHook: {
+            event: string;
+            summary?: string;
+            example?: {
+                input: {
+                    [key: string]: unknown;
+                };
+                decision: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        ExtensionListingAsset: {
+            /** @description Asset kind (script, schedule, workflow, skill, agent-profile, app, page, hooks). Open string for forward compatibility. */
+            kind: string;
+            name: string;
+            description: string;
+            /** @description Relative file path inside the extension when the asset is file-backed. Omitted for inline manifest assets such as script-backed schedules. */
+            path?: string;
+            /** @description Safe relative POSIX path inside the extension folder or an HTTP(S) URL. */
+            preview?: string;
+        };
+        ExtensionListingAccent: {
+            background: string;
+            object: string;
+        };
+        /** @description What the first enable of this version does once: run a script, send a task to the Lead, or both. Null when it does neither. */
+        ExtensionSetup: {
+            /** @description The script of the extension that runs once, as the extension, before the task. Absent when no script runs. */
+            script?: {
+                name: string;
+            };
+            /** @description The prompt text of the Lead's task. Null when it could not be read. Absent when the Lead gets no task. */
+            task?: string | null;
+        } | null;
+        ExtensionCatalogDetail: components["schemas"]["ExtensionCatalogItem"] & {
+            manifest: components["schemas"]["ExtensionManifest"];
+            files: {
+                [key: string]: string;
+            };
+        };
+        ExtensionRegistryItem: {
+            name: string;
+            description: string;
+            version: string;
+            installed: {
+                id: string;
+                version: number;
+                enabled: boolean;
+            } | null;
+            listing: components["schemas"]["ResolvedExtensionListing"];
+            updatedAt: string;
+            /** @description The extension is installed from the registry with an older version. */
+            updateAvailable: boolean;
+        };
+        ExtensionRegistryDetail: components["schemas"]["ExtensionRegistryItem"] & {
+            manifest: components["schemas"]["ExtensionManifest"];
+            readme: string | null;
+            versions: components["schemas"]["RegistryExtensionVersion"][];
+            setup: components["schemas"]["ExtensionSetup"] & unknown;
+        };
+        RegistryExtensionVersion: {
+            /** @description Published semantic version. */
+            version: string;
+            /** @description Lowercase 64-character hex SHA-256 digest from bundleContentHash(manifest, files) after ExtensionManifestSchema parsing and path sorting. */
+            contentHash: string;
+            /**
+             * Format: date-time
+             * @description ISO-8601 publish timestamp.
+             */
+            publishedAt: string;
+        };
+        StoredExtensionManifest: {
+            $schema?: string;
+            name: string;
+            description: string;
+            version: string;
+            /** @enum {string} */
+            runtime: "api" | "worker";
+            assets: {
+                /** @description Relative file path of the hooks file. Optional: an extension can ship only assets. */
+                hooks?: string;
+                scripts?: {
+                    /** @description Global script name. Must start with `<extension name>-`. */
+                    name: string;
+                    /** @description Relative file path of the script source. */
+                    file: string;
+                    description: string;
+                    /** @description Defaults to `description`. */
+                    intent?: string;
+                }[];
+                schedules?: {
+                    /** @description Schedule name. Must start with `<extension name>-`. */
+                    name: string;
+                    description?: string;
+                    /** @description Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`. */
+                    script?: string;
+                    /** @description Target: the `name` of a workflow file declared in `assets.workflows`. */
+                    workflow?: string;
+                    /** @description Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates. */
+                    task?: string;
+                    /** @description Built-in schedule task type label (never a reserved swarm task type). */
+                    taskType?: string;
+                    /** @description `task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them. */
+                    tags?: string[];
+                    /**
+                     * @description `task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.
+                     * @enum {string}
+                     */
+                    modelTier?: "smol" | "regular" | "smart" | "ultra";
+                    cronExpression?: string;
+                    intervalMs?: number;
+                    timezone?: string;
+                    /** @description `script` targets only: the script arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                    /** @description Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value. */
+                    placeholders?: string[];
+                    /** @description Integrations that must be set up before it runs. */
+                    requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
+                }[];
+                workflows?: {
+                    /** @description Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
+                    file: string;
+                }[];
+                skills?: {
+                    /** @description Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    dir: string;
+                }[];
+                /** @description Reusable worker profiles. Installing one creates no agent and runs no setup script. */
+                agentProfiles?: {
+                    /** @description Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name. */
+                    name: string;
+                    /** @description Relative directory path holding the template `config.json` and the files that its `files` map declares. */
+                    dir: string;
+                }[];
+                /** @description Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows. */
+                apps?: {
+                    /** @description Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`. */
+                    file: string;
+                }[];
+                /** @description HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust. */
+                pages?: {
+                    /** @description The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`. */
+                    name: string;
+                    title: string;
+                    /** @description Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`). */
+                    file: string;
+                    description?: string;
+                    /** @description Theme preset ID. Leave it out to follow the theme of the viewer. */
+                    theme?: string;
+                }[];
+            };
+            /** @description One-time setup of an installation, run at its first enable. Needs `script`, `task` or both. */
+            setup?: {
+                /** @description A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat. */
+                script?: {
+                    /** @description The name of a script in `assets.scripts`. */
+                    name: string;
+                    /** @description Fixed arguments. */
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                };
+                /** @description Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text. */
+                task?: string;
+            };
+            /** Format: uri */
+            homepage?: string;
+            author?: string;
+            /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
+            toolSources?: ("mcp" | "native")[];
+        };
+        ExtensionLiveAsset: {
+            /** @enum {string} */
+            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
+            id: string;
+            /** @description The live name */
+            name: string;
+            /**
+             * @description `managed`: the extension owns the extension fields, and upgrades update them. `replaced`: detached, edited or renamed. The asset is the user's, and upgrades skip it.
+             * @enum {string}
+             */
+            state: "managed" | "replaced";
         };
         ExtensionVersion: {
             id: string;
@@ -35584,6 +36847,11 @@ export interface components {
             changedByAgentId: string | null;
             changedAt: string;
             changeReason: string | null;
+            /**
+             * @description `principal` for a version stored since the extension principal: activating it runs the installation as the extension itself. `legacy` for an older version: activating it keeps a legacy installation on its `ext:<name>` agent.
+             * @enum {string}
+             */
+            identityMode: "legacy" | "principal";
         };
         ExtensionRun: {
             id: string;
@@ -35597,6 +36865,24 @@ export interface components {
             agentId: string | null;
             subject: string | null;
             createdAt: string;
+        };
+        ExtensionRuntimeGrants: {
+            extensionId: string;
+            activeVersion: number;
+            /** @description Content hash of the active version snapshot. Send it with `activeVersion` to grant. Null when the snapshot is missing. */
+            activeContentHash: string | null;
+            /** @description Granted operations of the active version and content hash, sorted */
+            operations: string[];
+            /** @description User who set the grants. Null for the operator key or without grants. */
+            grantedBy: string | null;
+            /** @description When the grants were set. Null without grants. */
+            grantedAt: string | null;
+            /** @description The newest version above the active one (installed, not active yet) and the grants prepared for it. They apply when it becomes active. Null without a staged version. */
+            staged: {
+                version: number;
+                contentHash: string;
+                operations: string[];
+            } | null;
         };
         UserFavorite: {
             id: string;
@@ -35896,6 +37182,7 @@ export interface components {
             createdAt: string;
             updatedAt: string;
             favorite?: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         PageVersion: {
             id: string;
@@ -35962,7 +37249,7 @@ export interface components {
         };
         PricingRow: {
             /** @enum {string} */
-            provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
+            provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | "system-one";
             model: string;
             /** @enum {string} */
             tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
@@ -36133,7 +37420,7 @@ export interface components {
             credentialKeyType?: string | null;
             credentialKeySuffix?: string | null;
             /** @enum {string|null} */
-            harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
+            harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe" | null;
             totalCostUsd: number;
             /** @default 0 */
             inputTokens: number;
@@ -36968,6 +38255,8 @@ export interface components {
                 sizeGb?: number;
             } | null;
             /** @default null */
+            identity: string | null;
+            /** @default null */
             ttlSec: number | null;
             /** @default true */
             enabled: boolean;
@@ -37000,6 +38289,7 @@ export interface components {
             leaseExpiresAt?: string | null;
             taskId?: string | null;
             workspaceSlot?: number | null;
+            image?: string | null;
             reportedSlots: number;
             credentialReady?: boolean | null;
             metadata: {
@@ -37047,6 +38337,152 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    agentProfiles_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Installed agent profiles, by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        profiles: components["schemas"]["AgentProfileSummary"][];
+                    };
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    agentProfiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current revision of the profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The stored profile content is invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    assets_detach_from_extension: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The asset is detached */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
+                        id: string;
+                        name: string;
+                        detached: boolean;
+                        managedBy: components["schemas"]["ManagedBy"];
+                    };
+                };
+            };
+            /** @description The kind is agent-profile, which cannot be detached */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not the extension's owner, a lead, the operator or a user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Asset not found, or no extension manages it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Assets of a built-in extension cannot be detached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     extensions_install: {
         parameters: {
             query?: never;
@@ -37074,34 +38510,43 @@ export interface operations {
                         assets: {
                             created: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             updated: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             skipped: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                         } | null;
+                        runtimeOperations: components["schemas"]["ExtensionVersionRuntimeOperations"];
+                        /** @description Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. Grants kept from the active version are in `carriedGrants`, not here. */
+                        autoGranted: string[];
+                        /** @description Runtime operations that this upgrade kept without new consent, sorted: the version uses them, and the extension already had them. That means the active version held the grant, or its code used the operation while it ran as a legacy agent. A grant that an admin removed is never kept. Each one is in a `lifecycle.runtime-grants.carried` run with its reason. Empty when nothing was kept, for a rollback, and for a version that stays staged. */
+                        carriedGrants: string[];
+                        /** @description Runtime operations that keep the installed version staged until an admin acts, sorted: the ones its code uses that the extension does not have yet and nobody consented to, the unsupported ones, and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) without consent, or on the first upgrade of a legacy installation. For a legacy installation, an operation that reaches less as an extension waits too, also when the active version uses it, and its entry is `name (reason)`. Operations that the upgrade would keep are not listed. Empty when the version is active or waits for no grant. */
+                        waitingOperations: string[];
+                        /** @description Why this call did not add or keep grants that it could otherwise: the version would hold more runtime grants than the limit, or an edited copy of a seeded memory script blocks a memory write grant. The install or activation then goes on without them. Null otherwise. */
+                        autoGrantSkipped: string | null;
                     };
                 };
             };
-            /** @description Inline install disabled, invalid body (template and manifest/files are mutually exclusive), or bundle validation failed */
+            /** @description Inline install disabled, invalid body (template, registry and manifest/files are mutually exclusive), or extension validation failed */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -37110,7 +38555,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Permission denied, including inline bundles from workers */
+            /** @description Permission denied, including inline installs from workers and registry installs from anyone but an admin (`registry_install_requires_admin`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37119,7 +38564,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Template not found in the catalog */
+            /** @description Template not found in the catalog, or version not found in the registry */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -37128,8 +38573,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            /** @description The name is reserved for or belongs to a built-in extension, a registry extension has the name of a catalog or built-in extension (`registry_name_reserved`), the registry content is not the content reviewed (`registry_content_mismatch`), an extension of that name is installed from another source than the registry (or from the registry, for another install), the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the install waited for their locks (retry) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The registry is unavailable or turned off (registry installs only) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37148,7 +38602,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Predefined extensions with their installed state */
+            /** @description Predefined extensions with their installed state and resolved listing */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -37157,6 +38611,168 @@ export interface operations {
                     "application/json": {
                         extensions: components["schemas"]["ExtensionCatalogItem"][];
                     };
+                };
+            };
+        };
+    };
+    extensions_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Predefined catalog extension details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionCatalogDetail"];
+                };
+            };
+            /** @description Catalog extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_registry: {
+        parameters: {
+            query?: {
+                /** @description Fuzzy search query matched against the registry's build-time Orama index (name, title, description, category, tags, highlights, and asset names, typo-tolerant). When set, each returned item includes `score`. When omitted, returns the full list without `score`. */
+                q?: string;
+                /** @description Optional category filter. */
+                category?: string;
+                /** @description Optional maximum number of extensions to return (1 to 100). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registry extensions, ranked by `listing.score` when `q` is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "ok" | "unavailable" | "disabled";
+                        /** @description Why the status is not `ok`. Null otherwise. */
+                        message: string | null;
+                        extensions: components["schemas"]["ExtensionRegistryItem"][];
+                    };
+                };
+            };
+        };
+    };
+    extensions_registry_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registry extension with its manifest, README and published versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRegistryDetail"];
+                };
+            };
+            /** @description Registry extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The registry is unavailable or turned off */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_registry_version: {
+        parameters: {
+            query: {
+                /** @description `listing.contentHash` of the extension. */
+                contentHash: string;
+            };
+            header?: never;
+            path: {
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Manifest and files of the version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        manifest: components["schemas"]["ExtensionManifest"];
+                        files: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            /** @description Version not found in the registry */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The content has another hash (`registry_content_mismatch`), or the name belongs to an extension that ships with the server (`registry_name_reserved`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The registry is unavailable or turned off */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -37212,7 +38828,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Extension bundle */
+            /** @description Extension */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -37220,10 +38836,31 @@ export interface operations {
                 content: {
                     "application/json": {
                         extension: components["schemas"]["Extension"];
-                        manifest: components["schemas"]["ExtensionManifest"];
+                        manifest: components["schemas"]["StoredExtensionManifest"];
                         files: {
                             [key: string]: string;
                         };
+                        /** @description The live scripts, schedules, workflows, skills, agent profiles, pages and apps that the extension tracks, by kind and name. An asset that no longer exists is left out. */
+                        assets: components["schemas"]["ExtensionLiveAsset"][];
+                        setup: components["schemas"]["ExtensionSetup"] & unknown;
+                        /** @description What the active and a staged version use and are granted */
+                        runtimeOperations: {
+                            active: components["schemas"]["ExtensionVersionRuntimeOperations"];
+                            staged: components["schemas"]["ExtensionVersionRuntimeOperations"] & unknown;
+                        };
+                        /** @description Where the setup stands: its running or last task, its pending or newest approval request, and whether it can run again. The state of `setup.script` is `extension.setupScript`. Null when the extension declares no setup. */
+                        setupState: {
+                            task: {
+                                id: string;
+                                status: string;
+                            } | null;
+                            approval: {
+                                id: string;
+                                title: string;
+                                status: string;
+                            } | null;
+                            canRunAgain: boolean;
+                        } | null;
                     };
                 };
             };
@@ -37261,12 +38898,12 @@ export interface operations {
                         assets: {
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile" | "app" | "page";
                                 name: string;
                             }[];
                         };
@@ -37291,7 +38928,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Enabled extensions cannot be uninstalled */
+            /** @description Built-in extensions cannot be uninstalled, enabled extensions cannot be uninstalled, or the apps of the extension changed while the uninstall waited for their locks (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -37354,6 +38991,67 @@ export interface operations {
             };
             /** @description Extension not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in extensions cannot be modified */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_setup_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What started: a run of the setup script, or a new setup task */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        taskId?: string;
+                        scriptRunId?: string;
+                    };
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The setup is still running or finished, the extension is off or declares none, or nothing started (see the run log) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37531,6 +39229,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Required built-in extensions cannot be disabled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_activate_version: {
@@ -37546,6 +39253,8 @@ export interface operations {
             content: {
                 "application/json": {
                     version: number;
+                    /** @description Activate even when the version would run as the extension without a grant for operations its code uses, and grant nothing. Each call to one is then denied. */
+                    force?: boolean;
                 };
             };
         };
@@ -37558,6 +39267,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         extension: components["schemas"]["Extension"];
+                        runtimeOperations: components["schemas"]["ExtensionVersionRuntimeOperations"] & unknown;
+                        /** @description Runtime operations that this call granted to the installed or activated version, sorted. Empty when it granted nothing. Install is consent: a caller who may grant (`extension.grant`: an admin user with RBAC on, the operator key or a dashboard user with RBAC off) grants the supported operations that the version's code uses. Content that is exactly the catalog entry of its name in this image gets them for any caller who may install or activate it. Grants that the version already has stay. Grants kept from the active version are in `carriedGrants`, not here. */
+                        autoGranted: string[];
+                        /** @description Runtime operations that this upgrade kept without new consent, sorted: the version uses them, and the extension already had them. That means the active version held the grant, or its code used the operation while it ran as a legacy agent. A grant that an admin removed is never kept. Each one is in a `lifecycle.runtime-grants.carried` run with its reason. Empty when nothing was kept, for a rollback, and for a version that stays staged. */
+                        carriedGrants: string[];
+                        /** @description Why this call did not add or keep grants that it could otherwise: the version would hold more runtime grants than the limit, or an edited copy of a seeded memory script blocks a memory write grant. The install or activation then goes on without them. Null otherwise. */
+                        autoGrantSkipped: string | null;
                     };
                 };
             };
@@ -37588,7 +39304,237 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            /** @description `runtime_grants_missing`: the version would run as the extension without a grant for the listed `operations`, after the grants of this call, and `force` is not set. Nothing changed, and nothing was granted. Or the extension is built-in (versions cannot be activated manually), or activating a version that carries `memory-store` or `memory-edit` is blocked while edited copies of seeded memory scripts exist, or the ext:<name> agent name is held by an agent that is not an extension identity, or the apps of the extension changed while the activation waited for their locks (retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                        version?: number;
+                        /** @description The operations that the version's code uses and that it would not be granted: the unsupported ones, the ungranted ones when nobody consents, and the calls that the scan cannot match to a grant (`runtimeOperations.unmapped`) when nobody consents or the activation moves a legacy installation to principal mode */
+                        operations?: string[];
+                        /** @description The operations granted to the version now, to show them and to check the grant limit. Do not build a `PUT` list from them: another admin can change the grants meanwhile. Send the missing ones as `add` to `PATCH /api/extensions/{id}/runtime-grants` */
+                        granted?: string[];
+                        /** @description The supported operations that the version's code uses and is not granted now, also those that this call would have granted. `force` grants none of them: add them with `PATCH /api/extensions/{id}/runtime-grants` first to keep those calls working */
+                        ungranted?: string[];
+                    };
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runtime grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The stored version that the caller reviewed: the active one or another one */
+                    version: number;
+                    /** @description The content hash of that version */
+                    contentHash: string;
+                    /** @description The complete new list of granted operations */
+                    operations: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The stored runtime grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Invalid body or an unknown operation */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runtime grants after the revoke */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in extension grants cannot be changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extensions_runtime_grants_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The stored version that the caller reviewed: the active one or another one */
+                    version: number;
+                    /** @description The content hash of that version */
+                    contentHash: string;
+                    /** @description Operations to grant. A grant that exists keeps its row */
+                    add?: string[];
+                    /** @description Operations to revoke. Send each operation in add or in remove, not both */
+                    remove?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The stored runtime grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRuntimeGrants"];
+                };
+            };
+            /** @description Invalid body, an unknown operation, no operation, an operation in both lists, or more grants than the limit after the change */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Extension not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in extension grants cannot be changed, the version is not stored, the content hash is not its content hash, or granting memory-store or memory-edit is blocked while edited copies of seeded memory scripts exist */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -39981,6 +41927,8 @@ export interface operations {
             content: {
                 "application/json": {
                     name?: string;
+                    /** @description Role of a new agent. Default false. */
+                    isLead?: boolean;
                     /** @description Token lifetime in ms. Omit for the default (no expiry). */
                     ttlMs?: number;
                 };
@@ -40168,6 +42116,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        id: string;
                         name: string;
                         version: number;
                         contentDeduped: boolean;
@@ -40187,6 +42136,15 @@ export interface operations {
             };
             /** @description Global write requires lead agent */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40424,7 +42382,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Script is referenced by an app definition */
+            /** @description Script is referenced by an app definition. An extension manages the asset, and the write changes an extension field or deletes it (`code: managed_by_extension`). Detach it first: POST /api/assets/{kind}/{id}/detach */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -40536,6 +42494,7 @@ export interface operations {
                             updatedAt: string;
                             /** @enum {string} */
                             kind: "function" | "durable";
+                            managedBy?: components["schemas"]["ManagedBy"];
                         }[];
                     };
                 };
@@ -40641,6 +42600,7 @@ export interface operations {
                             } | null;
                             created_by?: string | null;
                             updated_by?: string | null;
+                            managedBy?: components["schemas"]["ManagedBy"];
                         };
                     };
                 };
@@ -41497,6 +43457,8 @@ export interface operations {
                         sizeGb?: number;
                     } | null;
                     /** @default null */
+                    identity?: string | null;
+                    /** @default null */
                     ttlSec?: number | null;
                     /** @default true */
                     enabled?: boolean;
@@ -41706,6 +43668,7 @@ export interface operations {
                     workspace?: {
                         sizeGb?: number;
                     } | null;
+                    identity?: string | null;
                     ttlSec?: number | null;
                     enabled?: boolean;
                 };
@@ -41827,9 +43790,18 @@ export interface operations {
                     name: string;
                     isLead?: boolean;
                     /** @enum {string} */
-                    harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                    harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "vibe";
+                    /** @description With `agentProfile`, this value replaces the profile's maxTasks. */
                     maxTasks?: number;
                     templateId?: string;
+                    /** @description Create a worker from an installed agent profile: copy its role, description, capabilities, maxTasks and instruction files once. Later profile changes never change this worker. Not with templateId or isLead: true. */
+                    agentProfile?: {
+                        id: string;
+                        /** @description The revision you previewed with GET /api/agent-profiles/{id}. A different current revision answers 409. */
+                        revision: number;
+                        /** @description Copy the profile's setup script too. Default false. Needs the same right as writing a setup script. */
+                        includeSetupScript?: boolean;
+                    };
                 };
             };
         };
@@ -41874,6 +43846,15 @@ export interface operations {
             };
             /** @description Entity is in use or already exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The stored agent profile content is invalid */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

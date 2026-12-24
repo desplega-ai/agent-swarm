@@ -8,6 +8,8 @@ interface UseAutoScrollResult {
   scrollToBottom: () => void;
   /** Read the position again after a layout change that fired no scroll event (a block opened). */
   recheck: () => void;
+  /** Stop following, and drop a scroll to the bottom that is still due: the caller scrolls elsewhere. */
+  unfollow: () => void;
 }
 
 /**
@@ -28,6 +30,7 @@ export function useAutoScroll(
 ): UseAutoScrollResult {
   const [isFollowing, setIsFollowing] = useState(true);
   const hasInitializedRef = useRef(false);
+  const dueScroll = useRef(0);
 
   // Track scroll position to determine if user is near bottom
   const handleScroll = useCallback(() => {
@@ -81,7 +84,8 @@ export function useAutoScroll(
     if (!element) return;
 
     const doScrollToBottom = () => {
-      setTimeout(() => {
+      window.clearTimeout(dueScroll.current);
+      dueScroll.current = window.setTimeout(() => {
         if (element.clientHeight === 0) return;
         element.scrollTo({
           top: element.scrollHeight,
@@ -101,5 +105,10 @@ export function useAutoScroll(
     }
   }, [element, isFollowing, ...deps]);
 
-  return { isFollowing, scrollToBottom, recheck: handleScroll };
+  const unfollow = useCallback(() => {
+    window.clearTimeout(dueScroll.current);
+    setIsFollowing(false);
+  }, []);
+
+  return { isFollowing, scrollToBottom, recheck: handleScroll, unfollow };
 }

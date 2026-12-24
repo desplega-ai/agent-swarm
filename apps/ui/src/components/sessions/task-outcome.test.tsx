@@ -6,6 +6,11 @@ import type { AgentTask } from "../../api/types";
 // The root-level test run cannot resolve ui's `@/` alias. Plain lib utils map
 // to their real modules; the Copy button's UI primitives are stubbed.
 mock.module("@/lib/utils", () => require("../../lib/utils"));
+mock.module("@/api/hooks/use-users", () => ({
+  useUsers: () => ({
+    data: [{ id: "u1", name: "Eze", identities: [{ kind: "slack", externalId: "U0EZE" }] }],
+  }),
+}));
 mock.module("@/lib/json-output", () => require("../../lib/json-output"));
 mock.module("@/lib/task-reason", () => require("../../lib/task-reason"));
 mock.module("@/hooks/use-copy-to-clipboard", () => require("../../hooks/use-copy-to-clipboard"));
@@ -48,7 +53,7 @@ mock.module("@/components/ui/tooltip", () => ({
   TooltipContent: () => null,
 }));
 const { taskReason } = await import("../../lib/task-reason");
-const { TaskOutcome } = await import("./task-outcome");
+const { outcomeCopyText, TaskOutcome } = await import("./task-outcome");
 
 function task(overrides: Partial<AgentTask>): AgentTask {
   return { id: "t1", task: "Answer the thread", status: "completed", ...overrides } as AgentTask;
@@ -74,6 +79,31 @@ describe("TaskOutcome", () => {
     expect(html).toContain('data-markdown-image="image"');
     expect(html).toContain('data-src="https://cdn.example.com/session.png"');
     expect(html).toContain('aria-label="Session shot"');
+  });
+
+  test("a mention in a reply or a stop reason reads as the person's name", () => {
+    const html = renderToStaticMarkup(
+      <>
+        <TaskOutcome task={task({ output: "<@U0EZE> Yes, ask <@U0NOPE>." })} />
+        <TaskOutcome
+          task={task({ status: "cancelled", failureReason: "Stopped from Slack by <@U0EZE>" })}
+        />
+      </>,
+    );
+    // A link to the person, which `SwarmLinkChip` (stubbed here) draws as a chip.
+    expect(html.match(/data-href="\/people\/u1"/g)).toHaveLength(2);
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain("@Eze Yes, ask @someone.");
+    expect(text).toContain("Stopped from Slack by @Eze");
+    expect(html).not.toContain("U0EZE");
+  });
+
+  test("Copy formats prose and leaves JSON output raw", () => {
+    const format = (text: string) => text.replaceAll("<@U0EZE>", "@Eze");
+    expect(outcomeCopyText(task({ output: "<@U0EZE> Yes" }), format)).toBe("@Eze Yes");
+    expect(outcomeCopyText(task({ output: '{"to":"<@U0EZE>"}' }), format)).toBe(
+      '{"to":"<@U0EZE>"}',
+    );
   });
 
   test("a verification draws an inline check and the footer check, not a sources line", () => {

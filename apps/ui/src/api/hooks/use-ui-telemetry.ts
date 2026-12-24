@@ -1,6 +1,6 @@
 /**
  * Dashboard telemetry events (`popup.*`, `notification.*`, `org.*`, `identity.*`,
- * `fleet_benchmark.*`, `setup.*`).
+ * `fleet_benchmark.*`, `setup.*`, `extension.*`).
  *
  * The browser never talks to the telemetry proxy. It posts each event to
  * `POST /api/telemetry/ui-event`, and the API sends it with the normal v2
@@ -11,7 +11,7 @@
  * loading or reports `telemetry.enabled === false`. A dropped analytics event
  * costs less than a leaked one.
  */
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api } from "@/api/client";
 import type { ProviderName, SlackConnectMoment, StatusResponse } from "@/api/types";
 import { useStatusContext } from "@/app/status-context";
@@ -91,6 +91,15 @@ export type UiTelemetryEvent =
       event: "setup.worker_command_copied";
       properties: { target: "compose" | "docker" | "kubernetes"; harness: ProviderName };
     }
+  | {
+      event: "extension.viewed";
+      /** The API drops the name of an extension that Agent Swarm does not publish. */
+      properties: {
+        extension_name: string;
+        extension_source: "catalog" | "registry" | "inline";
+      };
+    }
+  | { event: "extension.app_opened"; properties: { extension_name: string } }
   | { event: "feature.used"; properties: { feature: string } };
 
 /**
@@ -128,4 +137,21 @@ export function useUiTelemetry(): (input: UiTelemetryEvent) => void {
   const status = useStatusContext();
   const data = status.data;
   return useCallback((input: UiTelemetryEvent) => sendUiTelemetry(data, input), [data]);
+}
+
+/**
+ * Sends one event for each `key` that a page shows, for example a page view. It waits for
+ * `/status`: on a cold load the page can be ready first, and an event sent then is dropped.
+ * No `key`, nothing to send yet.
+ */
+export function useUiTelemetryOnce(key: string | undefined, input: UiTelemetryEvent): void {
+  const { data } = useStatusContext();
+  const enabled = isUiTelemetryEnabled(data);
+  const sentKey = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `input`
+  useEffect(() => {
+    if (!key || !enabled || sentKey.current === key) return;
+    sentKey.current = key;
+    sendUiTelemetry(data, input);
+  }, [key, enabled]);
 }

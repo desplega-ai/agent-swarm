@@ -364,8 +364,8 @@ test("a stale provision cannot recreate the cache on a previous placement", asyn
   const next = await createRuntimeController({ name: "next", kind: "docker" });
   await updateRuntimePool(p.id, { placements: [next.id] });
   const agent = await createAgent({ name: "moved", status: "idle", isLead: false });
-  expect(await provisionRuntime(p, agent, commands, ownerId)).toBe(true);
-  expect(provisions[0]?.cache).toBeUndefined();
+  expect(await provisionRuntime(p, agent, commands, ownerId)).toBe(false);
+  expect(provisions).toEqual([]);
   await drain();
   expect(calls[0]?.poolId).toBe(p.id);
 });

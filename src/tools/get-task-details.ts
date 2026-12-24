@@ -1,3 +1,4 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import {
@@ -6,6 +7,7 @@ import {
   getTaskById,
   getUserById,
 } from "@/be/db";
+import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
 import { assertOwnsTask, ownerCtx, type ToolCtx } from "@/tools/task-tool-ctx";
 import {
   createToolRegistrar,
@@ -500,7 +502,13 @@ export async function getTaskDetailsHandler(
     return toolErr(`Task with ID "${taskId}" not found.`, { data: { yourAgentId: agentId } });
   }
 
-  const ownershipError = assertOwnsTask(ctx, task, "task.read.own");
+  // An extension's workflow node creates its task with no requester: the person who started
+  // the run still reads it (read only).
+  const runStarter =
+    ctx.kind === "user" && task.workflowRunId && claimsExtensionActor(task.creatorAgentId)
+      ? (await getWorkflowRunSummary(task.workflowRunId))?.createdBy
+      : undefined;
+  const ownershipError = assertOwnsTask(ctx, task, "task.read.own", runStarter);
   if (ownershipError) return ownershipError;
 
   const logs = await getLogsByTaskIdChronological(taskId);

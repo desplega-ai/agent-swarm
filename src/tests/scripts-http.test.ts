@@ -212,7 +212,10 @@ describe("/api/scripts HTTP", () => {
       intent: "Arithmetic reuse",
     });
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ name: "double", version: 1, contentDeduped: false });
+    const saved = await getScript({ name: "double", scope: "agent", scopeId: workerId });
+    const id = saved?.id;
+    expect(id).toBeString();
+    expect(await first.json()).toEqual({ id, name: "double", version: 1, contentDeduped: false });
 
     const second = await upsert({
       name: "double",
@@ -221,7 +224,7 @@ describe("/api/scripts HTTP", () => {
       intent: "Arithmetic reuse",
     });
     expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ name: "double", version: 2, contentDeduped: false });
+    expect(await second.json()).toEqual({ id, name: "double", version: 2, contentDeduped: false });
   });
 
   test("upsert typecheck failures return diagnostics and do not write rows", async () => {

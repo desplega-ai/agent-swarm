@@ -381,37 +381,6 @@ test.describe("desktop", () => {
     await clean.assertClean();
   });
 
-  test("the Legacy toggle switches the view and back", async ({ page, seed, clean }) => {
-    const { title, root } = seed!.sessionChain;
-    await page.goto("/sessions");
-    const tree = page.getByRole("tree", { name: "Sessions" });
-    const legacy = page.getByRole("button", { name: "Legacy sessions" });
-    const v2 = page.getByRole("button", { name: "New sessions view" });
-    // Controls only the Legacy view has: its list search and a link per session.
-    const legacySearch = page.getByRole("textbox", {
-      name: "Search sessions by title or initial task text",
-    });
-    const legacyRow = page.getByRole("link", { name: title });
-    await expect(tree).toBeVisible();
-    await expect(legacySearch).toBeHidden();
-
-    await legacy.click();
-    await expect(v2).toBeVisible();
-    await expect(legacySearch).toBeVisible();
-    await expect(legacyRow).toHaveAttribute("href", `/sessions/${root}`);
-    await expect(tree).toBeHidden();
-    // The pick is a per-browser preference, so a reload keeps the Legacy view.
-    await page.reload();
-    await expect(legacySearch).toBeVisible();
-    await expect(tree).toBeHidden();
-
-    await v2.click();
-    await expect(tree).toBeVisible();
-    await expect(legacy).toBeVisible();
-    await expect(legacySearch).toBeHidden();
-    await clean.assertClean();
-  });
-
   test("hidden retained pane pauses per-task polling while split panes stay live", async ({
     page,
     api,
@@ -421,7 +390,7 @@ test.describe("desktop", () => {
   }) => {
     // Enable steering in stats so /steering-messages polling is exercised too.
     await page.route("**/api/stats", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as Record<string, unknown>;
       await route.fulfill({ response, json: { ...body, steeringEnabled: true } });
     });
@@ -601,10 +570,12 @@ test.describe("desktop", () => {
     };
     expect((await fetch(`${swarm.apiUrl}/api/poll`, { headers })).ok).toBe(true);
 
+    // User uploads land on the API's local-fs provider, so they keep the file chip.
     const file1 = {
       id: randomUUID(),
       taskId: sessionA.id,
       kind: "shared-fs",
+      providerId: "local-fs",
       name: "alpha-report.txt",
       path: "/files/alpha-report.txt",
       mimeType: "text/plain",
@@ -616,6 +587,7 @@ test.describe("desktop", () => {
       id: randomUUID(),
       taskId: sessionA.id,
       kind: "shared-fs",
+      providerId: "local-fs",
       name: "beta-addendum.txt",
       path: "/files/beta-addendum.txt",
       mimeType: "text/plain",
@@ -635,7 +607,7 @@ test.describe("desktop", () => {
     // Control batched attachments returned by GET /api/sessions/:id after completion.
     let batchedAttachments: Array<typeof file1> | null = null;
     await page.route(`**/api/sessions/${sessionA.id}`, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       if (!batchedAttachments) return route.fulfill({ response });
       const body = (await response.json()) as {
         root: Record<string, unknown>;

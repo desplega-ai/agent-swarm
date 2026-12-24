@@ -69,6 +69,7 @@ import {
   stopSutProcess,
   sutDbTarget,
   tailLog,
+  usePortSlice,
 } from "./sut";
 
 export type ScenarioContext = {
@@ -167,6 +168,8 @@ export type DataCopyPair = {
 export type SlackJournal = { file: string; path: string };
 export type FixtureSut = {
   api: ApiClient;
+  /** The operator key of this API (each one has its own). */
+  apiKey: string;
   connectMcp: ReturnType<typeof createMcpConnector>;
   baseUrl: string;
   db: ReadOnlyDb;
@@ -260,6 +263,9 @@ async function probeToolUniverse(
   } finally {
     await connection.close();
   }
+  // The heartbeat gives pool tasks to idle workers, and nothing polls for the probe.
+  const closed = await api("POST", "/close", { agentId: id, body: {} });
+  if (closed.status !== 204) throw new Error(`Closing the universe probe failed: ${closed.status}`);
 }
 
 /** One isolated environment: Slack mock, inference mock, API process and its DB. */
@@ -394,12 +400,14 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
           source,
           { ...options.sutEnv, ...env },
           options.engine,
+          options.coverageDir,
         );
         fixtureStack.sut = fixtureSut;
         const fixtureDb = openReadOnlyDb(sutDbTarget(fixtureSut));
         fixtureStack.db = fixtureDb;
         return {
           api: createApiClient(fixtureSut.baseUrl, fixtureSut.apiKey),
+          apiKey: fixtureSut.apiKey,
           connectMcp: createMcpConnector(fixtureSut.baseUrl, fixtureSut.apiKey),
           baseUrl: fixtureSut.baseUrl,
           db: fixtureDb,
@@ -720,8 +728,13 @@ async function main(): Promise<number> {
     for (const scenario of scenarios) console.log(scenario.name);
     return 0;
   }
+  if (options.shard) usePortSlice(options.shard.index);
   const shardOf = options.shard
-    ? assignShards(scenarios, await Bun.file(TIMINGS_PATH).json())
+    ? assignShards(
+        scenarios,
+        (await Bun.file(TIMINGS_PATH).json())[options.engine],
+        options.shard.total,
+      )
     : undefined;
   const selected = scenarios.filter(
     (scenario) =>

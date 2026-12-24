@@ -32,6 +32,7 @@ import {
   verifyAzureDevOpsWebhook,
 } from "../azure-devops";
 import { getWorkflowsByEventName } from "../be/db";
+import { recordCheckSuite, recordVcsWebhook, wantsCheckSuites } from "../be/db/object-events";
 import {
   pullRequestCommentEventOf as bitbucketCommentEventOf,
   pullRequestEventOf as bitbucketPullRequestEventOf,
@@ -165,7 +166,8 @@ const GITHUB_VERIFIED_EVENTS = new Set([
 
 /**
  * check_suite is read only while an enabled workflow starts on
- * `github.check_suite.completed`; otherwise it is acked before the body read.
+ * `github.check_suite.completed`, or the swarm links to a PR whose checks it
+ * records; otherwise it is acked before the body read.
  */
 async function hasCheckSuiteSubscriber(): Promise<boolean> {
   return (await getWorkflowsByEventName("github.check_suite.completed")).length > 0;
@@ -470,6 +472,7 @@ export async function handleWebhooks(
     // no state, so skip the body read, HMAC and parse, and drain the body in the background.
     // check_run is read only while some agent waits on vcs.pr.checks_done or an
     // extension listens to post.vcs.event, which forwards it.
+    const suiteStartsWorkflow = eventType === "check_suite" && (await hasCheckSuiteSubscriber());
     if (
       typeof eventType === "string" &&
       eventType &&
@@ -479,7 +482,7 @@ export async function handleWebhooks(
         (hasHandlers("post.vcs.event") ||
           (await hasPendingEventWait("github", "vcs.pr.checks_done")))
       ) &&
-      !(eventType === "check_suite" && (await hasCheckSuiteSubscriber()))
+      !(eventType === "check_suite" && (suiteStartsWorkflow || (await wantsCheckSuites())))
     ) {
       countGithubIgnoredEvent(eventType);
       githubWebhook.respond(res, 200, { created: false });
@@ -527,6 +530,16 @@ export async function handleWebhooks(
       return true;
     }
 
+    if (eventType === "check_suite") {
+      // Not awaited: it can read GitHub.
+      void recordCheckSuite(body);
+      if (!suiteStartsWorkflow) {
+        githubWebhook.respond(res, 200, { created: false });
+        return true;
+      }
+    } else {
+      await recordVcsWebhook("github", eventType, rawBody, body);
+    }
     invalidateVcsLinkStateFromWebhook("github", body);
     const deliveryId = req.headers["x-github-delivery"] as string | undefined;
     console.log(`[GitHub] Received ${eventType} event (delivery ${deliveryId ?? "unknown"})`);
@@ -608,6 +621,7 @@ export async function handleWebhooks(
 
     invalidateVcsLinkStateFromWebhook("gitlab", body);
     const objectKind = (body as { object_kind?: string }).object_kind;
+    await recordVcsWebhook("gitlab", objectKind, rawBody, body);
     console.log(`[GitLab] Received ${objectKind} event`);
 
     let result: WebhookDispatchResult = { created: false };
@@ -733,6 +747,7 @@ export async function handleWebhooks(
 
     invalidateVcsLinkStateFromWebhook("azure-devops", body);
     const eventType = (body as { eventType?: string }).eventType;
+    await recordVcsWebhook("azure-devops", eventType, rawBody, body);
     console.log(`[AzureDevOps] Received ${eventType} event`);
 
     let result: WebhookDispatchResult = { created: false };
@@ -852,6 +867,7 @@ export async function handleWebhooks(
     invalidateVcsLinkStateFromWebhook("bitbucket", body);
     const eventKey = req.headers["x-event-key"] as string | undefined;
     const requestUuid = req.headers["x-request-uuid"] as string | undefined;
+    await recordVcsWebhook("bitbucket", eventKey, rawBody, body);
     if (isDuplicateBitbucketDelivery(requestUuid)) {
       console.log(`[Bitbucket] Skipping duplicate delivery ${requestUuid}`);
       bitbucketWebhook.respond(res, 200, { created: false });

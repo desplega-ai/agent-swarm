@@ -14,21 +14,11 @@ import { getWorkerInstallationToken } from "../github/app";
 import { fetchPullRequestState, githubGet } from "../github/pull-request-state";
 import { getGitLabToken, getGitLabUrl } from "../gitlab/auth";
 import { createIpRateLimiter } from "../http/ip-rate-limit";
-import { canonicalAzureDevOpsRepoUrl, parseAzureDevOpsRepoUrl } from "./azure-devops";
+import { parseAzureDevOpsRepoUrl } from "./azure-devops";
+import { repoKey, type VcsLinkRef } from "./refs";
 import type { VcsProvider } from "./types";
 
-/**
- * `repo` per provider: GitHub and Bitbucket `owner/repo`, GitLab the project
- * URL (`https://gitlab.com/group/project`), Azure DevOps the repo URL
- * (`https://dev.azure.com/org/project/_git/repo`). `ref` is a GitHub
- * `owner/repo#N`, which may be a PR or an issue.
- */
-export interface VcsLinkRef {
-  provider: VcsProvider;
-  repo: string;
-  kind: "pull" | "issue" | "ref";
-  number: number;
-}
+export type { VcsLinkRef } from "./refs";
 
 export type VcsItemState = "open" | "draft" | "merged" | "closed" | "unknown";
 export type VcsCiState = "pending" | "pass" | "fail" | "none" | "unknown";
@@ -42,6 +32,10 @@ export interface VcsLinkState {
   title?: string;
   /** When a merged or closed item closed, ISO 8601. Server-side only. */
   closedAt?: string;
+  /** When a PR/MR opened, ISO 8601. Server-side only. */
+  openedAt?: string;
+  /** The last commit of an open PR/MR, which `ci` is about. Server-side only. */
+  headSha?: string;
 }
 
 /** The title and close time a provider returned, keeping only strings. */
@@ -50,6 +44,14 @@ function described(title: unknown, closedAt: unknown): Pick<VcsLinkState, "title
     ...(typeof title === "string" && title ? { title } : {}),
     ...(typeof closedAt === "string" && closedAt ? { closedAt } : {}),
   };
+}
+
+/** What only a PR/MR has, keeping only strings. */
+function pullDetails(openedAt: unknown, headSha?: unknown) {
+  return {
+    ...(typeof openedAt === "string" && openedAt ? { openedAt } : {}),
+    ...(typeof headSha === "string" && headSha ? { headSha } : {}),
+  } satisfies Pick<VcsLinkState, "openedAt" | "headSha">;
 }
 
 export const UNKNOWN_LINK_STATE: VcsLinkState = {
@@ -165,7 +167,7 @@ async function githubState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   }
   const pr = await fetchPullRequestState(repo, number);
   const state = pullState(pr.merged, pr.state === "closed", pr.draft);
-  const about = described(pr.title, pr.closedAt);
+  const about = { ...described(pr.title, pr.closedAt), ...pullDetails(pr.openedAt) };
   if (!isOpen(state) || !pr.headSha) return { kind: "pull", state, ci: "unknown", ...about };
   // shortcut: the first 100 check runs and statuses; a PR with more reads its first page only.
   const [runs, combined] = await Promise.all([
@@ -182,7 +184,7 @@ async function githubState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     ...(runs.check_runs ?? []).map(githubCheckRunVote),
     ...(combined.statuses ?? []).map((s) => githubStatusVote(s.state)),
   ];
-  return { kind: "pull", state, ci: summarizeCi(votes), ...about };
+  return { kind: "pull", state, ci: summarizeCi(votes), ...about, headSha: pr.headSha };
 }
 
 async function gitlabState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
@@ -216,12 +218,20 @@ async function gitlabState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     closed_at?: string | null;
     draft?: boolean;
     work_in_progress?: boolean;
+    created_at?: string;
+    sha?: string;
     head_pipeline?: { status?: string } | null;
   }>(`${api}/merge_requests/${ref.number}`, headers, "GitLab MR");
   const state = gitlabMergeRequestState(mr.state ?? "", !!(mr.draft ?? mr.work_in_progress));
   const pipeline = mr.head_pipeline?.status;
   const ci = !isOpen(state) ? "unknown" : pipeline ? summarizeCi([gitlabCiVote(pipeline)]) : "none";
-  return { kind: "pull", state, ci, ...described(mr.title, mr.merged_at ?? mr.closed_at) };
+  return {
+    kind: "pull",
+    state,
+    ci,
+    ...described(mr.title, mr.merged_at ?? mr.closed_at),
+    ...pullDetails(mr.created_at, isOpen(state) ? mr.sha : undefined),
+  };
 }
 
 async function bitbucketState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
@@ -244,10 +254,15 @@ async function bitbucketState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     state?: string;
     draft?: boolean;
     title?: string;
+    created_on?: string;
     updated_on?: string;
+    source?: { commit?: { hash?: string } | null };
   }>(`${api}/pullrequests/${ref.number}`, headers, "Bitbucket PR");
   const state = bitbucketPullState(pr.state ?? "", pr.draft === true);
-  const about = described(pr.title, isOpen(state) ? undefined : pr.updated_on);
+  const about = {
+    ...described(pr.title, isOpen(state) ? undefined : pr.updated_on),
+    ...pullDetails(pr.created_on, isOpen(state) ? pr.source?.commit?.hash : undefined),
+  };
   if (!isOpen(state)) return { kind: "pull", state, ci: "unknown", ...about };
   const statuses = await getJson<{ values?: Array<{ state?: string }> }>(
     `${api}/pullrequests/${ref.number}/statuses?pagelen=100`,
@@ -267,6 +282,7 @@ async function azureState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     status?: string;
     isDraft?: boolean;
     title?: string;
+    creationDate?: string;
     closedDate?: string;
   }>(
     `${repo.orgUrl}/${encodeURIComponent(repo.project)}/_apis/git/repositories/` +
@@ -280,6 +296,7 @@ async function azureState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     state: azurePullState(pr.status ?? "", pr.isDraft === true),
     ci: "unknown",
     ...described(pr.title, pr.closedDate),
+    ...pullDetails(pr.creationDate),
   };
 }
 
@@ -293,12 +310,6 @@ const LOOKUPS: Record<VcsProvider, (ref: VcsLinkRef) => Promise<VcsLinkState | n
 /** Read one ref from its provider: null when the provider has no token or support for it. */
 export async function lookupVcsLinkState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   return LOOKUPS[ref.provider](ref);
-}
-
-/** The repo part of a cache key: one spelling per repo, so a webhook finds it. */
-export function repoKey(provider: VcsProvider, repo: string): string {
-  const spelled = provider === "azure-devops" ? canonicalAzureDevOpsRepoUrl(repo) : repo;
-  return `${provider}|${spelled.trim().replace(/\/+$/, "").toLowerCase()}`;
 }
 
 const MINUTE = 60_000;
@@ -413,7 +424,7 @@ export function invalidateVcsLinkState(provider: VcsProvider, repo: string, numb
 }
 
 /** The value at `path` inside a parsed JSON payload. */
-function at(value: unknown, ...path: string[]): unknown {
+export function at(value: unknown, ...path: string[]): unknown {
   return path.reduce<unknown>(
     (node, key) =>
       node && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined,

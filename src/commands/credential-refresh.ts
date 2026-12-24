@@ -1,4 +1,6 @@
+import type { CredCheckOptions } from "../providers/types";
 import type { AgentCredStatus } from "../types";
+import { resolveClaudeTransportWithoutRow } from "../utils/claude-transport";
 import { CREDENTIAL_POOL_VARS } from "../utils/credentials";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
@@ -26,11 +28,13 @@ export interface CredentialRefreshState {
 
 export function credentialFingerprint(env: Record<string, string | undefined>): string {
   return Bun.hash(
-    JSON.stringify(
-      [...CREDENTIAL_POOL_VARS, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"].map(
+    JSON.stringify([
+      ...[...CREDENTIAL_POOL_VARS, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"].map(
         (key) => env[key] ?? null,
       ),
-    ),
+      // A bridge or CLAUDE_BINARY change re-reports the transport the dashboard shows.
+      resolveClaudeTransportWithoutRow(env),
+    ]),
   ).toString();
 }
 
@@ -91,6 +95,7 @@ export async function refreshCredentialStatus(
   harnessProvider: string,
   env: Record<string, string | undefined>,
   now = Date.now(),
+  opts: CredCheckOptions = {},
 ): Promise<void> {
   if (isCredCheckDisabled(env) || state.inFlight) return;
   const providerChanged = state.harnessProvider !== harnessProvider;
@@ -121,7 +126,7 @@ export async function refreshCredentialStatus(
   state.ready = null;
   state.inFlight = true;
   try {
-    const snapshot = await buildCredStatusReport(harnessProvider, { ...env }, {}, "post_task");
+    const snapshot = await buildCredStatusReport(harnessProvider, { ...env }, opts, "post_task");
     // The runner invalidates this cache on a live provider swap. Discard a
     // snapshot built for the old provider; the next tick checks the new one.
     if (state.harnessProvider !== harnessProvider) return;

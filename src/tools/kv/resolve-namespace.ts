@@ -1,6 +1,7 @@
+import { extensionStateNamespace } from "@desplega/extensions/runtime-operations";
 import { getTaskById } from "@/be/db";
 import { agentContextKey } from "@/tasks/context-key";
-import type { RequestInfo } from "@/tools/utils";
+import { type RequestInfo, requestExtension } from "@/tools/utils";
 
 /**
  * Resolve the KV namespace for an MCP tool call.
@@ -28,6 +29,12 @@ export async function resolveNamespace(
 ): Promise<ResolvedNamespace | { error: string }> {
   if (explicit && explicit.length > 0) {
     return { namespace: explicit, source: "explicit" };
+  }
+
+  // An extension principal has no task or agent: its default is its own state namespace.
+  const extension = requestExtension(info);
+  if (extension) {
+    return { namespace: extensionStateNamespace(extension.extensionId), source: "explicit" };
   }
 
   if (info.sourceTaskId) {

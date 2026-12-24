@@ -64,6 +64,12 @@ import ralphLoopConfig from "../../../templates/workflows/ralph-loop/config.json
 import ralphLoopContent from "../../../templates/workflows/ralph-loop/content.md" with {
   type: "text",
 };
+import weeklyDreamingConfig from "../../../templates/workflows/weekly-dreaming/config.json" with {
+  type: "text",
+};
+import weeklyDreamingContent from "../../../templates/workflows/weekly-dreaming/content.md" with {
+  type: "text",
+};
 import type {
   AutomationIntegrationId,
   CooldownConfig,
@@ -139,6 +145,7 @@ const BUILT_IN_WORKFLOW_SOURCES: readonly WorkflowTemplateSource[] = [
   { config: asText(llmSafeReleaseContextConfig), content: asText(llmSafeReleaseContextContent) },
   { config: asText(prReviewStatusSweepConfig), content: asText(prReviewStatusSweepContent) },
   { config: asText(ralphLoopConfig), content: asText(ralphLoopContent) },
+  { config: asText(weeklyDreamingConfig), content: asText(weeklyDreamingContent) },
 ];
 
 function sortJson(value: unknown): unknown {
@@ -204,7 +211,7 @@ export function loadSeedWorkflows(
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-async function findWorkflowByName(name: string): Promise<Workflow | null> {
+export async function findWorkflowByName(name: string): Promise<Workflow | null> {
   return (await listWorkflows()).find((workflow) => workflow.name === name) ?? null;
 }
 
@@ -323,9 +330,10 @@ export function createWorkflowsSeeder(
       }));
     },
 
-    async upstreamHash(item): Promise<string | null> {
-      const existing = await findWorkflowByName(item.key);
-      if (!existing) return null;
+    async upstreamHash(item, opts): Promise<string | null> {
+      const row = await findWorkflowByName(item.key);
+      if (!row) return null;
+      const existing = opts?.seededParams ? { ...row, params: item.workflow.params } : row;
       const liveHash = workflowSeedHash(workflowFromRow(existing));
       if (liveHash === item.contentHash) return liveHash;
       // The runner calls a workflow pristine when this equals the recorded

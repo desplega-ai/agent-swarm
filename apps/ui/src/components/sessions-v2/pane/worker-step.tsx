@@ -14,6 +14,7 @@ import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRevealText } from "@/hooks/use-reveal-text";
+import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { useTaskSheetParam } from "@/hooks/use-task-sheet-param";
 import { formatSpan } from "@/lib/format-duration-ms";
 import type { WorkerStep as Step } from "@/lib/session-turns";
@@ -82,9 +83,11 @@ export const WorkerStep = memo(function WorkerStep({
   // The session polls every 5 s: parse and clean the outcome only when it changes.
   const { status, output, failureReason, progress, task } = last;
   const githubWebUrl = useGitHubWebUrl();
+  const format = useSlackReplyFormat();
   const line = useMemo(
-    () => outcomePreview({ status, output, failureReason, progress, task }, open, githubWebUrl),
-    [status, output, failureReason, progress, task, open, githubWebUrl],
+    () =>
+      outcomePreview({ status, output, failureReason, progress, task }, open, format, githubWebUrl),
+    [status, output, failureReason, progress, task, open, format, githubWebUrl],
   );
   // A running step's closed row reads its progress: new words reveal between polls.
   const shownLine = useRevealText(line, !open && status === "in_progress");
@@ -92,7 +95,7 @@ export const WorkerStep = memo(function WorkerStep({
     ? Date.parse(last.finishedAt ?? last.lastUpdatedAt)
     : now;
   return (
-    <div data-slot="worker-step" className="min-w-0">
+    <div data-slot="worker-step" data-shows-task={last.id} className="min-w-0">
       <button
         type="button"
         aria-expanded={open}
@@ -174,7 +177,9 @@ export const WorkerStep = memo(function WorkerStep({
                     </div>
                     {attempt.failureReason ? (
                       <div className="mt-0.5 min-w-0 text-data break-words text-foreground">
-                        <Streamdown>{normalizeNewlines(attempt.failureReason.trim())}</Streamdown>
+                        <Streamdown>
+                          {normalizeNewlines(format(attempt.failureReason.trim()))}
+                        </Streamdown>
                       </div>
                     ) : null}
                   </li>

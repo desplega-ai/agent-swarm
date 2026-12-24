@@ -24,12 +24,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { appTitle } from "@/lib/app-title";
 import { chatSdkPageChannel } from "@/lib/channel-cards";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { connectPageHref, connectPageTitle, INTEGRATIONS } from "@/lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { shortId } from "@/lib/short-id";
 import { useCanSee } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { usePackageTitle } from "@/pages/marketplace/package-title";
 import {
   AncestorMenuItem,
   HiddenAncestorsMenu,
@@ -43,6 +46,7 @@ import { useTaskPath } from "./use-task-path";
 const routeLabels: Record<string, string> = {
   dashboard: "Dashboard",
   apps: "Apps",
+  marketplace: MARKETPLACE_NAME,
   agents: "Agents",
   tasks: "Tasks",
   sessions: "Sessions",
@@ -243,6 +247,8 @@ export function Breadcrumbs() {
   const { data: rbacRoles } = useRbacRoles({ enabled: false });
   const roleName = rbacRoles?.roles.find((role) => role.id === roleId)?.name;
 
+  const packageTitle = usePackageTitle(parent === "marketplace" ? segments[1] : undefined);
+
   // A task's ancestors go between "Tasks" and its id (`useTaskPath`, the
   // fetch the task page shares for its Session link). The desktop trail
   // folds the middle into "…" past a few crumbs or when it overflows; the
@@ -266,7 +272,7 @@ export function Breadcrumbs() {
   // to `undefined` (→ truncated-id display) while the entity is still loading.
   const contextualName: string | undefined = detailId
     ? parent === "apps"
-      ? appMeta?.app.name
+      ? appMeta && appTitle(appMeta.app)
       : parent === "pages"
         ? pageMeta?.title
         : parent === "people"
@@ -328,6 +334,7 @@ export function Breadcrumbs() {
       if (index === 3 && appPageTitle) {
         label = appPageTitle.trim();
       }
+      if (index === 1 && packageTitle) label = packageTitle;
       if (index === 1 && adapterChannel) label = adapterChannel.name;
       if (index === 2 && metricId && segment === metricId && metricMeta?.title) {
         label = metricMeta.title.trim();

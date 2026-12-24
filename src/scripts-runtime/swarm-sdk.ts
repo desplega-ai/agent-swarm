@@ -1,3 +1,4 @@
+import { SDK_NAMESPACES, type SdkNamespaceRegistry } from "@desplega/extensions/script-sdk";
 import { scrubObject } from "../utils/secret-scrubber";
 import { DURABLE_OBJECT_BASE_JS } from "./durable-object-base";
 import { Redacted } from "./redacted";
@@ -7,8 +8,6 @@ import {
   isRestRoutedSdkMethod,
   isSdkToolAllowed,
   mcpToolNameForSdkMethod,
-  SDK_NAMESPACES,
-  type SdkNamespaceRegistry,
   sdkMethodForNamespace,
   unavailableSdkToolError,
   unwrapToolPayload,
@@ -676,6 +675,105 @@ export type SwarmCallOptions = {
 /** Mirrors the server's `IDEMPOTENCY_KEY_PATTERN` (src/http/idempotency-key.ts). */
 const IDEMPOTENCY_KEY_PATTERN = /^[\x21-\x7E]{1,255}$/;
 
+/**
+ * A credential of an extension that runs as itself (src/extensions/principal.ts). The API
+ * accepts it only on the MCP bridge, which checks the extension's runtime grants for each call,
+ * so every method goes there, the REST-routed ones too.
+ */
+function isExtensionCredential(config: SwarmConfig): boolean {
+  return Redacted.value(config.apiKey).startsWith("aseext_");
+}
+
+/**
+ * The tool arguments of a REST-routed method, for an extension credential. `bridgeRequestFor`
+ * maps the SDK aliases for the REST route, and the tool does not know them, so this maps them
+ * again. Of the methods an extension can call, three have one: `ttlSeconds` of `kv_set`, which
+ * the kv-set tool takes as `expiresInSec`, `id` of `workflow_retryRun`, which the
+ * retry-workflow-run tool takes as `runId`, and `id` of `memory_delete`, which the memory-delete
+ * tool takes as `memoryId`.
+ */
+function extensionToolArgs(name: string, args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  if (name === "workflow_retryRun") {
+    const { id, ...rest } = args as Record<string, unknown>;
+    return { ...rest, runId: rest.runId ?? id };
+  }
+  if (name === "memory_delete") {
+    const { id, ...rest } = args as Record<string, unknown>;
+    return { ...rest, memoryId: rest.memoryId ?? id };
+  }
+  if (name !== "kv_set") return args;
+  const { ttlSeconds, ...rest } = args as Record<string, unknown>;
+  return ttlSeconds === undefined
+    ? rest
+    : { ...rest, expiresInSec: rest.expiresInSec ?? ttlSeconds };
+}
+
+/** KV methods whose REST route answers the entry itself, where the KV tools wrap it in `entry`. */
+const KV_ENTRY_METHODS = new Set(["kv_get", "kv_getOrNull", "kv_set", "kv_incr"]);
+
+/** KV methods whose REST route answers 204 with no body, or 404 for a missing key. */
+const KV_DELETE_METHODS = new Set(["kv_delete", "kv_del"]);
+
+/** The fields of a tool answer that its REST route answers, without the tool envelope. */
+const pickFields =
+  (fields: readonly string[]) =>
+  (data: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(
+      fields.filter((field) => field in data).map((field) => [field, data[field]]),
+    );
+
+/**
+ * The REST body of each other REST-routed method that an extension can be granted or call
+ * without a grant, from the answer of its tool. One method cannot be reshaped cleanly:
+ * `task_list` answers `{ tasks }` with the get-tasks rows (`taskPreview`, or `task` with
+ * `includeFull`), not the REST rows, and the tool takes only the get-tasks filters, so the
+ * REST-only query fields (`agentId`, `offset`, `orderBy`, `fields`, `includeTotal`) do nothing.
+ */
+const REST_BODY_METHODS: Record<string, (data: Record<string, unknown>) => unknown> = {
+  kv_list: pickFields(["entries", "total", "namespace"]),
+  task_list: pickFields(["tasks"]),
+  config_get: pickFields(["configs", "message"]),
+  db_query: pickFields(["columns", "rows", "elapsed", "total", "truncated", "rowLimit", "dialect"]),
+};
+
+/**
+ * The REST answer of a REST-routed method, from the bridge answer of its tool, for an extension
+ * credential: the entry itself for a KV read or write, an empty 204 for a delete, 404 for a
+ * missing key, the REST body of `kv_list`, `task_list`, `config_get` and `db_query`, and
+ * `{ error }` with 403 (`forbidden`) or 400 for a tool refusal. A refusal of the bridge itself
+ * already has the REST shape. Other methods (for example `slack_post`) have no REST route and
+ * keep the tool answer, as for every caller.
+ */
+function restShapedResult(
+  name: string,
+  result: { success: boolean; status: number; data: unknown },
+): { success: boolean; status: number; data: unknown } {
+  const reshaped =
+    KV_ENTRY_METHODS.has(name) || KV_DELETE_METHODS.has(name) || name in REST_BODY_METHODS;
+  if (!reshaped || !result.data || typeof result.data !== "object") return result;
+  const data = result.data as Record<string, unknown>;
+  if (!result.success) {
+    if (result.status !== 200 || data.success !== false) return result;
+    const code = typeof data.code === "string" ? data.code : undefined;
+    return {
+      success: false,
+      status: code === "forbidden" ? 403 : 400,
+      data: { error: String(data.message ?? `${name} failed`), ...(code ? { code } : {}) },
+    };
+  }
+  const notFound = { success: false, status: 404, data: { error: "not found" } };
+  if (KV_DELETE_METHODS.has(name)) {
+    if (typeof data.deleted !== "boolean") return result;
+    return data.deleted ? { success: true, status: 204, data: {} } : notFound;
+  }
+  if (KV_ENTRY_METHODS.has(name)) {
+    if (!("entry" in data)) return result;
+    return data.entry === null ? notFound : { ...result, data: data.entry };
+  }
+  return { ...result, data: REST_BODY_METHODS[name]?.(data) };
+}
+
 /** A bridge call whose every failure reaches the script as a SwarmToolError. */
 async function callBridgeApi(
   name: string,
@@ -685,7 +783,7 @@ async function callBridgeApi(
 ): Promise<unknown> {
   let request: BridgeRequest | null;
   try {
-    request = bridgeRequestFor(name, args);
+    request = isExtensionCredential(config) ? null : bridgeRequestFor(name, args);
   } catch (error) {
     // bridgeRequestFor only throws on a missing or malformed argument.
     throw new SwarmToolError(error instanceof Error ? error.message : String(error), {
@@ -710,8 +808,9 @@ async function callBridgeApi(
     }
   }
   const effectiveKey = idempotencyKey ?? (request ? undefined : options.runIdempotencyKey);
+  const toolArgs = isExtensionCredential(config) ? extensionToolArgs(name, args) : args;
   try {
-    return await sendBridgeRequest(name, args, request, config, {
+    return await sendBridgeRequest(name, toolArgs, request, config, {
       ...options,
       idempotencyKey: effectiveKey,
     });
@@ -770,10 +869,9 @@ async function sendBridgeRequest(
         : undefined;
     const toolRefused = envelope?.success === false;
     const refusalMessage = toolRefused ? envelope?.message : undefined;
+    const result = { success: res.ok && !toolRefused, status: res.status, data };
     return scrubObject({
-      success: res.ok && !toolRefused,
-      status: res.status,
-      data,
+      ...(isExtensionCredential(config) ? restShapedResult(name, result) : result),
       ...(typeof refusalMessage === "string" ? { message: refusalMessage } : {}),
     });
   }

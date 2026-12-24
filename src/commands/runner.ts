@@ -59,6 +59,7 @@ import {
   isCodexOAuthConfigKey,
 } from "../providers/codex-oauth/env-keys.js";
 import { loadAllCodexOAuthSlots } from "../providers/codex-oauth/storage.js";
+import { GROK_PLAN_CONNECTED_ENV } from "../providers/grok-adapter.ts";
 import {
   type CostData,
   createProviderAdapter,
@@ -108,7 +109,9 @@ import { getContextWindowSize } from "../utils/context-window.ts";
 import {
   CredentialAllowlistError,
   type CredentialSelection,
+  grokRoute,
   KeySpendCapError,
+  KeysExpiredError,
   ModelWindowExhaustedError,
   normalizeProviderKeyAliases,
   resolveCredentialPools,
@@ -180,6 +183,7 @@ import {
   refreshIdentityIfChanged,
   stageSessionInstructions,
 } from "./identity-refresh.ts";
+import { fetchInstalledExtensions, type InstalledExtension } from "./installed-extensions.ts";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
@@ -579,6 +583,7 @@ export async function ensureRepoForTask(
    * reused task-to-task and may hold another task's in-progress branch.
    */
   isFirstKickoff = false,
+  { skipRepositoryInstructions = false }: { skipRepositoryInstructions?: boolean } = {},
 ): Promise<{
   clonePath: string;
   claudeMd: string | null;
@@ -629,7 +634,7 @@ export async function ensureRepoForTask(
     // Independent: a file read and a `git stash list` subprocess. The stash
     // lister never rejects, so a failed CLAUDE.md read still reaches the catch.
     const [claudeMd, autoStashes] = await Promise.all([
-      readClaudeMd(clonePath, role),
+      skipRepositoryInstructions ? null : readClaudeMd(clonePath, role),
       listSwarmAutostashes(clonePath, role),
     ]);
     return { clonePath, claudeMd, warning, autoStashes };
@@ -1178,6 +1183,10 @@ export async function fetchResolvedEnv(
       console.warn(`[env-reload] Could not fetch config, using current env: ${error}`);
     }
   }
+  // A profile pinned to xAI API keys keeps that route: the plan would win over it.
+  // Blank, not deleted: adapters merge this env over process.env.
+  const pinnedKeys = sessionContext?.credentialAllowlist;
+  if (pinnedKeys?.XAI_API_KEY && !pinnedKeys.GROK_BUILD_API_KEY) env.GROK_BUILD_API_KEY = "";
 
   // Registry key aliases (`HELMCODE_API_NAN` for `NAN_API_KEY`) are copied
   // into their canonical var once here, so pooling, credential checks, pi's
@@ -1233,6 +1242,8 @@ export async function fetchResolvedEnv(
     agentId,
     taskId: sessionContext?.taskId,
   });
+  // After the pin and the pool: both can move a grok worker off its plan.
+  env[GROK_PLAN_CONNECTED_ENV] = env.GROK_BUILD_API_KEY?.trim() ? "1" : undefined;
 
   return { env, credentialEnv, credentialSelections, resolvedProvider, scriptsOnlyConfigValue };
 }
@@ -1436,6 +1447,7 @@ export async function provisionAgentFsAfterRegistration(opts: {
  * - AGENT_FS_LINK_TARGET — read by the prompt builder for the file-link base.
  * - APP_URL: read by the prompt builder for the file-link base (the dashboard
  *   by default when set).
+ * - AS_FF_MARKETPLACE: read by the prompt builder to gate the Lead's extension line.
  *
  * CLAUDE_TRANSPORT stays in the per-session environment. Caching a scoped
  * value here would prevent deletion from restoring the configured default.
@@ -1459,6 +1471,7 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   "APP_URL",
   // An explicit false keeps prompt file links on the live app (resolveAgentFsLinkBase).
   "COMB_ENABLED",
+  "AS_FF_MARKETPLACE",
   // Gate the public-ranking `ranking.usage` emit, so clearing the website or
   // turning the setting off stops it on running workers.
   "SWARM_ORG_WEBSITE",
@@ -1474,6 +1487,8 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   // `checkAntigravityCredentials` read them from process.env at boot.
   CODEX_OAUTH_POOL_SLOTS_ENV,
   ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV,
+  // `GrokAdapter.traits` reads it before each task's prompt is built.
+  GROK_PLAN_CONNECTED_ENV,
   // The worktree reaper reads these on every call (resolveWorktreeReaperConfig).
   "WORKTREE_REAPER_MODE",
   "WORKTREE_TTL_HOURS",
@@ -1699,12 +1714,12 @@ function humanizeToolName(name: string): string {
  * Convert a tool call into a human-readable progress description.
  * Returns null for noisy/meta tools that should be skipped.
  */
-function toolCallToProgress(toolName: string, args: unknown): string | null {
+export function toolCallToProgress(toolName: string, args: unknown): string | null {
   if (SKIP_PROGRESS_TOOLS.has(toolName)) return null;
 
-  const a = args as Record<string, unknown>;
-  const maybeMcpServer = typeof a?.server === "string" ? a.server : undefined;
-  const maybeMcpTool = typeof a?.tool === "string" ? a.tool : undefined;
+  const a = (args ?? {}) as Record<string, unknown>;
+  const maybeMcpServer = typeof a.server === "string" ? a.server : undefined;
+  const maybeMcpTool = typeof a.tool === "string" ? a.tool : undefined;
   const effectiveToolName =
     maybeMcpServer && maybeMcpTool ? `mcp__${maybeMcpServer}__${maybeMcpTool}` : toolName;
   if (SKIP_PROGRESS_TOOLS.has(effectiveToolName)) return null;
@@ -1721,26 +1736,30 @@ function toolCallToProgress(toolName: string, args: unknown): string | null {
     const parts = p.split("/");
     return parts.length > 2 ? parts.slice(-2).join("/") : p;
   };
+  // Claude sends `file_path` and `pattern`; Cursor sends `path` and `globPattern`.
+  const file = shortPath(a.file_path ?? a.path) || "a file";
+  const glob = a.pattern ?? a.globPattern;
 
   switch (normalized) {
     case "Read":
-      return `📖 Reading ${shortPath(a.file_path)}`;
+      return `📖 Reading ${file}`;
     case "Edit":
     case "MultiEdit":
-      return `✏️ Editing ${shortPath(a.file_path)}`;
+      return `✏️ Editing ${file}`;
     case "Write":
-      return `📝 Writing ${shortPath(a.file_path)}`;
+      return `📝 Writing ${file}`;
     case "Bash":
+    case "Shell":
       return a.description ? `⚡ ${a.description}` : "⚡ Running shell command";
     case "Grep":
-      return `🔍 Searching for "${a.pattern}"`;
+      return a.pattern ? `🔍 Searching for "${a.pattern}"` : "🔍 Searching files";
     case "Glob":
-      return `📁 Finding files matching ${a.pattern}`;
+      return glob ? `📁 Finding files matching ${glob}` : "📁 Finding files";
     case "Agent":
     case "Task":
       return a.description ? `🤖 ${a.description}` : "🤖 Delegating sub-task";
     case "Skill":
-      return `⚙️ Running /${a.skill}`;
+      return a.skill ? `⚙️ Running /${a.skill}` : "⚙️ Running a skill";
     default: {
       // MCP tools: mcp__server__tool
       if (effectiveToolName.startsWith("mcp__")) {
@@ -2626,9 +2645,14 @@ export async function reportKeyCompletionOutcome(opts: {
           failureReason,
         ),
     );
+  // Cursor's 401 text for a revoked, expired or mistyped key.
+  const isGrokBuildAuthFailure =
+    credential.keyType === "GROK_BUILD_API_KEY" &&
+    /invalid user api key/i.test(failureReason ?? "");
   if (
     (credential.keyType === "CODEX_OAUTH" && isCodexAuthFailureReason(failureReason)) ||
-    isAntigravityAuthFailure
+    isAntigravityAuthFailure ||
+    isGrokBuildAuthFailure
   ) {
     await reportKeyAuthFailure(
       apiUrl,
@@ -2953,8 +2977,11 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
   }
 }
 
-/** Resume a task via API (marks as in_progress) */
-async function resumeTaskViaAPI(config: ApiConfig, taskId: string): Promise<boolean> {
+/** Resume a task via API (marks as in_progress). Returns the resumed row's claim epoch, or null on failure. */
+async function resumeTaskViaAPI(
+  config: ApiConfig,
+  taskId: string,
+): Promise<{ claimEpoch?: number } | null> {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
     "Content-Type": "application/json",
@@ -2968,10 +2995,11 @@ async function resumeTaskViaAPI(config: ApiConfig, taskId: string): Promise<bool
       method: "POST",
       headers,
     });
-
-    return response.ok;
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => ({}))) as { task?: { claimEpoch?: number } };
+    return { claimEpoch: data.task?.claimEpoch };
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -3303,7 +3331,7 @@ export interface RunnerState {
   apiDraining?: boolean;
   /** Removes worktrees agents leave behind; unset in callers that never reap. */
   worktreeReaper?: WorktreeReaper;
-  /** Claimed tasks prepared at once (`RUNNER_PREP_CONCURRENCY`); unset means 1. */
+  /** Claimed tasks prepared at once, resolved from `RUNNER_PREP_CONCURRENCY`. Absent means 1. */
   prepConcurrency?: number;
   /** Claimed tasks still in background prep, by task id. They count toward `maxConcurrent`. */
   preparingTasks?: Map<string, Promise<void>>;
@@ -4500,6 +4528,7 @@ export async function buildTaskSessionPrompts(input: {
     await getTaskContextPrompt({
       ...basePromptArgs,
       repoContext: context.repoContext,
+      skipRepositoryInstructions: context.skipRepositoryInstructions,
       slackContext: context.slackContext,
       taskType: context.taskType,
     }),
@@ -5487,7 +5516,8 @@ export async function spawnProviderProcess(
     if (
       (err instanceof ModelWindowExhaustedError ||
         err instanceof CredentialAllowlistError ||
-        err instanceof KeySpendCapError) &&
+        err instanceof KeySpendCapError ||
+        err instanceof KeysExpiredError) &&
       realTaskId
     ) {
       const reason = err.message;
@@ -5608,9 +5638,14 @@ export async function spawnProviderProcess(
     : await resolveSubscriptionFirst(adapter.name, spawnModel.model, (poolOnly) =>
         resolveCodexOAuthCredentialInfo(opts.apiUrl, opts.apiKey, { poolOnly }),
       );
-  const model = subscription.model;
+  // A Grok Build plan serves other models than the xAI API (`grokRoute`).
+  const grok = adapter.name === "grok" ? grokRoute(subscription.model, freshEnv) : undefined;
+  const model = grok?.keyVar === "GROK_BUILD_API_KEY" ? grok.model : subscription.model;
   if (model !== spawnModel.model) {
-    console.log(`[${opts.role}] ${spawnModel.model} runs on the ChatGPT subscription as ${model}`);
+    const plan = grok ? "Grok Build plan" : "ChatGPT subscription";
+    console.log(
+      `[${opts.role}] ${spawnModel.model || "the default model"} runs on the ${plan} as ${model}`,
+    );
   }
   const oauthSelection: CredentialSelection | undefined = subscription.oauthInfo?.selection;
   // True only when `oauthSelection` came from an actual `codex_oauth_<n>`
@@ -7624,6 +7659,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   let agentDescription: string | undefined;
   let agentSkillsSummary: { name: string; description: string }[] | undefined;
   let agentMcpServers: string[] | undefined;
+  let installedExtensions: InstalledExtension[] | undefined;
 
   // Generate base prompt (identity fields injected after profile fetch below).
   // Traits are read fresh on each call so a live adapter swap (Section 4)
@@ -7658,6 +7694,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       ...(traits.hasMcp && {
         skillsSummary: agentSkillsSummary,
         mcpServers: agentMcpServers,
+        installedExtensions,
       }),
     };
   };
@@ -8174,7 +8211,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       bootCredSnapshot = await buildCredStatusReport(
         state.harnessProvider,
         process.env,
-        {},
+        { claudeArgs: opts.additionalArgs },
         "boot",
       );
     } catch (err) {
@@ -8542,6 +8579,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           console.warn(`[${role}] Failed to resume task ${task.id.slice(0, 8)} via API, skipping`);
           continue;
         }
+        // Resume bumps the claim epoch; writes carrying the pre-pause epoch get 409.
+        task.claimEpoch = resumed.claimEpoch ?? task.claimEpoch;
 
         // Build prompt with resume context + memory injection
         let resumeMemoryChars = 0;
@@ -8652,6 +8691,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
 
         let resumeRepoContext: RepoContext | undefined;
         let resumeRepoId: string | undefined;
+        const skipRepositoryInstructions = adapter.skipsRepositoryInstructions?.(task.metadata);
         if (task.vcsRepo && apiUrl) {
           const repoConfig = await fetchRepoConfig(apiUrl, apiKey, task.vcsRepo);
           resumeRepoId = repoConfig?.id;
@@ -8663,7 +8703,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           };
           // This is the paused-task-resume-after-restart path — never a first
           // kickoff, so never force-reset the base branch here.
-          const repoContext = await ensureRepoForTask(effectiveConfig, role, false);
+          const repoContext = await ensureRepoForTask(effectiveConfig, role, false, {
+            skipRepositoryInstructions,
+          });
           resumeRepoContext = { ...repoContext, guidelines: repoConfig?.guidelines ?? null };
           if (!resumeCwd && repoContext?.clonePath) {
             resumeCwd = repoContext.clonePath;
@@ -8701,6 +8743,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               memoryChars: resumeMemoryChars,
               context: {
                 repoContext: resumeRepoContext,
+                skipRepositoryInstructions,
                 slackContext: resumeSlackChannelId
                   ? {
                       channelId: resumeSlackChannelId,
@@ -8941,6 +8984,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       credentialRefreshState,
       state.harnessProvider,
       latestCredentialEnv ?? process.env,
+      Date.now(),
+      { claudeArgs: opts.additionalArgs },
     ).catch((err) =>
       console.warn(`[${role}] cred_status post_task refresh failed (non-fatal): ${err}`),
     );
@@ -9163,9 +9208,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           iteration: number;
           taskRunnerSessionId: string;
         };
-        // Prep: everything between the claim and the provider spawn. Sequential
-        // by default; RUNNER_PREP_CONCURRENCY > 1 runs it in the background so
-        // the loop can claim the next task (runner-prep.ts holds the guards).
+        // Prep: everything between the claim and the provider spawn. Runs in the
+        // background so the loop can claim the next task (runner-prep.ts holds
+        // the guards); RUNNER_PREP_CONCURRENCY=1 makes it sequential.
         // The claim-time values shadow the live `adapter` and `iteration`.
         const prepareAndStart = async (
           { adapter, provider, iteration, taskRunnerSessionId }: Claimed,
@@ -9302,6 +9347,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           const taskModelTier = (trigger.task as { modelTier?: string } | undefined)?.modelTier;
           const taskEffort = (trigger.task as { effort?: ReasoningEffort } | undefined)?.effort;
           const taskContextKey = (trigger.task as { contextKey?: string } | undefined)?.contextKey;
+          const taskMetadata = (trigger.task as { metadata?: Record<string, unknown> } | undefined)
+            ?.metadata;
+          const skipRepositoryInstructions = adapter.skipsRepositoryInstructions?.(taskMetadata);
 
           // Detect Slack context for conditional prompt sections
           const taskSlackChannelId = (trigger.task as { slackChannelId?: string } | undefined)
@@ -9324,7 +9372,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             };
             // One git operation at a time per clone.
             const repoResult = await prepLocks(`repo:${effectiveConfig.clonePath}`, () =>
-              ensureRepoForTask(effectiveConfig, role, isFirstKickoff),
+              ensureRepoForTask(effectiveConfig, role, isFirstKickoff, {
+                skipRepositoryInstructions,
+              }),
             );
             currentRepoContext = {
               ...repoResult,
@@ -9378,12 +9428,14 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           // Refresh the cache under the same lock as the read. Keep the returned
           // snapshot for this task even if another prep refreshes it again.
           const profile = await prepLocks("profile-refresh", async () => {
-            const [skillResult, fields] = await Promise.all([
+            const [skillResult, fields, extensions] = await Promise.all([
               provider !== "claude-managed"
                 ? refreshSkillsIfChanged({ apiUrl, swarmUrl, apiKey, agentId, role }, lastSkillHash)
                 : null,
               refreshTaskIdentity(),
+              role === "lead" ? fetchInstalledExtensions(apiUrl, apiKey, agentId) : undefined,
             ]);
+            installedExtensions = extensions ?? installedExtensions;
             if (skillResult?.changed && skillResult.summary) {
               agentSkillsSummary = skillResult.summary;
               console.log(
@@ -9436,6 +9488,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                 memoryChars: taskMemoryChars,
                 context: {
                   repoContext: currentRepoContext,
+                  skipRepositoryInstructions,
                   slackContext: taskSlackContext,
                   requestedBy: trigger.requestedBy,
                   checklistNudge: trigger.checklistNudge,
@@ -9509,9 +9562,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                     outputSchema: normalizeOutputSchema(
                       (trigger.task as { outputSchema?: unknown } | undefined)?.outputSchema,
                     ),
-                    taskMetadata: (
-                      trigger.task as { metadata?: Record<string, unknown> } | undefined
-                    )?.metadata,
+                    taskMetadata,
                     resolvedProfile: (trigger.task as { resolvedProfile?: string } | undefined)
                       ?.resolvedProfile,
                     credentialAllowlist: (

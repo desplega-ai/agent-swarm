@@ -8,16 +8,24 @@
 import { LayoutGrid } from "lucide-react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useApp } from "@/api/hooks/use-apps";
+import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
 import { AppSurface, errorMessage, viewModeFromParam } from "@/components/apps/app-surface";
+import { ManagedNotice } from "@/components/shared/managed-notice";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { PageHeader } from "@/components/ui/page-header";
+import { appTitle } from "@/lib/app-title";
 
 export default function AppDetailPage() {
   const { id, page } = useParams<{ id: string; page?: string }>();
   const [searchParams] = useSearchParams();
   const mode = viewModeFromParam(searchParams.get("mode"));
   const { data, isLoading, error } = useApp(id);
+  const extensionName = data?.app?.managedBy?.extensionName ?? "";
+  useUiTelemetryOnce(extensionName && id, {
+    event: "extension.app_opened",
+    properties: { extension_name: extensionName },
+  });
 
   if (isLoading) return <PageSkeleton />;
 
@@ -37,5 +45,24 @@ export default function AppDetailPage() {
   // the SAME app keeps the polled query data warm. The json-render STATE is no
   // longer tied to this mount at all — it lives in the dashboard-global store
   // and survives leaving the app entirely (cross-app-warm by design).
-  return <AppSurface key={data.app.id} app={data.app} mode={mode} pageName={page} />;
+  // An app that an extension installed: its definition is locked until a detach. The notice
+  // is one icon in the header row, so it takes no space above the app. The full and
+  // chromeless views have no header row and stay bare.
+  return (
+    <AppSurface
+      key={data.app.id}
+      app={data.app}
+      mode={mode}
+      pageName={page}
+      hostActions={
+        <ManagedNotice
+          compact
+          kind="app"
+          id={data.app.id}
+          name={appTitle(data.app)}
+          managedBy={data.app.managedBy}
+        />
+      }
+    />
+  );
 }

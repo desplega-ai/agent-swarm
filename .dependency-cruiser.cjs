@@ -102,6 +102,16 @@ module.exports = {
       to: { path: "^src/|^bun:sqlite$|^(node:)?fs(/promises)?$" },
     },
     {
+      name: "extensions-domain-is-independent",
+      comment:
+        "packages/extensions is a pure package: no imports from src/, apps/, other workspace packages (including storage engines), database drivers, or the filesystem.",
+      severity: "error",
+      from: { path: "^packages/extensions/src/" },
+      to: {
+        path: "^(src|apps|scripts)/|^packages/(?!extensions/)|^bun:sqlite$|^(postgres|pg)$|node_modules/(postgres|pg)/|^(node:)?fs(/promises)?$",
+      },
+    },
+    {
       name: "no-sdk-imports-server",
       comment:
         "packages/agent-swarm-sdk is published to npm and talks to the swarm only over HTTP: no imports from src/ or other workspace packages, no Bun or Node built-ins in its runtime code.",

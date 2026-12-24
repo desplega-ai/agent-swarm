@@ -1,3 +1,5 @@
+import { chown } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { isExecutorAllowedByDeployment } from "../../scripts-runtime/executors/registry";
 import { MAX_SCRIPT_WALL_CLOCK_MS } from "../../scripts-runtime/executors/types";
@@ -12,10 +14,19 @@ import {
   createCappedStreamState,
   DEFAULT_SANDBOX_LIMITS,
   readStreamCapped,
+  resolveSandboxIdentity,
   type SandboxEnvironmentMode,
+  type SandboxIdentity,
   sandboxSpawnEnv,
   snapshotCapped,
 } from "../../utils/sandboxed-process";
+import { EXTENSION_INLINE_SCRIPT_REFUSED, runActsAsExtension } from "../extension-inline-script";
+import {
+  enterCwdCommand,
+  isAgentAuthoredRun,
+  WORKFLOW_SCRIPT_IDENTITY_UNAVAILABLE,
+  workflowScriptsUseReducedIdentity,
+} from "../script-identity";
 import { BaseExecutor, type ExecutorResult } from "./base";
 
 /** Matches the inline scripts-runtime cap (src/scripts-runtime/executors/types.ts). */
@@ -139,6 +150,47 @@ const DEFAULT_TIMEOUT = 30_000;
 export const WORKFLOW_SCRIPT_NATIVE_REFUSED =
   'Workflow script nodes run as a native subprocess, which is not permitted when deployment SCRIPT_EXECUTOR="quickjs"';
 
+/**
+ * The process of one `script` node. Without `runAs`, `cwd` is the directory of the process and its
+ * TMPDIR, as the workflow wrote it. With `runAs`, HOME and TMPDIR are the scoped directory, which
+ * that user owns, and the user enters `cwd` itself.
+ */
+export function buildScriptNodeSpawn(
+  cmd: readonly string[],
+  options: {
+    cwd?: string;
+    scopedTmpdir?: string;
+    configEnv?: Record<string, string>;
+    runAs?: SandboxIdentity;
+  },
+): { command: string[]; cwd: string | undefined; env: Readonly<Record<string, string>> } {
+  const { cwd, scopedTmpdir, configEnv, runAs } = options;
+  const workdir = runAs ? scopedTmpdir : (cwd ?? scopedTmpdir);
+  const env = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    // The dropped identity cannot use the API's HOME.
+    HOME: (runAs && scopedTmpdir) || (process.env.HOME ?? "/tmp"),
+    LANG: process.env.LANG ?? "C.UTF-8",
+    LC_ALL: process.env.LC_ALL ?? "C.UTF-8",
+    TMPDIR: workdir ?? process.env.TMPDIR ?? "/tmp",
+    ...configEnv,
+  };
+  const launch: SandboxEnvironmentMode = configEnv
+    ? { kind: "spawn", env }
+    : { kind: "inline", env: sandboxSpawnEnv(env) };
+  return {
+    command: buildSandboxedCommand(
+      runAs && cwd ? enterCwdCommand(resolve(cwd), cmd) : cmd,
+      env,
+      DEFAULT_SANDBOX_LIMITS,
+      launch.kind,
+      runAs,
+    ),
+    cwd: workdir,
+    env: launch.env,
+  };
+}
+
 export class ScriptExecutor extends BaseExecutor<
   typeof ScriptConfigSchema,
   typeof ScriptOutputSchema
@@ -151,9 +203,20 @@ export class ScriptExecutor extends BaseExecutor<
   protected async execute(
     config: z.infer<typeof ScriptConfigSchema>,
     _context: Readonly<Record<string, unknown>>,
-    _meta: ExecutorMeta,
+    meta: ExecutorMeta,
   ): Promise<ExecutorResult<z.infer<typeof ScriptOutputSchema>>> {
     const timeoutMs = config.timeout ?? DEFAULT_TIMEOUT;
+
+    // A run that acts as an extension never runs code from its definition as a server process.
+    // Install and activation refuse the node; this covers a version stored before that check.
+    if (await runActsAsExtension(meta.runId)) {
+      return {
+        status: "failed",
+        error: EXTENSION_INLINE_SCRIPT_REFUSED,
+        output: { exitCode: -1, stdout: "", stderr: EXTENSION_INLINE_SCRIPT_REFUSED },
+        retryable: false,
+      };
+    }
 
     // Same deployment ceiling as inline and durable script runs; checked per run because the setting can change after the workflow was saved.
     if (!isExecutorAllowedByDeployment("native")) {
@@ -164,13 +227,25 @@ export class ScriptExecutor extends BaseExecutor<
       };
     }
 
+    // Same identity as the native script executor: nobody:nogroup on a root API.
+    const dropPrivileges = workflowScriptsUseReducedIdentity();
+    const runAs = dropPrivileges ? resolveSandboxIdentity() : undefined;
+    if (dropPrivileges && !runAs && (await isAgentAuthoredRun(meta.runId))) {
+      return {
+        status: "failed",
+        error: WORKFLOW_SCRIPT_IDENTITY_UNAVAILABLE,
+        output: { exitCode: -1, stdout: "", stderr: WORKFLOW_SCRIPT_IDENTITY_UNAVAILABLE },
+        retryable: false,
+      };
+    }
+
     try {
       // The timeout lives INSIDE runScript so it can actually SIGKILL the child.
       // Racing the timeout against the spawn promise out here (the previous
       // shape) only abandoned the promise: a sleeping script kept running past
       // the deadline — the CPU ulimit does not bound sleep — and its scoped
       // tmpdir was deleted out from under a live process.
-      const result = await this.runScript(config, timeoutMs);
+      const result = await this.runScript(config, timeoutMs, runAs);
 
       // Non-zero exit code is a hard failure — mark the step failed so the
       // workflow engine stops the branch and operators can see what went wrong.
@@ -224,6 +299,7 @@ export class ScriptExecutor extends BaseExecutor<
   private async runScript(
     config: z.infer<typeof ScriptConfigSchema>,
     timeoutMs: number,
+    runAs?: SandboxIdentity,
   ): Promise<{
     exitCode: number;
     stdout: string;
@@ -264,33 +340,26 @@ export class ScriptExecutor extends BaseExecutor<
     // allowlist. Loader/shell env names are rejected by config validation before
     // spawn. Use ulimits + an explicit env (never the server's full process.env,
     // which carries operator secrets) + a scoped tmpdir
-    // when the workflow author didn't pin an explicit `cwd`.
-    const scopedTmpdir = cwd
-      ? undefined
-      : `${process.env.TMPDIR ?? "/tmp"}/workflow-script-${crypto.randomUUID()}`;
-    if (scopedTmpdir) await Bun.$`mkdir -p ${scopedTmpdir}`;
-    const workdir = cwd ?? scopedTmpdir;
-
-    const env = {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      HOME: process.env.HOME ?? "/tmp",
-      LANG: process.env.LANG ?? "C.UTF-8",
-      LC_ALL: process.env.LC_ALL ?? "C.UTF-8",
-      TMPDIR: workdir ?? process.env.TMPDIR ?? "/tmp",
-      ...config.env,
-    };
+    // when the workflow author didn't pin an explicit `cwd`, or when the script
+    // runs as another user, which needs a directory it can write.
+    const scopedTmpdir =
+      cwd && !runAs
+        ? undefined
+        : `${process.env.TMPDIR ?? "/tmp"}/workflow-script-${crypto.randomUUID()}`;
 
     try {
-      const launch: SandboxEnvironmentMode = config.env
-        ? { kind: "spawn", env }
-        : { kind: "inline", env: sandboxSpawnEnv(env) };
+      if (scopedTmpdir) {
+        await Bun.$`mkdir -p ${scopedTmpdir}`;
+        if (runAs) await chown(scopedTmpdir, runAs.uid, runAs.gid);
+      }
+      const spawn = buildScriptNodeSpawn(cmd, { cwd, scopedTmpdir, configEnv: config.env, runAs });
       const proc = registerProcessGroup(
-        Bun.spawn(buildSandboxedCommand(cmd, env, DEFAULT_SANDBOX_LIMITS, launch.kind), {
+        Bun.spawn(spawn.command, {
           stdout: "pipe",
           stderr: "pipe",
-          cwd: workdir,
+          cwd: spawn.cwd,
           detached: detachedProcessGroup,
-          env: launch.env,
+          env: spawn.env,
         }),
       );
 

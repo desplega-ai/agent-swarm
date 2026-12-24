@@ -13,21 +13,22 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@desplega/extensions": "workspace:*",
     "@desplega/model-catalog": "workspace:*",
     "@libsql/client": "^0.18.0",
     "@openrouter/ai-sdk-provider": "^2.10.0",
-    "ai": "^6.0.344",
-    "e2b": "2.67.1",
+    "ai": "^6.0.348",
+    "e2b": "2.68.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^5.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
-    "vite": "^7.3.8"
+    "vite": "^8.4.4"
   }
 }

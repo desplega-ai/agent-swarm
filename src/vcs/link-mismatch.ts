@@ -8,7 +8,6 @@
  * meaningful word with the target's title. Fresh, open and `unknown` targets
  * never flag, so recent status replies and swarms without a VCS token stay quiet.
  */
-import { isGitHubUrl } from "../utils/github-host";
 import { getCurrentRequestAuth } from "../utils/request-auth-context";
 import {
   admitVcsLinkLookups,
@@ -17,6 +16,9 @@ import {
   type VcsLinkRef,
   type VcsLinkState,
 } from "./link-state";
+import { vcsRefFromUrl } from "./refs";
+
+export { vcsRefFromUrl } from "./refs";
 
 export const LINK_WRITING_RULE =
   "Name planned or hypothetical work by its title, never `#N`; link only PRs/issues that exist and that you mean.";
@@ -40,52 +42,6 @@ const STOPWORDS = new Set(
     "draft see same here there http https github gitlab bitbucket azure com www"
   ).split(" "),
 );
-
-/** The PR/MR or issue a URL names, for the link-state lookup; null for anything else. */
-export function vcsRefFromUrl(raw: string): VcsLinkRef | null {
-  const url = URL.parse(raw);
-  if (!url) return null;
-  const host = url.host.toLowerCase();
-  const path = url.pathname;
-  // The configured host only: on GitHub Enterprise a github.com link is not ours to read.
-  if (isGitHubUrl(url.href)) {
-    const [owner, repo, section, id] = path.split("/").filter(Boolean);
-    if (
-      !owner ||
-      !repo ||
-      (section !== "pull" && section !== "issues") ||
-      !/^\d{1,9}$/.test(id ?? "")
-    )
-      return null;
-    const kind = section === "pull" ? "pull" : "issue";
-    return { provider: "github", repo: `${owner}/${repo}`, kind, number: Number(id) };
-  }
-  const gitlab = /^\/(.+?)\/-\/(merge_requests|issues)\/(\d{1,9})(?:\/|$)/.exec(path);
-  if (gitlab) {
-    const [, project, section, id] = gitlab;
-    const kind = section === "issues" ? "issue" : "pull";
-    return { provider: "gitlab", repo: `${url.origin}/${project}`, kind, number: Number(id) };
-  }
-  if (host === "bitbucket.org") {
-    const bb = /^\/([^/]+)\/([^/]+)\/(pull-requests|issues)\/(\d{1,9})(?:\/|$)/.exec(path);
-    if (!bb) return null;
-    const [, workspace, slug, section, id] = bb;
-    const kind = section === "issues" ? "issue" : "pull";
-    return { provider: "bitbucket", repo: `${workspace}/${slug}`, kind, number: Number(id) };
-  }
-  if (host === "dev.azure.com" || host.endsWith(".visualstudio.com")) {
-    const az = /^(\/.*)?\/_git\/([^/]+)\/pullrequest\/(\d{1,9})(?:\/|$)/i.exec(path);
-    if (!az) return null;
-    const [, prefix = "", slug, id] = az;
-    return {
-      provider: "azure-devops",
-      repo: `${url.origin}${prefix}/_git/${slug}`,
-      kind: "pull",
-      number: Number(id),
-    };
-  }
-  return null;
-}
 
 /** The sentences of a line: a link is judged by its own sentence, not its neighbours. */
 function sentences(line: string): string[] {

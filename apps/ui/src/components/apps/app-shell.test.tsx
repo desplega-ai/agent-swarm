@@ -38,6 +38,7 @@ const roots: { unmount(): void }[] = [];
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  localStorage.clear();
 });
 
 afterEach(async () => {
@@ -162,6 +163,45 @@ test("layout: sidebar names the app, pins the page's sidebarFooter, keeps a nav 
   const header = detail.querySelector('[data-testid="app-shell-header"]');
   expect(header?.querySelector('[data-testid="app-page-crumbs"]')?.textContent).toContain("Detail");
   expect(header?.querySelector("h2")).toBeNull();
+});
+
+test("the header toggle collapses the desktop sidebar and remembers it per app", async () => {
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        elements: { t: { type: "Text", props: { content: "x" } } },
+      },
+    },
+  };
+  const host = await mountApp(definition, { mode: "full" });
+  const sidebar = () => host.querySelector('[data-testid="app-shell-sidebar"]');
+  const toggle = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="app-shell-sidebar-toggle"]');
+  // Default expanded.
+  expect(sidebar()?.classList.contains("md:grid")).toBe(true);
+  expect(toggle()?.getAttribute("aria-label")).toBe("Collapse app sidebar");
+
+  await act(async () => toggle()?.click());
+  expect(sidebar()?.classList.contains("md:grid")).toBe(false);
+  expect(host.querySelector('[data-testid="app-shell"]')?.className).not.toContain("15rem");
+  expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+  expect(localStorage.getItem("agent-swarm:app-sidebar-collapsed:app-1")).toBe("1");
+
+  // A fresh mount of the same app opens collapsed; expanding writes it back.
+  const again = await mountApp(definition);
+  const toggleAgain = again.querySelector<HTMLButtonElement>(
+    '[data-testid="app-shell-sidebar-toggle"]',
+  );
+  expect(toggleAgain?.getAttribute("aria-label")).toBe("Expand app sidebar");
+  await act(async () => toggleAgain?.click());
+  expect(
+    again.querySelector('[data-testid="app-shell-sidebar"]')?.classList.contains("md:grid"),
+  ).toBe(true);
+  expect(localStorage.getItem("agent-swarm:app-sidebar-collapsed:app-1")).toBe("0");
 });
 
 test("full mode frames the app under a slim bar with exit and open-chromeless links", async () => {

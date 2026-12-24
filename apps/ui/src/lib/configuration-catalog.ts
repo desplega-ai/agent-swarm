@@ -171,7 +171,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "Deliver steering to the harness immediately, or queue it until the agent reaches its next checkpoint.",
         kind: "enum",
         options: ["steer", "queue"],
-        defaultValue: "queue",
+        defaultValue: "steer",
         docsUrl: `${DOCS}guides/task-steering`,
       },
     ],
@@ -225,8 +225,8 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         description:
           "Claimed tasks each worker prepares at once (memories, parent context, repo refresh, skills, prompt) before their sessions start. 1 keeps prep sequential. Tasks in prep count toward the worker's task limit. Workers read it live; an agent-scope value overrides this one.",
         kind: "number",
-        defaultValue: "1",
-        placeholder: "1",
+        defaultValue: "4",
+        placeholder: "4",
         docsUrl: `${DOCS}ui/configuration#task-prep-concurrency`,
       },
     ],
@@ -841,10 +841,10 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "CLAUDE_TRANSPORT",
         label: "Default Claude transport",
         description:
-          "Choose the default Claude execution transport. Agent runtime settings can override it. Existing agents inherit CLI unless you change this value.",
+          "Choose the default Claude execution transport. Agent runtime settings can override it. While unset, agents on Claude Bridge or a custom Claude binary stay on CLI.",
         kind: "enum",
         options: ["cli", "sdk"],
-        defaultValue: "cli",
+        defaultValue: "sdk",
         docsUrl: `${DOCS}guides/harness-providers`,
       },
       {
@@ -1114,6 +1114,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         kind: "number",
         unit: "days",
         placeholder: "7",
+        docsUrl: `${DOCS}guides/deployment#database-retention`,
+      },
+      {
+        key: "OBJECT_EVENTS_RETENTION_DAYS",
+        label: "Pull request and issue event retention",
+        description:
+          "Delete what happened to pull requests and issues (opened, approved, merged) more than this many days ago. New installs start at 90 days; reset to turn this sweep off. Existing installs: off until set. Events of things that nothing in the swarm links to are always deleted after 7 days.",
+        kind: "number",
+        unit: "days",
+        placeholder: "90",
         docsUrl: `${DOCS}guides/deployment#database-retention`,
       },
       {
@@ -1515,6 +1525,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/slack`,
       },
       {
+        key: "VCS_LINK_POLL_MINUTES",
+        label: "Pull request check interval",
+        description:
+          "How often the swarm asks GitHub, GitLab, Bitbucket or Azure DevOps about the pull requests its tasks work on, to learn that one opened, merged, closed or finished its checks. Repositories whose webhooks already send check results are read once per pull request at most. At most 50 pull requests per run. 0 turns it off.",
+        kind: "number",
+        unit: "min",
+        defaultValue: "15",
+        docsUrl: `${DOCS}integrations/github`,
+      },
+      {
         key: "GITHUB_DISABLE",
         label: "Disable GitHub",
         description:
@@ -1624,7 +1644,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED",
         label: "Show Telegram task tag",
         description:
-          "Start every Telegram answer with the task tag: the short task id and the agent name. Off posts the answer without it; a failed or cancelled task keeps its status line.",
+          "Start every Telegram answer with the task tag: the short task id and the agent name. Off posts answers and live drafts without it; a failed or cancelled task keeps its status line.",
         kind: "boolean",
         defaultValue: "true",
         docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
@@ -2007,6 +2027,15 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         kind: "boolean",
         defaultValue: "false",
         docsUrl: `${DOCS}guides/extensions`,
+      },
+      {
+        key: "EXTENSION_REGISTRY_URL",
+        label: "Extension registry URL",
+        description:
+          "The remote registry that the marketplace lists extensions from. Only an admin can install one, and only an admin can change this URL: an installed extension runs as trusted code in the API process. Leave blank to turn the registry off.",
+        kind: "string",
+        defaultValue: "https://registry.agent-swarm.dev",
+        docsUrl: `${DOCS}guides/extensions#remote-registry`,
       },
       {
         key: "CORS_ALLOWED_ORIGINS",

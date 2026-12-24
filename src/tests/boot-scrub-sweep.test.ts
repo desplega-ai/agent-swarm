@@ -16,7 +16,7 @@ import {
   registerVolatileSecret,
   SCRUBBER_RULES_VERSION,
   scrubberRulesFingerprint,
-  scrubSecrets,
+  scrubUngatedForTesting,
   unregisterVolatileSecret,
 } from "../utils/secret-scrubber";
 import { buildNegatives, buildPositives } from "./fixtures/secret-corpus";
@@ -446,7 +446,7 @@ describe("boot retro-sweep equivalence", () => {
   beforeAll(() => initDb(":memory:"));
   afterAll(() => closeDb());
 
-  test("the default (selective) sweep leaves every corpus row as a full `scrubSecrets` does", async () => {
+  test("the default (selective) sweep leaves every corpus row as the full, ungated scrub does", async () => {
     const db = getDbClient();
     const texts = [
       ...buildPositives().map((p) => p.text),
@@ -471,7 +471,7 @@ describe("boot retro-sweep equivalence", () => {
       const after = (
         await db.get<{ content: string }>("SELECT content FROM session_logs WHERE id = ?", [r.id])
       )?.content;
-      expect(after, r.content.slice(0, 60)).toBe(scrubSecrets(r.content));
+      expect(after, r.content.slice(0, 60)).toBe(scrubUngatedForTesting(r.content));
       if (after !== r.content) redacted++;
     }
     // Positive control: the corpus does hold secrets, so the comparison is not vacuous.

@@ -14,9 +14,9 @@ import {
   checkClaudeCredentials,
   claudeOpenRouterAttributionEnv,
   resolveClaudeBinaryArgv,
-  withClaudeRouteEnv,
 } from "../providers/claude-adapter";
 import type { ProviderSessionConfig } from "../providers/types";
+import { withClaudeRouteEnv } from "../utils/claude-transport";
 import { resolveCredentialPools, validateClaudeCredentials } from "../utils/credentials";
 import { resolveCredential } from "../utils/internal-ai/credentials";
 

@@ -28,6 +28,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useCombLinks } from "@/hooks/use-comb-links";
 import { useVcsLinkState } from "@/hooks/use-vcs-link-state";
+import { appTitle } from "@/lib/app-title";
 import {
   approvalChipStatus,
   type ChipStatus,
@@ -52,6 +53,7 @@ import { cn } from "@/lib/utils";
 import { BrandLogo } from "./brand-logo";
 import { InAppOrExternalLink } from "./in-app-or-external-link";
 import { LinkHoverBody } from "./link-hover-card";
+import { PersonMention } from "./person-mention";
 import { TaskStatusIcon } from "./task-status-icon";
 
 /** The sidebar's icon for each route. */
@@ -118,7 +120,7 @@ const ENTITIES: Partial<Record<DashboardRoute, Entity>> = {
   apps: entity(
     byId("app"),
     (id) => api.getApp(id),
-    (data) => data.app.name,
+    (data) => appTitle(data.app),
   ),
   workflows: entity(
     byId("workflow"),
@@ -431,7 +433,8 @@ export function SwarmLinkView({
 
 /**
  * A markdown link to something of this swarm or GitHub as a chip
- * (`SwarmLinkView`). Link text that is not the URL stays as written.
+ * (`SwarmLinkView`). Link text that is not the URL stays as written. A person
+ * mention, `[@Name](/people/<id>)`, is a `PersonMention`.
  */
 export function SwarmLinkChip({ href, children, node }: Record<string, unknown> & ExtraProps) {
   const origins = useSwarmLinkOrigins();
@@ -439,6 +442,9 @@ export function SwarmLinkChip({ href, children, node }: Record<string, unknown> 
   if (!link) return <>{children as ReactNode}</>;
 
   const written = textOf(node as HastNode | undefined).trim();
+  if (link.type === "dashboard" && link.route === "people" && written.startsWith("@")) {
+    return <PersonMention userId={link.id}>{children as ReactNode}</PersonMention>;
+  }
   const isUrl = !written || written === href || withoutScheme(written) === withoutScheme(link.href);
   return <SwarmLinkView link={link} label={isUrl ? undefined : (children as ReactNode)} />;
 }

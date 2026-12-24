@@ -11,6 +11,7 @@ import {
   retireAgent,
   withMcp,
 } from "./core-helpers";
+import { adminToken, grantActiveVersion } from "./extension-helpers";
 
 export const coreTaskMetadata: Scenario = {
   name: "core-task-metadata",
@@ -250,6 +251,7 @@ export const coreTaskMetadata: Scenario = {
       const extOversizeTag = `ext-meta-oversize-${ctx.nonce}`;
       let configId: string | undefined;
       let extensionId: string | undefined;
+      let adminUserId: string | undefined;
       try {
         const flag = await ctx.api("PUT", "/api/config", {
           body: {
@@ -274,7 +276,7 @@ const extension: SwarmExtension = (api) => {
     }
   });
   api.on("pre.task.followUp", (event) => {
-    if (event.completedTask.task.includes(${JSON.stringify(extTag)})) {
+    if (event.completedTask.task?.includes(${JSON.stringify(extTag)})) {
       return modify({ metadata: { nativeAgent: "reviewer", injectedBy: "pre-follow-up" } });
     }
   });
@@ -299,6 +301,9 @@ export default extension;
         }
         expectStatus(installed, [200], "install task metadata extension");
         extensionId = String(asRecord(asRecord(installed.json).extension).id);
+        const admin = await adminToken(ctx.api, `e2e-meta-admin-${ctx.nonce}`);
+        adminUserId = admin.userId;
+        await grantActiveVersion(ctx.api, admin, extensionId, ["task-content-read"]);
         expectStatus(
           await ctx.api("POST", `/api/extensions/${extensionId}/enable`),
           [200],
@@ -344,6 +349,9 @@ export default extension;
         if (extensionId) {
           await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
           await ctx.api("DELETE", `/api/extensions/${extensionId}`);
+        }
+        if (adminUserId) {
+          await ctx.api("PUT", `/api/users/${adminUserId}/roles`, { body: { roles: ["viewer"] } });
         }
         if (configId) await ctx.api("DELETE", `/api/config/${configId}`);
         await retireAgent(ctx, extWorkerId);

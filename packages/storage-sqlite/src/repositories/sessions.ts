@@ -29,6 +29,7 @@ import {
   type SourceBackfillRootRow,
   SqlQuery,
   sql,
+  sqlJoin,
   sqlList,
   sqlWhere,
   type TaskAncestorRow,
@@ -84,8 +85,23 @@ function costWhere(filter: SessionCostSummaryFilter): SqlQuery {
   ]);
 }
 
+/** A subscription run: its credential type is one, or its credential has a subscription plan set. */
+function subscriptionWhen(
+  filter: SessionCostSummaryFilter,
+  keyType: SqlQuery,
+  keySuffix: SqlQuery,
+): SqlQuery {
+  const byType = sql`${keyType} IN (${sqlList(filter.subscriptionKeyTypes)})`;
+  const credentials = filter.subscriptionCredentials ?? [];
+  if (credentials.length === 0) return byType;
+  const byCredential = credentials.map(
+    (c) => sql`(${keyType} = ${c.keyType} AND ${keySuffix} = ${c.keySuffix})`,
+  );
+  return sql`(${byType} OR ${sqlJoin(byCredential, sql` OR `)})`;
+}
+
 const subscription = (filter: SessionCostSummaryFilter) =>
-  sql`${CREDENTIAL_TYPE} IN (${sqlList(filter.subscriptionKeyTypes)})`;
+  subscriptionWhen(filter, CREDENTIAL_TYPE, CREDENTIAL_SUFFIX);
 
 const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
 
@@ -452,19 +468,6 @@ export class SqliteSessionsRepository extends BaseSessionsRepository {
   }
 
   // ---- budget_refusal_notifications ----
-
-  async insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean> {
-    const result = await this.db.run(sql`
-      INSERT OR IGNORE INTO pricing
-        (provider, model, token_class, effective_from, price_per_million_usd, "createdAt", "lastUpdatedAt")
-      VALUES (${provider}, ${model}, ${tokenClass}, 0, ${pricePerMillionUsd}, 0, 0)`);
-    return result.changes > 0;
-  }
 
   async insertBudgetRefusalNotification(row: NewBudgetRefusalNotification): Promise<number> {
     const result = await this.db.run(sql`

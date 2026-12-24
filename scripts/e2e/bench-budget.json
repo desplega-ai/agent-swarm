@@ -1485,6 +1485,14 @@
         "writeStatements": 58
       }
     },
+    "script-dreaming-audits": {
+      "commits": 64,
+      "writeStatements": 93,
+      "measured": {
+        "commits": 53,
+        "writeStatements": 77
+      }
+    },
     "script-durable-objects": {
       "commits": 18,
       "writeStatements": 70,
@@ -1975,10 +1983,10 @@
     },
     "slack-session-mirror-delegation": {
       "commits": 12,
-      "writeStatements": 18,
+      "writeStatements": 63,
       "measured": {
         "commits": 2,
-        "writeStatements": 8
+        "writeStatements": 52
       }
     },
     "slack-session-mirror-render-v2": {

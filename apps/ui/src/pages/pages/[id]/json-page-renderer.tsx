@@ -42,6 +42,7 @@ import {
   swarmCatalog,
   swarmComponents,
 } from "@/lib/json-render";
+import { AppScopeProvider } from "@/lib/json-render/app-scope";
 import {
   installChainHaltGuard,
   withChainOnError,
@@ -209,11 +210,14 @@ export function JsonPageRenderer({ body, fetchImpl }: JsonPageRendererProps) {
           {state.actionError}
         </AlertCallout>
       )}
-      <StateProvider store={store}>
-        <VisibilityProvider>
-          <ActionProvider handlers={handlers}>{renderedSpec}</ActionProvider>
-        </VisibilityProvider>
-      </StateProvider>
+      {/* No app validated this spec: inside an app's PageFrame it must not get that app's scope (its file consent). */}
+      <AppScopeProvider value={null}>
+        <StateProvider store={store}>
+          <VisibilityProvider>
+            <ActionProvider handlers={handlers}>{renderedSpec}</ActionProvider>
+          </VisibilityProvider>
+        </StateProvider>
+      </AppScopeProvider>
       {state.lastResponse !== undefined && (
         <details className="rounded-md border border-border bg-muted/40 p-3 text-xs">
           <summary className="cursor-pointer text-muted-foreground">Last action response</summary>

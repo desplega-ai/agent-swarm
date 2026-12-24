@@ -68,7 +68,7 @@ export interface AcpResumeHook {
 
 export interface AcpTargetProfile {
   /** An operator-selectable ACP target, or a first-class harness built on the ACP client. */
-  readonly target: AcpTarget | "grok" | "fx";
+  readonly target: AcpTarget | "grok" | "fx" | "vibe";
   command(config: ProviderSessionConfig): string[];
   env(config: ProviderSessionConfig): Record<string, string>;
   configuredOptions(config: ProviderSessionConfig): Record<string, string | boolean>;
@@ -89,6 +89,12 @@ export interface AcpTargetProfile {
     meta: Record<string, unknown> | null | undefined,
     model: string,
   ): Partial<CostData> | undefined;
+  /**
+   * Cumulative token counts from a `usage_update` notification, for targets
+   * that report them there rather than on the prompt response. The last
+   * update's counts are the session's, so the last one wins.
+   */
+  updateCost?(update: SessionUpdate): Partial<CostData> | undefined;
   /** A context snapshot from the `session/prompt` response `_meta`, for targets without `usage_update`. */
   promptContext?(
     meta: Record<string, unknown> | null | undefined,
@@ -430,7 +436,7 @@ const copilotTargetProfile: AcpTargetProfile = {
   },
 };
 
-/** Qwen Code's `--auth-type` choices (0.30.5). `qwen-oauth` and `qwen-subscription` need an interactive sign-in, so they are left out. */
+/** Qwen Code's `--auth-type` choices (0.31.0). `qwen-oauth` and `qwen-subscription` need an interactive sign-in, so they are left out. */
 const QWEN_AUTH_TYPES = ["openai", "openai-responses", "anthropic", "gemini", "vertex-ai"] as const;
 
 // Qwen Code is a Gemini CLI fork: QWEN_SYSTEM_MD replaces its built-in prompt
@@ -483,7 +489,7 @@ const qwenTargetProfile: AcpTargetProfile = {
  * Kiro CLI reads its prompt from a Kiro agent config, not from a flag or an
  * env var, so the swarm system prompt is not injected (as with OpenCode).
  * Kiro advertises no ACP config options (checked on 2.29.1), so the model
- * rides on argv as `--model`, which `kiro-cli acp` still accepts in 3.11.1.
+ * rides on argv as `--model`, which `kiro-cli acp` still accepts in 3.14.0.
  */
 const kiroTargetProfile: AcpTargetProfile = {
   target: "kiro",
@@ -766,6 +772,59 @@ export const grokTargetProfile: AcpTargetProfile = {
     if (!GROK_AUTH_ERROR_RE.test(message)) return undefined;
     return `Grok rejected the credentials (XAI_API_KEY or OPENROUTER_API_KEY invalid or missing): ${message}`;
   },
+};
+
+// ---------------------------------------------------------------------------
+// Mistral Vibe (`vibe-acp`), measured against mistral-vibe 3.2.7 on 2026-12-21.
+// ---------------------------------------------------------------------------
+
+/**
+ * vibe-acp answers `session/prompt` with no usage and sends the session's
+ * running totals in each `usage_update`'s `_meta` (captured from 3.2.7):
+ * `{ steps, promptTokens, completionTokens, cachedTokens, totalTokens, ... }`.
+ * `promptTokens` includes cache reads (`totalTokens` = prompt + completion),
+ * so input is converted to the swarm's disjoint count. `steps` is the number
+ * of model calls.
+ */
+export function vibeUpdateCost(update: SessionUpdate): Partial<CostData> | undefined {
+  if (update.sessionUpdate !== "usage_update") return undefined;
+  const meta = (update as { _meta?: Record<string, unknown> | null })._meta;
+  const prompt = finiteCount(meta?.promptTokens);
+  const completion = finiteCount(meta?.completionTokens);
+  if (prompt === undefined && completion === undefined) return undefined;
+  const cached = finiteCount(meta?.cachedTokens) ?? 0;
+  const steps = finiteCount(meta?.steps);
+  return {
+    inputTokens: Math.max(0, (prompt ?? 0) - cached),
+    cacheReadTokens: cached,
+    outputTokens: completion ?? 0,
+    ...(steps ? { numTurns: steps } : {}),
+  };
+}
+
+export const vibeTargetProfile: AcpTargetProfile = {
+  target: "vibe",
+  command(config) {
+    return [readEnv(config, "VIBE_BINARY")?.trim() || "vibe-acp"];
+  },
+  env(config) {
+    const env = baseTargetEnv(config);
+    // VIBE_HOME is the per-session dir the vibe adapter creates (config, AGENTS.md).
+    copyEnvKeys(config, env, ["MISTRAL_API_KEY", "VIBE_HOME"]);
+    // The pooled key wins over any sign-in stored under VIBE_HOME.
+    env.VIBE_AUTH_MECHANISM = "api_key";
+    return env;
+  },
+  configuredOptions(config) {
+    // `auto-approve` runs tools without a permission round trip, like grok's --always-approve.
+    return {
+      mode: "auto-approve",
+      ...(config.model.trim() ? { model: config.model.trim() } : {}),
+    };
+  },
+  // The vibe adapter writes the system prompt to $VIBE_HOME/AGENTS.md.
+  async writeSystemPromptArtifact() {},
+  updateCost: vibeUpdateCost,
 };
 
 // ---------------------------------------------------------------------------

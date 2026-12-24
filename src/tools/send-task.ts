@@ -22,6 +22,12 @@ import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
+import {
+  BLANK_EXTENSION_TASK,
+  extensionTaskRefusal,
+  extensionTaskText,
+} from "@/extensions/extension-task";
+import { extensionActorId } from "@/extensions/principal";
 import { can } from "@/rbac";
 import { TaskDependencyValidationError } from "@/tasks/errors";
 import {
@@ -35,6 +41,7 @@ import {
   createToolRegistrar,
   modelTierDeprecatedOutputSchema,
   modelTierDeprecation,
+  requestExtension,
   type SwarmToolResult,
   swarmToolOutputSchema,
   toolErr,
@@ -73,6 +80,9 @@ export function checkOutputSchemaShape(
   }
 }
 
+const BACKLOG_OWNER_ERROR =
+  "status 'backlog' creates an ownerless task: omit agentId, offerMode and startSession.";
+
 export const sendTaskInputSchema = z
   .object({
     // Plain string, NOT .uuid(): agents may join with custom IDs (AGENT_ID env /
@@ -99,6 +109,12 @@ export const sendTaskInputSchema = z
       .boolean()
       .default(false)
       .describe("If true, offer the task instead of direct assign (agent must accept/reject)."),
+    status: z
+      .enum(["backlog"])
+      .optional()
+      .describe(
+        "Initial status. 'backlog' parks the task with no owner: no agent can claim it from the pool until task-action from_backlog moves it there. Omit agentId and offerMode; no auto-route to the parent's worker.",
+      ),
     taskType: z
       .string()
       .max(50)
@@ -252,6 +268,13 @@ export const sendTaskInputSchema = z
         path: ["routingNote"],
       });
     }
+    if (data.status === "backlog" && (data.agentId !== undefined || data.offerMode)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: BACKLOG_OWNER_ERROR,
+        path: ["status"],
+      });
+    }
     checkOutputSchemaShape(data.outputSchema, ctx);
   });
 
@@ -297,15 +320,15 @@ async function transferTrackerSyncToResumeChild(args: {
   }
 }
 
-export async function sendTaskHandler(
-  ctx: ToolCtx,
-  {
+export async function sendTaskHandler(ctx: ToolCtx, args: SendTaskArgs): Promise<SwarmToolResult> {
+  const {
     agentId,
     routingReason,
     routingNote,
     task,
     key,
     offerMode,
+    status,
     taskType,
     tags,
     requiredCapabilities,
@@ -333,8 +356,7 @@ export async function sendTaskHandler(
     followUpConfig,
     outputSchema,
     metadata,
-  }: SendTaskArgs,
-): Promise<SwarmToolResult> {
+  } = args;
   const userLead = ctx.kind === "user" ? await getLeadAgent() : null;
   if (ctx.kind === "user" && (!userLead || !(await isAgentReachable(userLead)))) {
     return toolErr("No online Lead is available. Start or register a Lead before sending a task.");
@@ -362,13 +384,27 @@ export async function sendTaskHandler(
       "routingNote is required when agentId is supplied (at least 10 characters after trim).",
     );
   }
-  if (ctx.kind === "owner" && !ctx.agentId) {
+  const backlog = status === "backlog";
+  if (backlog && (requestedAgentId !== undefined || requestedOfferMode || startSession)) {
+    return toolErr(BACKLOG_OWNER_ERROR);
+  }
+  // A principal-mode extension sends as itself and is the task's creator. It sets only
+  // EXTENSION_SEND_TASK_FIELDS, and a parent or a dependency must be its own task.
+  const extension =
+    ctx.kind === "owner" && ctx.requestInfo ? requestExtension(ctx.requestInfo) : undefined;
+  const refusal = extension && (await extensionTaskRefusal(extension.extensionId, args));
+  if (refusal) return toolErr(refusal, { data: { code: "forbidden" } });
+  if (ctx.kind === "owner" && !ctx.agentId && !extension) {
     return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.', {
       data: { yourAgentId: ctx.agentId },
     });
   }
 
-  const creatorAgentId = ctx.kind === "owner" ? ctx.agentId : undefined;
+  const creatorAgentId = extension
+    ? extensionActorId(extension)
+    : ctx.kind === "owner"
+      ? ctx.agentId
+      : undefined;
   const sourceTaskId = ctx.kind === "owner" ? ctx.sourceTaskId : undefined;
   if (startSession && !creatorAgentId) {
     return toolErr("Only Lead agents can start a dashboard session.");
@@ -437,6 +473,7 @@ export async function sendTaskHandler(
   // spoofs it can only send itself a task, which grants nothing it could not already do.
   if (
     ctx.kind === "owner" &&
+    !extension &&
     requestedAgentId === ctx.agentId &&
     ctx.requestInfo?.callOrigin !== "script-sdk"
   ) {
@@ -457,9 +494,13 @@ export async function sendTaskHandler(
   // thread-scoped tools trust that binding. An agent can only build on a parent it owns or
   // created; otherwise a worker could mint access to a foreign thread.
   if (ctx.kind === "owner" && creatorAgentId && effectiveParentTask) {
-    const caller = await getAgentById(creatorAgentId);
+    const caller = extension ? null : await getAgentById(creatorAgentId);
     const decision = can({
-      principal: { kind: "agent", agentId: creatorAgentId, isLead: caller?.isLead ?? false },
+      principal: extension ?? {
+        kind: "agent",
+        agentId: creatorAgentId,
+        isLead: caller?.isLead ?? false,
+      },
       verb: "task.parent.attach",
       resource: {
         kind: "task",
@@ -473,7 +514,7 @@ export async function sendTaskHandler(
     if (!decision.allow) {
       return toolErr(
         `You don't have context for parent task ${effectiveParentTask.id}. Only its assignee, its creator, or a lead can create a child task under it.`,
-        { data: { yourAgentId: creatorAgentId } },
+        { data: { yourAgentId: creatorAgentId, ...(extension ? { code: "forbidden" } : {}) } },
       );
     }
   }
@@ -540,7 +581,7 @@ export async function sendTaskHandler(
 
   // Auto-route to parent's worker if parentTaskId is set and no explicit agentId
   let effectiveAgentId = startSession ? creatorAgentId : requestedAgentId;
-  if (effectiveParentTaskId && !requestedAgentId) {
+  if (effectiveParentTaskId && !requestedAgentId && !backlog) {
     if (effectiveParentTask?.agentId) {
       effectiveAgentId = effectiveParentTask.agentId;
     }
@@ -586,6 +627,7 @@ export async function sendTaskHandler(
     offeredTo: requestedOfferMode ? effectiveAgentId : undefined,
     creatorAgentId,
     requestedByUserId,
+    status,
     source: "mcp",
     sourceTaskId: startSession ? undefined : sourceTaskId,
     // Where this dispatch happened. parentTaskId can point at an earlier task
@@ -637,7 +679,15 @@ export async function sendTaskHandler(
       details: JSON.stringify({ extension: preCreate.extension }),
     });
   }
-  const taskDescription = preCreate.description;
+  // The assignee sees who sent the task, in a first line that the extension cannot remove.
+  const taskDescription = extension
+    ? extensionTaskText(extension, preCreate.description)
+    : preCreate.description;
+  if (taskDescription === null) {
+    return toolErr(`Invalid task: ${BLANK_EXTENSION_TASK}.`, {
+      data: { yourAgentId: creatorAgentId },
+    });
+  }
   const taskOptions = preCreate.options;
   if (
     ctx.kind === "user" &&
@@ -760,7 +810,10 @@ export async function sendTaskHandler(
 
       return {
         success: true,
-        message: `Created unassigned task "${newTask.id}" in the pool.`,
+        message:
+          newTask.status === "backlog"
+            ? `Created task "${newTask.id}" in the backlog.`
+            : `Created unassigned task "${newTask.id}" in the pool.`,
         task: newTask,
       };
     }

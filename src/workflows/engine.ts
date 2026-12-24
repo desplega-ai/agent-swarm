@@ -26,6 +26,7 @@ import {
 } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
+import { restrictedAssetOwner } from "../extensions/principal";
 import { telemetry } from "../telemetry";
 import type {
   ScriptRunCapture,
@@ -58,14 +59,20 @@ import {
   isRetryPending,
   resolveForeachParent,
 } from "./foreach-join";
-import { getSecretInputKeys, redactSecretsForStorage, resolveInputs } from "./input";
+import {
+  extensionServerRefInputMessage,
+  getSecretInputKeys,
+  redactSecretsForStorage,
+  resolveInputs,
+  serverRefInputKeys,
+} from "./input";
 import { validateJsonSchema } from "./json-schema-validator";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { overEventRateCap, RATE_CAP_ERROR } from "./origin-guard";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { renderWorkflowParams } from "./run-definition";
-import { decideWorkflowRunPrincipal } from "./run-principal";
+import { decideWorkflowRunPrincipal, ExtensionStartRefusedError } from "./run-principal";
 import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
@@ -73,7 +80,12 @@ import {
   type SuccessorWalkDebt,
 } from "./successor-routing";
 import { deepInterpolate } from "./template";
-import { runStepValidation, type ValidationRunResult, validateOutputSchema } from "./validation";
+import {
+  runStepValidation,
+  type ValidationRunResult,
+  validateOutputSchema,
+  validationHaltError,
+} from "./validation";
 
 // Read dynamically, NOT captured at module load: `src/http/index.ts` imports
 // this module before `loadGlobalConfigsIntoEnv()` hydrates `swarm_config` into
@@ -93,6 +105,14 @@ export interface WorkflowExecutionOptions {
    * take it from trigger data, which the caller controls.
    */
   triggeredByAgentId?: string;
+  /**
+   * A principal-mode extension (and its version) that starts a workflow of its own package. The
+   * start throws ExtensionStartRefusedError, with no run, when the workflow needs setup or no
+   * longer belongs to that active version at pin time (`decideWorkflowRunPrincipal`).
+   */
+  triggeredByExtension?: { extensionId: string; version: number };
+  /** Called once the new run row is committed, before the walk: ends an admission of the run. */
+  onRunCommitted?: () => void;
   triggerType?: "schedule" | "manual" | "event" | "api";
   /** Set when a `sub-workflow` step starts this run as its child. */
   parentStepId?: string;
@@ -174,6 +194,10 @@ export async function startWorkflowExecution(
     workflowPreflightInput(workflow),
     await getAutomationSetupStates(),
   );
+  // The shared setup failure run has no starter, so the extension could not read it.
+  if (preflight.state === "needs_setup" && options.triggeredByExtension) {
+    throw new ExtensionStartRefusedError(preflight.failureReason!, "needs_setup");
+  }
   if (preflight.state === "needs_setup" && !options.parentStepId) {
     const { runId, recorded } = await getStorage().transaction(async () => {
       const failure = await recordWorkflowPreflightFailure({
@@ -223,7 +247,7 @@ export async function startWorkflowExecution(
     if (workflow.cooldown && (await shouldSkipCooldown(workflow.id, workflow.cooldown))) {
       initial = { status: "skipped", error: "cooldown", finishedAt: new Date().toISOString() };
     } else {
-      initial = await buildInitialRunState(workflow, triggerData, registry, options);
+      initial = await buildInitialRunState(workflow, triggerData, registry, options, pinSource);
     }
   }
 
@@ -240,6 +264,7 @@ export async function startWorkflowExecution(
       newRunId,
       pinSource,
     );
+    options.onRunCommitted?.();
     if (!created) return runId;
     if (initial.status === "failed" && initial.preflight) {
       if (preflightAlert) await notifyAutomationPreflightFailure(preflight);
@@ -305,6 +330,7 @@ async function buildInitialRunState(
   triggerData: unknown,
   registry: ExecutorRegistry,
   options: WorkflowExecutionOptions,
+  pinSource: Workflow,
 ): Promise<InitialRunState> {
   // An executor that cannot run (for example a system-one-decision node with no API key) fails
   // the run here, before any node has side effects, instead of partway through.
@@ -329,6 +355,16 @@ async function buildInitialRunState(
   }
 
   if (workflow.input) {
+    // A run that acts as an extension (its package manages the workflow) never resolves input
+    // with the server's authority: the package script would get the secret or env value.
+    const refKeys = serverRefInputKeys(workflow.input, workflow.params);
+    if (refKeys.length > 0 && (await restrictedAssetOwner("workflow", pinSource))) {
+      return {
+        status: "failed",
+        error: extensionServerRefInputMessage(refKeys),
+        finishedAt: new Date().toISOString(),
+      };
+    }
     try {
       const resolved = await resolveRenderedWorkflowInputs(workflow.input);
       Object.assign(ctx, { input: resolved });
@@ -391,7 +427,15 @@ async function createRunWithInitialState(
     const definitionHash = await pinWorkflowDefinition(pinSource);
     // Decided from the same read as the pin, so a re-save while the run is in
     // flight cannot lend the creator's identity to a definition another agent wrote.
-    const principal = await decideWorkflowRunPrincipal(pinSource, options.triggeredByAgentId);
+    const principal = await decideWorkflowRunPrincipal(
+      pinSource,
+      options.triggeredByAgentId,
+      options.triggeredByExtension,
+    );
+    // Thrown inside the transaction: no run row, and no idempotency record.
+    if (options.triggeredByExtension && principal.ok === false) {
+      throw new ExtensionStartRefusedError(principal.error);
+    }
     await createWorkflowRun({
       id: runId,
       workflowId: workflow.id,
@@ -728,11 +772,15 @@ export function settledRunOutcome(
   const failed = steps.filter((s) => s.status === "failed" && s.nextRetryAt == null && !isChild(s));
   if (!failed.length) return { status: "completed" };
 
-  // A completed trigger alone does not make a failed linear run a partial success.
-  const entries = new Set(findEntryNodes(def).map((node) => node.id));
-  const succeeded = steps.some(
-    (s) => s.status === "completed" && !entries.has(s.nodeId) && !isChild(s),
-  );
+  // Only a completed branch end counts. Every intermediate step on a
+  // failed chain also completed, including steps after the trigger.
+  const latest = latestStepByNode(steps);
+  const succeeded = def.nodes.some(({ id, next }) => {
+    const step = latest.get(id);
+    return (
+      step?.status === "completed" && (!next || getNextTargets(next, step.nextPort).length === 0)
+    );
+  });
   const names = failed.map((s) => s.nodeId).join(", ");
   if (!succeeded) return { status: "failed", error: `All branches failed. Failed nodes: ${names}` };
   return {
@@ -1295,7 +1343,7 @@ async function runClaimedStep(
     validationResult = await runStepValidation(registry, node, result.output, executionCtx, meta);
 
     if (validationResult.outcome === "halt") {
-      const errorMsg = "Validation failed (mustPass)";
+      const errorMsg = validationHaltError(validationResult);
       await checkpointStepFailure(runId, stepId, errorMsg, 0, undefined, {
         markRunFailed: false,
         fence,

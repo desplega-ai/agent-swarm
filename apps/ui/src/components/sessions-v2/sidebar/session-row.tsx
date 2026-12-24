@@ -9,7 +9,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlarmClock, FolderInput, Users } from "lucide-react";
 import { type MouseEvent, memo, useCallback, useState } from "react";
-import { sessionDetailQueryOptions } from "@/api/hooks/use-sessions";
+import { prefetchSession } from "@/api/hooks/use-sessions";
 import type { SessionListItem } from "@/api/types";
 import { AvatarStack } from "@/components/comb/presence-avatars";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -281,8 +281,8 @@ function SessionRowView({
   onPeekClose,
 }: SessionRowProps) {
   const queryClient = useQueryClient();
-  const prefetchSession = useCallback(() => {
-    void queryClient.prefetchQuery(sessionDetailQueryOptions(session.root.id, me));
+  const prefetch = useCallback(() => {
+    void prefetchSession(queryClient, session.root.id, me);
   }, [queryClient, session.root.id, me]);
   const [hover, setHover] = useState(false);
   // Drag onto a group to move it (plan Phase 5).
@@ -319,10 +319,10 @@ function SessionRowView({
           aria-selected={selected}
           aria-label={rowLabel(session, me, title, group, nowDate)}
           data-open={open ? "true" : undefined}
-          onMouseEnter={prefetchSession}
+          onMouseEnter={prefetch}
           onPointerDown={(event) => {
             dragListeners?.onPointerDown?.(event);
-            if (event.button === 0) prefetchSession();
+            if (event.button === 0) prefetch();
           }}
           onClick={(event) => onRowClick(rowKey, event)}
           onAuxClick={(event) => onRowAuxClick(rowKey, event)}

@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { useFeatureGate } from "@/api/hooks/use-feature-gate";
+import { useFeatureGate, useGatePending } from "@/api/hooks/use-feature-gate";
 import { useStats } from "@/api/hooks/use-stats";
 import { useConfig } from "@/hooks/use-config";
-import { useGatePending } from "@/hooks/use-sessions-view";
 import { RBAC_ROLES_MIN_VERSION } from "@/lib/rbac-roles";
 
 /** Whether the API serves role writes. `pending` while the version check still runs. */

@@ -56,8 +56,6 @@ const createdTasks: CreateTaskInput[] = [];
 const listCalls: Array<Record<string, unknown>> = [];
 let sessions: Array<{ root: Record<string, unknown>; lastActivityAt: string }> = [];
 let currentUserId: string | null = "u1";
-// The "Legacy sessions" preference the panel follows (plan D15).
-let sessionsView: "v2" | "legacy" = "v2";
 
 mock.module("@/api/client", () => ({
   api: {
@@ -87,11 +85,6 @@ mock.module("modern-screenshot", () => ({
 mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({ userId: currentUserId }),
 }));
-let viewPending = false;
-mock.module("@/hooks/use-sessions-view", () => ({
-  useStoredSessionsView: () => ({ view: sessionsView, pending: viewPending }),
-}));
-mock.module("@/components/ui/skeleton", () => require("../ui/skeleton"));
 mock.module("@/api/hooks/use-sessions", () => ({
   useSessions: (opts: Record<string, unknown>) => {
     listCalls.push(opts);
@@ -114,13 +107,11 @@ mock.module("@/components/sessions/session-conversation", () => ({
   SessionConversation: ({
     rootTaskId,
     renderComposerActions,
-    timeline,
   }: {
     rootTaskId: string;
     renderComposerActions?: (add: (file: File) => void) => React.ReactNode;
-    timeline?: string;
   }) => (
-    <div data-testid="session-conversation" data-root={rootTaskId} data-timeline={timeline}>
+    <div data-testid="session-conversation" data-root={rootTaskId}>
       {renderComposerActions?.((file) => followUpFiles.push(file))}
     </div>
   ),
@@ -154,8 +145,6 @@ function reset() {
   followUpFiles.length = 0;
   sessions = [];
   currentUserId = "u1";
-  sessionsView = "v2";
-  viewPending = false;
 }
 
 function withProviders(ui: React.ReactElement): React.ReactElement {

@@ -11,6 +11,7 @@ import {
   test,
 } from "bun:test";
 import { rm } from "node:fs/promises";
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import * as db from "../be/db";
 import {
   type InstallExtensionArgs,
@@ -34,6 +35,7 @@ import {
 import * as scripts from "../scripts-runtime/loader";
 import { workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
+import { markLegacyInstallation } from "./fixtures/extensions/load";
 
 const dbPath = `./test-scheduler-occurrence-${crypto.randomUUID()}.sqlite`;
 const createTask = scheduleTask.createStandaloneScheduleTask;
@@ -283,6 +285,37 @@ test("successful recovery clears errors and repeated failures still auto-disable
   expect(succeeded.consecutiveErrors).toBe(0);
   expect(succeeded.lastErrorAt).toBeUndefined();
   expect(succeeded.lastErrorMessage).toBeUndefined();
+});
+
+test("a fire that an extension's run limit refuses never counts toward auto-disable", async () => {
+  const schedule = await dueSchedule();
+  const failing = (await db.updateScheduledTask(schedule.id, {
+    consecutiveErrors: 4,
+    lastErrorAt: new Date().toISOString(),
+    lastErrorMessage: "prior error",
+  }))!;
+  dispatch.mockRejectedValueOnce(
+    new TooManyScriptRunsError("Too many runs: an extension may have at most 8 script runs"),
+  );
+  await executeSchedule(failing);
+  const after = (await db.getScheduledTaskById(schedule.id))!;
+  expect(after.enabled).toBe(true);
+  expect(after.consecutiveErrors).toBe(4);
+  // The cause of the real failures stays: the refusal is in the fire's script_runs row.
+  expect(after.lastErrorMessage).toBe("prior error");
+
+  // With no real failure, the operator sees why the fire did nothing.
+  const clean = (await db.updateScheduledTask(schedule.id, {
+    consecutiveErrors: 0,
+    nextRunAt: failing.nextRunAt,
+  }))!;
+  dispatch.mockRejectedValueOnce(
+    new TooManyScriptRunsError("Too many runs: an extension may have at most 8 script runs"),
+  );
+  await executeSchedule(clean);
+  const refused = (await db.getScheduledTaskById(schedule.id))!;
+  expect(refused.consecutiveErrors).toBe(0);
+  expect(refused.lastErrorMessage).toContain("at most 8 script runs");
 });
 
 test("a slow failed dispatch cannot overwrite a newer occurrence", async () => {
@@ -604,6 +637,8 @@ export default extension;
     const validation = await validateBundle(bundle);
     if (!validation.ok) throw new Error(validation.diagnostics.join("\n"));
     const installed = await installExtension(bundle);
+    // A legacy installation (from before migration 463): it owns schedules through its agent.
+    await markLegacyInstallation(installed.extension.id);
     const enabled = await enableExtension(installed.extension.id);
     extensionId = enabled.id;
     extensionAgentId = enabled.agentId!;

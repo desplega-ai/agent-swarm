@@ -1,0 +1,80 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Slack agent router",
+  "category": "Slack",
+  "tags": ["slack", "routing", "agents", "channels"],
+  "highlights": [
+    "Send each Slack message to the right agent",
+    "Route by channel or by keyword",
+    "Keep the Lead for the rest"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "integration",
+      "label": "Slack",
+      "note": "A connected Slack app",
+      "integration": "slack"
+    }
+  ],
+  "related": ["slack-reply-gate", "notify-on-complete", "comms-adherence-gate"],
+  "hooks": [
+    {
+      "event": "pre.slack.route",
+      "summary": "Matches root Slack @mentions against regex route rules or channel defaults and redirects the message to the chosen agent instead of Lead.",
+      "example": {
+        "input": {
+          "channelId": "C08BILLING",
+          "userId": "U04ALICE",
+          "text": "<@U01BOT> refund invoice #8841 for acme",
+          "botMentioned": true
+        },
+        "decision": {
+          "action": "modify",
+          "data": {
+            "target": {
+              "kind": "agent",
+              "agentId": "billing-agent"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "slack",
+        "header": "#support",
+        "meta": "message",
+        "body": "\"My invoice is wrong\"",
+        "detail": "Hook: pre.slack.route"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Routes",
+        "detail": "Matches channel and keywords to an agent"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "routed",
+        "tone": "done",
+        "badge": "Routed",
+        "tag": "billing agent",
+        "body": "Handed to the billing agent",
+        "detail": "Unmatched messages stay with the Lead"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "done" }
+    ]
+  }
+}

@@ -7,7 +7,7 @@ import { isEnvFlagEnabled } from "@/utils/env-flag";
  * a restart. Kept free of DB imports: the config guard validates with it.
  */
 
-/** Show the `#<id> · <Agent>` tag on the first line of every relayed answer. */
+/** Show the `#<id> · <Agent>` tag on the first line of every relayed answer and live draft. */
 export const TELEGRAM_TASK_TAG_KEY = "CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED";
 
 /**

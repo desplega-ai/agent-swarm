@@ -44,6 +44,7 @@ Before selecting tests, `scripts/pre-push-tests.sh` runs a file-backed Bun proce
 Conventions:
 
 - The shared preload pins `MULTI_RUNTIME_ENABLED=false`, regardless of deployment settings inherited by the test runner. Multi-runtime tests explicitly set it to `"true"` for their cases and restore the prior value afterward; tests of the enabled product default explicitly delete it.
+- **The suite does not inherit a swarm worker's env.** When `AGENT_ID`, `AGENT_SWARM_AGENT_ID` or `AGENT_SWARM_TASK_ID` is set, the preload keeps only the variables in `KEEP_IN_WORKER_SHELL` (`src/tests/preload.ts`) and gives child processes a separate `HOME` without CLI logins, so a test cannot start an agent that acts on the worker's own task. A new opt-in test flag needs an entry in that list to work in a worker shell. The `RUN_CLAUDE_*` live tests stay off there on purpose.
 - Each test file uses an **isolated SQLite DB**: `./test-<name>.sqlite`. Call `initDb()` in `beforeAll`, `closeDb()` in `afterAll`. `src/tests/preload.ts` loads the pre-migrated template lazily on first `initDb()` call (cached under `$TMPDIR/agent-swarm-test-template/`, keyed by migrations + prompt registry + Bun version, and pre-warmed once per local multi-file run by `scripts/warm-test-template.ts`) so non-DB test files pay zero DB setup cost and `initDb()` costs a file read, not 276 migrations. `AGENT_SWARM_TEST_TEMPLATE_CACHE=0` bypasses the cache for a run (no read, no write); entries untouched for a day are pruned.
 - Tests that need an HTTP surface use a **minimal `node:http` handler** — not the full `src/http.ts` server. Keeps startup cheap and isolates what's under test.
 - **Never hard-code a port.** Helpers live in `src/tests/test-net.ts`: in-process `node:http` servers use `const port = await listenOnFreePort(server)`; `Bun.serve({ port: 0 })` servers read `server.port`; spawned `src/http.ts` children take `await getFreePort()` in `beforeAll` and wait with `waitForServer(url)` inside a hook given `SERVER_BOOT_HOOK_TIMEOUT_MS`. Under `--parallel` two files with the same literal collide and one of them hits "Server did not start within 60000ms".
@@ -139,7 +140,7 @@ E2E_CLAUDE_TRANSPORT=sdk E2E_MODEL_CLAUDE=claude-haiku-4-5 bun run e2e --only he
 ```
 
 The Claude leg checks the persisted `providerMeta.transport`, task output, and cost records.
-`E2E_CLAUDE_TRANSPORT` defaults to `cli` and accepts `cli` or `sdk`.
+`E2E_CLAUDE_TRANSPORT` defaults to `cli` and accepts `cli` or `sdk`. Workers outside this suite default to `sdk`.
 Use `E2E_CLAUDE_BINARY` to select the same installed executable for both runs.
 Set `E2E_WORKER_BINARY=/usr/local/bin/agent-swarm` to exercise a compiled worker inside its image.
 Run both commands in the same worker image to compare Linux behavior.
@@ -224,11 +225,11 @@ Opencode needs `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`.
 Override models with `E2E_MODEL_CLAUDE`, `E2E_MODEL_CODEX`, `E2E_MODEL_PI`, `E2E_MODEL_OPENCODE`, `E2E_MODEL_DSH`, `E2E_MODEL_CURSOR`, `E2E_MODEL_AMP`, `E2E_MODEL_GROK`, or `E2E_MODEL_FX`.
 Cursor needs `CURSOR_API_KEY` and defaults to `gpt-5.4-nano`, the cheapest model `Cursor.models.list()` offers.
 Amp needs `AMP_API_KEY` and a preinstalled `amp` executable (`AMP_BINARY`), and defaults to the `low` mode.
-Grok needs `XAI_API_KEY` and a preinstalled `grok` executable (`GROK_BINARY`), and defaults to `grok-build-0.1`, xAI's cheapest model. `E2E_MODEL_GROK=openrouter/deepseek/deepseek-v4.1-flash` runs it on `OPENROUTER_API_KEY` instead.
+Grok needs `XAI_API_KEY` and a preinstalled `grok` executable (`GROK_BINARY`), and defaults to `grok-4.3`, xAI's cheapest model. `E2E_MODEL_GROK=openrouter/deepseek/deepseek-v4.1-flash` runs it on `OPENROUTER_API_KEY` instead. `GROK_BUILD_API_KEY` with `E2E_MODEL_GROK=composer-2.5` runs it on a Grok Build plan, with no `grok` executable.
 Fx needs a preinstalled `fx` executable (worker-full ships the pinned release) and defaults to `openrouter/openai/gpt-5-mini` on `OPENROUTER_API_KEY`. A bare `E2E_MODEL_FX=gpt-5-mini` needs `OPENAI_API_KEY`, and `vercel/<vendor>/<id>` needs `AI_GATEWAY_API_KEY`. Run `bun run e2e --only health --harness fx`.
 Acp runs `HARNESS_PROVIDER=acp` with `ACP_TARGET=opencode`, needs a preinstalled `opencode` executable plus the opencode credentials, defaults to `openrouter/deepseek/deepseek-v4-flash`, and requires a cost record with input and output tokens. The nightly workflow has no acp leg.
 Dsh defaults to `openrouter/deepseek/deepseek-v4.1-flash` and needs `OPENROUTER_API_KEY`.
-Provision `npm install --global @deepseek-ai/dsh@0.3.0-rc.4` first, then run
+Provision `npm install --global @deepseek-ai/dsh@0.4.0-alpha.1` first, then run
 `DSH_BINARY=$(command -v dsh) bun run e2e --only health --harness dsh`.
 A native `E2E_MODEL_DSH=deepseek-flash` override instead requires `DEEPSEEK_API_KEY`.
 The nightly dsh leg installs that pin explicitly because its slim image omits dsh.
@@ -449,11 +450,12 @@ kill $(lsof -ti :3013)
    - *Optional external dependencies* (integrations, setup-script fetch, etc.) are best-effort: stop the dependency, boot the container, verify it continues via `|| true` guards rather than crashing.
    - *The control-plane API itself* is not best-effort. `wait_for_api_ready` in `docker-entrypoint.sh` delegates to the standalone Bun step `src/commands/entrypoint-api-readiness.ts`, which polls `${MCP_URL}/health` once per second before any provider-specific setup runs. Each request and response body has a three-second cap, shortened to the remaining overall deadline. Point `MCP_BASE_URL` at an unreachable host, set a short `WORKER_API_READY_TIMEOUT_SECONDS` (e.g. `5`), boot the container, and verify it exits non-zero with the stable `[entrypoint] FATAL: API readiness timed out after Ns waiting for <url>; exiting.` line — never a silent `|| true` continuation. See `src/tests/entrypoint-api-readiness.test.ts` for shell-shim and Bun-helper regression coverage (immediate success, transient-then-success, unreachable/timeout, invalid timeout values, trailing-slash normalization, redirects, stalled bodies, no leaked secrets).
 4. **MCP config is a typed step**: `configure_mcp_config` in `docker-entrypoint.sh` pipes `API_KEY` on stdin and passes the resolved `MCP_URL` as an argument (it is shell-local, never exported) to the standalone Bun step `src/commands/entrypoint-mcp-config.ts`, which writes `/workspace/.mcp.json` (swarm server, plus agentmail when configured — never resolved credentials) and merges the installed servers' `mcp__<name>__*` patterns into `~/.claude/settings.json`. An unreachable API keeps boot moving; a malformed `settings.json` aborts it. `src/tests/entrypoint-mcp-config.test.ts` covers injected environment/fetch/file IO and the real Bash shim.
-5. **Test lead and worker paths separately**:
+5. **Worker token exchange**: with `WORKER_TOKEN_EXCHANGE=true`, `exchange_worker_token` runs right after the readiness gate. It pipes the shared key on stdin to `src/commands/entrypoint-worker-token.ts`, exports the token as `API_KEY`, and starts the entrypoint again without the shared key. Boot a lead and a worker with the switch on, restart them, and check as the worker user that the shared key is not in `env`, `/proc/*/environ`, `/proc/*/cmdline`, `/workspace` or the home. A wrong key must stop the container with `[entrypoint] FATAL: WORKER_TOKEN_EXCHANGE is on`. `src/tests/entrypoint-worker-token.test.ts` covers the helper and the real Bash block.
+6. **Test lead and worker paths separately**:
    - Lead: `--env-file .env.docker-lead -e AGENT_ROLE=lead`
    - Worker: `--env-file .env.docker`
-6. **Grep boot logs**: `docker logs <name> 2>&1 | grep -i "<feature>"` to confirm the codepath ran.
-7. **Verify persisted state**: `GET /api/config?includeSecrets=true` should show anything the entrypoint wrote to config.
+7. **Grep boot logs**: `docker logs <name> 2>&1 | grep -i "<feature>"` to confirm the codepath ran.
+8. **Verify persisted state**: `GET /api/config?includeSecrets=true` should show anything the entrypoint wrote to config.
 
 ## MCP tool testing over HTTP
 

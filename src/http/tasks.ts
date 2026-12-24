@@ -528,6 +528,12 @@ const createTask = route({
        * once the upload batch settles (or it self-promotes on a timeout).
        */
       draft: z.boolean().optional(),
+      status: z
+        .enum(["backlog"])
+        .optional()
+        .describe(
+          "Initial status. `backlog` parks the task with no owner (no Lead default): no agent can claim it from the pool until it is moved out of the backlog. Exclusive with agentId, offeredTo, draft and continueModelGroup.",
+        ),
       slackChannelId: z
         .string()
         .trim()
@@ -573,6 +579,20 @@ const createTask = route({
           code: z.ZodIssueCode.custom,
           message: "routingReason is required when agentId or offeredTo is supplied.",
           path: ["routingReason"],
+        });
+      }
+      if (
+        body.status === "backlog" &&
+        (body.agentId !== undefined ||
+          body.offeredTo !== undefined ||
+          body.draft ||
+          body.continueModelGroup)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "status 'backlog' creates an ownerless task: omit agentId, offeredTo, draft and continueModelGroup.",
+          path: ["status"],
         });
       }
     }),
@@ -1862,9 +1882,10 @@ export async function handleTasks(
     // (regardless of whether it's a root or a follow-up under a parentTaskId).
     // Without this, UI composer follow-ups land unassigned and never get
     // picked up. Mirrors Slack's pattern (slack/actions.ts uses lead?.id when
-    // there's no working agent).
+    // there's no working agent). An offer stays ownerless until its agent accepts:
+    // owned by the lead, the offered agent's /finish is refused and the offer sticks.
     let defaultAgentId = parsed.body.agentId || undefined;
-    if (!defaultAgentId) {
+    if (!defaultAgentId && !parsed.body.offeredTo && parsed.body.status !== "backlog") {
       const lead = await getLeadAgent();
       if (lead) defaultAgentId = lead.id;
     }
@@ -1873,7 +1894,7 @@ export async function handleTasks(
       model: splitLegacyModelAlias({ model: parsed.body.model, modelTier: parsed.body.modelTier })
         .model,
       allowCustomModel: parsed.body.allowCustomModel,
-      agentId: defaultAgentId,
+      agentId: defaultAgentId ?? parsed.body.offeredTo,
     });
     if (modelError) {
       jsonError(res, modelError, 400);
@@ -1976,7 +1997,7 @@ export async function handleTasks(
       profile: parsed.body.profile,
       modelGroup: parsed.body.modelGroup,
       ...splitLegacyModelAlias({ model: parsed.body.model, modelTier: parsed.body.modelTier }),
-      agentId: defaultAgentId,
+      agentId: defaultAgentId ?? parsed.body.offeredTo,
       vcsRepo: vcsRepo ?? parentTask?.vcsRepo,
     });
     if (profileError) {
@@ -2042,7 +2063,7 @@ export async function handleTasks(
           slackChannelId: parsed.body.slackChannelId,
           slackThreadTs: parsed.body.slackThreadTs,
           requestedByUserId,
-          status: parsed.body.draft ? "draft" : undefined,
+          status: parsed.body.draft ? "draft" : parsed.body.status,
           ...splitLegacyModelAlias({
             model: parsed.body.model,
             modelTier: parsed.body.modelTier,

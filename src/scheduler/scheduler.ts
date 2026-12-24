@@ -1,5 +1,7 @@
+import { TooManyScriptRunsError } from "@desplega/extensions/runtime-operations";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
+import type { SyncPassResult } from "@/apps/sync";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
 import {
   getAutomationSetupStates,
@@ -26,12 +28,16 @@ import {
 } from "@/be/script-connections";
 import { buildScriptCredentialBindingsWithFailures } from "@/be/script-credential-broker";
 import { getScript } from "@/be/scripts/db";
-import { runScriptWithRunCredential } from "@/be/scripts/run-credential";
+import {
+  runScriptAsExtensionWithRunCredential,
+  runScriptWithRunCredential,
+} from "@/be/scripts/run-credential";
 import { seededWorkflowState } from "@/be/seed/workflows-seeder";
 import { getStorage } from "@/be/storage";
 import { SCHEDULER_INTERVAL_MS_BOUNDS } from "@/be/swarm-config-guard";
 import type { ScheduleFiredEvent, ScheduleFireEvent, ScheduleRef } from "@/extensions/contract";
-import { dispatchPre, extensionIdForAgent, hasHandlers } from "@/extensions/dispatcher";
+import { dispatchPre, hasHandlers, scheduleOwnerExtensionId } from "@/extensions/dispatcher";
+import { extensionActorId, principalScriptRefusal } from "@/extensions/principal";
 import { telemetry } from "@/telemetry";
 import { syncAppForAgent } from "@/tools/app-sync";
 import type { AgentTask, ScheduledTask, Workflow } from "@/types";
@@ -112,7 +118,24 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
     throw new Error(`Script '${schedule.scriptName}' not found`);
   }
 
-  const agentId = schedule.createdByAgentId ?? "schedule";
+  // A schedule that a principal-mode extension's package manages runs as that extension, with
+  // its runtime grants. It never falls back to the operator key (src/extensions/principal.ts).
+  const { scheduledScriptBinding } = await import("@/extensions/managed-run");
+  const verified = await scheduledScriptBinding(schedule);
+  // Only the source the check verified runs as the extension: a write between the read above
+  // and the check stored another version.
+  if (verified && verified.scriptContentHash !== script.contentHash) {
+    throw new Error(
+      `Schedule "${schedule.name}" did not run: its script "${script.name}" changed while the run started`,
+    );
+  }
+  const extension = verified?.binding;
+  // Any other schedule (made or detached by a person) never runs an extension's script.
+  const refusal = extension ? null : await principalScriptRefusal(script);
+  if (refusal) throw new Error(`Schedule "${schedule.name}" did not run: ${refusal}`);
+  const agentId = extension
+    ? extensionActorId(extension)
+    : (schedule.createdByAgentId ?? "schedule");
   const args = schedule.scriptArgs ?? {};
   const record = {
     // Fixed before the run so rows the script creates can point at it.
@@ -132,7 +155,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
   // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
   // in-process: the sandbox subprocess, credential build and HTTP bridge hop
   // cost ~200 ms per fire on a 1-minute cron. An edited copy keeps the sandbox.
-  if (script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
+  if (!extension && script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
     try {
       const parsed = appSyncRunArgsSchema.safeParse(args);
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
@@ -160,6 +183,15 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         }),
         deadline,
       ]).finally(() => clearTimeout(timer));
+      // A pass that only an extension's run limit refused is no error of the schedule: it skips
+      // this fire like a refused script fire (below), with no count toward auto-disable. The
+      // pass sets `code` itself, so no script output can claim it.
+      const failed = (result.data?.passes as SyncPassResult[] | undefined)?.filter(
+        (pass) => pass.error !== undefined,
+      );
+      if (!result.ok && failed?.length && failed.every((pass) => pass.code === "too_many_runs")) {
+        throw new TooManyScriptRunsError(`app sync skipped: ${failed[0]!.error}`);
+      }
       // Same text the script throws, so schedule error accounting is unchanged.
       if (!result.ok) throw new Error(`app sync failed: ${result.message}`);
       await recordScheduleScriptRun({
@@ -180,24 +212,41 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
 
   let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
   try {
-    const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
-    output = await runScriptWithRunCredential(
-      {
-        source: script.source,
-        args,
-        fsMode: "none",
-        executor: script.executor,
-        agentId,
-        egressSecrets: credentials.egressSecrets,
-        userConfig: credentials.userConfig,
-        agentFs: credentials.agentFs,
-        apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
-        mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
-        timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
-      },
-      { sourceScriptRunId: record.id },
-      "schedule",
-    );
+    if (extension) {
+      output = await runScriptAsExtensionWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        extension,
+        { sourceScriptRunId: record.id },
+        // No wait for a run slot: the poller is serial, so a wait would hold every due
+        // schedule. A fire past the limit is refused, and the next occurrence fires again.
+        "schedule",
+      );
+    } else {
+      const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
+      output = await runScriptWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          agentId,
+          egressSecrets: credentials.egressSecrets,
+          userConfig: credentials.userConfig,
+          agentFs: credentials.agentFs,
+          apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
+          mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        { sourceScriptRunId: record.id },
+        "schedule",
+      );
+    }
   } catch (err) {
     await recordScheduleScriptRun({
       ...record,
@@ -327,6 +376,10 @@ export async function dispatchScheduleTarget(
       if (!workflow.enabled) {
         throw new Error(`Workflow ${schedule.workflowId} is disabled`);
       }
+      // A principal-mode extension's schedule starts a run of its own workflow, which pins the
+      // extension (src/workflows/run-principal.ts). Never its installer or the Lead.
+      const { scheduledWorkflowExtension } = await import("@/extensions/managed-run");
+      const extension = await scheduledWorkflowExtension(schedule, workflow);
       const registry = resolveExecutorRegistry();
       if (!registry) {
         throw new Error("Workflow engine not initialized — cannot dispatch schedule to workflow");
@@ -338,8 +391,10 @@ export async function dispatchScheduleTarget(
       };
       const runId = await startWorkflowExecution(workflow, triggerData, registry, {
         triggerType: "schedule",
-        triggeredByAgentId: await scheduledWorkflowPrincipal(schedule, workflow),
-        requestedByUserId: schedule.createdBy,
+        triggeredByAgentId: extension
+          ? undefined
+          : await scheduledWorkflowPrincipal(schedule, workflow),
+        requestedByUserId: extension ? undefined : schedule.createdBy,
         scheduleId: schedule.id,
       });
       await throwIfWorkflowNeedsSetup(schedule.id, [runId]);
@@ -353,12 +408,22 @@ export async function dispatchScheduleTarget(
       return { triggeredWorkflows: false };
     }
     default: {
+      // A principal-mode extension's schedule creates its task as the extension. Checked first,
+      // so a disabled extension or an edited schedule fires nothing.
+      const { scheduledTaskExtension } = await import("@/extensions/managed-run");
+      const extension = await scheduledTaskExtension(schedule);
       // Legacy path: check implicit workflow bindings, fall back to a standalone task.
       let triggeredWorkflows = false;
       let workflowRunIds: string[] | undefined;
       const registry = resolveExecutorRegistry();
       if (registry) {
-        const runIds = await handleScheduleTrigger(schedule.id, schedule, registry);
+        // A workflow that a person bound to the extension's schedule runs as that workflow
+        // decides: never with the installer as its requester, and never as the `ext:` agent
+        // that created the schedule of a legacy installation.
+        const binding = extension
+          ? { ...schedule, createdBy: undefined, createdByAgentId: undefined }
+          : schedule;
+        const runIds = await handleScheduleTrigger(schedule.id, binding, registry);
         if (runIds.length > 0) {
           await throwIfWorkflowNeedsSetup(schedule.id, runIds);
           triggeredWorkflows = true;
@@ -370,7 +435,7 @@ export async function dispatchScheduleTarget(
       }
       if (!triggeredWorkflows) {
         // Extension hooks must run before the transaction opens (see schedule-task.ts).
-        const prepared = await prepareStandaloneScheduleTask(schedule, extraTags);
+        const prepared = await prepareStandaloneScheduleTask(schedule, extraTags, extension);
         const task = await getStorage().transaction(async () =>
           createStandaloneScheduleTask(schedule, extraTags, prepared),
         );
@@ -478,7 +543,7 @@ async function vetoScheduleFire(row: ScheduledTask, fire: ScheduleFire): Promise
     firedAt: new Date().toISOString(),
   };
   const result = await dispatchPre("pre.schedule.fire", event, {
-    skipExtensionId: extensionIdForAgent(row.createdByAgentId),
+    skipExtensionId: await scheduleOwnerExtensionId(row),
     timeoutMs: SCHEDULE_FIRE_HOOK_TIMEOUT_MS,
     isolatePayload: true,
     validateModify: () => ({
@@ -553,8 +618,9 @@ async function dispatchAndAnnounce(
  * a seeded workflow runs as the lead, resolved at fire time; with no lead the
  * fire fails instead of running agentless. Operator settings such as inputs
  * or on/off keep that. Any agent can edit a workflow, so one whose nodes or
- * params changed never inherits the lead and its fire fails. Workflows the
- * seeder never wrote keep their previous principal.
+ * params changed never inherits the lead and its fire fails. Workflows that
+ * neither the seeder nor a built-in extension wrote keep their previous
+ * principal.
  */
 async function scheduledWorkflowPrincipal(
   schedule: ScheduledTask,
@@ -562,7 +628,12 @@ async function scheduledWorkflowPrincipal(
 ): Promise<string | undefined> {
   if (schedule.createdByAgentId) return schedule.createdByAgentId;
   if (workflow.createdByAgentId) return undefined;
-  const seeded = await seededWorkflowState(workflow);
+  // A built-in extension's workflow is proven by its stored versions, never by `seed_state`, which
+  // can still hold the hash of a seed from before the extension took the workflow over.
+  const { builtinWorkflowRunsAsLead } = await import("@/extensions/managed-run");
+  const builtin = await builtinWorkflowRunsAsLead(workflow);
+  const seeded =
+    builtin === null ? await seededWorkflowState(workflow) : builtin ? "pristine" : "edited";
   if (seeded === "unseeded") return undefined;
   if (seeded === "edited") {
     throw new Error(
@@ -808,6 +879,20 @@ export async function executeSchedule(
         wasRecovered,
         consecutiveErrors: schedule.consecutiveErrors ?? 0,
       });
+      return;
+    }
+    if (err instanceof TooManyScriptRunsError) {
+      // The extension's run limit refused the fire: its script_runs row holds the error. It is
+      // no error of the schedule, so it never counts toward auto-disable and never backs off.
+      // It never hides the cause of a real failure that still counts.
+      const message = err.message.slice(0, 500);
+      console.warn(`[Scheduler] Schedule "${schedule.name}" skipped this fire: ${message}`);
+      if (!schedule.consecutiveErrors) {
+        await updateClaimedSchedule(claimed ?? schedule, {
+          lastErrorAt: new Date().toISOString(),
+          lastErrorMessage: message,
+        });
+      }
       return;
     }
     const errorCount = (schedule.consecutiveErrors ?? 0) + 1;

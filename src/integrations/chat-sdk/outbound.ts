@@ -1,7 +1,12 @@
-import type { Attachment, CardElement, FileUpload } from "chat";
+import { cardToFallbackText } from "@chat-adapter/shared";
+import { TelegramFormatConverter } from "@chat-adapter/telegram";
+import type { Attachment, CardChild, CardElement, FileUpload } from "chat";
+import { getTaskCitations } from "@/be/task-citations";
 import { scrubSecrets } from "@/utils/secret-scrubber";
+import { renderTaskCitations } from "@/utils/task-citations";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { formatFileSize } from "./attachments";
+import { type CardImage, splitCardImages } from "./card-images";
 import {
   CHAT_FILES_PER_MESSAGE,
   chatMessageLimit,
@@ -31,6 +36,7 @@ export interface ChatSentEvent {
   text: string;
   taskId?: string;
   messageId?: string;
+  actorId?: string;
 }
 
 /**
@@ -295,6 +301,63 @@ async function postFiles(
   return { messageIds, unsent };
 }
 
+/**
+ * Send the rendered Charts and Tables as one photo message (a media group when
+ * there are several). When the platform refuses it, post them as a text card,
+ * so the data still reaches the thread. Returns the message id.
+ */
+async function postCardImages(
+  adapter: string,
+  target: PostTarget,
+  images: CardImage[],
+): Promise<string> {
+  const files = images.flatMap(({ element, pngs }, i) =>
+    pngs.map((png, page) => ({
+      name: `${element.type}-${i + 1}${pngs.length > 1 ? `-${page + 1}` : ""}.png`,
+      mimeType: "image/png",
+      data: Buffer.from(png.buffer, png.byteOffset, png.byteLength),
+    })),
+  );
+  try {
+    // A media group takes at most 10 photos; the card caps (2 charts, 1 table
+    // of 8 pages) keep this at 10.
+    return (await target.post(fileMessage(adapter, files))).id;
+  } catch (error) {
+    console.warn(`[chat-sdk] Card photos refused, sending them as text: ${errorMessage(error)}`);
+    return (await target.post({ type: "card", children: images.map((image) => image.element) })).id;
+  }
+}
+
+function hasActions(children: CardChild[]): boolean {
+  return children.some(
+    (child) => child.type === "actions" || (child.type === "section" && hasActions(child.children)),
+  );
+}
+
+const telegramFormat = new TelegramFormatConverter();
+
+/**
+ * The text Telegram sends for a card, rendered the way its adapter does. Raw
+ * card text can render empty, such as a Markdown link reference definition.
+ */
+function telegramCardText(card: CardElement): string {
+  return telegramFormat.fromMarkdown(cardToFallbackText(card, { boldFormat: "**" })).trim();
+}
+
+/**
+ * The card to send as text next to its Chart and Table photos. Telegram cannot
+ * send a message with no text, so a card that renders empty is dropped, unless
+ * it still has buttons: those need a text message, so the whole card stays text.
+ */
+async function splitTelegramCard(
+  card: CardElement,
+): Promise<{ card?: CardElement; images: CardImage[] }> {
+  const split = await splitCardImages(card);
+  if (split.images.length === 0 || telegramCardText(split.card)) return split;
+  if (hasActions(split.card.children)) return { card, images: [] };
+  return { images: split.images };
+}
+
 /** Tool-result suffix naming the files that did not go out; empty when all did. */
 export function unsentFilesSummary(unsent: UnsentChatFile[]): string {
   return unsent.length === 0 ? "" : ` ${formatUnsentFilesNote(unsent)}`;
@@ -362,7 +425,8 @@ function scrubCard(card: CardElement): CardElement {
 }
 
 /**
- * Post markdown to a Chat SDK thread or channel. Scrubs the text, splits it by
+ * Post markdown to a Chat SDK thread or channel. Renders the `taskId`'s
+ * `[citation:N]` markers as links, scrubs the text, splits it by
  * the adapter limit, and emits one `chat.message.sent` for the whole message
  * once every chunk was accepted. `files` go out after the text; a file that
  * does not reach the thread is named in a note there and in `unsentFiles`,
@@ -380,6 +444,8 @@ function scrubCard(card: CardElement): CardElement {
  *
  * `card` (a validated Chat SDK card) is posted after the text as its own
  * message; `text` may then be empty. Its strings are scrubbed like the text.
+ * On Telegram its Charts and Tables go out as PNG photos right after it; one
+ * that does not render, or whose photos are refused, stays text.
  *
  * `replyToMessageId` anchors the first message to that message on a thread
  * target. Telegram sends it with `allow_sending_without_reply`, so a deleted
@@ -394,6 +460,7 @@ export async function postChatMessage(args: {
   taskId?: string;
   files?: OutboundChatFile[];
   replyToMessageId?: string;
+  actorId?: string;
 }): Promise<ChatPostResult> {
   let threadId = args.threadId;
   if (!threadId && args.channelId && args.adapter === "telegram") {
@@ -415,27 +482,47 @@ export async function postChatMessage(args: {
   assertTrustedChatTarget(threadId ?? args.channelId ?? "");
   const chat = getChatInstance(args.adapter);
   if (!chat) throw new ChatAdapterUnavailableError(args.adapter);
-  const parts = (typeof args.text === "string" ? [args.text] : args.text).map(scrubSecrets);
-  const card = args.card && scrubCard(args.card);
+  const raw = typeof args.text === "string" ? [args.text] : args.text;
+  // A `[citation:N]` marker becomes a link to the task's citation N (a ✓ for a
+  // verified claim), or goes away; chat apps would show it verbatim.
+  const citations =
+    args.taskId && raw.some((part) => part.includes("[citation:"))
+      ? await getTaskCitations(args.taskId)
+      : [];
+  const drawn = new Map<string, string>();
+  const parts = raw
+    .map((part) =>
+      scrubSecrets(
+        part.includes("[citation:")
+          ? renderTaskCitations(part, citations, "slack-markdown", false, true, drawn)
+          : part,
+      ),
+    )
+    // A part left blank (only a dropped marker) would fail the send ("Message text cannot be empty").
+    .filter((part) => part.trim());
+  if (parts.length === 0 && !args.card && !args.files?.length) {
+    throw new Error("Nothing to send: the message text is empty and there is no card or file");
+  }
+  let card = args.card && scrubCard(args.card);
   // shortcut: a card-only message reports its title as the event text; add a
   // plain-text rendering of the card if an event consumer needs the body.
   const text = parts.join("\n\n") || (card?.title ?? "");
+  let cardImages: CardImage[] = [];
+  if (card && args.adapter === "telegram") {
+    ({ card, images: cardImages } = await splitTelegramCard(card));
+  }
 
   let result: ChatPostResult;
   let target: PostTarget;
+  let replyFirst: ((message: OutboundMessage) => Promise<SentChunk>) | undefined;
   if (threadId) {
     const thread = chat.thread(threadId);
     target = thread;
     // Only adapters with a native reply (Telegram in this SDK version) anchor;
     // the others post unanchored, as before.
     const replyTo = args.replyToMessageId;
-    const sent = await postChunks(
-      args.adapter,
-      thread,
-      parts,
-      replyTo && thread.adapter.reply ? (message) => thread.reply(replyTo, message) : undefined,
-      card,
-    );
+    if (replyTo && thread.adapter.reply) replyFirst = (message) => thread.reply(replyTo, message);
+    const sent = await postChunks(args.adapter, thread, parts, replyFirst, card);
     result = {
       adapter: args.adapter,
       threadId: thread.id,
@@ -458,13 +545,28 @@ export async function postChatMessage(args: {
     throw new Error("postChatMessage needs a threadId or a channelId");
   }
 
+  // When no text or card went out, the first photo, file or note is the reply.
+  let anchored = result.messageIds.length > 0;
+  const after: PostTarget = {
+    post: async (message) => {
+      if (anchored || !replyFirst) return target.post(message);
+      const sent = await replyFirst(message);
+      anchored = true;
+      return sent;
+    },
+  };
+
+  if (cardImages.length) {
+    result.messageIds.push(await postCardImages(args.adapter, after, cardImages));
+  }
+
   if (args.files?.length) {
-    const sent = await postFiles(args.adapter, target, args.files);
+    const sent = await postFiles(args.adapter, after, args.files);
     result.messageIds.push(...sent.messageIds);
     result.unsentFiles = sent.unsent;
     if (sent.unsent.length > 0) {
       const note = formatUnsentFilesNote(sent.unsent);
-      const noted = await postChunks(args.adapter, target, [scrubSecrets(note)]);
+      const noted = await postChunks(args.adapter, after, [scrubSecrets(note)]);
       result.messageIds.push(...noted.messageIds);
     }
   }
@@ -476,6 +578,7 @@ export async function postChatMessage(args: {
     text,
     taskId: args.taskId,
     messageId: result.messageIds.at(-1),
+    actorId: args.actorId,
   });
   return result;
 }

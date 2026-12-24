@@ -5,6 +5,7 @@ import type { AgentTask, SessionApproval } from "../../../api/types";
 import { localClockTime } from "../../../lib/session-turns";
 
 // Resolve the UI alias for the real turn model and pane components; stub leaf UI and data hooks.
+mock.module("@/api/hooks/use-users", () => ({ useUsers: () => ({ data: undefined }) }));
 mock.module("streamdown", () => ({
   Streamdown: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
@@ -23,6 +24,7 @@ mock.module("@/app/status-context", () => ({ useGitHubWebUrl: () => "https://git
 mock.module("@/api/hooks/use-agents", () => ({ useAgents: () => ({ data: [] }) }));
 mock.module("@/hooks/use-reveal-text", () => ({ useRevealText: (text: string) => text }));
 mock.module("@/hooks/use-task-sheet-param", () => ({
+  useTaskSheetTarget: () => null,
   useTaskSheetParam: () => [false, () => {}],
 }));
 mock.module("@/components/sessions/chain-of-thought", () => ({
@@ -81,7 +83,7 @@ mock.module("./approval-line", () => ({
   ),
 }));
 
-const { TurnTimeline } = await import("./turn-timeline");
+const { MIN_TURNS, TASK_BUDGET, TurnTimeline, turnWindowStart } = await import("./turn-timeline");
 
 function task(id: string, overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -136,9 +138,9 @@ test("a lead follow-up answer renders by default, and later work renders after i
   expect(html.indexOf("Approved")).toBeLessThan(last);
 });
 
-test("a pending approval of a hidden turn shows above the window", () => {
-  const total = 100;
-  const chain = Array.from({ length: total }, (_, i) =>
+/** `total` turns of one message and its answer each. */
+function longChain(total: number): AgentTask[] {
+  return Array.from({ length: total }, (_, i) =>
     task(`t${i}`, {
       source: "ui",
       parentTaskId: i === 0 ? undefined : `t${i - 1}`,
@@ -147,6 +149,37 @@ test("a pending approval of a hidden turn shows above the window", () => {
       output: `Answer ${i}`,
     }),
   );
+}
+
+test("the window opens on the newest turns and keeps its start", () => {
+  const turns = Array.from({ length: 20 }, (_, i) => ({ id: `t${i}` }));
+  expect(turnWindowStart(turns, () => 2, null)).toBe(20 - TASK_BUDGET / 2);
+  // Heavy turns: still at least MIN_TURNS. Few turns: all of them.
+  expect(turnWindowStart(turns, () => TASK_BUDGET, null)).toBe(20 - MIN_TURNS);
+  expect(turnWindowStart(turns.slice(0, 2), () => TASK_BUDGET, null)).toBe(0);
+  // New turns at the tail do not move the start down.
+  expect(turnWindowStart(turns, () => 2, "t5")).toBe(5);
+  // A start whose turn is gone falls back to the newest turns.
+  expect(turnWindowStart(turns, () => 2, "gone")).toBe(20 - TASK_BUDGET / 2);
+});
+
+test("the first render of a long session holds its newest turns only", () => {
+  const html = renderToStaticMarkup(
+    <TurnTimeline
+      rootTaskId="t0"
+      chain={longChain(40)}
+      approvals={[]}
+      showHandoffs={false}
+      typing={[]}
+    />,
+  );
+  expect(html.match(/data-slot="swarm-turn"/g)).toHaveLength(TASK_BUDGET / 2);
+  expect(html).toContain("Answer 39");
+  expect(html).toContain(`Load older (${40 - TASK_BUDGET / 2})`);
+});
+
+test("a pending approval of a hidden turn shows above the window", () => {
+  const chain = longChain(100);
   const approvals = [{ id: "old", sourceTaskId: "t1", title: "Old question" }] as SessionApproval[];
   const html = renderToStaticMarkup(
     <TurnTimeline
@@ -159,7 +192,7 @@ test("a pending approval of a hidden turn shows above the window", () => {
   );
   expect(html).not.toContain("Answer 1<");
   expect(html).toContain("Old question");
-  expect(html.indexOf("Old question")).toBeLessThan(html.indexOf("Show earlier messages"));
+  expect(html.indexOf("Old question")).toBeLessThan(html.indexOf("Load older"));
 });
 
 test("live deferral renders pulsing line; resumed and multiple waits fold into the next answer", () => {

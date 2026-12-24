@@ -1,16 +1,18 @@
 /**
- * `agent-swarm worker-token create|rotate|revoke`: manage the agent-bound
- * token a worker runs on in place of the swarm API key.
+ * `agent-swarm worker-token create|rotate|revoke|status`: manage the agent-bound
+ * token a worker runs on in place of the swarm API key, and show which workers
+ * still use that key.
  *
  * Operator-run. It authenticates with the operator's own swarm API key and
  * talks to the API over HTTP only. The new token goes to stdout, once, so it
  * can be captured (`API_KEY=$(agent-swarm worker-token create --name w1)`);
  * everything else goes to stderr.
  */
+import type { AgentStatus, WorkerCredential } from "../types";
 import { getApiKey } from "../utils/api-key";
 import { swarmApiFetch } from "../utils/swarm-api-fetch";
 
-type Action = "create" | "rotate" | "revoke";
+type Action = "create" | "rotate" | "revoke" | "status";
 
 export type WorkerTokenArgs = {
   action?: Action;
@@ -26,6 +28,9 @@ export type WorkerTokenArgs = {
 
 export const WORKER_TOKEN_USAGE = `Usage:
   agent-swarm worker-token <create|rotate|revoke> (--agent-id <id> | --name <name>) [options]
+  agent-swarm worker-token status [--api-url <url>] [--api-key <key>]
+
+status lists the credential each agent registered with. Run it before you change the swarm API key.
 
 Options:
   --agent-id <id>     Agent the token is bound to
@@ -36,7 +41,7 @@ Options:
   --api-key <key>     Operator swarm API key (default: AGENT_SWARM_API_KEY or API_KEY, falling back to 123123)
   -h, --help          Show this help`;
 
-const ACTIONS = new Set<string>(["create", "rotate", "revoke"]);
+const ACTIONS = new Set<string>(["create", "rotate", "revoke", "status"]);
 
 export function parseWorkerTokenArgs(args: string[]): WorkerTokenArgs {
   const parsed: WorkerTokenArgs = { showHelp: false };
@@ -58,8 +63,10 @@ export function parseWorkerTokenArgs(args: string[]): WorkerTokenArgs {
     else parsed.error = `Unknown argument: ${arg}`;
   }
   if (parsed.error || parsed.showHelp) return parsed;
-  if (!parsed.action) parsed.error = "Missing action: create, rotate, or revoke";
-  else if (!parsed.agentId === !parsed.name)
+  if (!parsed.action) parsed.error = "Missing action: create, rotate, revoke, or status";
+  else if (parsed.action === "status") {
+    if (parsed.agentId || parsed.name) parsed.error = "status lists every agent; pass no agent";
+  } else if (!parsed.agentId === !parsed.name)
     parsed.error = "Pass exactly one of --agent-id or --name";
   return parsed;
 }
@@ -78,6 +85,58 @@ async function readError(res: Response): Promise<string> {
   } catch {
     return text;
   }
+}
+
+type StatusAgent = {
+  name: string;
+  isLead: boolean;
+  status: AgentStatus;
+  workerCredential?: WorkerCredential;
+};
+
+const CREDENTIAL_LABELS: Record<WorkerCredential["kind"], string> = {
+  shared_key: "shared key",
+  worker_token: "worker token",
+  runtime_token: "runtime token",
+  unknown: "unknown",
+};
+
+function agentCount(n: number, singular: string, plural: string): string {
+  return n === 1 ? `1 agent ${singular}` : `${n} agents ${plural}`;
+}
+
+/**
+ * The `status` table and its verdict. The verdict always counts the shared key, so an agent
+ * that never registers again and stays unknown does not hide that count.
+ */
+function statusLines(agents: StatusAgent[]): string[] {
+  const kindOf = (agent: StatusAgent) => agent.workerCredential?.kind ?? "unknown";
+  const rows = [
+    ["NAME", "ROLE", "STATUS", "CREDENTIAL", "LAST REGISTRATION"],
+    ...agents.map((agent) => [
+      agent.name,
+      agent.isLead ? "lead" : "worker",
+      agent.status,
+      CREDENTIAL_LABELS[kindOf(agent)],
+      agent.workerCredential?.registeredAt ?? "-",
+    ]),
+  ];
+  const widths = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
+  const table = rows.map((row) =>
+    row
+      .map((cell, i) => cell.padEnd(widths[i]!))
+      .join("  ")
+      .trimEnd(),
+  );
+  const shared = agents.filter((agent) => kindOf(agent) === "shared_key").length;
+  const unknown = agents.filter((agent) => kindOf(agent) === "unknown").length;
+  let verdict = shared
+    ? `${agentCount(shared, "still uses", "still use")} the shared key.`
+    : "0 agents use the shared key.";
+  if (unknown) {
+    verdict += ` ${agentCount(unknown, "is", "are")} unknown. Restart an unknown worker to record its credential.`;
+  }
+  return [...table, "", verdict];
 }
 
 /** Runs the command. Returns the process exit code. */
@@ -101,6 +160,18 @@ export async function runWorkerToken(args: string[], deps: Deps = {}): Promise<n
     swarmApiFetch(apiUrl, url, init, env, rawFetch);
   const apiKey = parsed.apiKey ?? (getApiKey(env) || "123123");
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+
+  if (parsed.action === "status") {
+    const res = await doFetch(`${apiUrl}/api/agents?include=credential`, { headers });
+    if (!res.ok) {
+      stderr(`worker-token status failed (${res.status}): ${await readError(res)}`);
+      if (res.status === 400) stderr("The API may be older than this command. Upgrade it first.");
+      return 1;
+    }
+    const { agents } = (await res.json()) as { agents: StatusAgent[] };
+    for (const line of statusLines(agents)) stdout(line);
+    return 0;
+  }
 
   let agentId = parsed.agentId;
   let name: string | undefined;

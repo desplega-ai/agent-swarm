@@ -6,8 +6,18 @@ import {
 } from "@/be/approval-config-question";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionActorId } from "@/extensions/principal";
+import { setupApprovalNotifications } from "@/extensions/setup-task";
+import { extensionApprovalTitle } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getAppUrl } from "@/utils/constants";
+import { dispatchApprovalNotifications } from "@/workflows/approval-notifications";
 import { workflowEventBus } from "@/workflows/event-bus";
 
 const QuestionSchema = z.object({
@@ -64,7 +74,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         "multi-select, boolean, and config. Returns the request ID and URL for the human to respond. " +
         "config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. " +
         "The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). " +
-        "No Slack message is sent; share the URL yourself.",
+        "No Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.",
       inputSchema: z.object({
         title: z.string().min(1).describe("Title of the approval request"),
         questions: z.array(QuestionSchema).min(1).describe("Questions to ask the human"),
@@ -90,7 +100,15 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       }),
     },
     async ({ title, questions, timeoutSeconds, detached }, requestInfo) => {
-      if (!requestInfo.agentId) {
+      const extension = requestExtension(requestInfo);
+      if (extension) {
+        if (questions.some((q) => q.type === "config")) {
+          return toolErr(
+            'Forbidden: an extension cannot include "config" questions in request-human-input.',
+            { data: { code: "forbidden" } },
+          );
+        }
+      } else if (!requestInfo.agentId) {
         return toolErr(
           'Agent ID not found. The MCP client should define the "X-Agent-ID" header.',
           { data: { yourAgentId: requestInfo.agentId } },
@@ -98,12 +116,10 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       }
 
       // Resolve sourceTaskId: prefer header, fall back to agent's current in-progress task.
-      // The X-Source-Task-Id header may be missing when the per-session MCP config wasn't
-      // created (e.g. .mcp.json not found, session resumed, or lead agent on a non-task trigger).
-      // A detached request has no source task: a script call carries no task
-      // header, and the agent's current task is unrelated to the script.
-      let sourceTaskId = detached ? undefined : requestInfo.sourceTaskId;
-      if (!sourceTaskId && !detached && requestInfo.agentId) {
+      // An extension request is always detached so it cannot attach to a foreign task or spawn a
+      // hitl-follow-up task on an agent.
+      let sourceTaskId = extension || detached ? undefined : requestInfo.sourceTaskId;
+      if (!extension && !sourceTaskId && !detached && requestInfo.agentId) {
         const currentTask = await getAgentCurrentTask(requestInfo.agentId);
         if (currentTask) {
           sourceTaskId = currentTask.id;
@@ -113,21 +129,25 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       const approvers = { policy: "any" as const };
       const normalized = await normalizeApprovalQuestions(questions, {
         approvers,
-        callerAgentId: requestInfo.agentId,
+        callerAgentId: extension ? undefined : requestInfo.agentId,
       });
       if (!normalized.ok) {
         return toolErr(normalized.error, { data: { yourAgentId: requestInfo.agentId } });
       }
 
       const id = crypto.randomUUID();
+      const effectiveTitle = extension ? extensionApprovalTitle(extension, title) : title;
       const request = await createApprovalRequest({
         id,
-        title,
+        title: effectiveTitle,
         questions: normalized.questions,
         approvers,
         sourceTaskId: sourceTaskId ?? undefined,
         timeoutSeconds,
-        createdBy: (await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined,
+        createdByAgentId: extension ? extensionActorId(extension) : undefined,
+        createdBy: extension
+          ? undefined
+          : ((await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined),
       });
 
       // Channels that can ask the question where the task came from (Linear's
@@ -138,6 +158,18 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           sourceTaskId: request.sourceTaskId,
           title: request.title,
           questions: request.questions,
+        });
+      }
+
+      const notifications = await setupApprovalNotifications(sourceTaskId, requestInfo.agentId);
+      if (request.status === "pending" && notifications.length) {
+        // Fire and forget: the dispatch logs its own failures.
+        void dispatchApprovalNotifications({
+          requestId: request.id,
+          title: request.title,
+          questions: normalized.questions,
+          timeoutSeconds,
+          notifications,
         });
       }
 

@@ -66,7 +66,8 @@ A saved change takes effect after automatic config reload and dashboard polling,
 
 ### Claude transport default
 
-The **Harness & tools** group includes `CLAUDE_TRANSPORT`, with `cli` as the default and `sdk` as the optional value.
+The **Harness & tools** group includes `CLAUDE_TRANSPORT`, with `sdk` as the default and `cli` as the other value.
+While it is unset, agents on Claude Bridge, a custom `CLAUDE_BINARY` or arguments the SDK controls stay on `cli`, and their details page shows it.
 Agents can inherit this default or assign a transport beneath the harness selector on their details page.
 An agent override takes precedence over the global default. A repository override takes precedence when the session supplies its repository.
 Transport changes apply to future sessions and do not require a worker restart.
@@ -108,9 +109,9 @@ Workers read all four keys live, so a saved change needs no restart. Rules and l
 | Heartbeat & crash recovery | `API_DRAIN_MAX_MS`, `HEARTBEAT_INTERVAL_MS`, `HEARTBEAT_STALL_THRESHOLD_MIN`, `RUNTIME_STALE_THRESHOLD_MIN`, `HEARTBEAT_PIN_CRASH_RESUME`, `HEARTBEAT_CHECKLIST_GATE_SCRIPT`, `HEARTBEAT_CHECKLIST_GATE_MODE`, `APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS` |
 | Harness & tools | `CLAUDE_TRUST_PRESEED`, `CLAUDE_PROMPT_CACHE_TTL_DYNAMIC`, `WORKTREE_REAPER_MODE`, `WORKTREE_TTL_HOURS`, `WORKTREE_SWEEP_INTERVAL_MINUTES`, `WORKTREE_REAPER_EXTRA_ROOTS`, `CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS`, `SCRIPTS_ONLY_MCP`, `TASK_TOOL_PRELOAD_ENABLED`, `PI_TOOL_DEFERRAL`, `PI_CODEMODE`, `CURSOR_NATIVE_SYSTEM_PROMPT`, `PI_CODEMODE_MODELS`, `TASK_TOOL_MANIFESTS`, `MULTI_RUNTIME_ENABLED`, `CAPABILITIES`, `SWARM_ENABLED_TOOLS`, `OPENROUTER_BASE_URL`, `OPENROUTER_APP_ATTRIBUTION`, `WORKER_API_READY_TIMEOUT_SECONDS`, `CONTEXT_PREAMBLE_MAX_TOKENS`, `CONTEXT_BOUND_NOTE_TOKENS`, `MODEL_WINDOW_EXHAUSTED_POLICY`, `CREDENTIAL_SELECTION_STRATEGY`, `MODEL_LATEST_SOAK_DAYS`, `MODEL_AUTO_UPGRADE` |
 | Model tiers | `MODEL_TIER_<PROVIDER>_<TIER>` for every provider with a tier mapping |
-| Database | `DB_QUERY_BOUNDED_ENABLED`, `DB_QUERY_WORKER_POOL_ENABLED`, `DB_QUERY_HTTP_BUDGET_MS`, `DB_QUERY_HTTP_MAX_ROWS`, `DB_QUERY_MCP_BUDGET_MS`, `DB_QUERY_MCP_MAX_ROWS`, `DB_QUERY_CONCURRENCY_CAP`, `SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, `DB_RETENTION_DRY_RUN`, `DB_RETENTION_TICK_BUDGET_MS`, `DB_RETENTION_CATCHUP_INTERVAL_MS`, `DB_RETENTION_MAX_STATEMENT_MS`, `APPS_JSON_COLUMN_MAX_BYTES`, `APPS_MAX_MODELS`, `APPS_MAX_COLUMNS_PER_MODEL`, `APPS_MAX_ACTIONS` |
-| Integrations | `MCP_USER_EVENTS_ENABLED` (see [MCP Events](/docs/guides/mcp-events)), `SLACK_MODE`, `SLACK_DISABLE`, `SLACK_ALLOW_DEV_SOCKET_MODE`, `SLACK_RENDER_V2`, `SLACK_RENDER_V2_TASK_TREE_ENABLED`, `SLACK_REPLY_FOOTER_ENABLED`, `SLACK_RENDER_V2_DELEGATION`, `SLACK_RENDER_V2_QUIET_LEAD_THREADS`, `UI_SPEC_ENABLED`, `UI_SPEC_ACTIONS_ENABLED`, `UI_SPEC_SCRIPT_ACTIONS`, `SLACK_TASK_WATCHER_INTERVAL_MS`, `SLACK_CONCLUSION_SETTLE_SEC`, `SLACK_CARD_MERGE_WINDOW_SEC`, `SLACK_CONCLUSION_TIMEOUT_MIN`, `SLACK_TREE_STALL_MIN`, `GITHUB_DISABLE`, `LINEAR_DISABLE`, `SLACK_ALERTS_CHANNEL`, `SLACK_BLOCK_EXTERNAL_CHANNELS`, `SLACK_STOP_BUTTON_ENABLED`, `SLACK_FEEDBACK_BUTTONS`, `SLACK_WORKFLOW_BOT_IDS`, `SLACK_SESSION_MIRROR`, `SLACK_THREAD_WAKE_ON_ANY_MESSAGE`, `SLACK_LEAVE_THREAD_DISABLE`, `AGENT_FS_REQUEST_TIMEOUT_MS`, `COMB_ENABLED`, `CHAT_SDK_ENABLED`, `CHAT_SDK_BUFFER_MS`, `CHAT_SDK_OWNER_WINDOW_MIN`, `TELEGRAM_NATIVE_STREAMING_ENABLED`, `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED`, `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED`, `CHAT_SDK_TELEGRAM_FOLD_CHARS`, `CHAT_SDK_TELEGRAM_REACTION_ACCEPTED`, `CHAT_SDK_TELEGRAM_REACTION_BUFFERED`, `CHAT_SDK_TELEGRAM_REACTION_NOW`, `CHAT_SDK_TELEGRAM_REACTION_STEERED`, `CHAT_SDK_TELEGRAM_REACTION_COMPLETED`, `CHAT_SDK_TELEGRAM_REACTION_FAILED`, `AGENT_FS_PUBLIC_URL`, `AGENT_FS_LINK_TARGET`, `AGENT_FS_PROXY`, `SLACK_REACTION_ACCEPTED`, `SLACK_REACTION_BUFFERED`, `SLACK_REACTION_NOW`, `SLACK_REACTION_STEERED`, `SLACK_REACTION_COMPLETED`, `SLACK_REACTION_FAILED`, `SLACK_REACTION_SKIPPED`, `SLACK_STATUS_ICON_COMPLETED` |
-| Security & access | `RESTRICT_WORKER_WRITES`, `COMPANY_EMAIL_DOMAINS` (see below), `RBAC_ENABLED`, `BUDGET_ADMISSION_DISABLED`, `BOOT_SCRUB_MODE` (see below), `EXTENSION_ALLOW_INLINE_INSTALL`, `MCP_OAUTH_ALLOW_PRIVATE_HOSTS`, `MCP_USER_EVENTS_ALLOW_PRIVATE_CALLBACKS`, `CORS_ALLOWED_ORIGINS` (custom list replaces hosted/dev defaults; unset or blank uses defaults), `PAGES_FRAME_ANCESTORS` (extra origins that may iframe public pages) |
+| Database | `DB_QUERY_BOUNDED_ENABLED`, `DB_QUERY_WORKER_POOL_ENABLED`, `DB_QUERY_HTTP_BUDGET_MS`, `DB_QUERY_HTTP_MAX_ROWS`, `DB_QUERY_MCP_BUDGET_MS`, `DB_QUERY_MCP_MAX_ROWS`, `DB_QUERY_CONCURRENCY_CAP`, `SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, `OBJECT_EVENTS_RETENTION_DAYS`, `DB_RETENTION_DRY_RUN`, `DB_RETENTION_TICK_BUDGET_MS`, `DB_RETENTION_CATCHUP_INTERVAL_MS`, `DB_RETENTION_MAX_STATEMENT_MS`, `APPS_JSON_COLUMN_MAX_BYTES`, `APPS_MAX_MODELS`, `APPS_MAX_COLUMNS_PER_MODEL`, `APPS_MAX_ACTIONS` |
+| Integrations | `MCP_USER_EVENTS_ENABLED` (see [MCP Events](/docs/guides/mcp-events)), `SLACK_MODE`, `SLACK_DISABLE`, `SLACK_ALLOW_DEV_SOCKET_MODE`, `SLACK_RENDER_V2`, `SLACK_RENDER_V2_TASK_TREE_ENABLED`, `SLACK_REPLY_FOOTER_ENABLED`, `SLACK_RENDER_V2_DELEGATION`, `SLACK_RENDER_V2_QUIET_LEAD_THREADS`, `UI_SPEC_ENABLED`, `UI_SPEC_ACTIONS_ENABLED`, `UI_SPEC_SCRIPT_ACTIONS`, `SLACK_TASK_WATCHER_INTERVAL_MS`, `SLACK_CONCLUSION_SETTLE_SEC`, `SLACK_CARD_MERGE_WINDOW_SEC`, `SLACK_CONCLUSION_TIMEOUT_MIN`, `SLACK_TREE_STALL_MIN`, `VCS_LINK_POLL_MINUTES`, `GITHUB_DISABLE`, `LINEAR_DISABLE`, `SLACK_ALERTS_CHANNEL`, `SLACK_BLOCK_EXTERNAL_CHANNELS`, `SLACK_STOP_BUTTON_ENABLED`, `SLACK_FEEDBACK_BUTTONS`, `SLACK_WORKFLOW_BOT_IDS`, `SLACK_SESSION_MIRROR`, `SLACK_THREAD_WAKE_ON_ANY_MESSAGE`, `SLACK_LEAVE_THREAD_DISABLE`, `AGENT_FS_REQUEST_TIMEOUT_MS`, `COMB_ENABLED`, `CHAT_SDK_ENABLED`, `CHAT_SDK_BUFFER_MS`, `CHAT_SDK_OWNER_WINDOW_MIN`, `TELEGRAM_NATIVE_STREAMING_ENABLED`, `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED`, `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED`, `CHAT_SDK_TELEGRAM_FOLD_CHARS`, `CHAT_SDK_TELEGRAM_REACTION_ACCEPTED`, `CHAT_SDK_TELEGRAM_REACTION_BUFFERED`, `CHAT_SDK_TELEGRAM_REACTION_NOW`, `CHAT_SDK_TELEGRAM_REACTION_STEERED`, `CHAT_SDK_TELEGRAM_REACTION_COMPLETED`, `CHAT_SDK_TELEGRAM_REACTION_FAILED`, `AGENT_FS_PUBLIC_URL`, `AGENT_FS_LINK_TARGET`, `AGENT_FS_PROXY`, `SLACK_REACTION_ACCEPTED`, `SLACK_REACTION_BUFFERED`, `SLACK_REACTION_NOW`, `SLACK_REACTION_STEERED`, `SLACK_REACTION_COMPLETED`, `SLACK_REACTION_FAILED`, `SLACK_REACTION_SKIPPED`, `SLACK_STATUS_ICON_COMPLETED` |
+| Security & access | `RESTRICT_WORKER_WRITES`, `COMPANY_EMAIL_DOMAINS` (see below), `RBAC_ENABLED`, `BUDGET_ADMISSION_DISABLED`, `BOOT_SCRUB_MODE` (see below), `EXTENSION_ALLOW_INLINE_INSTALL`, `EXTENSION_REGISTRY_URL`, `MCP_OAUTH_ALLOW_PRIVATE_HOSTS`, `MCP_USER_EVENTS_ALLOW_PRIVATE_CALLBACKS`, `CORS_ALLOWED_ORIGINS` (custom list replaces hosted/dev defaults; unset or blank uses defaults), `PAGES_FRAME_ANCESTORS` (extra origins that may iframe public pages) |
 | Workflows & scheduler | `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_INPUT_ENV_ALLOWLIST`, `SCHEDULER_INTERVAL_MS`, `SYSTEM_ONE_DEFAULT_PROVIDER`, `SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER`, `FOLLOW_UP_GATE_MODE`, `FOLLOW_UP_GATE_SCHEDULE_IDS`, `FOLLOW_UP_GATE_ENFORCE_SCHEDULE_IDS`, `FOLLOW_UP_GATE_VERIFIER_SCRIPT`, `SCRIPT_EXECUTOR`, `SCRIPT_QUICKJS_POOL_SIZE`, `SCRIPT_EGRESS_ALLOW_PRIVATE`, `SCRIPT_EGRESS_ALLOWLIST`, `SEED_AUTOMATIONS_ENABLED`, `SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED`, `SEED_SCHEDULES_ENABLED`, `EXTENSION_HANDLER_TIMEOUT_MS`, `EXTENSION_MAX_CONSECUTIVE_FAILURES` |
 | Telemetry & observability | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACE_DB_STATEMENTS`, `OTEL_EXPORT_API_LOGS`, `OTEL_PG_METRICS`, `OTEL_SWARM_METRICS`, `EVENT_LOOP_STALL_WARN_MS`, `ANONYMIZED_TELEMETRY`, `IMPROVEMENTS_ENABLED` |
 | Branding & URLs | `SWARM_ORG_NAME`, `SWARM_ORG_WEBSITE`, `SWARM_ORG_TEAM_SIZE`, `SWARM_ORG_USE_CASE`, `SWARM_ORG_ACQUISITION_SOURCE`, `SWARM_ORG_ACQUISITION_ASSISTANT`, `SWARM_ORG_ACQUISITION_DETAIL`, `SWARM_BRAND_COLOR`, `SWARM_ORG_LOGO_URL`, `APP_URL`, `DASHBOARD_URL` (deprecated), the "Show our logo on agent-swarm.dev" switch (`SWARM_USED_BY_CONSENT`), and the public ranking opt-in (`PUBLIC_RANKING_ENABLED`) |
@@ -140,9 +141,9 @@ Harness **provider and model selection are deliberately absent** from this page 
 Settings with deeper behavior link out to the relevant guide (for example the [task steering](/docs/guides/task-steering) and [harness providers](/docs/guides/harness-providers) guides) directly from the row.
 
 <Callout type="warn" title="Database retention permanently deletes history">
-  A new install stores defaults for these keys on the boot that creates its database: 30 days for `SESSION_LOG_RETENTION_DAYS` and `SCRIPT_RUNS_RETENTION_DAYS`, 90 days for `EVENTS_RETENTION_DAYS` and `AGENT_LOG_RETENTION_DAYS`, 30 days for `WORKFLOW_RUNS_RETENTION_DAYS`, 7 days for `SESSION_TOKENS_RETENTION_DAYS`, and 100 versions for `CONTEXT_VERSIONS_KEEP_LATEST`. They show here as stored values. Resetting one deletes it and turns that sweep off; the server does not store it again. An install that already exists is not changed on upgrade.
+  A new install stores defaults for these keys on the boot that creates its database: 30 days for `SESSION_LOG_RETENTION_DAYS` and `SCRIPT_RUNS_RETENTION_DAYS`, 90 days for `EVENTS_RETENTION_DAYS` and `AGENT_LOG_RETENTION_DAYS`, 30 days for `WORKFLOW_RUNS_RETENTION_DAYS`, 7 days for `SESSION_TOKENS_RETENTION_DAYS`, 90 days for `OBJECT_EVENTS_RETENTION_DAYS`, and 100 versions for `CONTEXT_VERSIONS_KEEP_LATEST`. They show here as stored values. Resetting one deletes it and turns that sweep off; the server does not store it again. An install that already exists is not changed on upgrade.
 
-  Leave `SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` unset to disable their individual sweeps. Each `*_RETENTION_DAYS` value must be between 1 and 1,000,000 whole days. `CONTEXT_VERSIONS_KEEP_LATEST` is a kept-version count per agent and field (1 to 1,000,000); the newest version is never deleted. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished runs (completed, failed, cancelled, aborted) and their journal; running and paused runs and runs with an idempotency key are kept. We recommend at least seven days so recent task recovery and memory rating keep their context. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. Start with `DB_RETENTION_DRY_RUN=true`, verify the exact would-delete counts, then enable one table at a time. Retention deletes session transcripts, task history, telemetry, script run history, or older profile versions. Event aggregate totals become retention-window totals after an event sweep.
+  Leave `SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, `OBJECT_EVENTS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` unset to disable their individual sweeps. Each `*_RETENTION_DAYS` value must be between 1 and 1,000,000 whole days. `CONTEXT_VERSIONS_KEEP_LATEST` is a kept-version count per agent and field (1 to 1,000,000); the newest version is never deleted. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished runs (completed, failed, cancelled, aborted) and their journal; running and paused runs and runs with an idempotency key are kept. We recommend at least seven days so recent task recovery and memory rating keep their context. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. Start with `DB_RETENTION_DRY_RUN=true`, verify the exact would-delete counts, then enable one table at a time. Retention deletes session transcripts, task history, telemetry, script run history, or older profile versions. Event aggregate totals become retention-window totals after an event sweep.
 </Callout>
 
 `APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS` (default 7) sets how many days a pending approval request with no explicit timeout waits before the heartbeat sets it to `cancelled`. A request with an explicit timeout is never auto-cancelled; it becomes `timeout` when its deadline passes. `0` turns auto-cancellation off.
@@ -296,6 +297,50 @@ that is `null` when the follow-up was skipped. Shadow-only schedules keep `mode:
 A follow-up that waits on the verifier is created up to 60 seconds late. If the server restarts
 during that wait, the follow-up is not created.
 
+## Move workers to their own token
+
+A worker signs in to the API in one of three ways. All three stay supported, and one swarm can mix them.
+
+| Setup | `API_KEY` in the worker container | `WORKER_TOKEN_EXCHANGE` |
+|-------|-----------------------------------|-------------------------|
+| Shared key | The shared swarm key | `false` (default) |
+| Token that you create | A token from [`worker-token create`](/docs/reference/cli#worker-token) | On or off, no difference |
+| Token that the container gets | The shared swarm key | `true` |
+
+With the third setup, the container trades the shared key for its own worker token when it starts. It then drops the shared key before it reads config, clones a repository or runs a setup script. Each start gives a new token. The token of the previous start stops after five minutes.
+
+### Let each container get its token
+
+1. Upgrade the API first, then the worker images, to a release that has this setting. Codex OAuth workers need image v2.15.0 or later.
+2. Set `WORKER_TOKEN_EXCHANGE=true` for one worker that is not the Lead, and start it again. In Docker Compose, edit that line in the worker's service. In Helm, set `pools.<name>.workerTokenExchange: true`.
+3. Check the worker. Its log shows `Got a worker token for agent <id>`, and `agent-swarm worker-token status` shows `worker token` for it. Give it a task and wait for the result.
+4. Turn the setting on for the other workers, and for the Lead last. The Lead container needs `AGENT_ROLE=lead`. In Docker Compose, set `WORKER_TOKEN_EXCHANGE=true` in `.env`. In Helm, set `poolDefaults.workerTokenExchange: true`.
+5. Run [`agent-swarm worker-token status`](/docs/reference/cli#check-which-credential-each-worker-uses). When no worker uses the shared key, except those that you keep on it, continue.
+6. Change the shared key on the API and in the deployment, then start every container again. Old logs, notes and files on the volumes can still hold the previous key.
+
+Each container needs its own fixed `AGENT_ID`. Docker Compose files from this project and the Helm chart set it. Two containers with one `AGENT_ID` replace each other's token.
+
+In Docker Compose, set the ID variable of each agent in `.env`, for example `LEAD_AGENT_ID` and `WORKER_1_AGENT_ID`. The ID then comes from your deployment and not from the worker's volume. The current ID is in the container log (`Agent ID: <id>`) and in the address of the agent's page in the dashboard (`/agents/<id>`). Keep the current ID, because a new ID makes a new agent.
+
+The container stops with a `FATAL` line when it cannot get a token, for example with a wrong key, an older API or a deleted agent. The line tells you what to do. The container does not continue on the shared key.
+
+To go back, set `WORKER_TOKEN_EXCHANGE=false` and start the container again. You can then remove its token with `agent-swarm worker-token revoke --agent-id <id>`.
+
+### Set a token that you create
+
+1. Run `agent-swarm worker-token create --name <worker-name>` with the shared key. It prints the token once.
+2. Set the token as that worker's `API_KEY`, and set `AGENT_ID` to the bound agent. In Docker Compose, replace `${API_KEY}` in that worker's `API_KEY` line.
+3. Start the container again. It uses the token as it is.
+
+Use this setup for workers that run outside the Docker image. They do not read `WORKER_TOKEN_EXCHANGE`.
+
+### What changes for a worker with a token
+
+- It acts only as its own agent. It cannot manage users or other workers' tokens.
+- A worker that is not the Lead cannot read secrets that are scoped to a repository. Put a secret that it needs in the global scope or in its agent scope.
+- A Devin worker that is not the Lead cannot save its playbook cache in the swarm config.
+- A `claude-managed` session in the Anthropic cloud keeps the key that `claude-managed-setup` stored. Run the setup again after you change the shared key.
+
 ## Restrict worker writes
 
 `RESTRICT_WORKER_WRITES` defaults to `false`. When on, non-lead workers cannot create, change or delete workflows and schedules.
@@ -311,10 +356,11 @@ A saved global value overrides the deployment environment after the automatic re
 
 Use this when workers must not change shared automation: for example, when a release pipeline registers the workflows and workers only run assigned tasks.
 
-1. Give each worker its own token. Run `agent-swarm worker-token create --name <worker-name>` with the operator key, then set the printed token as that worker's `API_KEY`, with `AGENT_ID` set to the bound agent. See [worker-token](/docs/reference/cli#worker-token).
+1. Give each worker its own token. See [Move workers to their own token](#move-workers-to-their-own-token).
 2. Remove the shared swarm key from the workers. Keep it for trusted server-side code only.
-3. Turn on **Restrict worker writes** in **Settings → Configuration → Security**, as a user with admin access. Or set `RESTRICT_WORKER_WRITES=true` in the API server environment.
-4. Check it: ask a worker to create a schedule. The tool answers that the change needs a lead, and tells the worker to send the lead the exact call.
+3. Restart the workers, then run `agent-swarm worker-token status`. A worker that still uses the old shared key goes offline when that key changes. You can change it when the last line says `0 agents use the shared key.` and each `unknown` agent is one that you know is not running.
+4. Turn on **Restrict worker writes** in **Settings → Configuration → Security**, as a user with admin access. Or set `RESTRICT_WORKER_WRITES=true` in the API server environment.
+5. Check it: ask a worker to create a schedule. The tool answers that the change needs a lead, and tells the worker to send the lead the exact call.
 
 The restriction applies to a worker that authenticates with its own token. A worker that holds the shared swarm key and sends no agent id is the operator, and passes every check. Step 2 is what makes the restriction hold.
 
@@ -581,9 +627,11 @@ Voice-note transcription is configured on the **Transcription** card under **Con
 
 ## Task prep concurrency
 
-`RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `1`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
+`RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `4`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
 
-Workers read the value live, so a saved change needs no restart. The row here sets every worker. To raise it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
+A worker with `MAX_CONCURRENT_TASKS=1` has no free slot to prepare a second task in, so it behaves the same at every value. An invalid value keeps prep sequential.
+
+Workers read the value live, so a saved change needs no restart. The row here sets every worker. To change it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
 
 ### Sizing prep slots
 
@@ -639,7 +687,7 @@ Task titles, session summaries and LLM memory ratings share one provider policy,
 | 5 | `FIREWORKS_API_KEY` | `fireworks deepseek-v4p1-flash`, `glm-5p3-flash` |
 | 6 | AWS credential chain + `AWS_REGION` | `global.anthropic.claude-haiku-5-5`, `amazon.nova-micro-v1:0` |
 
-`OPENROUTER_API_KEY` is not in the `auto` list. A key that exists for a workflow node or a harness does not send internal traffic to OpenRouter. OpenRouter serves these calls only when you set `INTERNAL_LLM_PROVIDER=openrouter`, pin an `openrouter/…` model, or run a `pi` or `opencode` harness. Its title models are `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5` and `openai/gpt-6-luna`.
+`OPENROUTER_API_KEY` is not in the `auto` list. A key that exists for a workflow node or a harness does not send internal traffic to OpenRouter. OpenRouter serves these calls only when you set `INTERNAL_LLM_PROVIDER=openrouter`, pin an `openrouter/…` model, or run a `pi` or `opencode` harness. Its title models are `deepseek/deepseek-v4.1-flash-1214`, `anthropic/claude-haiku-5.5` and `openai/gpt-6-luna`.
 
 `INTERNAL_LLM_PROVIDER` also takes one credential kind: `claude-cli`, `anthropic`, `openai`, `openai-codex`, `openrouter`, `fireworks` or `amazon-bedrock`. Then only that kind is tried. `GET /status` reports the policy under `internal_ai`: `provider`, the credential kinds in `order`, and the `task_title_model` and `memory_rater_model` pins.
 

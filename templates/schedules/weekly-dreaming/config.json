@@ -1,0 +1,14 @@
+{
+  "kind": "schedule",
+  "name": "weekly-dreaming",
+  "displayName": "Weekly Dreaming Trigger",
+  "slug": "weekly-dreaming",
+  "title": "Weekly Dreaming Trigger",
+  "description": "Start the weekly-dreaming workflow every Monday, directly as a workflow schedule. Seeds disabled.",
+  "version": "1.0.0",
+  "category": "schedules",
+  "placeholders": [],
+  "requires": [],
+  "runAllSeedersCandidate": true,
+  "tags": ["self-improvement", "memory", "skills", "spend"]
+}

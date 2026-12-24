@@ -1,5 +1,4 @@
 import type { TaskAttachmentWrite } from "@desplega/storage";
-import type { TaskAttachment } from "../../../types";
 import type { InsertTaskAttachmentInput } from "../../db";
 
 /** The `task_attachments` columns an insert or replace writes, with the provider defaults. */
@@ -13,7 +12,9 @@ export function taskAttachmentWrite(
     url: input.url ?? null,
     path: input.path ?? null,
     page_id: input.pageId ?? null,
-    provider_id: input.providerId ?? defaultProviderId(input.kind),
+    // A shared-fs path lives on a worker volume, not in agent-fs; local-fs
+    // uploads pass their providerId explicitly.
+    provider_id: input.providerId ?? input.kind,
     provider_key: input.providerKey ?? defaultProviderKey(input),
     capabilities: stringifyAttachmentCapabilities(input.capabilities),
     agent_fs_org_id: input.orgId ?? null,
@@ -32,11 +33,6 @@ function stringifyAttachmentCapabilities(
   value: Record<string, unknown> | undefined,
 ): string | null {
   return value ? JSON.stringify(value) : null;
-}
-
-function defaultProviderId(kind: TaskAttachment["kind"]): string {
-  if (kind === "agent-fs" || kind === "shared-fs") return "agent-fs";
-  return kind;
 }
 
 function defaultProviderKey(

@@ -955,6 +955,14 @@ export async function getPendingChatRelayTasks(
 }
 
 /**
+ * Relay a task to its Chat SDK thread once it is terminal, for a task type the
+ * relay triggers do not cover (decision D9: no new trigger rules). Idempotent.
+ */
+export async function enqueueChatRelay(taskId: string): Promise<boolean> {
+  return (await getStorage().repos.messaging.enqueueChatRelay(taskId)) > 0;
+}
+
+/**
  * Give up every pending chat relay obligation created more than `olderThanMs`
  * before `now`, whatever the adapter state. Returns how many rows were retired.
  */

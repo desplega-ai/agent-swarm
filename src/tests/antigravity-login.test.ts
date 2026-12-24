@@ -91,6 +91,9 @@ describe("runAntigravityLogin", () => {
         authorizationUrl:
           "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s1",
         requiresCodePaste: true,
+        advance: async () => {
+          throw new Error("Unexpected plan selection");
+        },
         complete: async (codeOrUrl: string) => {
           expect(codeOrUrl).toBe("4/pasted-code");
           return creds;
@@ -135,6 +138,9 @@ describe("runAntigravityLogin", () => {
         authorizationUrl:
           "https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A9876%2Fcb&state=s3",
         requiresCodePaste: false,
+        advance: async () => {
+          throw new Error("Unexpected plan selection");
+        },
         complete: async () => {
           throw new Error("Should not prompt for code when loopback callback is active");
         },

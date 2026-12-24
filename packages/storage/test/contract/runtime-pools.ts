@@ -31,6 +31,7 @@ function newPool(overrides: Partial<NewRuntimePool> = {}): NewRuntimePool {
     resourcesJson: null,
     cacheJson: null,
     workspaceJson: null,
+    identity: null,
     ttlSec: null,
     enabled: true,
     actor: null,
@@ -227,7 +228,9 @@ export function runtimePoolsContract(engine: ContractEngine): void {
 
     test("pools: value shape, flags, order by name, update keeps updated_by", async () => {
       await user("u1");
-      await repo.insertPool(newPool({ id: "p1", name: "b", enabled: false, actor: "u1" }));
+      await repo.insertPool(
+        newPool({ id: "p1", name: "b", enabled: false, identity: "pool-sa", actor: "u1" }),
+      );
       await repo.insertPool(newPool({ id: "p2", name: "A" }));
       await repo.insertPool(newPool({ id: "p3", name: "a" }));
       const row = await repo.findPool("p1");
@@ -240,13 +243,14 @@ export function runtimePoolsContract(engine: ContractEngine): void {
         slotsPerRuntime: 1,
         maxRuntimes: null,
         minRuntimes: 0,
+        identity: "pool-sa",
         resolvedImage: null,
         consecutiveFailures: 0,
         circuitOpenUntil: null,
         createdBy: "u1",
         updatedBy: "u1",
       });
-      expect((await repo.findPool("p2"))?.enabled).toBe(1);
+      expect(await repo.findPool("p2")).toMatchObject({ enabled: 1, identity: null });
       expect((await repo.listPools()).map((p) => p.name)).toEqual(["A", "a", "b"]);
       expect(await repo.findPoolIdByNameOrId("a", "x")).toBe("p3");
       expect(await repo.poolNameTaken("a", "p3")).toBe(false);
@@ -261,6 +265,7 @@ export function runtimePoolsContract(engine: ContractEngine): void {
       });
       expect(await repo.findPool("p1")).toMatchObject({
         enabled: 1,
+        identity: null,
         resolvedImage: "tmpl",
         updatedBy: "u1",
         updatedAt: T1,
@@ -745,6 +750,7 @@ export function runtimePoolsContract(engine: ContractEngine): void {
         controllerId: "c1",
         reportedSlots: 1,
         workspaceSlot: 1,
+        image: "image-a",
         now: T0,
       });
       expect(prov).toMatchObject({
@@ -753,6 +759,7 @@ export function runtimePoolsContract(engine: ContractEngine): void {
         controller_id: "c1",
         provision_requested_at: T0,
         workspace_slot: 1,
+        image: "image-a",
       });
       expect(await repo.isProvisioningRuntimeOf("r2", "a1")).toBe(true);
       expect(await repo.isProvisioningRuntimeOf("r2", "a2")).toBe(false);

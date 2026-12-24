@@ -1,8 +1,33 @@
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
+import {
+  existsSync,
+  linkSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as libsql from "@libsql/client";
 import { getDb, initDb, resetDbForTests } from "./client.ts";
 
-const ENV_KEYS = ["EVALS_DB_SYNC_URL", "EVALS_DB_AUTH_TOKEN", "EVALS_DB_PATH"] as const;
+const ENV_KEYS = [
+  "EVALS_DB_SYNC_URL",
+  "EVALS_DB_AUTH_TOKEN",
+  "EVALS_DB_PATH",
+  "EVALS_DB_REPLICA_PATH",
+] as const;
 
 // Snapshot the real env (evals/.env is auto-loaded by Bun) so tests can
 // freely mutate and we always restore. Values are never logged or asserted.
@@ -74,9 +99,149 @@ describe("getDb env resolution", () => {
       create.mockRestore();
     }
   });
+
+  test("EVALS_DB_REPLICA_PATH moves the replica and creates its directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "evals-replica-"));
+    process.env.EVALS_DB_SYNC_URL = "libsql://example.invalid";
+    process.env.EVALS_DB_AUTH_TOKEN = "token";
+    process.env.EVALS_DB_REPLICA_PATH = join(dir, "data", "replica.db");
+    const create = spyOn(libsql, "createClient").mockReturnValue({ close() {} } as libsql.Client);
+    try {
+      getDb();
+      expect(create.mock.calls[0]?.[0].url).toBe(`file:${dir}/data/replica.db`);
+      expect(existsSync(join(dir, "data"))).toBe(true);
+    } finally {
+      create.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Real client against a fake primary, so a client upgrade that rewords the
+// errors initDb matches on fails here.
+describe("initDb with an existing replica", () => {
+  let primary: Worker;
+  let primaryUrl: string;
+  let dir: string;
+  let path: string;
+
+  const reply = () =>
+    new Promise<unknown>((resolve) => {
+      primary.onmessage = (event) => resolve(event.data);
+    });
+  const failWith = (failure: { path?: string; status?: number }) => {
+    const ready = reply();
+    primary.postMessage(failure);
+    return ready;
+  };
+  const inode = () => statSync(path).ino;
+
+  beforeAll(async () => {
+    primary = new Worker(new URL("./fake-turso-primary.ts", import.meta.url).href);
+    primaryUrl = `http://127.0.0.1:${await reply()}`;
+  });
+  afterAll(() => primary.terminate());
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "evals-replica-"));
+    path = join(dir, "replica.db");
+    process.env.EVALS_DB_SYNC_URL = primaryUrl;
+    process.env.EVALS_DB_AUTH_TOKEN = "token";
+    process.env.EVALS_DB_REPLICA_PATH = path;
+    await failWith({});
+    await initDb();
+    resetDbForTests();
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  async function expectRebuilt(): Promise<void> {
+    const before = inode();
+    linkSync(path, `${path}.before`); // keeps the old inode from being reused
+    const db = await initDb();
+    expect(inode()).not.toBe(before);
+    expect((await db.execute("SELECT x FROM marker")).rows[0]?.x).toBe("from-primary");
+  }
+
+  test("a healthy replica is reused", async () => {
+    const before = inode();
+    await initDb();
+    expect(inode()).toBe(before);
+  });
+
+  test.each<[string, () => void]>([
+    ["metadata missing (killed during the first download)", () => rmSync(`${path}-info`)],
+    ["metadata unreadable", () => writeFileSync(`${path}-info`, "")],
+    [
+      "metadata hash mismatch",
+      () => {
+        const info = JSON.parse(readFileSync(`${path}-info`, "utf8"));
+        writeFileSync(`${path}-info`, JSON.stringify({ ...info, hash: 1 }));
+      },
+    ],
+    [
+      "database unreadable",
+      () => {
+        rmSync(`${path}-wal`);
+        rmSync(`${path}-shm`);
+        writeFileSync(path, "x".repeat(8192));
+      },
+    ],
+  ])("damaged replica is downloaded again: %s", async (_name, damage) => {
+    damage();
+    await expectRebuilt();
+  });
+
+  test("a WAL conflict during sync downloads the replica again", async () => {
+    const create = spyOn(libsql, "createClient").mockReturnValueOnce({
+      sync: () => Promise.reject(new Error("WalConflict")),
+      close() {},
+    } as unknown as libsql.Client);
+    try {
+      await expectRebuilt();
+      expect(create).toHaveBeenCalledTimes(2);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  test.each([
+    ["401 on open", { path: "/info", status: 401 }],
+    // The client answers these two with "please delete the database".
+    ["403 on open", { path: "/info", status: 403 }],
+    ["503 on open", { path: "/info", status: 503 }],
+    ["500 on sync", { path: "/sync/", status: 500 }],
+    ["403 on sync", { path: "/sync/", status: 403 }],
+  ])("the replica survives a remote failure: %s", async (_name, failure) => {
+    const before = inode();
+    await failWith(failure);
+    await expect(initDb()).rejects.toThrow();
+    expect(inode()).toBe(before);
+    expect(existsSync(`${path}-info`)).toBe(true);
+  });
+
+  test("the replica survives an unreachable primary", async () => {
+    const before = inode();
+    process.env.EVALS_DB_SYNC_URL = "http://127.0.0.1:1";
+    await expect(initDb()).rejects.toThrow();
+    expect(inode()).toBe(before);
+    expect(existsSync(`${path}-info`)).toBe(true);
+  });
 });
 
 describe("initDb on a local client", () => {
+  test("a damaged EVALS_DB_PATH file is an error, not a reason to delete files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "evals-local-"));
+    const files = [join(dir, "evals.db"), join(dir, "replica.db")] as const;
+    for (const file of files) writeFileSync(file, "x".repeat(8192));
+    [process.env.EVALS_DB_PATH, process.env.EVALS_DB_REPLICA_PATH] = files;
+    try {
+      await expect(initDb()).rejects.toThrow();
+      for (const file of files) expect(existsSync(file)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("applies schema + column migrations idempotently", async () => {
     process.env.EVALS_DB_PATH = ":memory:";
     const db = await initDb();

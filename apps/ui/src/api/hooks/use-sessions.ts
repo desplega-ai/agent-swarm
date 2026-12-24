@@ -13,14 +13,16 @@
  * older API servers (which 404 these endpoints) don't render the surface.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { holdSessionExtras, withSessionExtras } from "@/lib/session-extras";
 import { sessionSharesMutationOptions } from "@/lib/session-shares-mutation";
 import { sharesInput } from "@/lib/session-sharing";
 import { useSessionsFilter } from "@/lib/sessions-show";
 import { SESSION_SETTLED_POLL_MS, sessionRefetchInterval } from "@/lib/task-activity";
 import { api } from "../client";
+import type { SessionDetailResponse } from "../types";
 import { LIVE_POLL_MS } from "./live-poll";
 import {
   sessionDetailKey,
@@ -90,16 +92,62 @@ function sessionStaleTime(data: Parameters<typeof sessionRefetchInterval>[0]): n
 }
 
 /**
- * Shared query options for one session detail, used by `useSession` and by
- * hover/pointerdown prefetchers on sidebar rows.
+ * Shared query options for one session detail, used by `useSession` and
+ * `prefetchSession`. The first load asks for the core only, so the task paints
+ * as soon as its own data is there; `sessionExtrasQueryOptions` fills in the
+ * rest. A later poll is one full request.
  */
-export function sessionDetailQueryOptions(rootTaskId: string, userId: string | null) {
+function sessionDetailQueryOptions(rootTaskId: string, userId: string | null) {
+  const queryKey = sessionDetailKey(rootTaskId, userId);
   return {
-    queryKey: sessionDetailKey(rootTaskId, userId),
-    queryFn: () => api.getSession(rootTaskId),
+    queryKey,
+    queryFn: async ({ client }: { client: QueryClient }) =>
+      client.getQueryData(queryKey)
+        ? api.getSession(rootTaskId)
+        : holdSessionExtras(await api.getSession(rootTaskId, "core")),
     staleTime: (query: { state: { data?: Parameters<typeof sessionRefetchInterval>[0] } }) =>
       sessionStaleTime(query.state.data),
   };
+}
+
+/**
+ * One request for the extras of a whole session. They go into the cached
+ * detail, so every reader sees one complete session. When it fails, the next
+ * poll of the detail brings them.
+ */
+function sessionExtrasQueryOptions(rootTaskId: string, userId: string | null) {
+  return {
+    queryKey: ["session-extras", rootTaskId, userId],
+    queryFn: async ({ client }: { client: QueryClient }) => {
+      const extras = await api.getSessionExtras(rootTaskId);
+      client.setQueryData<SessionDetailResponse>(sessionDetailKey(rootTaskId, userId), (detail) =>
+        withSessionExtras(detail, extras),
+      );
+      return null;
+    },
+    staleTime: 0,
+  };
+}
+
+/** Loads a session before its click (a sidebar row's hover or pointerdown): core, then extras. */
+export async function prefetchSession(
+  queryClient: QueryClient,
+  rootTaskId: string,
+  userId: string | null,
+) {
+  await queryClient.prefetchQuery(sessionDetailQueryOptions(rootTaskId, userId));
+  const detail = queryClient.getQueryData<SessionDetailResponse>(
+    sessionDetailKey(rootTaskId, userId),
+  );
+  if (detail?.extrasOmitted) {
+    await queryClient.prefetchQuery(sessionExtrasQueryOptions(rootTaskId, userId));
+  }
+}
+
+/** Loads the extras of a session whose cached detail is still core only (`extrasOmitted`). */
+export function useSessionExtras(rootTaskId: string) {
+  const { userId } = useCurrentUser();
+  useQuery(sessionExtrasQueryOptions(rootTaskId, userId ?? null));
 }
 
 export function useSession(rootTaskId: string | undefined, options?: { poll?: SessionPoll }) {
@@ -110,10 +158,8 @@ export function useSession(rootTaskId: string | undefined, options?: { poll?: Se
   const { userId } = useCurrentUser();
   const poll = options?.poll ?? "pane";
   return useQuery({
-    queryKey: sessionDetailKey(rootTaskId, userId ?? null),
-    queryFn: () => api.getSession(rootTaskId!),
+    ...sessionDetailQueryOptions(rootTaskId ?? "", userId ?? null),
     enabled: !!rootTaskId,
-    staleTime: (query) => sessionStaleTime(query.state.data),
     // A 403 does not get better with retries; it changes when the owner shares.
     retry: (failureCount, error) => sessionErrorStatus(error) !== 403 && failureCount < 3,
     // 4s while any task is active so live

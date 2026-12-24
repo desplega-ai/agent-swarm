@@ -174,9 +174,17 @@ describe("savings rollup", () => {
   });
 
   test("the first tick backfills every day; an hour later only days that are not final are due", async () => {
-    const stats = await runSavingsRollupTick(inProcessSql, { now: NOW });
+    const scanStarts = new Set<unknown>();
+    const countingSql: SavingsSql = (sql, params) => {
+      for (const value of params) scanStarts.add(value);
+      return inProcessSql(sql, params);
+    };
+    const stats = await runSavingsRollupTick(countingSql, { now: NOW });
     expect(stats.lastError).toBeNull();
     expect(stats.daysPending).toBe(0);
+    // The first run started on 2026-10-25: the 84 days before it are marked without a scan.
+    expect(scanStarts).toContain("2026-10-25T00:00:00.000Z");
+    expect(scanStarts).not.toContain("2026-10-24T00:00:00.000Z");
     const marked = await getDbClient().get<{ n: number }>(
       "SELECT count(*) n FROM automation_savings_days WHERE jobKind='workflow' AND modelVersion=?",
       [MODEL_VERSION],

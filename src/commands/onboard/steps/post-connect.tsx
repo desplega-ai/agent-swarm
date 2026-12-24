@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   createDefaultMcpJson,
   createDefaultSettingsLocal,
-  createHooksConfig,
+  mergeSwarmHooks,
   SERVER_NAME,
 } from "../../shared/client-config.ts";
 import type { StepProps } from "../types.ts";
@@ -57,7 +57,7 @@ export function PostConnectStep({ state, dryRun, addLog, goToNext, goToStep }: S
       }
 
       // Add hooks
-      settings.hooks = { ...((settings.hooks as object) || {}), ...createHooksConfig() };
+      settings.hooks = mergeSwarmHooks(settings.hooks);
 
       if (!dryRun) {
         await Bun.write(settingsPath, JSON.stringify(settings, null, 2));

@@ -43,6 +43,7 @@ import type { UserFavorite } from "@/api/types";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { appTitle } from "@/lib/app-title";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { favoriteHref, favoriteKind, mergeFavorites } from "@/lib/home-favorites";
 import { groupLabel } from "@/lib/session-groups";
@@ -445,7 +446,7 @@ function AppRow({ id }: { id: string }) {
   return (
     <Row
       icon={LayoutGrid}
-      title={data?.app.name || (isError ? "App not found" : "App")}
+      title={data ? appTitle(data.app) : isError ? "App not found" : "App"}
       muted={isError}
       meta={data ? `Updated ${formatRelativeTime(data.app.updatedAt)}` : null}
       kind={favoriteKind("app", id)}

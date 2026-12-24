@@ -58,6 +58,9 @@ export type AgentRow = {
   runtime_pool_id: string | null;
   runtime_provision_attempts: number;
   runtime_provision_retry_at: string | null;
+  /** The agent profile this worker was created from. Kept after the profile goes. */
+  sourceAgentProfileId: string | null;
+  sourceAgentProfileRevision: number | null;
 };
 
 export type NewAgent = {
@@ -99,7 +102,11 @@ export type AgentSimpleColumn =
   | "provider"
   | "harness_provider"
   | "cred_status"
-  | "credentialMissing";
+  | "credentialMissing"
+  | "name"
+  | "description"
+  | "role"
+  | "capabilities";
 
 /** Values for `setAgentColumns`: `status` takes only the statuses the CHECK allows. */
 export type AgentColumnValues = Partial<
@@ -226,6 +233,8 @@ const notExtension = sql`COALESCE(role, '') != ${EXTENSION_ROLE}`;
 export interface AgentsRepository {
   // ---- agents ----
   findAgentById(id: string): Promise<AgentRow | null>;
+  /** Record the agent profile revision a new worker copied. Changes no other column. */
+  setWorkerSource(agentId: string, profileId: string, revision: number): Promise<void>;
   /** The identity columns only: no profile markdown, for per-request auth checks. */
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null>;
   /** The full row as a plain record (an agent_history snapshot). */
@@ -489,6 +498,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return this.db.get<AgentRow>(sql`SELECT * FROM agents WHERE id = ${id}`);
   }
 
+  async setWorkerSource(agentId: string, profileId: string, revision: number): Promise<void> {
+    await this.db.run(sql`
+      UPDATE agents SET "sourceAgentProfileId" = ${profileId},
+        "sourceAgentProfileRevision" = ${revision}
+      WHERE id = ${agentId}`);
+  }
+
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {
     return this.db.get<AgentHeaderRow>(
       sql`SELECT id, name, "isLead", status, role, capabilities, "maxTasks", "emptyPollCount", provider, harness_provider, "lastUpdatedAt" FROM agents WHERE id = ${id}`,
@@ -601,7 +617,9 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     const sets: SqlQuery[] = [];
     for (const [column, value] of Object.entries(values)) {
       if (value === undefined) continue;
-      sets.push(sql`${sqlIdent(column)} = ${value}`);
+      // A JSON column: PostgreSQL stores a bare text parameter as one JSON string.
+      const stored = column === "capabilities" ? jsonText(value as string | null) : value;
+      sets.push(sql`${sqlIdent(column)} = ${stored}`);
     }
     sets.push(sql`"lastUpdatedAt" = ${nowIso}`);
     return this.db.get<AgentRow>(

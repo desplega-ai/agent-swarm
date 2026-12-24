@@ -41,6 +41,7 @@ import { checkFxCredentials } from "../providers/fx-adapter";
 import { checkGrokCredentials } from "../providers/grok-adapter";
 import { checkOpencodeCredentials } from "../providers/opencode-adapter";
 import type { CredCheckOptions, CredStatus } from "../providers/types";
+import { checkVibeCredentials } from "../providers/vibe-adapter";
 import type {
   AgentAcpStatus,
   AgentCredStatus,
@@ -48,6 +49,7 @@ import type {
   ProviderName,
   ReasoningEffort,
 } from "../types";
+import { resolveClaudeTransportWithoutRow } from "../utils/claude-transport";
 import {
   CLAUDE_CREDENTIALS_HINT,
   CREDENTIAL_POOL_VARS,
@@ -58,6 +60,8 @@ import {
   checkAnthropicApiKey,
   checkDeepSeekApiKey,
   checkGeminiApiKey,
+  checkGrokBuildKey,
+  checkMistralApiKey,
   checkOpenAICompatibleProvider,
   checkOpenAiApiKey,
   checkOpenRouter,
@@ -93,7 +97,8 @@ export type SupportedProvider =
   | "amp"
   | "grok"
   | "fx"
-  | "antigravity";
+  | "antigravity"
+  | "vibe";
 
 /**
  * True when the pi harness authenticates against Bedrock rather than a provider
@@ -166,9 +171,10 @@ export const REQUIRED_CRED_VARS_BY_PROVIDER: Record<SupportedProvider, readonly 
   dsh: ["DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"],
   amp: ["AMP_API_KEY"],
   cursor: ["CURSOR_API_KEY"],
-  grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
+  grok: ["GROK_BUILD_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
   antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
+  vibe: ["MISTRAL_API_KEY"],
 };
 
 type CredentialChecker = (
@@ -182,6 +188,7 @@ export const CREDENTIAL_PROVIDER_CHECKERS: Record<SupportedProvider, CredentialC
   amp: (env) => checkAmpCredentials(env),
   cursor: (env) => checkCursorCredentials(env),
   grok: (env) => checkGrokCredentials(env),
+  vibe: (env) => checkVibeCredentials(env),
   fx: (env) => checkFxCredentials(env),
   antigravity: (env, opts) => checkAntigravityCredentials(env, opts),
   claude: (env) => checkClaudeCredentials(env),
@@ -641,6 +648,9 @@ export async function validateProviderCredentials(
         });
       }
       case "grok": {
+        // The same order as `grokRoute`: a Grok Build plan runs before the API keys.
+        const planKey = env.GROK_BUILD_API_KEY?.trim();
+        if (planKey) return checkEachKey("GROK_BUILD_API_KEY", planKey, checkGrokBuildKey);
         const apiKey = env.XAI_API_KEY?.trim();
         if (apiKey) return checkEachKey("XAI_API_KEY", apiKey, checkXaiApiKey);
         const openRouterKey = env.OPENROUTER_API_KEY?.trim();
@@ -649,7 +659,7 @@ export async function validateProviderCredentials(
         }
         return {
           ok: false,
-          error: "Set XAI_API_KEY or OPENROUTER_API_KEY for grok.",
+          error: "Set GROK_BUILD_API_KEY, XAI_API_KEY or OPENROUTER_API_KEY for grok.",
           latency_ms: Date.now() - startedAt,
         };
       }
@@ -697,12 +707,21 @@ export async function validateProviderCredentials(
           latency_ms: Date.now() - startedAt,
         };
       }
+      case "vibe": {
+        const apiKey = env.MISTRAL_API_KEY?.trim();
+        if (apiKey) return checkEachKey("MISTRAL_API_KEY", apiKey, checkMistralApiKey);
+        return {
+          ok: false,
+          error: "Set MISTRAL_API_KEY for vibe.",
+          latency_ms: Date.now() - startedAt,
+        };
+      }
       case "acp":
         return presenceCheckOk();
       default:
         return {
           ok: false,
-          error: `Unknown provider "${provider}". Supported: claude, claude-managed, codex, devin, opencode, pi, acp, dsh, cursor, amp, grok, fx, antigravity.`,
+          error: `Unknown provider "${provider}". Supported: claude, claude-managed, codex, devin, opencode, pi, acp, dsh, cursor, amp, grok, fx, antigravity, vibe.`,
           latency_ms: Date.now() - startedAt,
         };
     }
@@ -792,6 +811,7 @@ export async function buildCredStatusReport(
     opencodeGo,
     piModelIds,
     acp: null,
+    claudeTransport: resolveClaudeTransportWithoutRow(env, opts.claudeArgs),
   };
 }
 

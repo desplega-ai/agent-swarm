@@ -45,6 +45,12 @@ Common properties, allowed on every event of this product:
 |---|---|---|---|---|
 | `agent.registered` | api-server | 2026-09-30 | An agent registered or reconnected. | `capabilities` (array, required)<br />`isReconnect` (boolean, required)<br />`role` (string) |
 | `compaction.triggered` | worker | 2026-09-30 | The harness compacted a session context. | `compactTrigger` (string, required)<br />`contextTotalTokens` (integer, required)<br />`preCompactTokens` (integer, required) |
+| `extension.app_opened` | ui | 2026-12-22 | An app that an extension installed was opened in the dashboard. | `extension_name` (string) |
+| `extension.disabled` | api-server | 2026-12-22 | A person or an agent turned an extension off. | `extension_name` (string)<br />`extension_source` (builtin \| catalog \| registry \| inline \| legacy, required)<br />`extension_version` (string) |
+| `extension.enabled` | api-server | 2026-12-22 | An extension was turned on. | `extension_name` (string)<br />`extension_source` (builtin \| catalog \| registry \| inline \| legacy, required)<br />`extension_version` (string) |
+| `extension.installed` | api-server | 2026-12-22 | A person or an agent installed or updated an extension. Installs that the server does at boot are left out. | `extension_name` (string)<br />`extension_source` (builtin \| catalog \| registry \| inline \| legacy, required)<br />`extension_version` (string)<br />`is_update` (boolean, required) |
+| `extension.uninstalled` | api-server | 2026-12-22 | An extension was uninstalled. | `extension_name` (string)<br />`extension_source` (builtin \| catalog \| registry \| inline \| legacy, required)<br />`extension_version` (string) |
+| `extension.viewed` | ui | 2026-12-22 | The page of an extension was opened in the dashboard marketplace. | `extension_name` (string)<br />`extension_source` (builtin \| catalog \| registry \| inline \| legacy, required) |
 | `feature.used` | ui | 2026-09-30 | A dashboard feature was used. | `feature` (string, required) |
 | `fleet_benchmark.unlocked` | ui | 2026-10-18 | An admin supplied the company profile fields for the full benchmark. | `fields` (array of website \| team_size \| use_case, required) |
 | `fleet_benchmark.viewed` | ui | 2026-10-12 | The fleet benchmark card was shown. | `has_org_name` (boolean, required)<br />`level` (basic \| full) |

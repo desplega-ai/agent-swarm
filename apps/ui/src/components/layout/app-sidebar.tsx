@@ -18,6 +18,7 @@ import { ClockIcon } from "@/components/icons/clock";
 import { CpuIcon } from "@/components/icons/cpu";
 import { FileClockIcon } from "@/components/icons/file-clock";
 import { FolderOpenIcon } from "@/components/icons/folder-open";
+import { GiftIcon } from "@/components/icons/gift";
 import { GlobeIcon } from "@/components/icons/globe";
 import { HomeIcon } from "@/components/icons/home";
 import { LayoutGridIcon } from "@/components/icons/layout-grid";
@@ -55,7 +56,9 @@ import { unhealthyCredentialCount } from "@/lib/ai-providers";
 import { modKeyLabel } from "@/lib/approval-shortcuts";
 import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
+import { useFeatureFlag } from "@/lib/feature-flags";
 import { navActivePath } from "@/lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { needsYouBadgePoll } from "@/lib/needs-you";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
@@ -95,8 +98,9 @@ interface NavItem {
   /**
    * Runtime switch: the item renders only when the named feature is on.
    * `comb` reads `/status` `agent_fs.comb.enabled` (AGENT_FS_API_URL set, COMB_ENABLED not false).
+   * `marketplace` reads the `AS_FF_MARKETPLACE` feature flag of the global configuration.
    */
-  requires?: "comb";
+  requires?: "comb" | "marketplace";
   /**
    * The page id. Hidden when the caller's role does not list it
    * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
@@ -135,6 +139,24 @@ interface FooterItem extends NavItem {
   flyout?: FlyoutEntry[];
 }
 
+/**
+ * Rows above the first group, with no section title: a new surface that must stand out. Not a
+ * landing page: `useFirstVisiblePath` reads only the groups and the footer.
+ */
+const topNav: NavItem[] = [
+  {
+    title: MARKETPLACE_NAME,
+    path: "/marketplace",
+    icon: GiftIcon,
+    // No section: every role may browse. Installs and switches check their own permission.
+    requires: "marketplace",
+    newTag: {
+      tooltip: "Find and install extensions: hooks, scripts, workflows, skills, agents and apps",
+      minVersion: "1.82.0",
+    },
+  },
+];
+
 const navGroups: NavGroup[] = [
   {
     id: "work",
@@ -146,11 +168,7 @@ const navGroups: NavGroup[] = [
         path: "/sessions",
         icon: MessageSquareIcon,
         section: "sessions",
-        gate: { minVersion: "1.76.0" },
-        newTag: {
-          tooltip: "The new sessions view: groups, triage, tabs, and a split",
-          minVersion: SESSIONS_V2_MIN_VERSION,
-        },
+        gate: { minVersion: SESSIONS_V2_MIN_VERSION },
       },
       {
         title: "Files",
@@ -294,15 +312,16 @@ function useNavGates() {
   // Feature-gate lookups for nav items whose backing routes need a min API
   // version. Add a new entry here when introducing another gated surface.
   const gates: Record<string, ReturnType<typeof useFeatureGate>> = {
-    "1.76.0": useFeatureGate("1.76.0"), // Sessions
+    "1.76.0": useFeatureGate("1.76.0"), // Version load for nav pending
     "1.79.0": useFeatureGate("1.79.0"), // Pages
     "1.80.0": useFeatureGate("1.80.0"), // People (users count)
     "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
-    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
+    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions
     [RBAC_ROLES_MIN_VERSION]: useFeatureGate(RBAC_ROLES_MIN_VERSION), // Roles
   };
   const grants = useGrantsState();
   const runtimePools = useRuntimePoolsGate();
+  const marketplace = useFeatureFlag("MARKETPLACE");
   const canSee = (section: PageId | undefined) => canSeeWithGrants(grants.grants, section, grants);
   const isGated = (item: Pick<NavItem, "gate" | "section">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
@@ -314,7 +333,9 @@ function useNavGates() {
     canSee,
     isGated,
     isHidden: (item: NavItem) =>
-      isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
+      isGated(item) ||
+      (item.requires === "comb" && !navRequirementMet("comb", status.data?.agent_fs?.comb)) ||
+      (item.requires === "marketplace" && !marketplace.open),
     isFlyoutHidden: (entry: FlyoutEntry) =>
       isGated(entry) ||
       (entry.requires === "runtime-pools" && !runtimePools.open) ||
@@ -850,6 +871,31 @@ const AppSidebarBody = memo(function AppSidebarBody({
       </SidebarHeader>
 
       <SidebarContent>
+        {topNav.some((item) => !isHidden(item)) ? (
+          <SidebarGroup className="pr-0 pb-0 group-data-[collapsible=icon]:pr-2">
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {topNav
+                  .filter((item) => !isHidden(item))
+                  .map((item) => {
+                    const isActive = isNavPathActive(activePath, item.path);
+                    const showNew =
+                      !!item.newTag && gates[item.newTag.minVersion]?.supported === true;
+                    return (
+                      <SidebarMenuItem key={item.path}>
+                        <div className="group-data-[collapsible=icon]:hidden">
+                          <NavIconLink item={item} isActive={isActive} showBeta showNew={showNew} />
+                        </div>
+                        <div className="hidden group-data-[collapsible=icon]:block">
+                          <NavIconLink item={item} isActive={isActive} tooltip={item.title} />
+                        </div>
+                      </SidebarMenuItem>
+                    );
+                  })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ) : null}
         {navGroups.map((group) => {
           // A Viewer has no RESOURCES items: drop the empty section header too.
           const items = group.items.filter((item) => !isHidden(item));

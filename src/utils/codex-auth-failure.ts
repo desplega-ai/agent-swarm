@@ -14,7 +14,7 @@ export const CODEX_AUTH_FAILURE_BENCH_MS = 365 * 24 * 60 * 60 * 1000;
 export const CODEX_AUTH_WATCH_NAMESPACE = "codex-auth-watch";
 export const codexAuthBenchMarkerKey = (keySuffix: string) => `bench:${keySuffix}`;
 
-/** Transient `[auth-error]` texts that must not count. */
+/** Transient `[auth-error]` texts that must not count. Mirrored in the failure-taxonomy seed script. */
 const TRANSIENT_AUTH_ERROR_MARKERS = [
   "waiting for the refresh lock",
   "refresh rejected (429",

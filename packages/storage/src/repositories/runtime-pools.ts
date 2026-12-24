@@ -49,6 +49,7 @@ export type RuntimePoolRow = {
   resources: string | null;
   cache: string | null;
   workspace: string | null;
+  identity: string | null;
   ttlSec: number | null;
   resolvedImage: string | null;
   enabled: number;
@@ -99,6 +100,7 @@ export type RuntimePoolValues = {
   resourcesJson: string | null;
   cacheJson: string | null;
   workspaceJson: string | null;
+  identity: string | null;
   ttlSec: number | null;
   enabled: boolean;
 };
@@ -154,6 +156,7 @@ export type RuntimeInstanceRow = {
   lease_expires_at: string | null;
   task_id: string | null;
   workspace_slot?: number | null;
+  image?: string | null;
   status: string;
   reported_slots: number;
   credential_ready: number | null;
@@ -431,6 +434,7 @@ export interface RuntimePoolsRepository {
     controllerId: string;
     reportedSlots: number;
     workspaceSlot: number | null;
+    image: string | null;
     now: string;
   }): Promise<RuntimeInstanceRow | null>;
   /** Workspace slots held by the agent's non-offline runtimes. Ascending. */
@@ -525,7 +529,7 @@ const CONTROLLER_COLUMNS = sql`id, name, kind, placement, config, secret_config 
 
 const POOL_COLUMNS = sql`id, name, kind, placements, image, lifecycle, idle_minutes AS "idleMinutes",
   slots_per_runtime AS "slotsPerRuntime", max_runtimes AS "maxRuntimes", min_runtimes AS "minRuntimes",
-  delivery, env, resources, cache, workspace, ttl_sec AS "ttlSec", resolved_image AS "resolvedImage", enabled,
+  delivery, env, resources, cache, workspace, identity, ttl_sec AS "ttlSec", resolved_image AS "resolvedImage", enabled,
   consecutive_failures AS "consecutiveFailures", circuit_open_until AS "circuitOpenUntil",
   last_error AS "lastError", last_error_at AS "lastErrorAt", created_by AS "createdBy",
   updated_by AS "updatedBy", created_at AS "createdAt", updated_at AS "updatedAt"`;
@@ -668,11 +672,11 @@ export abstract class BaseRuntimePoolsRepository implements RuntimePoolsReposito
     await this.db.run(sql`
       INSERT INTO runtime_pools (id, name, kind, placements, image, lifecycle, idle_minutes,
         slots_per_runtime, max_runtimes, min_runtimes, delivery, env, resources, cache, workspace,
-        ttl_sec, enabled, created_by, updated_by)
+        identity, ttl_sec, enabled, created_by, updated_by)
       VALUES (${p.id}, ${p.name}, ${p.kind}, ${jsonText(p.placementsJson)}, ${p.image}, ${p.lifecycle},
         ${p.idleMinutes}, ${p.slotsPerRuntime}, ${p.maxRuntimes}, ${p.minRuntimes}, ${p.delivery},
-        ${jsonText(p.envJson)}, ${p.resourcesJson}, ${jsonText(p.cacheJson)}, ${jsonText(p.workspaceJson)}, ${p.ttlSec},
-        ${p.enabled}, ${p.actor}, ${p.actor})`);
+        ${jsonText(p.envJson)}, ${p.resourcesJson}, ${jsonText(p.cacheJson)}, ${jsonText(p.workspaceJson)},
+        ${p.identity}, ${p.ttlSec}, ${p.enabled}, ${p.actor}, ${p.actor})`);
   }
 
   async updatePool(id: string, u: RuntimePoolUpdate): Promise<void> {
@@ -682,7 +686,8 @@ export abstract class BaseRuntimePoolsRepository implements RuntimePoolsReposito
         idle_minutes = ${u.idleMinutes}, slots_per_runtime = ${u.slotsPerRuntime},
         max_runtimes = ${u.maxRuntimes}, min_runtimes = ${u.minRuntimes}, delivery = ${u.delivery},
         env = ${jsonText(u.envJson)}, resources = ${u.resourcesJson}, cache = ${jsonText(u.cacheJson)},
-        workspace = ${jsonText(u.workspaceJson)}, ttl_sec = ${u.ttlSec}, enabled = ${u.enabled},
+        workspace = ${jsonText(u.workspaceJson)}, identity = ${u.identity},
+        ttl_sec = ${u.ttlSec}, enabled = ${u.enabled},
         updated_by = COALESCE(${u.actor}, updated_by), updated_at = ${u.now}
       WHERE id = ${id}`);
   }
@@ -1130,13 +1135,14 @@ export abstract class BaseRuntimePoolsRepository implements RuntimePoolsReposito
     controllerId: string;
     reportedSlots: number;
     workspaceSlot: number | null;
+    image: string | null;
     now: string;
   }): Promise<RuntimeInstanceRow | null> {
     return this.db.get<RuntimeInstanceRow>(sql`
       INSERT INTO runtime_instances (id, agent_id, pool_id, controller_id, status,
-        reported_slots, provision_requested_at, workspace_slot)
+        reported_slots, provision_requested_at, workspace_slot, image)
       VALUES (${r.id}, ${r.agentId}, ${r.poolId}, ${r.controllerId}, 'provisioning',
-        ${r.reportedSlots}, ${r.now}, ${r.workspaceSlot})
+        ${r.reportedSlots}, ${r.now}, ${r.workspaceSlot}, ${r.image})
       RETURNING *`);
   }
 

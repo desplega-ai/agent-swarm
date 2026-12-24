@@ -309,6 +309,47 @@ export const workflowGithubJiraEventTriggers: Scenario = {
           },
         },
       };
+      const href = "https://example.com/repro";
+      const commentedAdfLinks = {
+        ...commented,
+        comment: {
+          ...commented.comment,
+          id: "c3",
+          body: {
+            type: "doc",
+            version: 1,
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "Repro steps are in " },
+                  { type: "text", text: "this doc", marks: [{ type: "link", attrs: { href } }] },
+                  { type: "text", text: ", also " },
+                  { type: "text", text: href, marks: [{ type: "link", attrs: { href } }] },
+                  { type: "text", text: " " },
+                  { type: "text", text: "(no url)", marks: [{ type: "link" }] },
+                ],
+              },
+              {
+                type: "taskList",
+                attrs: { localId: "l1" },
+                content: [
+                  {
+                    type: "taskItem",
+                    attrs: { localId: "t1", state: "TODO" },
+                    content: [{ type: "text", text: "Fix login" }],
+                  },
+                  {
+                    type: "taskItem",
+                    attrs: { localId: "t2", state: "DONE" },
+                    content: [{ type: "text", text: "Add test" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
       const jiraHits: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
         [d("jira-assigned"), assigned("acc-alice", "Alice Doe"), { assigned_to: "Alice Doe" }],
         [
@@ -321,6 +362,13 @@ export const workflowGithubJiraEventTriggers: Scenario = {
           d("jira-commented-adf"),
           commentedAdf,
           { comment: "Looks good 👍:shipit: moving to IN REVIEW, ship by 2026-01-01" },
+        ],
+        [
+          d("jira-commented-adf-links"),
+          commentedAdfLinks,
+          {
+            comment: `Repro steps are in this doc (${href}), also ${href} (no url)\n- [ ] Fix login\n- [x] Add test`,
+          },
         ],
       ];
       const jiraMisses: Array<[string, Record<string, unknown>]> = [

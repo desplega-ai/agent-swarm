@@ -850,6 +850,8 @@ export interface TasksRepository {
 
   // ---- agent_tasks: reads ----
   findTaskById(id: string): Promise<TaskRow | null>;
+  /** The audit column: the user of the request that created the task, or null. */
+  findTaskCreatedBy(id: string): Promise<string | null>;
   /** Children of a task, oldest first (ties: insertion order). */
   listChildTasks(parentTaskId: string): Promise<TaskRow[]>;
   /** True when the task has a non-terminal child of `taskType`. */
@@ -1913,6 +1915,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`SELECT * FROM agent_tasks WHERE id = ${id}`);
   }
 
+  async findTaskCreatedBy(id: string): Promise<string | null> {
+    const row = await this.db.get<{ created_by: string | null }>(
+      sql`SELECT created_by FROM agent_tasks WHERE id = ${id}`,
+    );
+    return row?.created_by ?? null;
+  }
+
   listChildTasks(parentTaskId: string): Promise<TaskRow[]> {
     return this.db.query<TaskRow>(sql`
       SELECT * FROM agent_tasks WHERE "parentTaskId" = ${parentTaskId}
@@ -2677,6 +2686,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       UPDATE agent_tasks
         SET status = 'in_progress',
             was_paused = ${true},
+            "claimEpoch" = "claimEpoch" + 1,
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'paused'
         RETURNING *`);
@@ -3633,7 +3643,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
   async claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
     const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
-      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${now}
+      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "acceptedAt" = COALESCE("acceptedAt", ${now}), "lastUpdatedAt" = ${now}
       WHERE id = (
         SELECT t.id FROM agent_tasks t
         WHERE t.id = ${taskId} AND t.status = 'unassigned'

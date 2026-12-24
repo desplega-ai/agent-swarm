@@ -100,6 +100,8 @@ export interface MemoryStore {
   ): Promise<boolean>;
   getStats(agentId: string): Promise<MemoryStats>;
   getHealth(): Promise<MemoryHealth>;
+  /** Drop any cached search health entry after an out-of-band index mutation. */
+  invalidateSearchHealth?(): void;
 }
 
 // ============================================================================
@@ -124,6 +126,8 @@ export interface MemoryInput {
   contextKey?: string | null;
   intent?: string | null;
   key?: string | null;
+  /** Actor recorded on the initial agent_memory_version row. Defaults to `agentId`. */
+  changedByAgentId?: string | null;
 }
 
 /** The rows of one keyed document: every chunk shares these four fields. */
@@ -257,6 +261,8 @@ export interface MemoryEditInput {
    * and author are untouched.
    */
   newKey?: string;
+  /** Optional UTF-8 byte ceiling on the resulting content (used for extension callers). */
+  maxContentBytes?: number;
 }
 
 export interface MemoryEditResult {

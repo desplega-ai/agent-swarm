@@ -4,12 +4,12 @@ import {
   ask,
   claim,
   findSlackTask,
+  finish,
   registerLead,
   waitForBotReply,
   waitForEyes,
   waitForReaction,
 } from "./slack-helpers";
-
 import { setGlobalConfig } from "./workflow-helpers";
 
 async function setAdditiveSlack(ctx: ScenarioContext, enabled: boolean): Promise<void> {
@@ -117,6 +117,13 @@ export const slackPreTaskCreateBlock: Scenario = {
       });
       expectStatus(gate, [200], "install the Slack reply gate");
       extensionId = String(asRecord(asRecord(gate.json).extension).id);
+      // It runs as the extension itself. Its content is the catalog entry of this image, so the
+      // install grants what its code uses (install is consent), with no admin step.
+      expect(
+        JSON.stringify(asRecord(gate.json).autoGranted) ===
+          JSON.stringify(["kv-namespace:ext:slack-reply-gate", "system-one-decide"]),
+        `the catalog install was not granted what its code uses: ${JSON.stringify(gate.json)}`,
+      );
       expectStatus(
         await ctx.api("POST", `/api/extensions/${extensionId}/enable`),
         [200],
@@ -135,6 +142,55 @@ export const slackPreTaskCreateBlock: Scenario = {
           .some((request) => JSON.stringify(request.body).includes(`lol nice ${ctx.nonce}`)),
         "reply gate classified the buffered message at the gateway",
       );
+
+      // The same "not for Lead" verdict drops a channel message and never a 1:1 DM message.
+      const verdict = "answer:not_addressed_to_lead";
+      const expectDecision = (text: string, kind: string) =>
+        expect(
+          ctx.llm.requestsTo("/gateway/v1/decisions").some((request) => {
+            const body = JSON.stringify(request.body);
+            return body.includes(text) && body.includes(kind);
+          }),
+          `The gate sent no decision for "${text}" as "${kind}"`,
+        );
+      const aside = `Ana can you book it? ${verdict} ${ctx.nonce}`;
+      const channelAside = await ctx.slack.postMessage({
+        channel: "general",
+        user: "alice",
+        thread_ts: root.ts,
+        text: aside,
+      });
+      await waitForReaction(ctx, channelAside.ts, "mute");
+      expectDecision(aside, "channel or group DM");
+
+      await finish(ctx, leadId, rootTaskId, { status: "completed", output: "Channel part done." });
+      const dm = await ctx.slack.startAssistantThread({ user: "alice" });
+      const postDm = (text: string) =>
+        ctx.slack.postMessage({
+          channel: dm.channel,
+          user: "alice",
+          thread_ts: dm.thread_ts,
+          text,
+        });
+      const dmRoot = await postDm(`start a DM for the gate ${ctx.nonce}`);
+      const dmRootTask = await findSlackTask(ctx, dmRoot.ts);
+      // Claimed, so the next messages become follow-up tasks instead of joining this one.
+      await claim(ctx, String(dmRootTask.agentId), String(dmRootTask.id));
+      const dmReaction = await postDm(`lol dm ${ctx.nonce}`);
+      await waitForReaction(ctx, dmReaction.ts, "mute", 30_000, dm.channel);
+      const question = `what is that? ${verdict} dm ${ctx.nonce}`;
+      const dmAsk = await postDm(question);
+      const dmAskTask = await findSlackTask(ctx, dmAsk.ts);
+      expectDecision(question, "1:1 direct message");
+      for (const task of [dmAskTask, dmRootTask]) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${String(task.id)}/cancel`, {
+            body: { reason: "Reply gate DM check done" },
+          }),
+          [200],
+          "cancel the DM task",
+        );
+      }
     } finally {
       try {
         if (restoreAdditiveSlack) await setAdditiveSlack(ctx, false);

@@ -99,7 +99,9 @@ export function currentKeyWindows(statuses: ApiKeyStatus[], nowMs: number): KeyW
           : null);
       const accountWide = legacyClaude
         ? KEY_WIDE_WINDOWS.some((name) => name === windowKey)
-        : [codexWindowKey("codex", "primary"), codexWindowKey("codex", "secondary")].includes(
+        : window.source === "grok" ||
+          window.source === "mistral" ||
+          [codexWindowKey("codex", "primary"), codexWindowKey("codex", "secondary")].includes(
             windowKey,
           );
       // Codex normalModelSlug describes a display alias, not the models charged to it.

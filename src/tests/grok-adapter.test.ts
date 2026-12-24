@@ -26,7 +26,8 @@ import {
   installedClaudePluginNames,
 } from "../providers/grok-adapter";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
-import { getModelAwareCredentialVars } from "../utils/credentials";
+import { DEFAULT_MODEL_TIER_MAP } from "../types";
+import { getModelAwareCredentialVars, grokRoute } from "../utils/credentials";
 import { ACP_SDK_PATH, serveFakeAcpAgent } from "./acp-fake-agent";
 
 /**
@@ -178,9 +179,11 @@ describe("GrokAdapter", () => {
     expect(await adapter.canResume("any")).toBe(false);
   });
 
-  test("credential readiness needs XAI_API_KEY or OPENROUTER_API_KEY", () => {
+  test("credential readiness needs a Grok Build key or an API key", () => {
     expect(checkGrokCredentials({}).ready).toBe(false);
+    expect(checkGrokCredentials({ GROK_BUILD_API_KEY: "plan-k" }).ready).toBe(true);
     expect(checkGrokCredentials({ XAI_API_KEY: " " }).missing).toEqual([
+      "GROK_BUILD_API_KEY",
       "XAI_API_KEY",
       "OPENROUTER_API_KEY",
     ]);
@@ -255,10 +258,29 @@ describe("GrokAdapter", () => {
   });
 
   test("the credential pool picks the key the model's route bills", () => {
-    expect(getModelAwareCredentialVars("grok", "grok-4.3")).toEqual(["XAI_API_KEY"]);
-    expect(getModelAwareCredentialVars("grok", "openrouter/acme/thing")).toEqual([
-      "OPENROUTER_API_KEY",
+    const plan = { GROK_BUILD_API_KEY: "plan-k", XAI_API_KEY: "xai-k" };
+    const vars = (model: string, env?: Record<string, string>) =>
+      getModelAwareCredentialVars("grok", model, env);
+    // The plan runs every model it serves; an API-only id keeps the xAI key.
+    expect(vars("grok-4.7", plan)).toEqual(["GROK_BUILD_API_KEY"]);
+    expect(vars("", plan)).toEqual(["GROK_BUILD_API_KEY"]);
+    expect(vars("grok-4.20-0309-reasoning", plan)).toEqual(["XAI_API_KEY"]);
+    expect(vars("grok-4.7", { XAI_API_KEY: "xai-k" })).toEqual(["XAI_API_KEY"]);
+    expect(vars("openrouter/acme/thing", plan)).toEqual(["OPENROUTER_API_KEY"]);
+    // Without the worker's env (profile checks), either key can serve the model.
+    expect(vars("grok-4.3")).toEqual(["GROK_BUILD_API_KEY", "XAI_API_KEY"]);
+    expect(vars("grok-4.20-0309-reasoning")).toEqual(["XAI_API_KEY"]);
+  });
+
+  test("a plan runs the tier defaults it does not serve on its own models", () => {
+    const plan = { GROK_BUILD_API_KEY: "plan-k" };
+    expect(Object.values(DEFAULT_MODEL_TIER_MAP.grok).map((id) => grokRoute(id, plan))).toEqual([
+      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.7" },
+      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.7" },
+      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.6" },
+      { keyVar: "GROK_BUILD_API_KEY", model: "grok-4.7" },
     ]);
+    expect(grokRoute("grok-4.3", { XAI_API_KEY: "k" }).model).toBe("grok-4.3");
   });
 
   test("refuses to start without XAI_API_KEY", async () => {
@@ -268,6 +290,19 @@ describe("GrokAdapter", () => {
       await expect(new GrokAdapter().createSession(baseConfig())).rejects.toThrow(
         "grok requires XAI_API_KEY",
       );
+      await expect(
+        new GrokAdapter().createSession(
+          baseConfig({
+            model: "grok-4.20-0309-reasoning",
+            env: { GROK_BUILD_API_KEY: "plan-k" },
+          }),
+        ),
+      ).rejects.toThrow("a Grok Build plan does not include it");
+      await expect(
+        new GrokAdapter().createSession(
+          baseConfig({ model: "composer-2.5", env: { XAI_API_KEY: "xai-k" } }),
+        ),
+      ).rejects.toThrow("composer-2.5 needs a Grok Build plan");
     } finally {
       if (saved !== undefined) process.env.XAI_API_KEY = saved;
     }
@@ -416,8 +451,9 @@ describe("GrokAdapter", () => {
       expect(capture.configToml).toContain("[compat.codex]");
       expect(capture.configToml).not.toContain("[model.");
       expect(capture.requirementsToml).toBe("allow_managed_hooks_only = true\n");
-      // The per-session GROK_HOME is removed once the session settles.
-      await Bun.sleep(50);
+      // The per-session GROK_HOME is removed in the background once the session settles.
+      const deadline = Date.now() + 2_000;
+      while (existsSync(capture.env.GROK_HOME) && Date.now() < deadline) await Bun.sleep(10);
       expect(existsSync(capture.env.GROK_HOME)).toBe(false);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -526,6 +562,31 @@ describe("GrokAdapter", () => {
       );
     } finally {
       if (saved !== undefined) process.env.XAI_API_KEY = saved;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("an API-only model runs on the CLI, which never sees the plan key", async () => {
+    const dir = makeTempDir();
+    const grok = writeFakeGrok(dir, "ok");
+    const { server, apiUrl } = await startTokenStub();
+    try {
+      const config = baseConfig({
+        apiUrl,
+        model: "grok-4.20-0309-reasoning",
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: makeTempDir(),
+          GROK_BINARY: grok,
+          XAI_API_KEY: "k",
+          GROK_BUILD_API_KEY: "must-not-leak",
+        },
+      });
+      await (await new GrokAdapter().createSession(config)).waitForCompletion();
+      const capture = JSON.parse(await Bun.file(join(config.cwd, "capture.json")).text());
+      expect(capture.env.XAI_API_KEY).toBe("k");
+      expect(capture.env.GROK_BUILD_API_KEY).toBeUndefined();
+    } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

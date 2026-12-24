@@ -126,6 +126,7 @@ if [[ "$probe_status" -eq 134 ]]; then
     src/tests/workflow-engine-v2.test.ts \
     src/tests/workflow-executors.test.ts \
     src/tests/workflow-foreach-bodies.test.ts \
+    src/tests/workflow-script-identity.test.ts \
     src/tests/workflow-script-step-runs.test.ts \
     src/tests/workflow-swarm-script.test.ts
 elif [[ "$probe_status" -ne 0 ]]; then

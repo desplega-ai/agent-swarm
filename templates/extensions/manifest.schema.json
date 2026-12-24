@@ -28,6 +28,7 @@
       "type": "object",
       "properties": {
         "hooks": {
+          "description": "Relative file path of the hooks file. Optional: an extension can ship only assets.",
           "type": "string",
           "minLength": 1
         },
@@ -46,7 +47,7 @@
               "file": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of the script source."
+                "description": "Relative file path of the script source."
               },
               "description": {
                 "type": "string",
@@ -83,10 +84,47 @@
                 "minLength": 1
               },
               "script": {
+                "description": "Target: the name of a script declared in `assets.scripts`. Exactly one of `script`, `workflow` and `task`.",
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200,
-                "description": "Name of a script declared in `assets.scripts`."
+                "maxLength": 200
+              },
+              "workflow": {
+                "description": "Target: the `name` of a workflow file declared in `assets.workflows`.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "task": {
+                "description": "Target: the relative file path of a Markdown (`.md`) file that holds the prompt of the agent task the schedule creates.",
+                "type": "string",
+                "minLength": 1
+              },
+              "taskType": {
+                "description": "`task` targets only: the type of the task the schedule creates. One of audit, check, cleanup, digest, maintenance, reminder, report, summary, triage.",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,49}$"
+              },
+              "tags": {
+                "description": "`task` targets only: the tags the schedule starts with. Its tasks carry them. The operator can change them.",
+                "readOnly": true,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              },
+              "modelTier": {
+                "description": "`task` targets only: the model tier the schedule starts with. The operator can change it, or pick a model, a profile or an agent.",
+                "type": "string",
+                "enum": [
+                  "smol",
+                  "regular",
+                  "smart",
+                  "ultra"
+                ]
               },
               "cronExpression": {
                 "type": "string",
@@ -102,18 +140,62 @@
                 "minLength": 1
               },
               "args": {
+                "description": "`script` targets only: the script arguments.",
                 "type": "object",
                 "propertyNames": {
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "placeholders": {
+                "readOnly": true,
+                "description": "Names of the parameters an operator must set (in `params`) before it runs. `{{NAME}}` in the content renders the value.",
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                }
+              },
+              "requires": {
+                "readOnly": true,
+                "description": "Integrations that must be set up before it runs.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "slack",
+                    "github",
+                    "linear",
+                    "jira",
+                    "gsc",
+                    "agentmail",
+                    "agentfs"
+                  ]
+                }
               }
             },
             "required": [
-              "name",
-              "script"
+              "name"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "script"
+                ]
+              },
+              {
+                "required": [
+                  "workflow"
+                ]
+              },
+              {
+                "required": [
+                  "task"
+                ]
+              }
+            ]
           }
         },
         "workflows": {
@@ -125,7 +207,7 @@
               "file": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                "description": "Relative file path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
               }
             },
             "required": [
@@ -143,7 +225,7 @@
               "dir": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                "description": "Relative directory path holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
               }
             },
             "required": [
@@ -151,11 +233,130 @@
             ],
             "additionalProperties": false
           }
+        },
+        "agentProfiles": {
+          "description": "Reusable worker profiles. Installing one creates no agent and runs no setup script.",
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Agent profile name. Must start with `<extension name>-`. The swarm stores the profile under this name."
+              },
+              "dir": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Relative directory path holding the template `config.json` and the files that its `files` map declares."
+              }
+            },
+            "required": [
+              "name",
+              "dir"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "apps": {
+          "description": "Swarm Apps. Install creates each app, an upgrade migrates its definition and keeps its rows.",
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Relative file path of a Swarm App export (`swarm-app-bundle/v1`, the format of GET /api/apps/{id}/export) with empty `rows`. Its `app.name` must start with `<extension name>-`. Each entry of its `scripts` names a script of `assets.scripts`."
+              }
+            },
+            "required": [
+              "file"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "pages": {
+          "description": "HTML and SVG pages. Install creates each page for signed-in viewers (`authMode: authed`). Calls of a page are limited to its own key-value store. The limit is a guardrail, not a security boundary: all pages share one origin, so install only page code that you trust.",
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                "description": "The slug of the page. Must start with `<extension name>-`. A page of an app of this extension names it as `page:<name>` in `PageFrame.pageId`."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Relative file path of the page: an HTML document (`.html`) or an SVG image (`.svg`)."
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "theme": {
+                "description": "Theme preset ID. Leave it out to follow the theme of the viewer.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
+              "title",
+              "file"
+            ],
+            "additionalProperties": false
+          }
         }
       },
-      "required": [
-        "hooks"
-      ],
+      "additionalProperties": false
+    },
+    "setup": {
+      "description": "One-time setup of an installation, run at its first enable. Needs `script`, `task` or both.",
+      "type": "object",
+      "properties": {
+        "script": {
+          "description": "A script of the extension that runs once, as the extension, before the setup task. A crash can run it twice, so it must be safe to repeat.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The name of a script in `assets.scripts`."
+            },
+            "args": {
+              "description": "Fixed arguments.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "task": {
+          "description": "Relative file path of a Markdown (`.md`) prompt. The first time the extension is enabled, the Lead gets one task with this text.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
       "additionalProperties": false
     },
     "homepage": {
@@ -188,7 +389,7 @@
     "assets"
   ],
   "additionalProperties": false,
-  "$id": "https://github.com/desplega-ai/agent-swarm/blob/main/templates/extensions/manifest.schema.json",
+  "$id": "https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json",
   "title": "Agent Swarm extension manifest",
-  "description": "Manifest for a predefined agent-swarm extension (templates/extensions/<name>/manifest.{yaml,yml,json}). Asset names must start with `<name>-`; schedules must reference a declared script and set exactly one of cronExpression or intervalMs. Those rules are enforced at build and install time, not by this schema."
+  "description": "Manifest for an Agent Swarm extension (manifest.{yaml,yml,json}). Asset names must start with `<name>-`. A schedule has exactly one target (`script`, `workflow`, or `task`), which this schema checks. Zod (`ExtensionManifestSchema` and `isSafeBundlePath`) is the validation authority for refinements not expressible in JSON Schema."
 }

@@ -12,6 +12,7 @@ import {
   reloadConfig,
 } from "./platform-helpers";
 import { registerLead, registerWorker, retireAgent } from "./platformb-helpers";
+import { triggerWorkflow } from "./workflow-helpers";
 
 // Inbound provider webhooks. Every provider is off in the test SUT, so each route must first
 // answer its disabled contract (503). The shared secret is then supplied through swarm_config
@@ -460,6 +461,83 @@ export const platformWebhooks: Scenario = {
         [200],
         "dismiss the bot login",
       );
+
+      // A review request on a head that a posting `pr-review` run already covers opens no lead
+      // task. The handler matches the run itself, which exists before the run's review task.
+      const reviewRepo = `e2e/review-${ctx.nonce}`;
+      const head = (fill: string) => fill.repeat(40);
+      const reviewWorkflow = await ctx.api("POST", "/api/workflows", {
+        body: {
+          name: "pr-review",
+          definition: {
+            nodes: [{ id: "hold", type: "wait", config: { mode: "time", durationMs: 600_000 } }],
+          },
+        },
+      });
+      expectStatus(reviewWorkflow, [201], "create the pr-review workflow");
+      const reviewWorkflowId = String(asRecord(reviewWorkflow.json).id);
+      cleanup.add("delete the pr-review workflow", async () => {
+        await ctx.api("DELETE", `/api/workflows/${reviewWorkflowId}`);
+      });
+      const reviewRun = async (pr: number, sha: string, extra: Record<string, unknown>) => {
+        const { runId } = await triggerWorkflow(ctx, reviewWorkflowId, {
+          repo: reviewRepo,
+          pr,
+          sha,
+          ...extra,
+        });
+        cleanup.add(`cancel run ${runId}`, async () => {
+          await ctx.api("POST", `/api/workflow-runs/${runId}/cancel`, { body: {} });
+        });
+        return runId;
+      };
+      const requestReview = async (prNumber: number, sha: string) => {
+        const body = JSON.stringify({
+          action: "review_requested",
+          pull_request: {
+            number: prNumber,
+            title: "e2e review",
+            body: null,
+            html_url: `https://github.com/${reviewRepo}/pull/${prNumber}`,
+            user: { login: memberLogin },
+            head: { ref: "feature", sha },
+            base: { ref: "main" },
+          },
+          requested_reviewer: { login: botName, id: 1 },
+          repository: { full_name: reviewRepo, html_url: `https://github.com/${reviewRepo}` },
+          sender: { login: memberLogin },
+        });
+        const response = await github(body, {
+          "X-GitHub-Event": "pull_request",
+          "X-Hub-Signature-256": githubSig(body),
+        });
+        expectStatus(response, [200], `review_requested on #${prNumber}`);
+        const { created, taskId } = asRecord(response.json);
+        if (typeof taskId === "string") {
+          cleanup.add(`cancel ${taskId}`, async () => {
+            await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+          });
+        }
+        return created === true;
+      };
+      await reviewRun(2, head("a"), { sideEffects: true });
+      expect(
+        !(await requestReview(2, head("a"))),
+        "a request on a head under review opens no task",
+      );
+      expect(await requestReview(3, head("a")), "a run on #2 does not cover #3 at the same head");
+      await reviewRun(4, head("a"), { sideEffects: true });
+      expect(await requestReview(4, head("b")), "a request on a new head opens a task");
+      await reviewRun(5, head("c"), {});
+      expect(await requestReview(5, head("c")), "a run that posts nothing does not cover #5");
+      const finished = await reviewRun(6, head("d"), { sideEffects: true });
+      expectStatus(
+        await ctx.api("POST", `/api/workflow-runs/${finished}/cancel`, { body: {} }),
+        [200],
+        "end the review run of #6",
+      );
+      expect(await requestReview(6, head("d")), "a request after the run ended opens a task");
+
       for (const login of [strangerLogin, memberLogin]) {
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:meta`);
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:count`);

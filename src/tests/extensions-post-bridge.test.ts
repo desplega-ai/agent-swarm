@@ -46,7 +46,7 @@ import { InProcessBus } from "../realtime/bus";
 import { InProcessEventBus, workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { setupWorkflowResumeListener } from "../workflows/resume";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-extensions-post-bridge.sqlite";
@@ -79,11 +79,15 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
-/** Install and load a fixture bundle under `name`, with its own hooks; not yet registered. */
+/**
+ * Install and load a fixture bundle under `name`, with its own hooks; not yet registered. It is
+ * a legacy installation (from before migration 463), which acts through its `ext:` agent.
+ */
 async function loadFixture(fixture: string, name = fixture) {
   const bundle = await loadBundleFixture(fixture);
   bundle.manifest = { ...bundle.manifest, name };
   const installed = await installExtension({ ...bundle, priority: 100 });
+  await markLegacyInstallation(installed.extension.id);
   const record = await setExtensionState(installed.extension.id, {
     agentId: await ensureExtensionAgent(installed.extension.name),
   });
@@ -1311,12 +1315,18 @@ describe("extension post bridge: new events", () => {
           ).rejects.toThrow("outer abort");
           // Throw only on memory.rated: another emit landing in this window must not eat the mock.
           const realEmit = workflowEventBus.emit.bind(workflowEventBus);
+          const busHit = Promise.withResolvers<void>();
           const busDown = spyOn(workflowEventBus, "emit").mockImplementation((name, data) => {
-            if (name === "memory.rated") throw new Error("bus down");
+            if (name === "memory.rated") {
+              busHit.resolve();
+              throw new Error("bus down");
+            }
             realEmit(name, data);
           });
           try {
             expect(await applyRating([{ ...self, source: "llm" }])).toMatchObject({ applied: 1 });
+            // afterCommit hooks run later, behind the client's lock: restore only once it fired.
+            await busHit.promise;
           } finally {
             busDown.mockRestore();
           }

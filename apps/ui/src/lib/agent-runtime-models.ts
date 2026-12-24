@@ -38,7 +38,8 @@ export type LocalHarnessProvider =
   | "amp"
   | "grok"
   | "fx"
-  | "antigravity";
+  | "antigravity"
+  | "vibe";
 
 /** USD per 1M tokens, as models.dev names the rates. Cache rates are absent for models without prompt caching. */
 export interface ModelCost {
@@ -294,6 +295,7 @@ export const LOCAL_HARNESSES: LocalHarnessProvider[] = [
   "grok",
   "fx",
   "antigravity",
+  "vibe",
   "acp",
 ];
 
@@ -304,9 +306,9 @@ export const LOCAL_HARNESSES: LocalHarnessProvider[] = [
  */
 export const CURSOR_MODELS = [
   "composer-2.5",
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
-  "claude-fable-5-1",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+  "claude-fable-5-2",
   "claude-haiku-4-5",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
@@ -315,29 +317,46 @@ export const CURSOR_MODELS = [
   "gpt-5.4-nano",
   "gemini-3.5-flash",
   "gemini-3.8-flash",
-  "grok-4.6",
-] as const;
-
-/**
- * The xAI text models the Grok CLI lists for an API key (`grok models`),
- * minus `grok-4.20-multi-agent-0309`, which takes no client tools. The
- * account's own list can hold more, so a custom id still goes through.
- */
-export const GROK_MODELS = [
   "grok-4.7",
   "grok-4.6",
   "grok-4.5",
-  "grok-4.3",
-  "grok-4.20-0309-reasoning",
-  "grok-4.20-0309-non-reasoning",
-  "grok-build-0.1",
 ] as const;
+
+/** The Grok models both a Grok Build plan and an xAI API key serve. */
+const GROK_SHARED_MODELS = ["grok-4.7", "grok-4.6", "grok-4.5"];
+
+/** Grok Build's own model, on a plan only. */
+const GROK_PLAN_MODELS = ["composer-2.5"];
+
+/**
+ * The other xAI text models the Grok CLI lists for an API key (`grok models`),
+ * minus `grok-4.20-multi-agent-0309`, which takes no client tools. The
+ * account's own list can hold more, so a custom id still goes through.
+ */
+const GROK_API_MODELS = ["grok-4.3", "grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning"];
 
 /**
  * The models dsh's DeepSeek-direct route serves out of the box (its bundled
  * `deepseek-official` catalog). dsh rejects other bare ids, so the picker
  * offers only these; anything else goes through OpenRouter or a custom id.
  */
+/**
+ * The models vibe-acp 3.2.7 advertises for a Vibe CLI key (its `model` config
+ * option on `session/new`, captured 2026-12-21), with Vibe's own names.
+ * Preview models are listed: Mistral may train on what they process, which
+ * their "(Preview)" label flags. The account's list can hold more, so a custom
+ * id still goes through.
+ */
+export const VIBE_MODELS = [
+  { id: "mistral-large-4-0", label: "Mistral Large 4" },
+  { id: "mistral-medium-latest", label: "Mistral Medium 3.5" },
+  { id: "mistral-5-0-flash", label: "Mistral 5 Flash (Preview)" },
+  { id: "mistral-5-0-nano", label: "Mistral 5 Nano (Preview)" },
+  { id: "zai-glm-5-3", label: "GLM 5.3 (Mistral Hosted)" },
+  { id: "zai-glm-5-3-flash", label: "GLM 5.3 Flash (Mistral Hosted)" },
+  { id: "deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash (Mistral Hosted)" },
+] as const;
+
 export const DSH_DIRECT_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 
 export const HARNESS_LABEL: Record<ProviderName | string, string> = {
@@ -354,6 +373,7 @@ export const HARNESS_LABEL: Record<ProviderName | string, string> = {
   grok: "Grok",
   fx: "fx",
   antigravity: "Antigravity",
+  vibe: "Mistral Vibe",
 } satisfies Record<ProviderName, string>;
 
 export function harnessSupportsModelSelection(harness: LocalHarnessProvider): boolean {
@@ -404,8 +424,10 @@ function directModels(
 }
 
 // Mirrors the any-of credential checks in the harness adapters:
-// `claude-adapter.ts` accepts `CLAUDE_CODE_OAUTH_TOKEN` OR `ANTHROPIC_API_KEY`;
-// Codex also accepts a gateway URL and key together (checked below).
+// `claude-adapter.ts` accepts `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
+// a gateway URL + auth token (`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`),
+// or a cloud route (Foundry/Bedrock/Vertex, surfaced via worker `credStatus.ready`).
+// Codex also accepts a gateway URL and key together (both checked below).
 const DIRECT_HARNESS_ACCEPTED_KEYS: Record<"claude" | "codex", string[]> = {
   claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_OAUTH"],
@@ -468,20 +490,22 @@ const SNAPSHOT_META: Record<
 const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   claude: "",
   codex: "",
-  pi: "openrouter/google/gemini-3-flash-preview",
+  pi: "openrouter/google/gemini-3.8-flash",
   opencode: "openrouter/qwen/qwen3-coder-flash",
   // The dsh regular-tier default (DEFAULT_MODEL_TIER_MAP.dsh in src/types.ts).
-  dsh: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  dsh: "openrouter/deepseek/deepseek-v4.1-flash-1214",
   // The cursor regular-tier default (DEFAULT_MODEL_TIER_MAP.cursor in src/types.ts).
-  cursor: "claude-sonnet-5-5",
+  cursor: "claude-sonnet-5-6",
   // `low` is Amp's cheapest mode; the regular tier (`medium`) runs an Opus-class model.
   amp: "low",
   // The grok regular-tier default (DEFAULT_MODEL_TIER_MAP.grok in src/types.ts).
   grok: "grok-4.3",
   // The fx regular-tier default (DEFAULT_MODEL_TIER_MAP.fx in src/types.ts).
-  fx: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  fx: "openrouter/deepseek/deepseek-v4.1-flash-1214",
   // The antigravity regular-tier default (DEFAULT_MODEL_TIER_MAP.antigravity in src/types.ts).
   antigravity: "gemini-4-carbon",
+  // Vibe's own default on 3.2.7.
+  vibe: "mistral-large-4-0",
   acp: "",
 };
 
@@ -634,6 +658,8 @@ export function modelGroupsForHarness(
   liveOpencodeGoModels?: readonly string[] | null,
   // Undefined for catalog-only callers, null while the selected Pi worker has no report.
   piModelIds?: readonly string[] | null,
+  // Worker-reported readiness for a saved Claude harness (covers Foundry/Bedrock/Vertex cloud routes).
+  claudeWorkerReady?: boolean,
 ): ModelGroup[] {
   if (harness === "acp") return [];
 
@@ -645,9 +671,12 @@ export function modelGroupsForHarness(
     const requiredKey = models[0]?.requiredKey ?? "";
     const acceptedKeys = DIRECT_HARNESS_ACCEPTED_KEYS[harness];
     const gatewayConfigured =
-      harness === "codex" &&
-      hasRuntimeCredential("CODEX_GATEWAY_BASE_URL", configs, envPresence) &&
-      hasRuntimeCredential("CODEX_GATEWAY_API_KEY", configs, envPresence);
+      (harness === "claude" &&
+        hasRuntimeCredential("ANTHROPIC_BASE_URL", configs, envPresence) &&
+        hasRuntimeCredential("ANTHROPIC_AUTH_TOKEN", configs, envPresence)) ||
+      (harness === "codex" &&
+        hasRuntimeCredential("CODEX_GATEWAY_BASE_URL", configs, envPresence) &&
+        hasRuntimeCredential("CODEX_GATEWAY_API_KEY", configs, envPresence));
     return [
       {
         provider: models[0]?.provider ?? HARNESS_LABEL[harness],
@@ -655,6 +684,7 @@ export function modelGroupsForHarness(
         requiredKey,
         enabled:
           gatewayConfigured ||
+          (harness === "claude" && claudeWorkerReady === true) ||
           acceptedKeys.some((k) => hasRuntimeCredential(k, configs, envPresence)),
       },
     ];
@@ -664,6 +694,7 @@ export function modelGroupsForHarness(
   if (harness === "amp") return ampModelGroups(configs, envPresence, liveCatalog);
   if (harness === "cursor") return cursorModelGroups(configs, envPresence, liveCatalog);
   if (harness === "grok") return grokModelGroups(configs, envPresence, liveCatalog);
+  if (harness === "vibe") return vibeModelGroups(configs, envPresence);
   if (harness === "fx") return fxModelGroups(configs, envPresence, liveCatalog);
   if (harness === "antigravity") return antigravityModelGroups(configs, envPresence, liveCatalog);
 
@@ -879,9 +910,10 @@ function dshModelGroups(
 }
 
 /**
- * xAI models bill to XAI_API_KEY; `openrouter/<id>` models run through the
- * Grok CLI as OpenAI-compatible models on OPENROUTER_API_KEY. See
- * `src/providers/grok-adapter.ts`.
+ * A Grok Build plan (GROK_BUILD_API_KEY) wins over XAI_API_KEY for the models
+ * both serve; `openrouter/<id>` models run through the Grok CLI as
+ * OpenAI-compatible models on OPENROUTER_API_KEY. See `grokRoute` in
+ * `src/utils/credentials.ts`.
  */
 function grokModelGroups(
   configs: SwarmConfig[] | undefined,
@@ -903,30 +935,72 @@ function grokModelGroups(
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const xai = runtimeSectionModels("xai", liveCatalog);
-  const models: ModelOption[] = GROK_MODELS.map((id) => {
-    const m = xai[id];
-    return {
-      id,
-      label: m ? (modelDisplayName(m.name) ?? id) : id,
-      provider: "xAI",
-      providerId: null,
-      requiredKey: "XAI_API_KEY",
-      ...(m ? catalogFacts(m) : {}),
-      reasoningLevels: m ? reasoningLevelsFor("grok", id, m) : [],
-    };
+  const hasPlan = hasRuntimeCredential("GROK_BUILD_API_KEY", configs, envPresence);
+  const hasApiKey = hasRuntimeCredential("XAI_API_KEY", configs, envPresence);
+  const group = (
+    provider: string,
+    ids: string[],
+    requiredKey: string,
+    enabled: boolean,
+  ): ModelGroup => ({
+    provider,
+    requiredKey,
+    enabled,
+    models: ids.map((id) => {
+      const m = xai[id];
+      // The xAI catalog has no Composer row.
+      const label =
+        (m && modelDisplayName(m.name)) ?? (id === "composer-2.5" ? "Composer 2.5" : id);
+      return {
+        id,
+        // A plan does not serve 4.3, the tier default (`GROK_PLAN_MODEL` in src/utils/credentials.ts).
+        label:
+          hasPlan && id === FALLBACK_MODEL.grok ? `${label} (runs as Grok 4.7 on the plan)` : label,
+        provider,
+        providerId: null,
+        requiredKey,
+        ...(m ? catalogFacts(m) : {}),
+        reasoningLevels: m ? reasoningLevelsFor("grok", id, m) : [],
+      };
+    }),
   });
   return [
-    {
-      provider: "xAI",
-      models,
-      requiredKey: "XAI_API_KEY",
-      enabled: hasRuntimeCredential("XAI_API_KEY", configs, envPresence),
-    },
+    group(
+      "Grok",
+      GROK_SHARED_MODELS,
+      hasPlan ? "GROK_BUILD_API_KEY" : "XAI_API_KEY",
+      hasPlan || hasApiKey,
+    ),
+    group("Grok subscription", GROK_PLAN_MODELS, "GROK_BUILD_API_KEY", hasPlan),
+    group("xAI API", GROK_API_MODELS, "XAI_API_KEY", hasApiKey),
     {
       provider: openrouterMeta.label,
       models: openrouter,
       requiredKey: openrouterMeta.requiredKey,
       enabled: hasRuntimeCredential(openrouterMeta.requiredKey, configs, envPresence),
+    },
+  ];
+}
+
+/** Vibe runs every model it lists on MISTRAL_API_KEY; it takes no reasoning effort from the swarm. */
+function vibeModelGroups(
+  configs: SwarmConfig[] | undefined,
+  envPresence: Record<string, boolean> | undefined,
+): ModelGroup[] {
+  const models: ModelOption[] = VIBE_MODELS.map(({ id, label }) => ({
+    id,
+    label,
+    provider: "Mistral",
+    providerId: null,
+    requiredKey: "MISTRAL_API_KEY",
+    reasoningLevels: [],
+  }));
+  return [
+    {
+      provider: "Mistral",
+      models,
+      requiredKey: "MISTRAL_API_KEY",
+      enabled: hasRuntimeCredential("MISTRAL_API_KEY", configs, envPresence),
     },
   ];
 }
@@ -1402,7 +1476,10 @@ export function pickDefaultModelForHarness(
     FALLBACK_MODEL[harness] ||
     (harness === "claude" ? (anthropicShortnameToId(liveCatalog).opus ?? "") : "");
   const enabled = groups.filter((g) => g.enabled);
-  if (enabled.some((g) => g.models.some((m) => m.id === preferred))) return preferred;
+  // On a Grok Build plan alone, the worker's own default is 4.7.
+  const defaults = harness === "grok" ? [preferred, "grok-4.7"] : [preferred];
+  const listed = defaults.find((id) => enabled.some((g) => g.models.some((m) => m.id === id)));
+  if (listed) return listed;
   const first = enabled.find((group) => group.models.length > 0)?.models;
   return (first?.find((m) => !m.status) ?? first?.[0])?.id ?? (harness === "pi" ? "" : preferred);
 }
@@ -1421,6 +1498,7 @@ export function isLocalHarness(
     value === "grok" ||
     value === "fx" ||
     value === "antigravity" ||
+    value === "vibe" ||
     value === "acp"
   );
 }

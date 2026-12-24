@@ -54,7 +54,7 @@ model" is a failure, not a pass.
 
 ```bash
 bun run e2e --strict                               # the whole contract in one process
-bun run e2e --shard 1/6 --json shard-1.json        # one CI shard (bands fixed by order)
+bun run e2e --shard 1/24 --json shard-1.json       # one CI shard (bands fixed by order)
 bun scripts/e2e/merge.ts --strict shard-*.json     # what the "E2E Contract" job runs on the shards
 bun run e2e                                        # same scenarios, report only, no gate
 bun run e2e --only <name>,<name>                   # a subset while debugging
@@ -108,7 +108,8 @@ same machine, back to back.
 ### In CI
 
 The **E2E Contract** job uploads the merged `e2e-results.json` in the `e2e-contract-results`
-artifact. Each shard's own result is in `e2e-contract-shard-<i>`.
+artifact. Each shard's own result is `e2e-shard-<i>.json` in one of the five
+`e2e-contract-shard-<runner>-attempt-<n>` artifacts.
 Download two reports and compare them locally with `bun run e2e:bench`.
 Use runs from the same environment because timing depends on runner load.
 The job uses only `contents: read` permission.
@@ -117,7 +118,7 @@ The job uses only `contents: read` permission.
 
 `.github/workflows/nightly-commit-budget.yml` checks the PostgreSQL commit budget
 (`scripts/e2e/bench-budget.json`). An external scheduler dispatches it on `main` daily. Six
-`measure` jobs run one Merge Gate band each, on SQLite and on PostgreSQL 18 with pgvector.
+`measure` jobs run one sixth of the suite each, on SQLite and on PostgreSQL 18 with pgvector.
 The `report` job compares, per scenario, the most PostgreSQL commits and write statements of
 one HTTP request with the budget. The budget guards the slow path: one commit per row costs
 one WAL flush per row on PostgreSQL and nearly nothing on SQLite. Scenario totals are no gate:
@@ -147,23 +148,26 @@ Authoring details: [scripts/e2e/README.md](../scripts/e2e/README.md#commit-budge
 
 ## CI
 
-`.github/workflows/merge-gate.yml` runs the suite as six **E2E Contract (shard i/6)** jobs,
-each on its own runner with its own API process, database, ports and mocks. Shard 1 also runs
-`check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
+`.github/workflows/merge-gate.yml` runs the suite as 20 shards on SQLite, in five **E2E Contract
+(runner r/5)** jobs, and as 28 shards on Postgres, in seven **E2E Contract on Postgres (runner
+r/7)** jobs. Each job runs four shards side by side with `scripts/e2e/run-shards.sh`, because one
+shard keeps a runner about 30% busy: runner r of 5 takes shards r, r+5, r+10 and r+15. Every shard
+has its own API process, database, ports and mocks, and its log lines start with `[<shard>/20]`.
+The **Repository Checks** job runs `check-e2e-boundary.sh` and `e2e:tsc`. A shard fails only on its own scenarios and the
 quarantine file. It does not gate coverage: alone it covers part of the surface.
 
-The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` on the six shard
-results. It unions their calls, tools, node types and state values and computes coverage
-once, so a surface covered in any shard counts. It applies `--strict` and the minimums,
-carries `flaky` and quarantined rows into its summary, and fails when a shard result is
-missing, duplicated or red. It needs no `bun install`. The Merge Gate needs both jobs.
+The **E2E Contract** job then runs `bun scripts/e2e/merge.ts --strict` once per engine: on the
+20 shard results of SQLite and on the 28 of Postgres. It unions their calls, tools, node types and
+state values and computes coverage once, so a surface covered in any shard counts. It applies
+`--strict` and the minimums, carries `flaky` and quarantined rows into its summary, and fails when
+a shard result is missing, duplicated or red. It needs no `bun install`. The Merge Gate needs it.
 
-To reproduce a red merge locally, download the six `e2e-contract-shard-<i>` artifacts and
+To reproduce a red merge locally, download the five `e2e-contract-shard-<runner>-attempt-<n>` artifacts and
 run the same `merge.ts` command on them. The nightly workflow runs unsharded, plus real
 harness legs.
 
-On a PR, each shard also runs with `--coverage` and uploads `e2e-coverage-shard-<i>` (one lcov
-per API process). The **E2E Contract** job then runs `diff-coverage.ts --base HEAD^1` (HEAD is
+On a PR, each shard also runs with `--coverage` and its runner uploads
+`e2e-coverage-shard-<runner>-attempt-<n>` (one lcov per API process). The **E2E Contract** job then runs `diff-coverage.ts --base HEAD^1` (HEAD is
 the PR merge commit) and builds one sticky comment, `<!-- e2e-coverage -->`: covered over
 changed API lines, per file, with the uncovered line ranges. The **E2E Coverage Comment** job
 posts it. It is the only job with `pull-requests: write`, and it checks out no PR code. It

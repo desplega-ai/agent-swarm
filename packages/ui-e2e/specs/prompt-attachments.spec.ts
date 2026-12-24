@@ -12,7 +12,7 @@ test("prompt attachment links open viewers and keep downloads separate", async (
     task: "Review these attached files",
     source: "ui",
     requestedByUserId: seed!.user.id,
-    status: "draft",
+    draft: true,
   });
   const base = {
     taskId: task.id,
@@ -43,8 +43,25 @@ test("prompt attachment links open viewers and keep downloads separate", async (
     },
     { ...base, id: "url", kind: "url", name: "Reference", url: "https://example.com/reference" },
     { ...base, id: "page", kind: "page", name: "Published report", pageId: "e2e-page" },
-    { ...base, id: "shared", kind: "shared-fs", name: "Local archive", path: "archive.bin" },
-    { ...base, id: "text", kind: "shared-fs", name: "notes.txt", path: "notes.txt" },
+    // Only a `local-fs` shared-fs file has bytes behind the raw route.
+    {
+      ...base,
+      id: "shared",
+      kind: "shared-fs",
+      providerId: "local-fs",
+      name: "Local archive",
+      path: "archive.bin",
+    },
+    {
+      ...base,
+      id: "text",
+      kind: "shared-fs",
+      providerId: "local-fs",
+      name: "notes.txt",
+      path: "notes.txt",
+    },
+    // A worker-volume path: no bytes behind the raw route, so no download.
+    { ...base, id: "worker", kind: "shared-fs", name: "Worker log", path: "logs/worker.log" },
     { ...base, id: "unscoped", kind: "agent-fs", name: "Unscoped file", path: "report" },
     {
       ...base,
@@ -167,6 +184,9 @@ test("prompt attachment links open viewers and keep downloads separate", async (
     expect((await downloadPromise).suggestedFilename()).toBe(name);
   }
   expect(rawRequests).toEqual(expect.arrayContaining(["scorecard", "shared", "unscoped"]));
+  await expect(prompt.getByText("shared-fs:logs/worker.log")).toBeVisible();
+  await expect(prompt.getByRole("button", { name: /Worker log/ })).toHaveCount(0);
+  expect(rawRequests).not.toContain("worker");
 
   await prompt.getByRole("button", { name: "Expand notes.txt preview" }).click();
   await expect(page.getByRole("dialog").getByText("Attachment content")).toBeVisible();

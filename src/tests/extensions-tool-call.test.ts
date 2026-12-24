@@ -24,7 +24,7 @@ import {
   swarmToolOutputSchema,
   toolOk,
 } from "../tools/utils";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-tool-call.sqlite";
 
@@ -55,9 +55,13 @@ async function removeDbFiles(): Promise<void> {
   }
 }
 
-async function enableFixture(name: string, config?: Record<string, unknown>) {
+/** `legacy`: an installation from before migration 463, which acts through its `ext:` agent. */
+async function enableFixture(name: string, config?: Record<string, unknown>, legacy = false) {
   const bundle: ExtensionInstallBody = { ...(await loadBundleFixture(name)), config };
   const installed = await installExtension(bundle);
+  if (legacy) {
+    await markLegacyInstallation(installed.extension.id);
+  }
   return await enableExtension(installed.extension.id);
 }
 
@@ -187,10 +191,8 @@ describe("extension tool-call hooks", () => {
     );
     expect(postRun).toMatchObject({ action: "continue" });
     expect(postRun?.durationMs).toBeNumber();
-    const state = await getKv(
-      `task:agent:${extension.agentId}`,
-      "ext:no-exclamation-marks:last-post",
-    );
+    // A principal-mode extension keeps ctx.state in its own namespace.
+    const state = await getKv(`extension:${extension.id}`, "ext:no-exclamation-marks:last-post");
     expect(state).not.toBeNull();
     const postPayload = state?.value as {
       tool: string;
@@ -208,7 +210,7 @@ describe("extension tool-call hooks", () => {
   });
 
   test("script SDK and extension origins bypass both hooks", async () => {
-    const extension = await enableFixture("no-exclamation-marks");
+    const extension = await enableFixture("no-exclamation-marks", undefined, true);
     const server = new McpServer({ name: "tool-hook-origin", version: "1.0.0" });
     createToolRegistrar(server)(
       "store-progress",
@@ -236,7 +238,8 @@ describe("extension tool-call hooks", () => {
   });
 
   test("the bridge grants the extension origin only with the per-process token", async () => {
-    const extension = await enableFixture("no-exclamation-marks");
+    // Legacy installations only: a principal-mode one has no agent and no shared token.
+    const extension = await enableFixture("no-exclamation-marks", undefined, true);
     const agentId = extension.agentId!;
     // A caller-controlled agent header alone must not claim the extension origin.
     expect(resolveBridgeCallOrigin(agentId, undefined)).toBe("script-sdk");

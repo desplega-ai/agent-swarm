@@ -25,6 +25,7 @@ import { getStorage } from "../../storage";
 import { emitTaskStarted } from "../../task-lifecycle-events";
 import { publishWorkerNudge } from "../../worker-nudges";
 import { getAgentHeader, isAgentEligibleForTask } from "../agents";
+import { linkTaskOutput } from "../links";
 import { dropSessionDescendants } from "../session-summaries";
 import {
   classifyTaskHumanFree,
@@ -486,6 +487,7 @@ export async function completeTask(
       );
     }
     if (completed) {
+      await linkTaskOutput(id, completed.output);
       await dependencies.reconcileTaskPullRequestAttachments(id, completed.agentId, [
         completed.output,
         completed.vcsProvider === "github" ? completed.vcsUrl : null,
@@ -687,6 +689,7 @@ export async function overwriteTerminalTaskResultText(
   const row = await getStorage().transaction(async () => {
     const updated = await repo.overwriteTerminalResultText(id, output, failureReason);
     if (updated && patch.output !== undefined) {
+      await linkTaskOutput(id, updated.output);
       await dependencies.reconcileTaskPullRequestAttachments(id, updated.agentId, [
         updated.output,
         updated.vcsProvider === "github" ? updated.vcsUrl : null,

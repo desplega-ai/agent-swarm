@@ -107,6 +107,11 @@ const RESERVED_KEYS = new Set([
   // Linear host (E2E emulator): the API base receives the OAuth client secret and tokens.
   "LINEAR_URL",
   "LINEAR_API_URL",
+  // `@cursor/sdk` hosts (Cursor and Grok Build): they receive the sign-in, the minted key
+  // and every session's API key.
+  "CURSOR_API_BASE_URL",
+  "CURSOR_BACKEND_URL",
+  "CURSOR_WEBSITE_URL",
   // Picks which App installation workers get tokens for; a config writer must not choose it.
   "GITHUB_APP_INSTALLATION_ID",
   // Owners whose repos get a token for their own installation; same reason.
@@ -120,6 +125,8 @@ const RESERVED_KEYS = new Set([
   "DATABASE_URL",
   "DATABASE_QUERY_URL",
   "DATABASE_PASSWORD",
+  // Selects the user of workflow script nodes. Deployment env only.
+  "WORKFLOW_SCRIPT_DROP_PRIVILEGES",
   // Locates the encryption key file before any config row is read (D2).
   "SWARM_DATA_DIR",
 ]);
@@ -245,6 +252,8 @@ const HUMAN_ONLY_CONFIG_KEYS = new Set([
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
   RBAC_DEFAULT_ROLE_KEY,
+  // Names the origin of the code that an admin installs from the marketplace.
+  "EXTENSION_REGISTRY_URL",
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
@@ -702,6 +711,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       value,
       "Invalid AGENT_FS_PUBLIC_URL (must be an http(s) URL with no query string or fragment, e.g. https://agent-fs.example.com. Leave blank to use AGENT_FS_API_URL)",
     ),
+  EXTENSION_REGISTRY_URL: (value) =>
+    validateHttpBaseUrl(
+      value,
+      "Invalid EXTENSION_REGISTRY_URL (must be an http(s) URL with no query string or fragment. Leave blank to turn the registry off)",
+    ),
   // Where people-facing file links point. Blank keeps the automatic choice.
   ...enumValidator("AGENT_FS_LINK_TARGET", ["dashboard", "live", ""]),
   // Dashboard origin(s), comma-separated; the first is the link base.
@@ -842,6 +856,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "SEED_SKILLS_ENABLED",
     "SEED_WORKFLOWS_ENABLED",
     "SEED_SCHEDULES_ENABLED",
+    "BUILTIN_EXTENSIONS_INSTALL",
     "RBAC_AUDIT_DISABLED",
     "EXTENSION_ALLOW_INLINE_INSTALL",
     "BUDGET_ADMISSION_DISABLED",
@@ -941,6 +956,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("WORKTREE_REAPER_MODE", ["off", "dry-run", "on"]),
   ...boundedIntegerValidators(["WORKTREE_TTL_HOURS"], 1, 2160),
   ...boundedIntegerValidators(["WORKTREE_SWEEP_INTERVAL_MINUTES"], 5, 1440),
+  ...boundedIntegerValidators(["VCS_LINK_POLL_MINUTES"], 0, 1440),
   ...boundedIntegerValidators(
     ["CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS"],
     CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS_BOUNDS.min,
@@ -954,6 +970,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       "SCRIPT_RUNS_RETENTION_DAYS",
       "WORKFLOW_RUNS_RETENTION_DAYS",
       "SESSION_TOKENS_RETENTION_DAYS",
+      "OBJECT_EVENTS_RETENTION_DAYS",
       // A kept-version count, not days. The floor of 1 is what guarantees the
       // sweep never deletes the newest version of any (agentId, field).
       "CONTEXT_VERSIONS_KEEP_LATEST",

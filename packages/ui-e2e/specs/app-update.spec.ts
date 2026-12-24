@@ -134,7 +134,14 @@ test("a page change during a send stays client-side and every file uploads", asy
   expect(["draft", "cancelled"]).not.toContain(stored.status);
   expect(await sameDocument(page)).toBe(true);
 
-  // The send settled: the next page change loads the new build.
+  // The send settled: the next page change loads the new build. Leaving the
+  // sessions view expands the icon rail again, a beat after the URL changed
+  // (seconds on a starved runner). Click only once the expanded nav is there:
+  // a click that resolved the rail's link keeps that handle, and the link is
+  // hidden as soon as the nav grows, so the click waits out the test timeout.
+  await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible({
+    timeout: 30_000,
+  });
   await page.getByRole("link", { name: "Workflows" }).first().click();
   await expect(page).toHaveURL(/\/workflows$/);
   await expect.poll(() => sameDocument(page)).toBe(false);
@@ -188,7 +195,7 @@ async function manifestReads(
   await page.route("**/version.json*", async (route) => {
     const n = reads++;
     const buildId = answers[n] ?? null;
-    const response = buildId ? null : await route.fetch();
+    const response = buildId ? null : await route.fetch({ maxRetries: 2 });
     await hold[n];
     await (response
       ? route.fulfill({ response })

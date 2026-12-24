@@ -15,7 +15,7 @@ import {
   loadEnabledExtensions,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-lifecycle.sqlite";
 
@@ -60,7 +60,19 @@ describe("extension lifecycle", () => {
   });
 
   test("enable creates an offline extension agent and disable unregisters", async () => {
+    // A new install runs as itself: enabling it creates no agent.
+    const principal = await install(await loadBundleFixture("priority-a"));
+    expect(principal.identityMode).toBe("principal");
+    expect(await enableExtension(principal.id)).toMatchObject({ enabled: true, agentId: null });
+    expect(
+      (await getAllAgents({ includeExtensions: true })).some((agent) =>
+        agent.name.startsWith("ext:"),
+      ),
+    ).toBe(false);
+    await disableExtension(principal.id);
+
     const extension = await install(await loadBundleFixture("minimal"));
+    await markLegacyInstallation(extension.id);
     const enabled = await enableExtension(extension.id);
     expect(enabled).toMatchObject({ enabled: true, status: "enabled" });
     expect(listRegistered().map((loaded) => loaded.record.id)).toEqual([extension.id]);
@@ -182,7 +194,9 @@ export default extension;
       enabled: true,
       consecutiveFailures: 0,
     });
-    expect(await getKv(`task:agent:${enabled.agentId}`, "ext:post-logger:created")).toMatchObject({
+    // A principal-mode extension keeps ctx.state in its own namespace, with no agent.
+    expect(enabled.agentId).toBeNull();
+    expect(await getKv(`extension:${extension.id}`, "ext:post-logger:created")).toMatchObject({
       value: 1,
     });
   });
@@ -216,6 +230,7 @@ export default extension;
     const secondBundle = await loadBundleFixture("post-logger");
     secondBundle.manifest = { ...secondBundle.manifest, name: "other-logger" };
     const second = await install(secondBundle);
+    await markLegacyInstallation(first.id);
     const creator = await enableExtension(first.id);
     await enableExtension(second.id);
     await createTaskExtended("extension-created task", {

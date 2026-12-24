@@ -247,6 +247,26 @@ function keepUnderPrefix(prefix: readonly unknown[]) {
 /** Presigned media URLs live one hour. */
 const MEDIA_URL_EXPIRES_IN_SECONDS = 3600;
 
+/** Mints the media source of one file. An error that is not "no presigned URLs here" throws. */
+export async function mintMediaSource(
+  client: AgentFsClient,
+  target: DrivePath,
+): Promise<MediaSource> {
+  const mintedAt = Date.now();
+  const outcome = await client
+    .getSignedUrl(target.orgId, target.driveId, target.path, {
+      disposition: "inline",
+      expiresIn: MEDIA_URL_EXPIRES_IN_SECONDS,
+    })
+    .then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+  const source = mediaSourceFrom(outcome, mintedAt);
+  if (source.kind === "error") throw source.error;
+  return source;
+}
+
 export interface AgentFsMediaUrl {
   /** Null while the URL loads, after an error, and when `tooLarge`. */
   url: string | null;
@@ -281,21 +301,7 @@ export function useAgentFsMediaUrl(target: DrivePath, kind: MediaKind): AgentFsM
 
   const signed = useQuery({
     queryKey: [...mediaKey, revision, "signed-url"] as const,
-    queryFn: async (): Promise<MediaSource> => {
-      const mintedAt = Date.now();
-      const outcome = await (access.client as AgentFsClient)
-        .getSignedUrl(target.orgId, target.driveId, target.path, {
-          disposition: "inline",
-          expiresIn: MEDIA_URL_EXPIRES_IN_SECONDS,
-        })
-        .then(
-          (result) => ({ result }),
-          (error: unknown) => ({ error }),
-        );
-      const source = mediaSourceFrom(outcome, mintedAt);
-      if (source.kind === "error") throw source.error;
-      return source;
-    },
+    queryFn: () => mintMediaSource(access.client as AgentFsClient, target),
     enabled,
     retry: agentFsRetry,
     // A presigned URL goes stale when it enters the expiry margin, so the next

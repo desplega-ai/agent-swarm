@@ -358,7 +358,10 @@ export async function approvalsForRun(
   return asRecords(response.json, "approvalRequests");
 }
 
-/** Wait for the run's pending approval request and return it. */
+/**
+ * Wait for the run's pending approval request and return it. The request row exists shortly
+ * before its step parks, and an answer in that gap gets a 409, so wait for the step too.
+ */
 export async function waitForApproval(
   ctx: ScenarioContext,
   runId: string,
@@ -367,13 +370,21 @@ export async function waitForApproval(
   let found: Record<string, unknown> | undefined;
   const reached = await pollUntil(
     async () => {
-      found = (await approvalsForRun(ctx, runId, "pending"))[0];
+      const pending = await approvalsForRun(ctx, runId, "pending");
+      if (pending.length === 0) return false;
+      const { steps } = await getRunDetail(ctx, runId);
+      found = pending.find((request) =>
+        steps.some((step) => step.id === request.workflowRunStepId && step.status === "waiting"),
+      );
       return found !== undefined;
     },
     timeoutMs,
     250,
   );
-  expect(reached && found, `run ${runId} never raised a pending approval request`);
+  expect(
+    reached && found,
+    `run ${runId} never raised a pending approval request: ${reached ? "" : describeRun(await getRunDetail(ctx, runId))}`,
+  );
   return found;
 }
 

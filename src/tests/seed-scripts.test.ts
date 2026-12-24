@@ -2,12 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cp, mkdir, readdir, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { closeDb, getDbClient, initDb } from "../be/db";
+import { closeDb, computeContentHash, getDbClient, initDb } from "../be/db";
 import { getScript, listScripts, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import { extractArgsJsonSchema } from "../be/scripts/extract-schema";
 import { typecheckScript } from "../be/scripts/typecheck";
 import { runSeeder } from "../be/seed";
 import { SEED_SCRIPTS, scriptsSeeder } from "../be/seed-scripts";
+import argsSchemas from "../be/seed-scripts/args-schemas.generated.json";
 import dreamingApply from "../be/seed-scripts/catalog/dreaming-apply";
 import dreamingHeartbeat from "../be/seed-scripts/catalog/dreaming-heartbeat";
 import dreamingMemtaxCreate from "../be/seed-scripts/catalog/dreaming-memtax-create";
@@ -16,6 +18,7 @@ import ghPrSnapshot from "../be/seed-scripts/catalog/gh-pr-snapshot";
 import swarmUpdateCheck from "../be/seed-scripts/catalog/swarm-update-check";
 import taskFailureAudit from "../be/seed-scripts/catalog/task-failure-audit";
 import waitForTask from "../be/seed-scripts/catalog/wait-for-task";
+import { ciCheckedScript } from "../be/seed-scripts/ci-checked";
 import { extractScriptSignature } from "../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
 
@@ -77,6 +80,22 @@ describe("seed-scripts catalog", () => {
       if (!tc.ok) failures.push(`${s.name}: typecheck — ${tc.diagnostics.join(" | ")}`);
     }
     expect(failures).toEqual([]);
+  }, 60_000);
+
+  // The seeder trusts these at boot. A stale file: `bun run build:seed-script-schemas`.
+  test("the generated args schemas match a fresh extraction of every catalog script", async () => {
+    const fresh: Record<string, unknown> = {};
+    for (const s of SEED_SCRIPTS) {
+      fresh[s.name] = {
+        contentHash: computeContentHash(s.source),
+        argsJsonSchema: await extractArgsJsonSchema(s.source),
+      };
+    }
+    expect(argsSchemas as Record<string, unknown>).toEqual(fresh);
+    // An edited script does not count as checked.
+    const [script] = SEED_SCRIPTS;
+    expect(ciCheckedScript(script!.name, script!.source)).not.toBeNull();
+    expect(ciCheckedScript(script!.name, `${script!.source}\n`)).toBeNull();
   }, 60_000);
 
   test("task-failure-audit uses one bounded projection and sanitizes untrusted reason samples", async () => {
@@ -185,7 +204,7 @@ describe("seed-scripts catalog", () => {
       expect(row?.isScratch).toBe(false);
       expect(row?.typeChecked).toBe(true);
     }
-  }, 30_000); // typechecks every seed script with tsc; slow under --parallel load
+  }, 30_000);
 
   test("re-seeding is idempotent — pristine, unchanged scripts are skipped", async () => {
     const result = await runSeeder(scriptsSeeder, { quiet: true });
@@ -673,42 +692,68 @@ describe("dreaming-heartbeat pin harvest targets", () => {
     return { columns, rows: objs.map((o) => columns.map((c) => o[c])) };
   };
 
-  async function runApply(opts: { victimKey: string; planHits: string[] }) {
+  async function runApply(opts: {
+    victimKey: string;
+    planHits: string[];
+    victimAgentId?: string | null;
+  }) {
     const live =
       "# HB\n\n## Tracked Items\n\n📌 **Pin A**: a long pinned note about pin a\n- **Item B**: open\n";
     const next = "# HB\n\n## Tracked Items\n\n- **Item B**: open\n";
     let hb = live;
     const mem = new Map<string, Record<string, unknown>>();
-    const addRow = (id: string, name: string, content: string, key = `swarm/manual/${id}`) =>
+    const addRow = (
+      id: string,
+      name: string,
+      content: string,
+      key = `swarm/manual/${id}`,
+      agentId: string | null = null,
+    ) =>
       mem.set(id, {
         id,
         key,
         name,
-        scope: "swarm",
+        scope: agentId ? "agent" : "swarm",
         source: "manual",
-        agentId: null,
+        agentId,
         totalChunks: 1,
         content,
         expiresAt: null,
         createdAt: new Date().toISOString(),
       });
-    addRow("victim-1", "someone-else", "Curated text someone else owns.", opts.victimKey);
+    addRow(
+      "victim-1",
+      "someone-else",
+      "Curated text someone else owns.",
+      opts.victimKey,
+      opts.victimAgentId ?? null,
+    );
     const edits: Record<string, unknown>[] = [];
     const stores: Record<string, unknown>[] = [];
     const ctx = {
       swarm: {
         async db_query({ sql, params = [] }: { sql: string; params?: unknown[] }) {
           if (sql.includes('SELECT "heartbeatMd" FROM agents')) return table([{ heartbeatMd: hb }]);
-          if (sql.includes("FROM agent_memory WHERE id = $1 OR")) {
-            const hit = [...mem.values()].find((r) => r.id === params[0] || r.name === params[1]);
+          if (sql.includes("FROM agent_memory WHERE (id = $1 OR")) {
+            const hit = [...mem.values()].find(
+              (r) =>
+                !String(r.agentId ?? "").startsWith("extension:") &&
+                (r.id === params[0] || r.name === params[1]),
+            );
             return table(hit ? [hit] : []);
           }
-          if (sql.includes("FROM agent_memory WHERE id = $1 LIMIT 1")) {
+          if (sql.includes("FROM agent_memory WHERE id = $1") && sql.includes("LIMIT 1")) {
             const hit = mem.get(String(params[0]));
-            return table(hit ? [hit] : []);
+            return table(hit && !String(hit.agentId ?? "").startsWith("extension:") ? [hit] : []);
           }
           if (sql.includes("SELECT 1 FROM agent_memory WHERE name = $1")) {
-            return table([...mem.values()].some((r) => r.name === params[0]) ? [{ x: 1 }] : []);
+            return table(
+              [...mem.values()].some(
+                (r) => !String(r.agentId ?? "").startsWith("extension:") && r.name === params[0],
+              )
+                ? [{ x: 1 }]
+                : [],
+            );
           }
           return table([]);
         },

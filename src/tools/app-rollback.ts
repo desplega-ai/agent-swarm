@@ -12,11 +12,18 @@ import {
   AppRollbackAppNotFoundError,
   AppRollbackDefinitionError,
   AppRollbackVersionNotFoundError,
-  rollbackApp,
 } from "@/apps/version";
-import { getAgentById } from "@/be/db";
-import { can } from "@/rbac";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { rollbackAppFor } from "@/be/resources/apps";
+import { ResourceManagedError } from "@/be/resources/errors";
+import { appManager } from "@/tools/app-write-response";
+import {
+  createToolRegistrar,
+  managedRefusal,
+  managedToolErr,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 export const registerAppRollbackTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -49,24 +56,15 @@ export const registerAppRollbackTool = (server: McpServer) => {
     },
     async ({ appId, version, migration, forceElementBreak }, requestInfo) => {
       if (!requestInfo.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      const agent = await getAgentById(requestInfo.agentId);
-      const decision = can({
-        principal: { kind: "agent", agentId: requestInfo.agentId, isLead: agent?.isLead ?? false },
-        verb: "app.manage",
-        resource: { kind: "app", appId },
-        source: "mcp",
-      });
-      if (!decision.allow) return toolErr(decision.reason);
+      const manager = await appManager(requestInfo.agentId, appId);
+      if ("refused" in manager) return manager.refused;
 
       try {
-        const rolledBack = await rollbackApp({
-          appId,
-          version,
-          migration,
-          forceElementBreak,
-          changedByAgentId: requestInfo.agentId,
-          writerAgentId: requestInfo.agentId,
-        });
+        const rolledBack = await rollbackAppFor(
+          manager.principal,
+          { appId, version, migration, forceElementBreak },
+          { source: "mcp", writer: { agentId: requestInfo.agentId } },
+        );
         const url = `/apps/${rolledBack.app.id}`;
         return toolOk(`App "${rolledBack.app.name}" rolled back to v${version}.`, {
           details: JSON.stringify(
@@ -103,6 +101,7 @@ export const registerAppRollbackTool = (server: McpServer) => {
         if (error instanceof AppSnapshotFailure) {
           return toolErr("Failed to snapshot app; rollback was not applied.");
         }
+        if (error instanceof ResourceManagedError) return managedToolErr(managedRefusal(error));
         return toolErr("Failed to roll back app; rollback was not applied.", {
           details: unexpectedMigrationDetails(error),
         });

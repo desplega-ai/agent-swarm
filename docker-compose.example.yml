@@ -54,6 +54,13 @@
 # bedrock -> pi (AWS Bedrock (alpha)).
 # Alpha: session summaries, memory rating, spend tracking and model tiers may be missing on Bedrock.
 
+# Each agent signs in to the API in one of three ways:
+#   1. The shared key: `API_KEY=${API_KEY}`, as below.
+#   2. Its own worker token: replace `${API_KEY}` in that agent's `API_KEY` line
+#      with a token from `agent-swarm worker-token create`.
+#   3. WORKER_TOKEN_EXCHANGE=true: the container gets its own token at each start.
+# Guide: https://docs.agent-swarm.dev/docs/ui/configuration#move-workers-to-their-own-token
+
 # Each agent keeps its identity on its own personal volume. Explicit IDs remain
 # supported for existing installs; removing an override reuses the persisted ID.
 x-agent-entrypoint: &agent-entrypoint
@@ -126,7 +133,7 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
 
   agent-fs:
-    image: ghcr.io/desplega-ai/agent-fs:0.18.55
+    image: ghcr.io/desplega-ai/agent-fs:0.18.57
     platform: linux/amd64
     pull_policy: always
     depends_on:
@@ -330,6 +337,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${LEAD_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
 
       # Important: Lead agent role
       - AGENT_ROLE=lead
@@ -391,6 +399,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${WORKER_1_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/coder
@@ -450,6 +459,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${WORKER_2_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/coder
@@ -509,6 +519,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${RESEARCHER_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/researcher
@@ -568,6 +579,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${REVIEWER_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/reviewer
@@ -627,6 +639,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${TESTER_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/tester
@@ -686,6 +699,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${FORWARD_DEPLOYED_ENGINEER_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/forward-deployed-engineer
@@ -745,6 +759,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${CONTENT_WRITER_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/content-writer
@@ -808,6 +823,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${CONTENT_REVIEWER_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/content-reviewer
@@ -867,6 +883,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${CONTENT_STRATEGIST_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/content-strategist
@@ -926,6 +943,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${UX_PRINCIPLES_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/ux-principles
@@ -985,6 +1003,7 @@ services:
       - AWS_PROFILE=${AWS_PROFILE:-}
       - API_KEY=${API_KEY}
       - "AGENT_ID=${DISCOVERABILITY_AGENT_ID:-}"
+      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
       # Template for initial profile (fetched on first boot)
       - TEMPLATE_ID=official/discoverability-optimizer

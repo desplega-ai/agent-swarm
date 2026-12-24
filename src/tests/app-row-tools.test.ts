@@ -10,6 +10,7 @@ import {
 import * as rowStore from "../apps/row-store";
 import { type AppRecord, createApp } from "../apps/store";
 import { closeDb, createAgent, initDb } from "../be/db";
+import { applyQuery, selectQueryRows } from "../http/apps";
 import { handleCore } from "../http/core";
 import { handleMcpBridge } from "../http/mcp-bridge";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -301,3 +302,60 @@ test.skipIf(SKIP_SANDBOX_SPAWN_TESTS)(
   },
   CHILD_PROCESS_TEST_BUDGET_MS,
 );
+
+test("a named query reads only its indexed bucket and returns what a full scan would", async () => {
+  const model = {
+    columns: {
+      install: { kind: "string" as const, index: true },
+      kind: { kind: "enum" as const, enum: ["outcome", "rare"] },
+      label: { kind: "string" as const },
+      value: { kind: "number" as const },
+    },
+  };
+  const app = await createApp({
+    name: "Query push-down",
+    definition: { ...definition, models: { breakdown: model } },
+  });
+  await rowStore.createAppRows(
+    app.id,
+    "breakdown",
+    model,
+    Array.from({ length: 12 }, (_, i) => ({
+      install: `i${i % 3}`,
+      kind: i === 7 ? "rare" : "outcome",
+      label: i % 2 ? "Tasks" : "Users",
+      value: i,
+    })),
+  );
+  const query = {
+    model: "breakdown",
+    filter: { kind: "outcome", install: { $param: "install" }, label: "Tasks" },
+    sort: { column: "value", dir: "desc" as const },
+  };
+  const expected = applyQuery(await rowStore.listAppRows(app.id, "breakdown"), query, model, {
+    install: "i1",
+  });
+  expect(expected.map((row) => row.value)).toEqual([1]);
+
+  const spy = spyOn(rowStore, "listAppRows");
+  try {
+    expect(await selectQueryRows(app.id, query, model, { install: "i1" })).toEqual(expected);
+    expect(await spy.mock.results[0]!.value).toHaveLength(4);
+
+    // An enum bucket is listed last but still wins when it is the smallest one.
+    const rare = { ...query, filter: { ...query.filter, kind: "rare" } };
+    expect(await selectQueryRows(app.id, rare, model, { install: "i1" })).toHaveLength(1);
+    expect(await spy.mock.results[1]!.value).toHaveLength(1);
+
+    spy.mockClear();
+    await expect(selectQueryRows(app.id, query, model, {}, "byInstall")).rejects.toThrow(
+      "missing query parameter(s): install",
+    );
+    await expect(
+      selectQueryRows(app.id, query, model, { install: "i1", nope: "x" }, "byInstall"),
+    ).rejects.toThrow("invalid query parameters");
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});

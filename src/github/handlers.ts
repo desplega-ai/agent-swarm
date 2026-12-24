@@ -1,4 +1,5 @@
 import { failTask, findTaskByVcs, getAllAgents, getSwarmConfigs, incrKv, upsertKv } from "../be/db";
+import { findActivePrReviewRun } from "../be/db/workflow-runs";
 import { renderIdentity, resolveIdentity } from "../be/identity";
 import { isUnmappedIdentityDismissed } from "../be/unmapped-identities";
 import { findUserByExternalId } from "../be/users";
@@ -384,6 +385,20 @@ export async function handlePullRequest(
     if (existingTask) {
       console.log(
         `[GitHub] Skipping review task for PR #${pr.number} — active task ${existingTask.id} already exists`,
+      );
+      return { created: false };
+    }
+
+    // The review pipeline claims a new head seconds before its review task exists, so look
+    // for its run, not its task. A refused claim or a new head has no run and creates the task.
+    const reviewRunId = await findActivePrReviewRun(
+      repository.full_name,
+      pr.number,
+      pr.head?.sha ?? "",
+    );
+    if (reviewRunId) {
+      console.log(
+        `[GitHub] Skipping review task for PR #${pr.number} — workflow run ${reviewRunId} already reviews head ${pr.head.sha.slice(0, 7)}`,
       );
       return { created: false };
     }

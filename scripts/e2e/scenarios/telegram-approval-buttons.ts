@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
@@ -61,11 +62,16 @@ export const telegramApprovalButtons: Scenario = {
         calls.push({ method, body });
         if (method === "getMe") return Response.json({ ok: true, result: bot });
         if (method === "getWebhookInfo") return Response.json({ ok: true, result: { url: "" } });
-        if (method === "sendMessage" || method === "editMessageText") {
+        // The relay posts answers with sendRichMessage, Bot API 10.1.
+        if (
+          method === "sendMessage" ||
+          method === "sendRichMessage" ||
+          method === "editMessageText"
+        ) {
           return Response.json({
             ok: true,
             result: {
-              message_id: method === "sendMessage" ? ++nextMessageId : body.message_id,
+              message_id: method === "editMessageText" ? body.message_id : ++nextMessageId,
               date: Math.floor(Date.now() / 1000),
               chat: { id: body.chat_id, type: "group" },
               from: bot,
@@ -300,10 +306,12 @@ export const telegramApprovalButtons: Scenario = {
         contextKey?: string;
         requestedByUserId?: string;
         agentId?: string;
+        creatorId?: string;
       }) => {
         const askerId = options.agentId ?? leadId;
         const task = await ctx.api("POST", "/api/tasks", {
-          agentId: askerId,
+          // Only a lead may bind a task to a chat thread, so a worker's ask is created by one.
+          agentId: options.creatorId ?? askerId,
           body: {
             task: `Telegram ask ${ctx.nonce}`,
             agentId: askerId,
@@ -333,7 +341,7 @@ export const telegramApprovalButtons: Scenario = {
       /** Ask from a Telegram task, then read the posted card's Approve callback and message id. */
       const askOnTelegram = async (
         askTitle: string,
-        options: { requestedByUserId?: string; agentId?: string },
+        options: { requestedByUserId?: string; agentId?: string; creatorId?: string },
       ) => {
         const ask = await askTask({ contextKey: telegramContextKey, ...options });
         const asked = expectToolOk(await ask(askTitle), "request-human-input from a Telegram task");
@@ -465,6 +473,72 @@ export const telegramApprovalButtons: Scenario = {
           15_000,
         ),
         "the agent's card is edited to the outcome",
+      );
+      // The answer wakes the asking agent with a hitl-follow-up task on the same chat thread,
+      // and the agent's reply to it reaches the chat, as Slack posts it in its thread. A worker
+      // asks here, so the only tasks it can claim are its ask and that follow-up.
+      const askerResponse = await ctx.api("POST", "/api/agents", {
+        body: { name: `platform-tg-appr-asker-${ctx.nonce}`, role: "worker", status: "online" },
+      });
+      expectStatus(askerResponse, [201], "register the asking worker");
+      const askerId = asString(asRecord(askerResponse.json).id, "asking worker id");
+      const replyTitle = `Agent asks, then replies ${ctx.nonce}`;
+      const replyCard = await askOnTelegram(replyTitle, {
+        requestedByUserId: requesterUserId,
+        agentId: askerId,
+        creatorId: leadId,
+      });
+      await press(requesterTelegramId, replyCard, replyTitle);
+      const sourceTaskId = ctx.db.get<{ sourceTaskId: string }>(
+        sql`SELECT "sourceTaskId" FROM approval_requests WHERE id = ${replyCard.askId}`,
+      )?.sourceTaskId;
+      let followUpId: string | undefined;
+      expect(
+        await pollUntil(() => {
+          followUpId = ctx.db.get<{ id: string }>(
+            sql`SELECT id FROM agent_tasks
+                WHERE "taskType" = 'hitl-follow-up' AND "parentTaskId" = ${sourceTaskId}`,
+          )?.id;
+          return followUpId !== undefined;
+        }, 15_000),
+        "the answered request creates a hitl-follow-up task",
+      );
+      const followUpReply = `Got your answer: yes ${ctx.nonce}`;
+      const status = async (taskId: string | undefined) =>
+        asRecord((await ctx.api("GET", `/api/tasks/${taskId}`)).json).status;
+      const finish = async (taskId: string | undefined, output: string) =>
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${taskId}/finish`, {
+            agentId: askerId,
+            body: { status: "completed", output },
+          }),
+          [200],
+          `finish ${taskId}`,
+        );
+      // The worker claims its ask first, ends it, then claims the follow-up.
+      expect(
+        await pollUntil(async () => {
+          await ctx.api("GET", "/api/poll", { agentId: askerId });
+          if ((await status(sourceTaskId)) === "in_progress") {
+            await finish(sourceTaskId, `Asked ${ctx.nonce}`);
+          }
+          return (await status(followUpId)) === "in_progress";
+        }, 30_000),
+        "the asking worker claims its hitl-follow-up task",
+      );
+      await finish(followUpId, followUpReply);
+      expect(
+        await pollUntil(
+          () =>
+            calls.some(
+              (c) =>
+                c.method === "sendRichMessage" &&
+                String(c.body.chat_id) === chatId &&
+                JSON.stringify(c.body).includes(followUpReply),
+            ),
+          30_000,
+        ),
+        `the hitl-follow-up reply reaches the chat: ${JSON.stringify(calls.slice(-4)).slice(0, 1500)}`,
       );
 
       // No known requester: no click answers it, and the dashboard still does.

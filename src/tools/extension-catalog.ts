@@ -30,7 +30,7 @@ function catalogItems(data: unknown): CatalogItem[] {
   return extensions.flatMap((entry) => {
     const parsed = catalogItemSchema.safeParse(entry);
     if (!parsed.success) return [];
-    const { readme: _readme, ...item } = parsed.data;
+    const { readme: _readme, listing: _listing, setup: _setup, ...item } = parsed.data;
     return [item];
   });
 }

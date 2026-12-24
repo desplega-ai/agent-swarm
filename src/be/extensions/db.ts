@@ -1,19 +1,28 @@
+import { bundleContentHash, canonicalFiles, computeContentHash } from "@desplega/extensions/hashes";
 import type { ExtensionRow } from "@desplega/storage";
-import type {
-  Extension,
-  ExtensionManifest,
-  ExtensionRun,
-  ExtensionStatus,
-  ExtensionVersion,
+import {
+  type Extension,
+  type ExtensionManifest,
+  type ExtensionRun,
+  type ExtensionSource,
+  ExtensionSourceSchema,
+  type ExtensionStatus,
+  type ExtensionVersion,
 } from "../../types";
-import { computeContentHash } from "../db";
 import { getStorage } from "../storage";
+import { isReservedBuiltinName } from "./install-policy";
 
 const repo = () => getStorage().repos.extensions;
 
 export type InstallExtensionArgs = {
   manifest: ExtensionManifest;
   files: Record<string, string>;
+  /**
+   * Trusted installation provenance. HTTP sets `catalog`, `registry` or `inline` from the source
+   * it read the content from. Only trusted boot installation may pass `builtin`. Defaults to
+   * `inline` for direct callers that pass a bundle object.
+   */
+  source?: Exclude<ExtensionSource, "legacy">;
   priority?: number;
   config?: Record<string, unknown>;
   agentId?: string | null;
@@ -25,6 +34,9 @@ export type InstallExtensionArgs = {
 };
 
 export class ExtensionOwnershipError extends Error {}
+
+/** Raised when a built-in or a registry install and one of another source collide on a name. */
+export class ExtensionSourceConflictError extends Error {}
 
 export type InstallExtensionResult = {
   extension: Extension;
@@ -39,20 +51,18 @@ function rowToExtension(row: ExtensionRow): Extension {
     lastError: row.lastError ?? null,
     agentId: row.agentId ?? null,
     createdByAgentId: row.createdByAgentId ?? null,
+    source: ExtensionSourceSchema.parse(row.source),
+    setupScript: row.setupScript ? JSON.parse(row.setupScript) : null,
   } as Extension;
-}
-
-function canonicalFiles(files: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
-}
-
-function bundleContentHash(manifest: ExtensionManifest, files: Record<string, string>): string {
-  return computeContentHash(JSON.stringify({ manifest, files: canonicalFiles(files) }));
 }
 
 export async function installExtension(
   args: InstallExtensionArgs,
 ): Promise<InstallExtensionResult> {
+  const incomingSource: Exclude<ExtensionSource, "legacy"> = args.source ?? "inline";
+  if (!["builtin", "catalog", "inline", "registry"].includes(incomingSource)) {
+    throw new Error(`Invalid extension source: ${String(incomingSource)}`);
+  }
   const files = canonicalFiles(args.files);
   const manifestJson = JSON.stringify(args.manifest);
   const filesJson = JSON.stringify(files);
@@ -80,6 +90,27 @@ export async function installExtension(
     if (existing && args.ownerOnly && existing.createdByAgentId !== args.ownerOnly) {
       throw new ExtensionOwnershipError("Forbidden: extension belongs to another owner");
     }
+    if (existing?.source === "builtin" && incomingSource !== "builtin") {
+      throw new ExtensionSourceConflictError(
+        `Extension "${args.manifest.name}" is a built-in extension and cannot be overwritten by a ${incomingSource} install`,
+      );
+    }
+    if (!existing && incomingSource !== "builtin" && isReservedBuiltinName(args.manifest.name)) {
+      throw new ExtensionSourceConflictError(
+        `Extension name "${args.manifest.name}" is reserved for a built-in extension`,
+      );
+    }
+    if (existing && incomingSource === "builtin" && existing.source !== "builtin") {
+      throw new ExtensionSourceConflictError(
+        `Cannot install built-in extension "${args.manifest.name}": an existing ${existing.source} extension already uses that name`,
+      );
+    }
+    // The row keeps its source, so content of the registry never mixes with other content.
+    if (existing && (existing.source === "registry") !== (incomingSource === "registry")) {
+      throw new ExtensionSourceConflictError(
+        `Extension "${args.manifest.name}" is installed from another source (${existing.source}). Uninstall it before a ${incomingSource} install of the same name`,
+      );
+    }
     if (
       existing?.enabled &&
       args.ownerOnly &&
@@ -104,6 +135,7 @@ export async function installExtension(
         priority: args.priority ?? 100,
         configJson: JSON.stringify(args.config ?? {}),
         createdByAgentId: args.agentId ?? null,
+        source: incomingSource,
         actor,
         now,
       });
@@ -120,6 +152,7 @@ export async function installExtension(
         changedByAgentId: args.agentId ?? null,
         changedAt: now,
         changeReason: args.changeReason ?? "Initial installation",
+        identityMode: row.identityMode,
         actor,
       });
 
@@ -127,18 +160,48 @@ export async function installExtension(
     }
 
     if (existing.contentHash === contentHash) {
-      const row = await extensions.updateMetadata(existing.id, {
+      // The row holds the content of the newest version, or of the active one after a
+      // rollback. Activate the newest version only when it holds this content: else this
+      // content is already active, and the newest version (other code) must not take its place.
+      const newest = args.activate
+        ? await extensions.getVersion(existing.id, existing.version)
+        : null;
+      const next = {
         priority: args.priority ?? existing.priority,
         configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
-        activeVersion: args.activate ? existing.version : existing.activeVersion,
-        actor,
-        now,
-      });
+        activeVersion:
+          newest?.contentHash === contentHash ? existing.version : existing.activeVersion,
+      };
+      if (
+        next.priority === existing.priority &&
+        next.configJson === existing.configJson &&
+        next.activeVersion === existing.activeVersion
+      ) {
+        return { extension: existing, isNew: false, contentDeduped: true };
+      }
+      const row = await extensions.updateMetadata(existing.id, { ...next, actor, now });
       if (!row) throw new Error("Failed to update extension metadata");
       return { extension: rowToExtension(row), isNew: false, contentDeduped: true };
     }
 
     const newVersion = existing.version + 1;
+    // Store the snapshot before the row names it active: the repository reads its
+    // identityMode to move a legacy installation to principal mode.
+    await extensions.insertVersion({
+      id: crypto.randomUUID(),
+      extensionId: existing.id,
+      version: newVersion,
+      manifestJson,
+      filesJson,
+      contentHash,
+      changedByAgentId: args.agentId ?? null,
+      changedAt: now,
+      changeReason: args.changeReason ?? null,
+      // A version stored now runs as the extension: activating it moves a legacy installation
+      // to principal mode.
+      identityMode: "principal",
+      actor,
+    });
     const row = await extensions.updateContent(existing.id, {
       description: args.manifest.description,
       runtime: args.manifest.runtime,
@@ -155,18 +218,6 @@ export async function installExtension(
 
     await extensions.deleteFiles(existing.id);
     await insertFiles(existing.id);
-    await extensions.insertVersion({
-      id: crypto.randomUUID(),
-      extensionId: existing.id,
-      version: newVersion,
-      manifestJson,
-      filesJson,
-      contentHash,
-      changedByAgentId: args.agentId ?? null,
-      changedAt: now,
-      changeReason: args.changeReason ?? null,
-      actor,
-    });
 
     return { extension: rowToExtension(row), isNew: false, contentDeduped: false };
   });
@@ -253,24 +304,39 @@ export async function updateExtensionMeta(
     ownerOnly?: string;
   },
 ): Promise<Extension | null> {
-  const update = {
-    priority: args.priority,
-    configJson: args.config === undefined ? undefined : JSON.stringify(args.config),
-    description: args.description,
-  };
-  const hasChange = Object.values(update).some((value) => value !== undefined);
-  if (!hasChange && !args.ownerOnly) return getExtensionById(id);
+  return await getStorage().transaction(async () => {
+    const existing = await getExtensionById(id);
+    if (
+      existing &&
+      args.ownerOnly &&
+      (existing.enabled || existing.createdByAgentId !== args.ownerOnly)
+    ) {
+      throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
+    }
+    if (existing?.source === "builtin") {
+      throw new ExtensionSourceConflictError(
+        `Built-in extension "${existing.name}" is managed by the swarm and cannot be modified`,
+      );
+    }
+    const update = {
+      priority: args.priority,
+      configJson: args.config === undefined ? undefined : JSON.stringify(args.config),
+      description: args.description,
+    };
+    const hasChange = Object.values(update).some((value) => value !== undefined);
+    if (!hasChange && !args.ownerOnly) return existing;
 
-  const row = await repo().updateColumns(
-    id,
-    update,
-    { actor: args.updatedBy ?? null, now: new Date().toISOString() },
-    args.ownerOnly,
-  );
-  if (!row && args.ownerOnly) {
-    throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
-  }
-  return row ? rowToExtension(row) : null;
+    const row = await repo().updateColumns(
+      id,
+      update,
+      { actor: args.updatedBy ?? null, now: new Date().toISOString() },
+      args.ownerOnly,
+    );
+    if (!row && args.ownerOnly) {
+      throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
+    }
+    return row ? rowToExtension(row) : null;
+  });
 }
 
 export async function setExtensionState(
@@ -302,13 +368,16 @@ export async function setExtensionState(
   return row ? rowToExtension(row) : null;
 }
 
+/** Null when the extension is gone or `activeVersion` is no longer active: nothing counts then. */
 export async function recordExtensionFailure(
   id: string,
+  activeVersion: number,
   lastError: string,
   maxConsecutiveFailures: number,
 ): Promise<Extension | null> {
   const row = await repo().recordFailure(
     id,
+    activeVersion,
     lastError,
     maxConsecutiveFailures,
     new Date().toISOString(),
@@ -317,6 +386,15 @@ export async function recordExtensionFailure(
 }
 
 export async function deleteExtension(id: string, ownerOnly?: string): Promise<boolean> {
+  const existing = await getExtensionById(id);
+  if (existing && ownerOnly && (existing.enabled || existing.createdByAgentId !== ownerOnly)) {
+    throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");
+  }
+  if (existing?.source === "builtin") {
+    throw new ExtensionSourceConflictError(
+      `Built-in extension "${existing.name}" cannot be uninstalled`,
+    );
+  }
   const changes = await repo().delete(id, ownerOnly);
   if (changes === 0 && ownerOnly) {
     throw new ExtensionOwnershipError("Forbidden: extension must be your own disabled draft");

@@ -4,6 +4,6 @@
  */
 
 export { buildSeeders, runAllSeeders, SEEDERS } from "./registry";
-export { runSeeder, runSeeders } from "./runner";
+export { isPristineSeed, runSeeder, runSeeders } from "./runner";
 export { getSeedState, recordSeedState } from "./state-db";
 export type { SeedAction, Seeder, SeederResult, SeederRunOptions, SeedItem } from "./types";

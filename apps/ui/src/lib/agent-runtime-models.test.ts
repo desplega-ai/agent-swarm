@@ -3,8 +3,10 @@ import type { SwarmConfig } from "../api/types";
 import {
   effortAfterChange,
   effortLevelsFor,
+  harnessSupportsModelSelection,
   type LiveModelsCatalog,
   modelGroupsForHarness,
+  pickDefaultModelForHarness,
 } from "./agent-runtime-models";
 import { loadModelsSnapshot } from "./models-snapshot";
 
@@ -36,6 +38,26 @@ describe("Pi worker model picker", () => {
   });
 });
 
+describe("Grok picker credentials", () => {
+  test.each([
+    [{ XAI_API_KEY: true }, "grok-4.3", ["Grok", "xAI API"]],
+    [{ GROK_BUILD_API_KEY: true }, "grok-4.7", ["Grok", "Grok subscription"]],
+    [
+      { GROK_BUILD_API_KEY: true, XAI_API_KEY: true },
+      "grok-4.3",
+      ["Grok", "Grok subscription", "xAI API"],
+    ],
+    [{}, "grok-4.3", []],
+  ] as const)("presence %j defaults to %s", (presence, model, enabled) => {
+    const groups = modelGroupsForHarness("grok", [], presence);
+    expect(pickDefaultModelForHarness("grok", groups)).toBe(model);
+    expect(groups.filter((g) => g.enabled).map((g) => g.provider)).toEqual([...enabled]);
+    // A plan serves no 4.3, so the picker names the model that runs instead.
+    const label = groups.flatMap((g) => g.models).find((m) => m.id === "grok-4.3")?.label;
+    expect(label?.includes("runs as Grok 4.7")).toBe("GROK_BUILD_API_KEY" in presence);
+  });
+});
+
 describe("Codex picker credentials", () => {
   test.each([
     [{ CODEX_GATEWAY_BASE_URL: true, CODEX_GATEWAY_API_KEY: true }, true],
@@ -55,6 +77,70 @@ describe("Codex picker credentials", () => {
       const configs = [{ key, value: "********" }] as SwarmConfig[];
       expect(modelGroupsForHarness("codex", configs, {})[0].enabled).toBe(true);
     }
+  });
+});
+
+describe("Mistral Vibe picker", () => {
+  test("lists Vibe's models, Preview ones labelled, enabled by a Mistral key", () => {
+    expect(harnessSupportsModelSelection("vibe")).toBe(true);
+    const [group] = modelGroupsForHarness("vibe", [], { MISTRAL_API_KEY: true });
+    expect(group.enabled).toBe(true);
+    expect(group.models[0]).toMatchObject({
+      id: "mistral-large-4-0",
+      label: "Mistral Large 4",
+      requiredKey: "MISTRAL_API_KEY",
+      reasoningLevels: [],
+    });
+    expect(group.models.find((m) => m.id === "mistral-5-0-flash")?.label).toBe(
+      "Mistral 5 Flash (Preview)",
+    );
+    expect(modelGroupsForHarness("vibe", [], {})[0].enabled).toBe(false);
+  });
+});
+
+describe("Claude picker credentials", () => {
+  test.each([
+    [{ ANTHROPIC_BASE_URL: true, ANTHROPIC_AUTH_TOKEN: true }, true],
+    [{ ANTHROPIC_BASE_URL: true }, false],
+    [{ ANTHROPIC_AUTH_TOKEN: true }, false],
+    [{ ANTHROPIC_API_KEY: true }, true],
+    [{ CLAUDE_CODE_OAUTH_TOKEN: true }, true],
+    [{}, false],
+  ] as const)("presence %j enables models: %s", (presence, expected) => {
+    const [group] = modelGroupsForHarness("claude", [], presence);
+    expect(group.enabled).toBe(expected);
+    expect(group.models.length).toBeGreaterThan(0);
+  });
+
+  test("stored gateway and direct keys enable models, single gateway key does not", () => {
+    const both = [
+      { key: "ANTHROPIC_BASE_URL", value: "https://gateway.example" },
+      { key: "ANTHROPIC_AUTH_TOKEN", value: "********" },
+    ] as SwarmConfig[];
+    expect(modelGroupsForHarness("claude", both, {})[0].enabled).toBe(true);
+    expect(modelGroupsForHarness("claude", [both[0]], {})[0].enabled).toBe(false);
+    expect(modelGroupsForHarness("claude", [both[1]], {})[0].enabled).toBe(false);
+    // Split across env presence and swarm config also unlocks.
+    expect(
+      modelGroupsForHarness("claude", [both[0]], { ANTHROPIC_AUTH_TOKEN: true })[0].enabled,
+    ).toBe(true);
+    for (const key of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+      const configs = [{ key, value: "********" }] as SwarmConfig[];
+      expect(modelGroupsForHarness("claude", configs, {})[0].enabled).toBe(true);
+    }
+  });
+
+  test("worker readiness unlocks Claude cloud routes (Foundry/Bedrock/Vertex) without direct keys", () => {
+    expect(modelGroupsForHarness("claude", [], {}, null, null, null, null, true)[0].enabled).toBe(
+      true,
+    );
+    expect(modelGroupsForHarness("claude", [], {}, null, null, null, null, false)[0].enabled).toBe(
+      false,
+    );
+    // Never unlocks codex.
+    expect(modelGroupsForHarness("codex", [], {}, null, null, null, null, true)[0].enabled).toBe(
+      false,
+    );
   });
 });
 

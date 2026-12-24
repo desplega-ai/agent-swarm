@@ -412,7 +412,6 @@ export function SessionThreadComponent({ props }: { props: SessionThreadProps })
       ) : rootTaskId ? (
         <SessionConversation
           rootTaskId={rootTaskId}
-          timeline="turns"
           scrollClassName="px-3 py-4"
           steerTarget="any"
           steerSource="app-page"

@@ -10,6 +10,8 @@ export type PullRequestState = {
   title: string;
   /** When the PR merged or closed, ISO 8601; empty while open. */
   closedAt: string;
+  /** When the PR opened, ISO 8601; empty when GitHub does not say. */
+  openedAt: string;
 };
 
 /**
@@ -46,6 +48,7 @@ export async function fetchPullRequestState(
     head?: { sha?: string };
     base?: { ref?: string };
     title?: string;
+    created_at?: string;
     merged_at?: string | null;
     closed_at?: string | null;
   }>(`/repos/${repo}/pulls/${number}`, `${repo}#${number}`);
@@ -57,6 +60,7 @@ export async function fetchPullRequestState(
     baseRef: pr.base?.ref ?? "",
     title: pr.title ?? "",
     closedAt: pr.merged_at ?? pr.closed_at ?? "",
+    openedAt: pr.created_at ?? "",
   };
 }
 

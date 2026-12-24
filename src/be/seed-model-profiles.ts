@@ -38,6 +38,11 @@ import {
 import { tierConfigKey } from "./model-tier-keys";
 import { getStorage } from "./storage";
 
+const RETIRED_FLASH = [
+  "openrouter/deepseek/deepseek-v4.1-flash",
+  "openrouter/deepseek/deepseek-v4.1-flash-1017",
+];
+
 /**
  * Every model a `<harness>-<tier>` seed shipped before the current tier map,
  * from the git history of `DEFAULT_MODEL_TIER_MAP` since the seed landed. When
@@ -49,8 +54,8 @@ export const RETIRED_TIER_SEEDS: Partial<
 > = {
   "claude-managed": {
     smol: ["claude-haiku-4-5"],
-    regular: ["claude-sonnet-5"],
-    smart: ["claude-opus-4-8"],
+    regular: ["claude-sonnet-5", "claude-sonnet-5-5"],
+    smart: ["claude-opus-4-8", "claude-opus-5-5"],
     ultra: ["claude-fable-5", "claude-fable-5-1"],
   },
   codex: {
@@ -63,13 +68,20 @@ export const RETIRED_TIER_SEEDS: Partial<
     (["pi", "opencode", "dsh", "fx"] as const).map((harness) => [
       harness,
       {
-        smol: ["openrouter/deepseek/deepseek-v4.1-flash"],
-        regular: ["openrouter/deepseek/deepseek-v4.1-flash"],
+        smol: RETIRED_FLASH,
+        regular: RETIRED_FLASH,
         smart: ["openrouter/deepseek/deepseek-v4-pro-0813"],
+        ultra: ["openrouter/anthropic/claude-opus-5.5"],
       },
     ]),
   ),
-  cursor: { smol: ["gpt-5.4-mini"] },
+  cursor: {
+    smol: ["gpt-5.4-mini"],
+    regular: ["claude-sonnet-5-5"],
+    smart: ["claude-opus-5-5"],
+    ultra: ["claude-fable-5-1"],
+  },
+  grok: { smol: ["grok-build-0.1"] },
 };
 
 function seedDescription(harness: ProviderName, tier: ModelTier): string {

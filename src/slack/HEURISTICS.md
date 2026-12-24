@@ -105,7 +105,7 @@ When the additive buffer flushes normally (not via `!now`), the created task use
 | `SLACK_THREAD_FOLLOWUP_REQUIRE_MENTION` | `false` | Requires @mention for thread follow-up routing; non-mention thread messages are silently dropped |
 | `SLACK_THREAD_WAKE_ON_ANY_MESSAGE` | `false` | Thread messages that @mention another user (and not the bot) still count as follow-ups, instead of being skipped |
 | `SLACK_THREAD_STEERING` | `lead` | `off` preserves follow-up tasks; `lead` steers the latest in-progress lead task; `all` targets the latest active task |
-| `SLACK_THREAD_STEERING_MODE` | `queue` | `queue` appends context; `steer` requests immediate steering and degrades to queue when unsupported |
+| `SLACK_THREAD_STEERING_MODE` | `steer` | `steer` requests immediate steering and degrades to queue when unsupported; `queue` appends context |
 
 Both are read from environment variables. `ADDITIVE_SLACK` is on when unset, empty or unrecognized; only `false` or `0` (case-insensitive) turn it off. `ADDITIVE_SLACK_BUFFER_MS` is parsed as a number with fallback to 10000.
 

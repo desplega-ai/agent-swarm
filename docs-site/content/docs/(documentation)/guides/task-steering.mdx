@@ -128,12 +128,13 @@ Inspect the audit trail with `GET /api/tasks/{id}/steering-messages`. Worker del
 
 ### Slack
 
-Slack thread steering defaults to the lead with queued delivery. Set
+Slack thread steering defaults to the lead with `steer` delivery: a reply reaches
+the running task mid-turn, and queues when the harness cannot interrupt. Set
 `SLACK_THREAD_STEERING=off` to disable it, or choose another mode:
 
 ```bash
 SLACK_THREAD_STEERING=lead       # or all
-SLACK_THREAD_STEERING_MODE=queue # or steer
+SLACK_THREAD_STEERING_MODE=steer # or queue
 ```
 
 `lead` targets the latest in-progress lead task in the thread. `all` targets the latest active task regardless of role. When the flag is unset, existing thread follow-up routing is unchanged. See [Slack Integration](/docs/integrations/slack#live-steering-instead-of-follow-up-tasks).

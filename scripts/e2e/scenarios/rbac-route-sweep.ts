@@ -43,6 +43,7 @@ const skippedOperations = new Set([
   "POST /api/fs/keys",
   "POST /api/fs/members/invite",
   "POST /api/github/installation-token",
+  "POST /api/grok-build/auth",
   "POST /api/heartbeat/checklist",
   "POST /api/heartbeat/sweep",
   "POST /api/integrations/chat/telegram/register-webhook",

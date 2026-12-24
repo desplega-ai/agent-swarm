@@ -436,6 +436,19 @@ describe("auto-reload debouncer", () => {
     delete process.env[testKey];
   });
 
+  test("an explicit reload replaces the pending debounced one", async () => {
+    const testKey = `__TEST_EXPLICIT_${Date.now()}`;
+    await upsertSwarmConfig({ scope: "global", key: testKey, value: "saved" });
+    scheduleIntegrationsReload(20);
+
+    await reloadGlobalConfigsAndIntegrations();
+
+    expect(process.env[testKey]).toBe("saved");
+    expect(_autoReloadStatsForTests()).toEqual({ invocations: 0, pending: false });
+
+    delete process.env[testKey];
+  });
+
   test("auto-reload reflects an updated value (override semantics)", async () => {
     const testKey = `__TEST_OVERRIDE_LIVE_${Date.now()}`;
     process.env[testKey] = "shipped-by-deploy";

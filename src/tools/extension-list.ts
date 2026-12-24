@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { createToolRegistrar, toolOk } from "@/tools/utils";
+import { getAppUrl } from "@/utils/constants";
 import {
   coerceExtensionSummary,
   extensionToolOutputSchema,
@@ -8,9 +9,12 @@ import {
 } from "./extension-common";
 
 export const EXTENSION_LIST_DESCRIPTION =
-  "List installed extensions and their activation state. To write a new one, fetch GET /api/extensions/type-defs for the hook contract and install it with extension-install.";
+  "List installed extensions: what each one does, its activation state and the link to its settings. To write a new one, fetch GET /api/extensions/type-defs for the hook contract and install it with extension-install.";
 
-type ExtensionListItem = ReturnType<typeof coerceExtensionSummary>;
+type ExtensionListItem = ReturnType<typeof coerceExtensionSummary> & {
+  description?: string;
+  link?: string;
+};
 
 function extensionListItems(data: unknown): ExtensionListItem[] {
   if (
@@ -20,16 +24,23 @@ function extensionListItems(data: unknown): ExtensionListItem[] {
   ) {
     return [];
   }
-  return (data as { extensions: unknown[] }).extensions.map(coerceExtensionSummary);
+  return (data as { extensions: unknown[] }).extensions.map((entry) => {
+    const { id, description } = entry as { id?: unknown; description?: unknown };
+    return {
+      ...coerceExtensionSummary(entry),
+      description: typeof description === "string" ? description : undefined,
+      link: typeof id === "string" ? `${getAppUrl()}/settings/extensions/${id}` : undefined,
+    };
+  });
 }
 
 function renderExtensionsTable(extensions: ExtensionListItem[]): string {
   const header =
-    "| Name | Owner agent | Version | Active | Enabled | Status | Priority | Failures |";
-  const divider = "| --- | --- | ---: | ---: | --- | --- | ---: | ---: |";
+    "| Name | Does | Owner agent | Version | Active | Enabled | Status | Priority | Failures | Settings |";
+  const divider = "| --- | --- | --- | ---: | ---: | --- | --- | ---: | ---: | --- |";
   const rows = extensions.map(
     (extension) =>
-      `| ${extension.name ?? "?"} | ${extension.createdByAgentId ?? "operator/user"} | ${extension.version ?? "?"} | ${extension.activeVersion ?? "?"} | ${extension.enabled ?? false} | ${extension.status ?? "unknown"} | ${extension.priority ?? "?"} | ${extension.consecutiveFailures ?? 0} |`,
+      `| ${extension.name ?? "?"} | ${extension.description?.replace(/[\s|]+/g, " ") ?? ""} | ${extension.createdByAgentId ?? "operator/user"} | ${extension.version ?? "?"} | ${extension.activeVersion ?? "?"} | ${extension.enabled ?? false} | ${extension.status ?? "unknown"} | ${extension.priority ?? "?"} | ${extension.consecutiveFailures ?? 0} | ${extension.link ?? ""} |`,
   );
   return [header, divider, ...rows].join("\n");
 }

@@ -65,3 +65,40 @@ describe("OpenRouter spend caps", () => {
     expect(parseSpendCapMessage("Fable 5.1 requires usage credits")).toBeNull();
   });
 });
+
+/**
+ * vibe-acp turns Mistral's HTTP errors into its own ACP messages and drops the
+ * body. These strings are from mistral-vibe 3.2.7's source
+ * (`vibe/acp/exceptions.py`: `UsageLimitError` for a 402, `RateLimitError` for
+ * a 429), wrapped the way `ACPAdapter` reports a failed prompt. Not captured
+ * from a live 402 or 429.
+ */
+describe("Mistral Vibe limits through vibe-acp", () => {
+  test("a 402 (out of Vibe allowance) is a spend cap held until the reset day", () => {
+    const text = "ACP prompt failed: You're out of Vibe allowance. It resets on December 1, 2026.";
+    expect(classifyRateLimitOutcome({}, text, NOW)).toEqual({
+      kind: "key",
+      rateLimitedUntil: "2026-12-01T00:00:00.000Z",
+      spendCap: { limitUsd: null, spendUsd: null, resetsAt: "2026-12-01T00:00:00.000Z" },
+    });
+  });
+
+  test("a 402 without a reset day holds the key for the full spend-cap horizon", () => {
+    const outcome = classifyRateLimitOutcome(
+      {},
+      "ACP prompt failed: You're out of Vibe allowance.",
+      NOW,
+    );
+    expect(outcome.kind === "key" && outcome.rateLimitedUntil).toBe(
+      new Date(NOW + MAX_SPEND_CAP_HOLD_MS).toISOString(),
+    );
+  });
+
+  test("a 429 is a 5-minute rate limit, not a spend cap", () => {
+    const text = "ACP prompt failed: Rate limit exceeded for mistral (model: mistral-large-4-0).";
+    expect(classifyRateLimitOutcome({}, text, NOW)).toEqual({
+      kind: "key",
+      rateLimitedUntil: new Date(NOW + 5 * 60 * 1000).toISOString(),
+    });
+  });
+});

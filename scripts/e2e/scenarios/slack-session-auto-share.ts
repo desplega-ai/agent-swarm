@@ -155,11 +155,8 @@ export const slackSessionAutoShare: Scenario = {
     expect(shareRows(ctx, outsideRoot).length === 0, "An ownerless session got share rows");
 
     // A post while the Lead works steers its task and creates none: still shared.
-    // The base SUT turns thread steering off, so this leg restarts with it on, and
-    // with a short thread buffer for the plain (non-mention) replies below.
-    await ctx.restartSut({
-      env: { SLACK_THREAD_STEERING: "lead", ADDITIVE_SLACK_BUFFER_MS: "1500" },
-    });
+    // The base SUT turns thread steering off, so this leg restarts with it on.
+    await ctx.restartSut({ env: { SLACK_THREAD_STEERING: "lead" } });
     try {
       const steerer = await teammate(ctx, "steerer");
       const buffered = await teammate(ctx, "buffered");
@@ -220,6 +217,14 @@ export const slackSessionAutoShare: Scenario = {
         20_000,
       );
       expect(bufferSteered, `The buffered replies did not steer the running task ${liveId}`);
+      // SLACK_THREAD_STEERING_MODE is unset here: mention and buffered replies both interrupt.
+      const modes = ctx.db.query<{ mode: string }>(
+        sql`SELECT mode FROM task_steering_messages WHERE task_id = ${liveId}`,
+      );
+      expect(
+        modes.every((row) => row.mode === "steer"),
+        `Slack replies should ask to interrupt by default, rows ${JSON.stringify(modes)}`,
+      );
       const bufferShared = await pollUntil(
         () => shareRows(ctx, liveRoot).some((row) => row.userId === buffered.userId),
         15_000,
@@ -232,6 +237,20 @@ export const slackSessionAutoShare: Scenario = {
         `A buffered steer should share the teammate and never the partner, rows ${JSON.stringify(rows)}`,
       );
       await finish(ctx, leadId, liveId, { status: "completed", output: "Done: long job" });
+      // The steers nobody delivered are now tasks in the lead's queue. Cancel them: a later
+      // scenario that reuses this lead would be served these first.
+      const promoted = ctx.db.query<{ id: string }>(
+        sql`SELECT promoted_task_id AS id FROM task_steering_messages
+             WHERE task_id = ${liveId} AND promoted_task_id IS NOT NULL`,
+      );
+      expect(promoted.length === 3, `Expected 3 promoted steers, got ${promoted.length}`);
+      for (const { id } of promoted) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: { reason: "e2e cleanup" } }),
+          [200],
+          `cancel promoted steer ${id}`,
+        );
+      }
     } finally {
       await ctx.restartSut();
     }

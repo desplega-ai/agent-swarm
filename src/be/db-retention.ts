@@ -5,6 +5,7 @@ import { recordDbRetentionStatement, recordDbRetentionSweep, startSpan, withSpan
 import { TERMINAL_SCRIPT_RUN_STATUSES } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { deleteUnlinkedObjectEvents } from "./db/object-events";
 import { deleteWorkflowRunRetentionBatch } from "./db/workflow-run-retention";
 import { WORKFLOW_RUN_TREE_MAX_DEPTH } from "./db/workflow-runs";
 import { DbTransactionDeadlineError } from "./db-client";
@@ -127,6 +128,14 @@ export const DB_RETENTION_TABLES = [
     envKey: "SESSION_TOKENS_RETENTION_DAYS",
     newInstallDefault: 7,
     metricsKey: "sessionTokens",
+  },
+  {
+    table: "object_events",
+    policy: "age",
+    timeColumn: "createdAt",
+    envKey: "OBJECT_EVENTS_RETENTION_DAYS",
+    newInstallDefault: 90,
+    metricsKey: "objectEvents",
   },
 ] as const satisfies ReadonlyArray<
   {
@@ -587,6 +596,20 @@ export function runDbRetentionTick(options: DbRetentionTickOptions = {}): Promis
       const sweepAllTables = async (rawTickSpan: SwarmSpan): Promise<void> => {
         const tickSpan = bestEffortSpan(rawTickSpan);
         const tickDeadline = tickStartedAt + budget;
+        // Also without any retention key: most PRs of a busy organization are not the swarm's.
+        if (!dryRun) {
+          try {
+            const rows = await deleteUnlinkedObjectEvents(
+              cutoffBase,
+              tickDeadline,
+              abortController.signal,
+            );
+            if (rows > 0)
+              console.log(`[db-retention] object_events: deleted ${rows} unlinked row(s)`);
+          } catch (err) {
+            console.error("[db-retention] unlinked object_events failed:", normalizeError(err));
+          }
+        }
         const enabled = DB_RETENTION_TABLES.filter((table) => retentionValue(table) !== null);
         if (enabled.length === 0) {
           lastSweepOrder = [];

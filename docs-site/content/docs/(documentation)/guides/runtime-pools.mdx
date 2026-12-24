@@ -187,7 +187,8 @@ Upgrade remote controllers before enabling workspaces.
 
 **Retention.** The swarm never deletes a workspace. Terminating a runtime,
 disabling the setting, deleting the pool, changing its placement or image, and
-recovery all keep the volume. A placement change gives the agent fresh, empty
+recovery all keep the volume. An image change does not replace a running runtime that
+has a workspace: [restart it](#changing-the-image) to use the new image. A placement change gives the agent fresh, empty
 volumes on the new controller; the old ones stay where they were. Remove a
 workspace yourself once no runtime uses it:
 
@@ -202,6 +203,49 @@ kubectl -n <namespace> delete pvc swarm-ws-<agentId>-<slot>
 On boot, the worker fetches and resets clean default-branch checkouts it finds in
 the workspace instead of cloning again. A clone interrupted mid-way is moved aside
 to `<repo>.incomplete-<timestamp>` and cloned again.
+
+## Workload identity
+
+A pool can name the workload identity its runtimes run as, so pools on one controller
+can hold different cloud roles. It is unset by default: runtimes use the controller's
+default.
+
+```bash
+curl -s -X PATCH "$API/api/runtime-pools/$POOL" \
+  -H "Authorization: Bearer $AGENT_SWARM_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"identity":"research-agents"}'
+```
+
+| Kind | Support |
+|---|---|
+| `k8s` | Yes. The supervisor sets the pod's `spec.serviceAccountName` to it, in place of the controller's `K8S_SERVICE_ACCOUNT`. The account must exist in the controller's namespace, and the name must be a valid ServiceAccount name (a DNS subdomain). |
+| `docker`, `e2b`, `boxd`, `static` | No |
+
+The field sets the ServiceAccount and nothing else. Cloud roles come from bindings you
+configure in the cluster and your cloud account, such as EKS Pod Identity, GKE Workload
+Identity or Azure Workload Identity. Setting the field does not create or imply them.
+
+The API answers `400` for an identity on an unsupported kind, or for a name Kubernetes
+would reject; the pool keeps its previous identity. Send `null` to go back to the
+controller's default. The supervisor reads
+the pool again just before it asks the provider for a runtime, and skips the runtime if the
+image, identity, kind or placement changed. It reads the pool once more when the provider answers:
+if one of them changed while the request was in flight, it revokes the new runtime's
+credential, recovers any task its worker already claimed as it would for a runtime that died,
+and asks the provider to delete it; the next sweep starts its replacement. The pod created
+with the previous ServiceAccount exists until Kubernetes removes it, so a worker that
+registered and claimed a task before the provider answered can run that task under the
+previous ServiceAccount until its credential is revoked.
+An edit saved after that read leaves runtimes already started as they are, like every
+runtime that was running before the edit. A changed `image` is the exception: see
+[Changing the image](#changing-the-image). A sweep already under way
+can still start runtimes with the previous `env`.
+
+Only operators and users with `runtime_pool.write` can set the field. Placing an agent in
+a pool is a separate permission, `runtime_pool.bind`, which leads also hold. A lead can
+create an agent in an existing pool (`POST /api/runtime-pools/{id}/agents`) or move an
+agent to one (`PUT /api/agents/{id}/runtime-pool`), and that agent's runtimes then run
+under the pool's identity.
 
 ## Push and poll delivery
 
@@ -233,6 +277,41 @@ Changes to pool delivery apply at the worker's next registration.
 | Agent `maxTasks` | Logical capacity across that agent's runtimes. Keep it at least as large as `slotsPerRuntime`. |
 | Pool `maxRuntimes` | Physical limit across all agents in the pool. Provisioning runtimes count. `null` removes this pool limit. |
 | Pool `minRuntimes` | Warm floor for each bound agent, within the agent and pool limits. |
+
+### Changing the image
+
+Save a new `image` on the pool to move it. What happens next depends on the pool:
+
+- **Always-on pools** (`lifecycle: "idle"` with `minRuntimes` above 0, or with `idleMinutes: null`)
+  replace their runtimes. For each agent, the supervisor starts a runtime from the new image
+  first. After it registers, the old runtime stops taking work, finishes its running tasks, and
+  stops. An agent with several runtimes gives up one old runtime at a time.
+  A pool with `maxRuntimes` also stops them one at a time, while none of its runtimes is starting.
+- **Other pools** use the new image from the next start. Their running runtimes end as usual.
+
+During the change the pool can run one runtime above `maxRuntimes`. Leave room for it on the host
+or in the cluster. In a pool at its limit, an old runtime with a long task keeps that place until
+the task ends, so the other agents of the pool wait for their replacement and keep their old runtime.
+
+If the new image does not start or register, or an E2B template build fails, the old runtime keeps
+taking work and the pool's `lastError` shows the reason. The supervisor tries again after 30, 90 and
+180 seconds, and after 5 failures it waits 10 minutes between tries. Save a working image, or the
+previous one, to end the change. The next try can still wait for that delay.
+
+An agent never runs more tasks than its `maxTasks`. With `maxTasks: 1`, queued work waits for the
+running task even when the replacement is ready.
+
+Two kinds of runtimes stay on their old image until you restart them:
+
+- Runtimes of a pool with a [persistent workspace](#persistent-workspaces). The replacement would
+  run next to the old runtime and get a different, empty volume.
+- Runtimes started before the release that added this behavior. The swarm did not record their
+  image. Restart them once after the upgrade.
+
+To restart them, disable the pool, wait until its runtimes are offline, and enable it again. The
+agents have no runtime in between.
+
+Only a changed `image` value counts. Pushing a new image to the same tag replaces nothing.
 
 Workers receive a scoped runtime token instead of the operator key.
 The token binds the agent and runtime identities. Conflicting identity headers return `403`.

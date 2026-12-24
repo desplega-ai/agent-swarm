@@ -1,0 +1,254 @@
+{
+  "app-sync-run": {
+    "contentHash": "ab40689587d60aa92a95bfe1c8f5d93b6e384013f20ac32d3b3e3a0d4ae3edf3",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"appId\":{\"type\":\"string\",\"description\":\"App id to sync\"},\"model\":{\"description\":\"Only sync this model (default: every model with sources)\",\"type\":\"string\"},\"source\":{\"description\":\"Only sync this named source (default: every source)\",\"type\":\"string\"}},\"required\":[\"appId\"]}"
+  },
+  "boot-triage": {
+    "contentHash": "709f0408bf4ec7a018d43aa1a25e1af60c61b0b4ead4aef97cfd3be2155c0b18",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"nowIso\":{\"description\":\"Triage clock override (default: current time)\",\"type\":\"string\"},\"failureLookbackMinutes\":{\"description\":\"Look back this many minutes for real failures (default 60)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"stuckMinutes\":{\"description\":\"Flag in-progress tasks older than this on offline agents (default 5)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"deployWindowMinutes\":{\"description\":\"Window around now for merged agent-swarm PRs (default 15)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"repo\":{\"description\":\"Optional GitHub repository in 'owner/name' form for restart/deploy PR detection\",\"type\":\"string\"}}}"
+  },
+  "complete-task": {
+    "contentHash": "ec5156ddfe9a87e333c07871f79ef6e2d19c3c0d57419a6b509b349885c9974b",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\",\"description\":\"Your task id (not ambient — pass it explicitly)\"},\"output\":{\"type\":\"string\",\"description\":\"Final output / result for the task\"},\"status\":{\"description\":\"Terminal status (default completed)\",\"type\":\"string\",\"enum\":[\"completed\",\"failed\"]}},\"required\":[\"taskId\",\"output\"]}"
+  },
+  "compound-insights": {
+    "contentHash": "20b747caee50569ec953139e14292f975b1f9bd339b58298465942d2b9c28443",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Look back this many days (default 3)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"includeToolUsage\":{\"description\":\"Include tool usage histogram (default true)\",\"type\":\"boolean\"},\"includeScheduleHealth\":{\"description\":\"Include schedule health flags (default true)\",\"type\":\"boolean\"},\"includeMemoryHealth\":{\"description\":\"Include memory health stats (default true)\",\"type\":\"boolean\"},\"includeScriptCandidates\":{\"description\":\"Include high-frequency tool-triplet candidates for future seed scripts (default true)\",\"type\":\"boolean\"},\"includeScriptUsage\":{\"description\":\"Include actual script run, creation, and edit metrics (default true)\",\"type\":\"boolean\"},\"includeCostAndTokens\":{\"description\":\"Include session cost and token metrics with honesty rails (default true)\",\"type\":\"boolean\"},\"includeByAgent\":{\"description\":\"Include per-agent task/completion/failure breakdown (default true)\",\"type\":\"boolean\"},\"publishPage\":{\"description\":\"Publish an authed HTML page (default true)\",\"type\":\"boolean\"}}}"
+  },
+  "context-budget-gate": {
+    "contentHash": "0454b5ddf0a95903f3a18cf447b9c529e48a5c047840a666f6b5e02eb0be64b1",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"agentName\":{\"description\":\"Limit to one agent (default: all agents with any identity blob).\",\"type\":\"string\"},\"setBaseline\":{\"description\":\"Overwrite the stored baseline with today's sizes. Do this only after a deliberate prune.\",\"type\":\"boolean\"},\"effectiveCap\":{\"description\":\"claudeMd tail-cut threshold in JS chars (default 19850). A claudeMd longer than this is flagged 'tail-cut risk'.\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"budgets\":{\"description\":\"Per-surface char budgets that override the defaults, e.g. {\\\"soulMd\\\": 8000}.\",\"type\":\"object\",\"propertyNames\":{\"type\":\"string\"},\"additionalProperties\":{\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}}}}"
+  },
+  "date-resolve": {
+    "contentHash": "1b998fc4be3a734d1901e72561fbc2fe0ac111b963495de6de5073464e7a90fb",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"expr\":{\"type\":\"string\",\"description\":\"Natural date expression: yesterday, last week, Thursday, 7d ago, 2026-01-01\"},\"now\":{\"description\":\"ISO timestamp to resolve relative to (default: current time)\",\"type\":\"string\"}},\"required\":[\"expr\"]}"
+  },
+  "delegate": {
+    "contentHash": "c162d49ff418807ab945278851f16a17e9ce03c91414f70727eb240c4d0c0009",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"agentName\":{\"type\":\"string\",\"description\":\"Target agent's name (case-insensitive) — resolved to its id\"},\"routingReason\":{\"type\":\"string\",\"enum\":[\"skill\",\"continuity\",\"overflow\",\"human_pinned\",\"reroute_fault\"]},\"routingNote\":{\"type\":\"string\",\"maxLength\":200},\"task\":{\"type\":\"string\",\"description\":\"Full task prompt for the target agent\"},\"parentTaskId\":{\"description\":\"Your current task id — links the subtask as a child (recommended)\",\"type\":\"string\"},\"priority\":{\"description\":\"Task priority (higher = sooner)\",\"type\":\"integer\",\"minimum\":-9007199254740991,\"maximum\":9007199254740991},\"tags\":{\"description\":\"Tags for the created task\",\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"agentName\",\"routingReason\",\"routingNote\",\"task\"]}"
+  },
+  "design-system-seed": {
+    "contentHash": "a27bee4e1dcaa18bee3c53874114bb027400dada6036a9cabe8365edde19e3a3",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"url\":{\"description\":\"Site to read the brand from, for example https://www.agent-swarm.dev\",\"type\":\"string\"},\"css\":{\"description\":\"A pasted CSS variable block (shadcn, tweakcn, Tailwind v4)\",\"type\":\"string\"},\"preset\":{\"description\":\"A preset id, for example hive or paper\",\"type\":\"string\"},\"pdfUrl\":{\"description\":\"A brand PDF. Not supported yet: extract its CSS and pass css\",\"type\":\"string\"},\"basePreset\":{\"description\":\"Preset the extracted tokens apply on top of (default hive)\",\"type\":\"string\"},\"mode\":{\"description\":\"Mode lock (default viewer)\",\"type\":\"string\",\"enum\":[\"viewer\",\"light\",\"dark\"]},\"logo\":{\"description\":\"https logo URL and alt text\",\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"alt\":{\"type\":\"string\"}},\"required\":[\"url\",\"alt\"]},\"fontsHref\":{\"description\":\"Google Fonts stylesheet URL; a url seed reads it from the site\",\"type\":\"string\"},\"chartPalette\":{\"description\":\"Ordered chart series colors\",\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"save\":{\"description\":\"Save the design system after the preview. Only once the requester approved it\",\"type\":\"boolean\"}}}"
+  },
+  "dreaming-apply": {
+    "contentHash": "ef76d34e8fe980578baddfdcb22e80dc4938d2fc946873231ca132a6204d626e",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"synth\":{},\"caps\":{},\"v3Writes\":{},\"fixtureCuts\":{\"type\":\"array\",\"items\":{}},\"legacyRead\":{\"type\":\"boolean\"},\"replayRunId\":{\"type\":\"string\"},\"approve\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"patch\":{\"type\":\"object\",\"propertyNames\":{\"type\":\"string\"},\"additionalProperties\":{}},\"fromRun\":{\"type\":\"boolean\"},\"loadResult\":{\"type\":\"boolean\"}}}"
+  },
+  "dreaming-gather": {
+    "contentHash": "7073281b68a921b46b4fa78202f83f775c125113c98ab07724833583b062881c",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"days\":{\"default\":1,\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"onlyAgentIds\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"string\"}]},\"minTasks\":{\"default\":1,\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991},\"digestDate\":{\"type\":\"string\"},\"digestScheduleId\":{\"type\":\"string\"},\"v3Writes\":{},\"leadAgentId\":{\"type\":\"string\"},\"coderAgentId\":{\"type\":\"string\"},\"writerAgentId\":{\"type\":\"string\"}}}"
+  },
+  "dreaming-heartbeat": {
+    "contentHash": "d66987d51b5276ee0dc57abdb80a6b6ef0a955f5289865669992ffa12b0c964f",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"mode\":{\"type\":\"string\",\"enum\":[\"plan\",\"text\",\"stage\",\"check\",\"quiet\",\"apply\",\"restore-db\",\"revert\",\"verify\",\"selftest\"]},\"leadAgentId\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"},\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"writes\":{},\"date\":{\"type\":\"string\"},\"apply\":{},\"plan\":{},\"check\":{},\"draft\":{},\"disk\":{},\"waitMs\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":270000},\"confirmDiskSha\":{\"type\":\"string\"},\"skillName\":{\"type\":\"string\"},\"fromRun\":{\"type\":\"boolean\"},\"loadResult\":{\"type\":\"boolean\"}},\"required\":[\"mode\"]}"
+  },
+  "dreaming-learn": {
+    "contentHash": "0ad11505a9b4857e02da35895e21d834639844c6e460ba3b7c60788e010f1a21",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"leadAgentId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"days\":{\"default\":14,\"type\":\"integer\",\"minimum\":1,\"maximum\":30},\"trim\":{},\"hb\":{},\"budget\":{},\"verify\":{}}}"
+  },
+  "dreaming-learnings": {
+    "contentHash": "e10c75b9bbede170a39c866b0c432da3fa255bcce53f5663aff31da8067fca49",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"mode\":{\"default\":\"plan\",\"type\":\"string\",\"enum\":[\"plan\",\"report\",\"controls\"]},\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"generatedAt\":{\"type\":\"string\"},\"budget\":{},\"memtax\":{\"type\":\"string\"},\"leadAgentId\":{\"type\":\"string\"},\"batchSize\":{\"default\":40,\"type\":\"integer\",\"minimum\":5,\"maximum\":60},\"maxBatches\":{\"default\":6,\"type\":\"integer\",\"minimum\":0,\"maximum\":12},\"reuseBatches\":{\"default\":2,\"type\":\"integer\",\"minimum\":0,\"maximum\":6},\"previewChars\":{\"default\":1200,\"type\":\"integer\",\"minimum\":200,\"maximum\":2500},\"catalogMax\":{\"default\":300,\"type\":\"integer\",\"minimum\":0,\"maximum\":600},\"plan\":{},\"triage\":{},\"sampleSize\":{\"default\":10,\"type\":\"integer\",\"minimum\":0,\"maximum\":40}}}"
+  },
+  "dreaming-memtax": {
+    "contentHash": "b9f5e4b5c0d1e878a61dc8d68afc3d6c11347cfde5b704b19b1ebe6236a18c94",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"mode\":{\"default\":\"plan\",\"type\":\"string\",\"enum\":[\"plan\",\"report\",\"controls\"]},\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"generatedAt\":{\"type\":\"string\"},\"budget\":{},\"memtax\":{\"type\":\"string\"},\"batchSize\":{\"default\":40,\"type\":\"integer\",\"minimum\":5,\"maximum\":60},\"maxTodayBatches\":{\"default\":4,\"type\":\"integer\",\"minimum\":0,\"maximum\":10},\"backlogBatches\":{\"default\":4,\"type\":\"integer\",\"minimum\":0,\"maximum\":10},\"previewChars\":{\"default\":1500,\"type\":\"integer\",\"minimum\":200,\"maximum\":3000},\"plan\":{},\"classify\":{},\"sampleSize\":{\"default\":30,\"type\":\"integer\",\"minimum\":0,\"maximum\":100}}}"
+  },
+  "dreaming-memtax-create": {
+    "contentHash": "7e0ac676e0b4a8a03fae20d9d72b8b8930ffee5755b5c21f4e12b97aad1007a5",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"mode\":{\"default\":\"plan\",\"type\":\"string\",\"enum\":[\"plan\",\"apply\",\"rollback\",\"sample\",\"controls\"]},\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"v3Writes\":{},\"memtax\":{\"type\":\"string\"},\"generatedAt\":{\"type\":\"string\"},\"budget\":{},\"classifyPlan\":{},\"classify\":{},\"learnings\":{},\"plan\":{},\"distill\":{},\"leadAgentId\":{\"type\":\"string\"},\"maxCreates\":{\"default\":40,\"type\":\"integer\",\"minimum\":0,\"maximum\":80},\"maxEdits\":{\"default\":20,\"type\":\"integer\",\"minimum\":0,\"maximum\":60},\"maxDeletes\":{\"default\":5,\"type\":\"integer\",\"minimum\":0,\"maximum\":20},\"maxLearningDrops\":{\"default\":60,\"type\":\"integer\",\"minimum\":0,\"maximum\":200},\"nearDupCos\":{\"default\":0.8,\"type\":\"number\",\"minimum\":0.5,\"maximum\":1},\"twinCos\":{\"default\":0.95,\"type\":\"number\",\"minimum\":0.5,\"maximum\":1},\"maxClusters\":{\"default\":24,\"type\":\"integer\",\"minimum\":0,\"maximum\":40},\"clustersPerJob\":{\"default\":6,\"type\":\"integer\",\"minimum\":1,\"maximum\":12},\"memberChars\":{\"default\":900,\"type\":\"integer\",\"minimum\":200,\"maximum\":1500},\"sampleCount\":{\"default\":20,\"type\":\"integer\",\"minimum\":0,\"maximum\":100},\"match\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"batchSize\":{\"default\":40,\"type\":\"integer\",\"minimum\":5,\"maximum\":60},\"targetRunId\":{\"type\":\"string\"},\"execute\":{\"default\":false,\"type\":\"boolean\"},\"fromRun\":{\"type\":\"boolean\"},\"loadResult\":{\"type\":\"boolean\"},\"writeBudgetMs\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":90000}}}"
+  },
+  "dreaming-owners": {
+    "contentHash": "01e2d7ce4b112a85867e14fca28506eaac4dd7a87b813b85a4fabe317f76fc68",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"leadAgentId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"synth\":{},\"apply\":{},\"skills\":{},\"scriptify\":{},\"trim\":{},\"coderAgentId\":{\"type\":\"string\"}}}"
+  },
+  "dreaming-reports-check": {
+    "contentHash": "157c6868424898c1ed7ce9946610ab4d753ef387c71030c2011963fdb31cd800",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"agents\":{},\"results\":{},\"retryResults\":{}}}"
+  },
+  "dreaming-rollback": {
+    "contentHash": "47a913ccb988509e0324b9072982c38ad87a3fddd78b8be61b176c99bf1c0ad4",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"actionIds\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"legacyRead\":{\"type\":[\"boolean\",\"string\"]}},\"required\":[\"runId\"]}"
+  },
+  "dreaming-trim": {
+    "contentHash": "c7536ebc417a09457ac1345152707d0395a52a66c820735bcb86e8e65faaa7a3",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"mode\":{\"type\":\"string\",\"enum\":[\"plan\",\"apply\",\"revert\",\"selftest\"]},\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"date\":{\"type\":\"string\"},\"maxTrims\":{\"default\":3,\"type\":\"integer\",\"minimum\":0,\"maximum\":12},\"deferred\":{},\"plan\":{},\"drafts\":{},\"agentId\":{\"type\":\"string\"},\"field\":{\"type\":\"string\"},\"fromRun\":{\"type\":\"boolean\"},\"loadResult\":{\"type\":\"boolean\"}},\"required\":[\"mode\"]}"
+  },
+  "dreaming-verify": {
+    "contentHash": "f68ab9e386d5307bc748701fd94e62c40eaa7819bf4b66e1342c096173979b82",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"dryRun\":{\"type\":[\"boolean\",\"string\"]},\"since\":{\"type\":\"string\"},\"leadAgentId\":{\"type\":\"string\"},\"synth\":{},\"apply\":{},\"skills\":{},\"scriptify\":{},\"trim\":{},\"hb\":{},\"wfSnapshot\":{},\"replay\":{\"type\":[\"boolean\",\"string\"]},\"prevRunId\":{\"type\":\"string\"},\"survivalItems\":{\"type\":\"array\",\"items\":{}},\"legacyRead\":{\"type\":[\"boolean\",\"string\"]}}}"
+  },
+  "failure-taxonomy": {
+    "contentHash": "369d09e631b2dfe126b306990505a82d3aa90716ebd8eb40a28a808ae175a5b4",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Lookback window in days (default 3).\",\"type\":\"number\"},\"agent\":{\"description\":\"Optional agent name filter.\",\"type\":\"string\"},\"maxUnclassified\":{\"description\":\"Max unclassified rows to return verbatim (default 25).\",\"type\":\"number\"}}}"
+  },
+  "fetch-readable": {
+    "contentHash": "fc50aa7e13c71c36cd6af15e101b6ab380f978d56f80d581dffbacd0756f39b1",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"Absolute http(s) URL of the page to extract\"},\"maxChars\":{\"description\":\"Truncate extracted text to this many characters (default 20000)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}},\"required\":[\"url\"]}"
+  },
+  "get-child-outputs": {
+    "contentHash": "e5f380202645efc79d5f1eb2e702191bb5f09e2ccad91046ab6731d6d58fc587",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"parentTaskId\":{\"type\":\"string\",\"description\":\"Parent task id whose children to collect\"},\"scanLimit\":{\"description\":\"How many recent tasks to scan for children (default 100)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":100}},\"required\":[\"parentTaskId\"]}"
+  },
+  "gh-pr-snapshot": {
+    "contentHash": "dc79f814a43ef6bed934d06d149914723fea1ac176749c0ce6b2f89556a18e2a",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"repo\":{\"description\":\"Repository in 'owner/name' form, e.g. 'owner/name'\",\"type\":\"string\"},\"number\":{\"description\":\"Pull request number\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"prs\":{\"description\":\"Batch mode: up to 10 PRs as 'owner/repo#N' or PR URLs, each optionally suffixed '@<sha prefix>' to set its expected head. Returns { ok, errors, prs: [...] }\",\"minItems\":1,\"maxItems\":10,\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"includeThreads\":{\"description\":\"Also return unresolved, non-outdated review threads as { path, line, author, body, url }\",\"type\":\"boolean\"},\"expectHead\":{\"description\":\"Expected head SHA prefix (7+ hex chars). Sets headMatchesExpected true/false; null when not given\",\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{7,40}$\"},\"token\":{\"description\":\"GitHub token override; falls back to the GITHUB_TOKEN swarm config\",\"type\":\"string\"}}}"
+  },
+  "github-issues-pull": {
+    "contentHash": "5de0b3edd6aeb120501d82431edb903b045fd808df8a5e3157432b08cc8a096b",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\",\"description\":\"Repository in 'owner/name' form, e.g. 'owner/name'\"},\"state\":{\"description\":\"Which issues to pull (default 'open')\",\"type\":\"string\",\"enum\":[\"open\",\"closed\",\"all\"]},\"limit\":{\"description\":\"Page size, GitHub's per_page cap is 100 (default 100)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":100},\"connection\":{\"description\":\"Connection slug the app source names; echoed back for provenance — credentials are resolved at the egress layer, not here\",\"type\":\"string\"}},\"required\":[\"repo\"]}"
+  },
+  "group-count": {
+    "contentHash": "428efdd1d1886b26a31ea3f29ed623b0a087da2615b8e55ef1cfc1f659a59c4e",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{},\"description\":\"Array of objects to aggregate\"},\"by\":{\"type\":\"string\",\"description\":\"Field name (dotted paths allowed) to group by\"},\"sum\":{\"description\":\"Optional numeric field name to sum within each group\",\"type\":\"string\"},\"limit\":{\"description\":\"Return only the top N groups by count (default: all)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}},\"required\":[\"items\",\"by\"]}"
+  },
+  "heartbeat-jev-gate": {
+    "contentHash": "057b80816712c4392eaa534a7cb2cba1ebbe146c8d2f2116fe7293db85efbc2c",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"leadAgentId\":{\"description\":\"Lead agent id; the heartbeat passes it\",\"type\":\"string\"},\"dryRun\":{\"description\":\"Return the verdict, the compact state and the prompt it would create, without creating a prompt or writing KV\",\"type\":\"boolean\"},\"threshold\":{\"description\":\"Quiet when the model's p(needs action) is below this (default: the provider's measured threshold, 0.5 for Jev, 0.2 for Clef)\",\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"provider\":{\"description\":\"Decision host: typesafe or openrouter (Jev), cloudflare (Clef). auto tries them in that order (default auto)\",\"type\":\"string\",\"enum\":[\"auto\",\"typesafe\",\"openrouter\",\"cloudflare\"]},\"timeZone\":{\"description\":\"IANA time zone for the state's current time and dates (default UTC)\",\"type\":\"string\"},\"jevTimeoutMs\":{\"description\":\"Abandon the decision call after this many ms (default 25000); the gate deadline is 60 s\",\"type\":\"integer\",\"minimum\":1000,\"maximum\":45000}}}"
+  },
+  "json-query": {
+    "contentHash": "88f200ba0d090c85112465316655d2a5869263def915bb9b0b2808d98dbb49b4",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"data\":{\"description\":\"Any JSON value to query (object, array, or scalar)\"},\"query\":{\"type\":\"string\",\"description\":\"jq-style path: dot fields, [n] index, [] iterate, | pipe, and keys/values/length/type\"}},\"required\":[\"data\",\"query\"]}"
+  },
+  "linear-issue": {
+    "contentHash": "11bb732c6165e6f46c502b5f3c89ef17ef2d8f3226f6b1325483af85bdf1eebb",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"Linear issue identifier, e.g. 'DES-123'\"},\"token\":{\"description\":\"Linear API key override; falls back to the LINEAR_API_KEY swarm config\",\"type\":\"string\"}},\"required\":[\"key\"]}"
+  },
+  "memory-dedup-check": {
+    "contentHash": "e86cdf31958ae2d11319a60f7530fef52e010edf316bc62afa868ea68b58ce5f",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Candidate memory text to check for near-duplicates\"},\"threshold\":{\"description\":\"Minimum cosine similarity to count as a duplicate (default 0.85)\",\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"limit\":{\"description\":\"Max existing memories to compare against (default 10)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}},\"required\":[\"text\"]}"
+  },
+  "memory-eval": {
+    "contentHash": "55509d3c2d2177e8b37c1327ec0da00f4361b25fd8cb9f1a38e90f6c25c59b77",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Look back this many days for retrieval/rating data (default 30)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"freshDays\":{\"description\":\"Memories younger than this are 'fresh' (default 14)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"usefulnessThreshold\":{\"description\":\"α/(α+β) cutoff for 'useful' (default 0.6)\",\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"backfillDays\":{\"description\":\"Backfill this many past daily points on first run (default 14; 0 to skip)\",\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991},\"publishPage\":{\"description\":\"Publish an authed HTML page (default true)\",\"type\":\"boolean\"}}}"
+  },
+  "ops-catalog-audit": {
+    "contentHash": "60f7099027e5ec7ffc8849a53acbe9b011db701bc7f0fa9c160b1efdd60ccc57",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"nowIso\":{\"description\":\"Audit clock override (default: current time)\",\"type\":\"string\"},\"publishPage\":{\"description\":\"Publish an authed HTML page (default true)\",\"type\":\"boolean\"},\"includeSamples\":{\"description\":\"Include small row samples for each finding cluster (default true)\",\"type\":\"boolean\"},\"staleScheduleDays\":{\"description\":\"Flag enabled schedules with no run for this many days (default 14)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"tempScheduleNames\":{\"description\":\"Known temporary schedule name fragments that should self-lift\",\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+  },
+  "pr-review-prep": {
+    "contentHash": "76cc2cb51078ae98a2fe309fb3fda2134e24f145ca85aa6d260bf23effa3ec26",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"pr\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}],\"description\":\"PR as 'owner/repo#N', a GitHub pull request URL, or a bare number together with `repo`\"},\"repo\":{\"description\":\"Repository in 'owner/name' form; needed only when `pr` is a bare number\",\"type\":\"string\"},\"maxBytes\":{\"description\":\"Byte budget for the whole result as script-run renders it (default 9000, under the 10000-byte MCP tool limit). Sections are cut to fit and listed in `omitted`; the diff gets what is left. Raise it only when calling from a script\",\"type\":\"integer\",\"minimum\":3000,\"maximum\":2000000},\"triage\":{\"description\":\"Also make ONE pr-triage-leads call (default true). It does not chain: follow its nextArgs yourself while retry is true\",\"type\":\"boolean\"}},\"required\":[\"pr\"]}"
+  },
+  "procmem-mine": {
+    "contentHash": "e79a958194dff1e891a006b3e9225a971fffd44aeae90ddb7e0d5709e76e190d",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"default\":14,\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":30},\"windowMinutes\":{\"default\":60,\"description\":\"Slice size. db_query caps a call at 1000 rows, so a slice must hold < 1000 tasks\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":1440},\"excludeAgentIds\":{\"default\":[],\"description\":\"Agents left out of the workers-only ranking (e.g. the Lead)\",\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"top\":{\"default\":10,\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":25},\"minSalient\":{\"default\":3,\"type\":\"integer\",\"minimum\":1,\"maximum\":9007199254740991},\"jaccardMin\":{\"default\":0.5,\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"saveTo\":{\"description\":\"Optional /afs path for the full JSON result\",\"type\":\"string\"},\"clusterBy\":{\"default\":\"anchors\",\"description\":\"anchors: cluster on the set of named scripts + skills a task used (falls back to salient steps when it used < 2)\",\"type\":\"string\",\"enum\":[\"anchors\",\"salient\"]},\"includeAutomated\":{\"default\":false,\"description\":\"Include schedule/workflow-born tasks in the ranking\",\"type\":\"boolean\"}}}"
+  },
+  "report-progress": {
+    "contentHash": "0137ef19b87d88e94e028059b6d693d57807f79cd245fb6cc54b820b26cd732c",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\",\"description\":\"Your task id (not ambient — pass it explicitly)\"},\"note\":{\"type\":\"string\",\"description\":\"Short progress note (what you did / what's next)\"}},\"required\":[\"taskId\",\"note\"]}"
+  },
+  "schedule-health": {
+    "contentHash": "8f037a96e07ac0bfa854f768367105e3849baa0cfe8b72db411e79ddd858df1a",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Look back this many days (default 7)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"failureThreshold\":{\"description\":\"Flag schedules with failure rate above this (0-1, default 0.2)\",\"type\":\"number\"},\"publishPage\":{\"description\":\"Publish an authed HTML page (default true)\",\"type\":\"boolean\"}}}"
+  },
+  "script-latency-headroom": {
+    "contentHash": "079a67600428c64a16aa2b581f9343ff8a87c6f717cadbc245f54c9cef3d950b",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Lookback window in days (default 14).\",\"type\":\"number\"},\"ceilingSecs\":{\"description\":\"The one-off script-run wall clock in seconds (default 30).\",\"type\":\"number\"},\"warnRatio\":{\"description\":\"Peak share of ceilingSecs that flags a script (default 0.6).\",\"type\":\"number\"},\"minRunsSinceChange\":{\"description\":\"Runs after the last source change needed for a verdict (default 5).\",\"type\":\"number\"},\"nearWallRatio\":{\"description\":\"Share of ceilingSecs that counts as near the wall (default 0.83).\",\"type\":\"number\"},\"timings\":{\"description\":\"Return per-query timings.\",\"type\":\"boolean\"},\"pageSize\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000},\"maxPages\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":50}}}"
+  },
+  "script-storm-scan": {
+    "contentHash": "65582869312ea21917551aeb292b8a5db58431e7a95c4844e3f923962bf40720",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"anyOf\":[{\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Lookback window in days (default 3).\",\"type\":\"number\"},\"burstPerMinute\":{\"description\":\"Failures of one script in one minute that count as a burst (default 60).\",\"type\":\"number\"},\"minTotal\":{\"description\":\"Failures in the window a bursting script needs to be reported (default 300).\",\"type\":\"number\"}}},{\"type\":\"null\"}]}"
+  },
+  "slack-thread-flatten": {
+    "contentHash": "f3cefa176e7d39c0c7fb5e26d059089d5bdf1b9fa12b249188d86fb52482b7a2",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"channelId\":{\"type\":\"string\",\"description\":\"Slack channel ID, e.g. 'C0AR967K0KZ'\"},\"threadTs\":{\"type\":\"string\",\"description\":\"Thread timestamp (ts) of the root message\"},\"token\":{\"description\":\"Slack bot token override; falls back to the SLACK_BOT_TOKEN swarm config\",\"type\":\"string\"}},\"required\":[\"channelId\",\"threadTs\"]}"
+  },
+  "smart-recall": {
+    "contentHash": "3a64a4e192a6578670eca89405b63e88e2e598202f0b4a10c313347dfa36de6f",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"queries\":{\"minItems\":1,\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"One or more search queries to fan out against the memory store\"},\"scope\":{\"description\":\"Memory scope filter (default all)\",\"type\":\"string\",\"enum\":[\"all\",\"agent\",\"swarm\"]},\"limit\":{\"description\":\"Max results per query (default 10)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}},\"required\":[\"queries\"]}"
+  },
+  "stalled-approvals-scan": {
+    "contentHash": "491687976553477b9ca9c531103b6059eb37be5fbf4da60737f7a029f375b9d4",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"warnHours\":{\"type\":\"number\"},\"runningIdleHours\":{\"type\":\"number\"},\"test\":{\"type\":\"object\",\"properties\":{\"simulateDbFailure\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991}}}}}"
+  },
+  "star-history-refresh": {
+    "contentHash": "f107ff88a79e79c275b8e1e192891a2e8b82f95a036de14e5db5765d5ee58253",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"dryRun\":{\"default\":false,\"type\":\"boolean\"},\"authenticated\":{\"default\":true,\"type\":\"boolean\"}}}"
+  },
+  "swarm-overview": {
+    "contentHash": "0e2f39dfa96eb51941329902a6aedd973b19e0aef03b1d8f375e4d1dcd4fede2",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{}}"
+  },
+  "swarm-update-check": {
+    "contentHash": "d727b98cefe17ed350f50c24791b84b7b1f9ea1e8881be2a173b1818332bcf3b",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"dryRun\":{\"description\":\"Compute the verdict but do not notify the lead when an update is available\",\"type\":\"boolean\"}}}"
+  },
+  "task-context-gathering": {
+    "contentHash": "b05f715f8e0a4d6626198bb39ce082bada2bfbdad15b36d0ecf4e09efdfca275",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\",\"description\":\"Task ID to fetch details for\"},\"queries\":{\"minItems\":1,\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Search queries from the task description — 2-4 recommended\"},\"scope\":{\"description\":\"Memory scope filter (default all)\",\"type\":\"string\",\"enum\":[\"all\",\"agent\",\"swarm\"]},\"memoryLimit\":{\"description\":\"Max memories per query before dedup (default 8)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}},\"required\":[\"taskId\",\"queries\"]}"
+  },
+  "task-failure-audit": {
+    "contentHash": "ff341b6fd6552561434d4e867b308dcf2a77370fb5541d3c50bfcae165188bbf",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Look back this many days for failed tasks (default 7)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"groupBy\":{\"description\":\"Cluster failures by failure reason, agent, or schedule (default reason)\",\"type\":\"string\",\"enum\":[\"reason\",\"agent\",\"schedule\"]},\"limit\":{\"description\":\"Max failed tasks to scan (default 500, max 500)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":500},\"publishPage\":{\"description\":\"Publish an authed HTML page (default true)\",\"type\":\"boolean\"}}}"
+  },
+  "text-diff": {
+    "contentHash": "5757420b2624fe414711b7127930247aaa937bfd415d7e0308e9ed4b11238b5a",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\",\"description\":\"Original / left-hand text\"},\"b\":{\"type\":\"string\",\"description\":\"Updated / right-hand text\"},\"context\":{\"description\":\"Lines of unchanged context to keep around each change (default 3)\",\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991}},\"required\":[\"a\",\"b\"]}"
+  },
+  "tool-usage": {
+    "contentHash": "66a820bdb4eecaf6dab3103c4bb2792a595cb1334f87d853476e54cec9d570f3",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Look back this many days (default 7)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"agentId\":{\"description\":\"Filter by agent ID (default: all agents)\",\"type\":\"string\"},\"limit\":{\"description\":\"Top N tools to return (default 20)\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}}}"
+  },
+  "wait-for-task": {
+    "contentHash": "5ef0c0b42ca781e7b84f1d97fac384380903272ea820827edf900f1f6343c891",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\",\"description\":\"Task id to wait on (e.g. a subtask created via `delegate`)\"},\"budgetSec\":{\"description\":\"Max seconds to wait inside this call, capped at 25 (default 20)\",\"type\":\"number\",\"exclusiveMinimum\":0}},\"required\":[\"taskId\"]}"
+  },
+  "weekly-dreaming-apply": {
+    "contentHash": "b0019ecf4454a189d8d85999190881816df4f6fbd43bbde86b34ca77d8e29f47",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"mem\":{\"description\":\"Output of the memory judge\"},\"gather\":{\"description\":\"Result of weekly-dreaming-memory-gather\"},\"dryRun\":{},\"runId\":{\"type\":\"string\"},\"cap\":{\"description\":\"Above this many writes the run applies none. Default 40\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"maxDeletes\":{\"description\":\"Default 10. Deletes above it are skipped\",\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991}}}"
+  },
+  "weekly-dreaming-asks-gather": {
+    "contentHash": "d0ec3551fd6d83d886aa3afdfab8b2341c0d0643d73d88e7ec0a9fdebe004159",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{}}}"
+  },
+  "weekly-dreaming-dm": {
+    "contentHash": "ee35964e4497da153516768487b06536f3857bfb23e8ebb38603200468116987",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"report\":{\"description\":\"Output of weekly-dreaming-report\"},\"dryRun\":{},\"postDm\":{}}}"
+  },
+  "weekly-dreaming-friction": {
+    "contentHash": "175dbd555efcefd0881dde1c885acdd6766a072c68ca7f1345a3d9f8a4412628",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"trackedUserId\":{\"description\":\"Swarm user id of the person whose messages and requests are tracked. Required\",\"type\":\"string\"},\"dmTarget\":{\"description\":\"Slack user, DM or channel id that gets the weekly message. Required\",\"type\":\"string\"},\"approverUserId\":{\"description\":\"Swarm user id that approves skill installs. Empty: drafts are written, nothing is installed\",\"type\":\"string\"},\"agentFsOrgId\":{\"description\":\"agent-fs org. Empty: the swarm's default\",\"type\":\"string\"},\"agentFsDriveId\":{\"description\":\"agent-fs drive. Empty: the swarm's default\",\"type\":\"string\"},\"appUrl\":{\"description\":\"Dashboard base URL for links. Empty: ids and paths without links\",\"type\":\"string\"},\"runId\":{\"description\":\"Workflow run whose saved settings these are. Set by the workflow\",\"type\":\"string\"},\"win\":{\"description\":\"Override the window with { runDate, windowStart, windowEnd }\"},\"baselineWeeks\":{\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}}}"
+  },
+  "weekly-dreaming-memory-gather": {
+    "contentHash": "85ce0963c5d61d5a01a9ce4e2802b7a59e02a8f7801508c2698b19dcb759ec97",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"sliceMod\":{\"description\":\"Re-judge 1/N of the older memories each week. Default 8, so the whole store about every 2 months\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"maxWindow\":{\"description\":\"Most memories changed in the window to judge. Default 1500\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991},\"skipPrLookup\":{\"type\":\"boolean\"}}}"
+  },
+  "weekly-dreaming-ops-health": {
+    "contentHash": "2eae752c373c25db5ecdea6e8a955dac3ae4dec9ca64e2aff93cc0b6ceb3e9d6",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"idleDays\":{\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}}}"
+  },
+  "weekly-dreaming-report": {
+    "contentHash": "1bea2a1e494d299add9e87302fce46f1ff59bc5b4410c3fbd754b9ef4dba35b6",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"runId\":{\"type\":\"string\"},\"friction\":{},\"memGather\":{},\"asksGather\":{},\"spend\":{},\"ops\":{},\"mem\":{},\"asks\":{},\"frictionJudge\":{},\"apply\":{},\"verify\":{}}}"
+  },
+  "weekly-dreaming-rollback": {
+    "contentHash": "00a7f3086e9512fd8092d943be17d41cf5cb2b2b55d86abfbc6619a2ce9c0f10",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"runDate\":{\"type\":\"string\",\"description\":\"Run date (YYYY-MM-DD) whose memory writes to undo\"},\"execute\":{\"description\":\"Default false: show the plan and write nothing\",\"type\":\"boolean\"},\"memoryIds\":{\"description\":\"Restore only these. Default: every backed-up memory\",\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"runDate\"]}"
+  },
+  "weekly-dreaming-skills-install": {
+    "contentHash": "607290a963522030128794de3a450294eca881a501b3cce87ce14d1d6e547b90",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"approval\":{\"description\":\"Output of the approval step\"},\"approvalQuiet\":{\"description\":\"Output of the approval step of a run without Slack messages\"},\"prep\":{\"description\":\"Output of weekly-dreaming-skills-prep\"},\"dryRun\":{}}}"
+  },
+  "weekly-dreaming-skills-prep": {
+    "contentHash": "e136a44a7c7becd8ecc97052afc7fb83e06b0c871911a41b92bd0bc67a17bc66",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"asks\":{\"description\":\"Output of the asks judge\"},\"dryRun\":{},\"postDm\":{}}}"
+  },
+  "weekly-dreaming-spend": {
+    "contentHash": "2adc64ffb99b8661efc9e4e2ebb07149382af471ffd113402c745e94abbb1d0a",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"weeks\":{\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":9007199254740991}}}"
+  },
+  "weekly-dreaming-verify": {
+    "contentHash": "883eb5ac82235b93661fc90fea25e6d5b1f8d6f413dd2332cc5e43b3b5d527c3",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"win\":{},\"apply\":{\"description\":\"Output of weekly-dreaming-apply\"}}}"
+  },
+  "workflow-silent-gate-scan": {
+    "contentHash": "5ed7340fda5bcc7aa49d6831e32bbe7d334ddad4c4c6690fce5effdd1da1cb05",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"days\":{\"description\":\"Lookback window in days (default 60).\",\"type\":\"number\"},\"minStreak\":{\"description\":\"Consecutive run-ending negative outcomes that flag a gate (default 5).\",\"type\":\"number\"},\"minQuietDays\":{\"description\":\"Days since the gate last passed that flag it (default 7).\",\"type\":\"number\"},\"hvRunsPerDay\":{\"description\":\"Runs in 24h that make a workflow high-volume (default 1000).\",\"type\":\"number\"},\"hvDays\":{\"description\":\"Window for high-volume workflows (default minQuietDays + 3).\",\"type\":\"number\"},\"ignoreCacheHours\":{\"description\":\"Re-read cached hour buckets newer than this many hours.\",\"type\":\"number\"},\"heavyRuns\":{\"description\":\"Runs in the window that bucket a workflow (default 10 x hvRunsPerDay).\",\"type\":\"number\"}}}"
+  },
+  "workflow-suggest-scan": {
+    "contentHash": "fe007b056c140b400ddfff4526c16c4ed10a61ba24319deb1fa32679753fb027",
+    "argsJsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\",\"minLength\":1,\"description\":\"The Lead task that holds the person's ask\"},\"similarityMin\":{\"default\":0.35,\"description\":\"Word Jaccard at or above which two asks are the same kind of work. 0.35: 25% of sampled pairs below it were repeats, 7/10 at 0.35-0.4 and 10/10 at 0.6+\",\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"repeatMinCount\":{\"default\":3,\"description\":\"Asks (one per day, this one included) that make a pattern. 3: 6/8 sampled groups of 3 were recurring work, 4/8 of 2\",\"type\":\"integer\",\"minimum\":2,\"maximum\":9007199254740991},\"lookbackDays\":{\"default\":166,\"description\":\"Days of earlier asks to compare. 166: p90 span of 3 similar asks\",\"type\":\"integer\",\"exclusiveMinimum\":0,\"maximum\":366},\"maturityMinWorkflows\":{\"default\":2,\"description\":\"User-made workflows that ran in the last 7 days for the install to count as mature. 2: the minimum among installs in the high-usage cluster\",\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991},\"maturityMinRunsPerWeek\":{\"default\":133,\"description\":\"Runs of user-made workflows in the last 7 days for the install to count as mature. 133: lower edge of the high-usage cluster (next lower install: 43)\",\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991}},\"required\":[\"taskId\"]}"
+  }
+}

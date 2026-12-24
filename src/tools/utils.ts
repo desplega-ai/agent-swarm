@@ -20,12 +20,21 @@ import type {
 import * as z from "zod";
 import { upsertKv } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
+import {
+  DETACH_TOOL,
+  ResourceConflictError,
+  ResourceForbiddenError,
+  ResourceManagedError,
+  ResourceNotFoundError,
+} from "../be/resources/errors";
 import { getStorage } from "../be/storage";
 import { MCP_OVERFLOW_NAMESPACE, mcpOverflowNamespace } from "../kv-overflow";
 import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "../kv-view";
+import { recordToolLinks } from "../links/from-tool";
 import { withSpan } from "../otel";
 import { COLOR_LITERAL_THRESHOLD } from "../pages/color-literals";
 import type { PermissionVerb } from "../rbac/permissions";
+import type { ExtensionPrincipal } from "../rbac/types";
 import { SCRIPT_LONG_TIMEOUT_HINT_MS } from "../scripts-runtime/executors/types";
 import {
   DEFAULT_MODEL_TIER_MAP,
@@ -44,14 +53,20 @@ type Meta = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 const scriptSdkRequestOrigins = new WeakSet<object>();
 const extensionRequestOrigins = new WeakSet<object>();
+const extensionRequestPrincipals = new WeakMap<object, ExtensionPrincipal>();
 
 export function markScriptSdkRequestOrigin<T extends object>(meta: T): T {
   scriptSdkRequestOrigins.add(meta);
   return meta;
 }
 
-export function markExtensionRequestOrigin<T extends object>(meta: T): T {
+/** `principal`: the extension acts as itself (principal mode); absent for a legacy `ext:` agent. */
+export function markExtensionRequestOrigin<T extends object>(
+  meta: T,
+  principal?: ExtensionPrincipal,
+): T {
   extensionRequestOrigins.add(meta);
+  if (principal) extensionRequestPrincipals.set(meta, principal);
   return meta;
 }
 
@@ -76,6 +91,37 @@ export type RequestInfo = {
   /** The worker harness (`claude`, `codex`, `opencode`, `pi`); set on native calls. */
   harness?: string;
 };
+
+const requestInfoExtensions = new WeakMap<RequestInfo, ExtensionPrincipal>();
+
+/**
+ * The extension principal of a call from a principal-mode extension (src/extensions/principal.ts),
+ * or undefined. Such a call has no `agentId`: a tool that checks its caller asks `can()` with
+ * this principal. Kept off `RequestInfo` itself, so a hook payload never carries it; a copy of
+ * the object has none and is refused like any call without an agent.
+ */
+export function requestExtension(info: RequestInfo): ExtensionPrincipal | undefined {
+  return requestInfoExtensions.get(info);
+}
+
+/**
+ * The request info of a call that the server makes on its own for a principal-mode extension,
+ * for example the task of its agent-task schedule: no agent, no session, and the extension as
+ * the caller (`requestExtension`).
+ */
+export function extensionRequestInfo(extension: ExtensionPrincipal): RequestInfo {
+  const info: RequestInfo = {
+    sessionId: undefined,
+    agentId: undefined,
+    runtimeInstanceId: undefined,
+    sourceTaskId: undefined,
+    auditSourceTaskId: undefined,
+    contextKey: undefined,
+    callOrigin: "extension",
+  };
+  requestInfoExtensions.set(info, extension);
+  return info;
+}
 
 export const getRequestInfo = (req: Meta): RequestInfo => {
   const agentIdHeader = req.requestInfo?.headers?.["x-agent-id"];
@@ -118,7 +164,7 @@ export const getRequestInfo = (req: Meta): RequestInfo => {
     }
   }
 
-  return {
+  const info: RequestInfo = {
     sessionId: req.sessionId || undefined,
     agentId,
     runtimeInstanceId: typeof runtimeInstanceId === "string" ? runtimeInstanceId : undefined,
@@ -138,6 +184,9 @@ export const getRequestInfo = (req: Meta): RequestInfo => {
         ? "script-sdk"
         : "mcp",
   };
+  const extension = extensionRequestPrincipals.get(req);
+  if (extension) requestInfoExtensions.set(info, extension);
+  return info;
 };
 
 const PREVIEW_LIMIT = 500;
@@ -251,6 +300,67 @@ export const toolErr = <TData extends SwarmToolData = SwarmToolData>(
   message: string,
   extras: Omit<SwarmToolResult<TData>, "ok" | "message"> = {},
 ): SwarmToolResult<TData> => ({ ok: false, message, ...extras });
+
+/**
+ * The tool error of a refused resource operation (src/be/resources), or null
+ * when `error` is not one of its refusals. A RESTRICT_WORKER_WRITES refusal
+ * carries `data` and `reason: "worker_write_restricted"`. A managed-lock refusal
+ * carries `data` and `reason: "managed_by_extension"`.
+ */
+export function resourceErrorToToolErr(
+  error: unknown,
+  data: SwarmToolData = {},
+): SwarmToolResult | null {
+  if (error instanceof ResourceManagedError) return managedToolErr(managedRefusal(error), data);
+  if (error instanceof ResourceConflictError) return toolErr(error.message);
+  if (error instanceof ResourceNotFoundError) return toolErr(error.toolMessage);
+  if (!(error instanceof ResourceForbiddenError)) return null;
+  return toolErr(
+    error.toolMessage,
+    error.restricted ? { data: { ...data, reason: "worker_write_restricted" } } : undefined,
+  );
+}
+
+/** A managed-lock refusal: a ResourceManagedError, or the 409 body of the HTTP API. */
+export type ManagedRefusal = {
+  message: string;
+  code: string;
+  kind: string;
+  id: string;
+  extensionId: string;
+  extensionName: string;
+  fields: readonly string[];
+};
+
+/** The refusal record of an in-process ResourceManagedError. */
+export function managedRefusal(error: ResourceManagedError): ManagedRefusal {
+  return {
+    message: error.message,
+    code: error.code,
+    kind: error.kind,
+    id: error.asset.id,
+    extensionId: error.extension.id,
+    extensionName: error.extension.name,
+    fields: error.fields,
+  };
+}
+
+/** The tool error of a managed-lock refusal: the message names the detach tool. */
+export function managedToolErr(refusal: ManagedRefusal, data: SwarmToolData = {}): SwarmToolResult {
+  return toolErr(refusal.message, {
+    data: {
+      ...data,
+      reason: refusal.code,
+      kind: refusal.kind,
+      id: refusal.id,
+      extensionId: refusal.extensionId,
+      extensionName: refusal.extensionName,
+      // A copy: the result serializer prints a second reference to one array as "[Circular]".
+      fields: [...refusal.fields],
+      detachTool: DETACH_TOOL,
+    },
+  });
+}
 
 /**
  * Envelope keys the registrar writes into structuredContent for every tool.
@@ -378,6 +488,10 @@ const LEARNING_NOISE_FLOOR_NUDGES: Record<string, string> = {
     'That learning restates this call\'s progress or output; resend only the rule the next agent should follow ("When X, do Y"), or drop it.',
 };
 
+/** Once per task, while the agent still works, so following it costs no extra turn. */
+const NOTHING_LINKED_NUDGE =
+  "If this work is about something the swarm knows or a web address (a customer row, a PR, a page), pass it in `about` on your next store-progress.";
+
 const storeProgressNudge = (r: SwarmToolResult): string | undefined => {
   const learning = (
     r.data as
@@ -394,7 +508,12 @@ const storeProgressNudge = (r: SwarmToolResult): string | undefined => {
       ? LEARNING_NOISE_FLOOR_NUDGES[learning.noiseFloor]
       : undefined;
   if (noiseSteer) return noiseSteer;
-  return storeProgressBlockedWaitingNudge(r);
+  return (
+    storeProgressBlockedWaitingNudge(r) ??
+    (r.ok && (r.data as { nothingLinked?: unknown } | undefined)?.nothingLinked === true
+      ? NOTHING_LINKED_NUDGE
+      : undefined)
+  );
 };
 
 const workflowLongScriptTimeoutNudge = (r: SwarmToolResult): string | undefined => {
@@ -1347,6 +1466,7 @@ export const createToolRegistrar = (server: McpServer) => {
               durationMs = Date.now() - startedAt;
             }
           }
+          await recordToolLinks(name, effectiveArgs, outcome, requestInfo);
           const result = await finalizeSwarmToolResult(name, outcome, requestInfo);
           dispatchPostToolCall(
             pre.dispatcher,

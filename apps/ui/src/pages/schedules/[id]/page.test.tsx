@@ -79,6 +79,7 @@ mock.module("@/api/hooks/use-tasks", () => ({
 }));
 mock.module("@/api/hooks/use-workflows", () => ({
   useWorkflows: () => ({ data: state.workflows }),
+  useWorkflow: () => ({ data: undefined }),
   useScheduleBoundWorkflows: () => ({ data: state.boundWorkflows }),
   useWorkflowRuns: () => ({ data: state.wfRuns, isLoading: false }),
   useMultiWorkflowRuns: () => ({ data: state.multiWfRuns, isLoading: false }),
@@ -199,6 +200,13 @@ mock.module("@/components/ui/alert-dialog", () => ({
   AlertDialogFooter: () => null,
   AlertDialogHeader: () => null,
   AlertDialogTitle: () => null,
+}));
+mock.module("@/api/client", () => ({
+  ManagedAssetError: class ManagedAssetError extends Error {},
+}));
+mock.module("../../../components/shared/managed-notice", () => ({ ManagedNotice: () => null }));
+mock.module("@/components/ui/textarea", () => ({
+  Textarea: ({ value }: { value?: string }) => <textarea readOnly value={value} />,
 }));
 mock.module("@/components/ui/badge", () => ({
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,

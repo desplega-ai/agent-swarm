@@ -280,12 +280,12 @@ async function resumeFromTaskCompletionUnguarded(
     stepOutput,
     ctx,
     undefined,
-    undefined,
+    task.id,
     registry,
   );
   // Another handler already routed this step — routing it twice would create
   // duplicate successor steps.
-  if (!routing.claimed) return;
+  if (!routing.claimed || routing.runFailed || routing.retryScheduled) return;
 
   // Use direct successor-based routing (same as resumeFromApprovalResolution).
   // findReadyNodes is NOT loop-aware — it excludes nodes with any completed step,
@@ -293,7 +293,7 @@ async function resumeFromTaskCompletionUnguarded(
   // walkGraph handles convergence internally via activeEdges reconstruction.
   const successors = routing.successors;
 
-  if (successors.length > 0) {
+  if (successors.length > 0 || routing.validationHalted) {
     const secretKeys = getSecretInputKeys(workflow.input);
     await walkGraph(
       workflow.definition,
@@ -515,7 +515,12 @@ async function markRunFailed(
 /**
  * Retry a failed workflow run from its failed step.
  */
-export async function retryFailedRun(runId: string, registry: ExecutorRegistry): Promise<void> {
+export async function retryFailedRun(
+  runId: string,
+  registry: ExecutorRegistry,
+  /** Called once the reset of the run (back to `running`) is committed, before the walk. */
+  onReset?: () => void,
+): Promise<void> {
   const run = await getWorkflowRun(runId);
   if (!run || run.status !== "failed") throw new Error("Run is not in failed state");
 
@@ -621,6 +626,7 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
     return attempts;
   });
   if (!attempts) throw new Error("Run is not in failed state");
+  onReset?.();
 
   const secretKeys = getSecretInputKeys(workflow.input);
   await walkGraph(workflow.definition, runId, ctx, nodesToRun, registry, workflow.id, secretKeys);

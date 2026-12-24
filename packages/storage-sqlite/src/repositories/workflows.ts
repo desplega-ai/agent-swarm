@@ -164,7 +164,7 @@ export class SqliteWorkflowsRepository extends BaseWorkflowsRepository {
     // Project in SQL so the heavy JSON columns are never read or parsed.
     return this.db.query<ApprovalRequestSummaryRow>(sql`
       SELECT id, title, "workflowRunId", "workflowRunStepId", "sourceTaskId", status, "resolvedBy",
-             "resolvedAt", "timeoutSeconds", "expiresAt", created_by, "createdAt", "updatedAt",
+             "resolvedAt", "timeoutSeconds", "expiresAt", "createdByAgentId", created_by, "createdAt", "updatedAt",
              json_array_length(questions) AS "questionCount"
         FROM approval_requests${this.approvalListTail(f)}`);
   }

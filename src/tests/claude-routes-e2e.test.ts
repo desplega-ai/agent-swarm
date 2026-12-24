@@ -2,7 +2,7 @@
  * Issue #1800 end to end: the real Claude Code CLI completes a prompt on each
  * claude default route (LiteLLM-style gateway, Microsoft Foundry, Amazon
  * Bedrock, Google Vertex AI) against a fake endpoint, through the worker's
- * credential gate and the claude adapter's spawn path.
+ * credential gate and the claude adapter, on the default (SDK) and CLI transports.
  *
  * The CLI is the binary @anthropic-ai/claude-agent-sdk ships for this platform
  * (the version the SDK pins), or `CLAUDE_ROUTES_E2E_BINARY`. Without either the
@@ -202,13 +202,20 @@ describe.skipIf(!CLAUDE_BINARY)("claude routes e2e (real CLI, fake endpoints)", 
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
   });
 
-  for (const route of ROUTES) {
+  // Unset is the SDK transport on every route; `cli` stays available by name.
+  for (const [route, transport] of ROUTES.flatMap((route) => [
+    [route, undefined] as const,
+    [route, "cli"] as const,
+  ])) {
     test(
-      `${route.kind}: gate passes and the CLI completes a prompt on the route`,
+      `${route.kind}, transport ${transport ?? "unset"}: gate passes and Claude completes a prompt on the route`,
       async () => {
         const fake = startFakeRouteServer(route.kind, REPLY);
         try {
-          const env = operatorEnv(route.env(fake.baseUrl));
+          const env = {
+            ...operatorEnv(route.env(fake.baseUrl)),
+            ...(transport ? { CLAUDE_TRANSPORT: transport } : {}),
+          };
           expect(deriveDefaultRoute("claude", env)?.provider).toBe(route.provider);
 
           const gate = await runGate(env);
@@ -235,8 +242,13 @@ describe.skipIf(!CLAUDE_BINARY)("claude routes e2e (real CLI, fake endpoints)", 
             logFile: join(cwd, "session.jsonl"),
             env,
           });
+          let usedTransport: unknown;
+          session.onEvent((event) => {
+            if (event.type === "session_init") usedTransport = event.providerMeta?.transport;
+          });
           const result = await session.waitForCompletion();
           logRequests(route.kind, fake.requests);
+          expect(usedTransport).toBe(transport ?? "sdk");
 
           expect(result).toMatchObject({ isError: false, exitCode: 0 });
           expect(result.output).toContain(REPLY);

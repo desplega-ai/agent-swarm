@@ -1,3 +1,4 @@
+import { extensionMemoryOwner } from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
@@ -5,7 +6,14 @@ import { getMemoryStore } from "@/be/memory";
 import { canReadMemory } from "@/be/memory/access";
 import { getLinksForMemory, type MemoryLinksResult } from "@/be/memory/links-store";
 import { recordRetrievals } from "@/be/memory/raters/retrieval";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { extensionCanReadMemory, extensionHasOperation, outOfScope } from "@/tools/extension-scope";
+import {
+  createToolRegistrar,
+  requestExtension,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import type { AgentMemorySource } from "@/types";
 import { AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
 
@@ -110,8 +118,41 @@ export const registerMemoryGetTool = (server: McpServer) => {
       }
       const memoryId = requestedMemoryId ?? id;
       if (!memoryId) return toolErr("Supply memoryId (or its alias id) from memory-search.");
+      const extension = requestExtension(requestInfo);
       const store = getMemoryStore();
       const memoryForAuth = await store.peek(memoryId);
+
+      if (extension) {
+        if (!memoryForAuth || !extensionCanReadMemory(extension, memoryForAuth)) {
+          return outOfScope("memory", memoryId);
+        }
+        let linkBlocks: MemoryLinksResult = { links: [], backlinks: [] };
+        try {
+          const own = extensionHasOperation(extension, "memory-get");
+          const swarm = extensionHasOperation(extension, "memory-read-swarm");
+          linkBlocks = await getLinksForMemory(memoryForAuth.id, {
+            viewerAgentId: own ? extensionMemoryOwner(extension.extensionId) : undefined,
+            isLead: false,
+            includeSwarm: swarm,
+          });
+        } catch (err) {
+          console.error("[memory-get] link traversal failed:", (err as Error).message);
+        }
+        const linksSummary =
+          linkBlocks.links.length > 0 || linkBlocks.backlinks.length > 0
+            ? `\n\n[${linkBlocks.links.length} outgoing link(s), ${linkBlocks.backlinks.length} backlink(s) (see structured output)]`
+            : "";
+        return toolOk(`Memory "${memoryForAuth.name}" retrieved.`, {
+          details: `${memoryForAuth.content}${linksSummary}`,
+          data: {
+            yourAgentId: undefined,
+            memory: memoryForAuth,
+            links: linkBlocks.links,
+            backlinks: linkBlocks.backlinks,
+          },
+          omitStructuredDetails: true,
+        });
+      }
 
       if (!memoryForAuth) {
         return toolErr(`Memory "${memoryId}" not found.`, {

@@ -79,7 +79,8 @@ export interface CostData {
     | "amp"
     | "grok"
     | "fx"
-    | "antigravity";
+    | "antigravity"
+    | "vibe";
 }
 
 import type { ProviderName, SteerMode } from "../types";
@@ -367,6 +368,8 @@ export interface ProviderAdapter {
   readonly name: string;
   readonly traits: ProviderTraits;
   createSession(config: ProviderSessionConfig): Promise<ProviderSession>;
+  /** Whether runner prompt preparation should skip checkout-supplied instructions for this task. */
+  skipsRepositoryInstructions?(metadata: ProviderSessionConfig["taskMetadata"]): boolean;
   /**
    * Optional. Validate or interpret `task.metadata` before `createSession`.
    * Adapters that omit this method ignore task metadata; the runner logs an
@@ -436,6 +439,8 @@ export interface CredStatus {
  */
 export interface CredCheckOptions {
   homeDir?: string;
+  /** Extra Claude CLI arguments of this worker; some of them rule out the SDK transport. */
+  claudeArgs?: string[];
   fs?: { existsSync(p: string): boolean };
   /**
    * Injectable for the Bedrock SDK enumeration. When provided, called instead

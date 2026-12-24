@@ -25,7 +25,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useContinueHold } from "@/hooks/use-autosave";
-import { spendCapText } from "@/lib/ai-providers";
+import { keyExpiry, spendCapText } from "@/lib/ai-providers";
 import { cn, formatRelativeTime, parseUTCDate } from "@/lib/utils";
 
 const CHECKING = "Checking the key…";
@@ -111,8 +111,16 @@ function clockTime(iso: string): string {
 
 function keyState(key: PoolKey): { tone: KeyStatusTone; pill: string; meta: string | null } {
   switch (key.status) {
-    case "ok":
-      return { tone: "success", pill: "Verified", meta: null };
+    case "ok": {
+      const expiry = key.expiresAt ? keyExpiry(key.expiresAt) : null;
+      return expiry?.soon
+        ? {
+            tone: "warning",
+            pill: "Expires soon",
+            meta: `${expiry.text}. Add a new key before then.`,
+          }
+        : { tone: "success", pill: "Verified", meta: expiry && `${expiry.text}.` };
+    }
     case "rejected": {
       const reason = clause(key.error ?? "The provider rejected the key");
       const when = key.checkedAt ? `, ${formatRelativeTime(key.checkedAt)}` : "";

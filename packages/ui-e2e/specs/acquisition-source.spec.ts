@@ -250,6 +250,7 @@ test.describe("how did you hear about us", () => {
 
   test("the feedback popup stops a paste at 120 characters in Where? and at 150 in the colleague text", async ({
     page,
+    api,
     swarm,
     clean,
   }) => {
@@ -262,7 +263,7 @@ test.describe("how did you hear about us", () => {
     });
     // A completed workflow run is one of the popup's triggers.
     await page.route(`${swarm.apiUrl}/status`, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
       await route.fulfill({ response, json: body });
@@ -290,11 +291,14 @@ test.describe("how did you hear about us", () => {
           "y".repeat(150),
         ]),
       );
+    // The popup saves after it posts, the source last: a late save would outlive this test's cleanup.
+    await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("other");
     await clean.assertClean();
   });
 
   test("the feedback popup asks Which one? after An AI assistant and posts the prompt up to 200 characters", async ({
     page,
+    api,
     swarm,
     clean,
   }) => {
@@ -305,7 +309,7 @@ test.describe("how did you hear about us", () => {
       }
     });
     await page.route(`${swarm.apiUrl}/status`, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
       await route.fulfill({ response, json: body });
@@ -328,6 +332,7 @@ test.describe("how did you hear about us", () => {
       .toContain(
         `[acquisition] source=ai_assistant assistant=perplexity surface=feedback\n${"p".repeat(200)}`,
       );
+    await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("ai_assistant");
     await clean.assertClean();
   });
 

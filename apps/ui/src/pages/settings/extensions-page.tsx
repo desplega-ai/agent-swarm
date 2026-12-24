@@ -1,6 +1,6 @@
 import { AlertTriangle, Blocks, PanelRightOpen, Plus } from "lucide-react";
 import { useRef } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useExtensions } from "@/api/hooks/use-extensions";
 import type { Extension } from "@/api/types";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -111,6 +111,7 @@ function ExtensionCard({ extension, onDetails }: { extension: Extension; onDetai
 export default function ExtensionsPage() {
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
+  const fromMarketplace = useLocation().state?.fromMarketplace === true;
   const { data: extensions, isLoading, error } = useExtensions();
   const installButton = useRef<HTMLButtonElement>(null);
 
@@ -130,7 +131,7 @@ export default function ExtensionsPage() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Extensions"
-        description="Bundles that hook into swarm orchestration — task creation, follow-up, Slack routing, heartbeat remediation, and tool calls."
+        description="Extensions that hook into swarm orchestration: task creation, follow-up, Slack routing, heartbeat remediation, and tool calls."
         action={
           <Button
             ref={installButton}
@@ -156,7 +157,7 @@ export default function ExtensionsPage() {
         <EmptyState
           icon={Blocks}
           title="No extensions installed"
-          description="Install a predefined bundle to change routing, follow-up, heartbeat, or tool-call behaviour without a core change."
+          description="Install a predefined extension to change routing, follow-up, heartbeat, or tool-call behaviour without a core change."
           action={
             <Button type="button" size="sm" onClick={() => navigate("/settings/extensions/new")}>
               <Plus className="h-4 w-4" />
@@ -178,7 +179,11 @@ export default function ExtensionsPage() {
 
       <ExtensionDetailSheet
         extensionId={id ?? null}
-        onClose={() => void navigate("/settings/extensions")}
+        // Opened from the page of the extension in the Giveaway: closing returns there. A deleted
+        // extension can have no page there.
+        onClose={(deleted) =>
+          void (fromMarketplace && !deleted ? navigate(-1) : navigate("/settings/extensions"))
+        }
         focusFallback={sheetFocusFallback}
       />
     </div>

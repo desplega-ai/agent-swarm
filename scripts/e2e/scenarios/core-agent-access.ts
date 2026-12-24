@@ -7,6 +7,7 @@ import {
   createAssignedTask,
   readTask,
   registerWorker,
+  retireAgent,
   UUID,
 } from "./core-helpers";
 
@@ -290,6 +291,80 @@ async function workerTokens(ctx: ScenarioContext): Promise<void> {
   );
 }
 
+/** A container with WORKER_TOKEN_EXCHANGE creates its agent with the token, then registers on it. */
+async function agentCreatedWithToken(ctx: ScenarioContext): Promise<void> {
+  const register = (id: string, apiKey: string | undefined, isLead: boolean) =>
+    ctx.api("POST", "/api/agents", {
+      ...(apiKey ? { apiKey } : { agentId: id }),
+      body: {
+        name: `core-boot-${isLead ? "lead" : "worker"}-${ctx.nonce}`,
+        role: isLead ? "lead" : "worker",
+        isLead,
+        capabilities: ["core"],
+        maxTasks: isLead ? 2 : 1,
+        provider: "claude",
+        harness_provider: "claude",
+        runtimeInstanceId: crypto.randomUUID(),
+      },
+    });
+  const profile = async (id: string) => {
+    const { name, role, isLead, capabilities, maxTasks, provider, harnessProvider, status } =
+      await readAgent(ctx, id);
+    return JSON.stringify({
+      name,
+      role,
+      isLead,
+      capabilities,
+      maxTasks,
+      provider,
+      harnessProvider,
+      status,
+    });
+  };
+
+  for (const isLead of [true, false]) {
+    const sharedId = crypto.randomUUID();
+    const tokenId = crypto.randomUUID();
+    expectStatus(await register(sharedId, undefined, isLead), [201], "register on the shared key");
+    let response = await ctx.api("POST", `/api/agents/${tokenId}/token`, {
+      body: { name: `${isLead ? "lead" : "worker"}-${tokenId.slice(0, 8)}`, isLead },
+    });
+    expectStatus(response, [200], "create the agent with its token");
+    const token = String(asRecord(response.json).plaintext);
+    expectStatus(await register(tokenId, token, isLead), [201], "first registration on the token");
+    const [viaToken, viaKey] = [await profile(tokenId), await profile(sharedId)];
+    expect(viaToken === viaKey, `Agents differ: ${viaToken} and ${viaKey}`);
+    expectStatus(await register(tokenId, token, isLead), [200], "second registration");
+
+    // Restarts replace the token and do not pile up rows.
+    for (let i = 0; i < 4; i++) {
+      response = await ctx.api("POST", `/api/agents/${tokenId}/token/rotate`, {
+        body: { graceSec: 0 },
+      });
+      expectStatus(response, [200], "rotate at a restart");
+    }
+    const rows = ctx.db.get<{ n: number }>(
+      sql`SELECT COUNT(*) AS n FROM session_tokens WHERE "agentId" = ${tokenId}`,
+    )?.n;
+    expect(Number(rows) <= 2, `Dead worker tokens pile up: ${String(rows)} rows`);
+    await retireAgent(ctx, sharedId);
+    await retireAgent(ctx, tokenId);
+  }
+
+  // A name that an operator chose stays, and a worker token cannot make its agent a lead.
+  const chosenId = crypto.randomUUID();
+  const chosen = await ctx.api("POST", `/api/agents/${chosenId}/token`, {
+    body: { name: `core-chosen-${ctx.nonce}` },
+  });
+  expectStatus(chosen, [200], "create a named agent with its token");
+  const token = String(asRecord(chosen.json).plaintext);
+  expectStatus(await register(chosenId, token, true), [201], "register as a lead on the token");
+  const agent = await readAgent(ctx, chosenId);
+  expect(agent.name === `core-chosen-${ctx.nonce}`, `Name changed to ${String(agent.name)}`);
+  expect(agent.isLead === false, "A worker token made its agent a lead");
+  await retireAgent(ctx, chosenId);
+}
+
 /** Ephemeral task and runtime tokens. */
 async function sessionTokens(ctx: ScenarioContext): Promise<void> {
   const agentId = await registerWorker(ctx, "session-token");
@@ -439,10 +514,7 @@ async function runtimeSecretProbeAudit(ctx: ScenarioContext): Promise<void> {
   });
   expectStatus(response, [200], "list read with a runtime token");
   expect(!response.text.includes(value), "List read revealed the secret");
-  expect(
-    await pollUntil(() => denies() >= 1, 10_000),
-    "The refused list read was not audited",
-  );
+  expect(await pollUntil(() => denies() >= 1, 10_000), "The refused list read was not audited");
   expect(denies() === 1, `Own-scope read or poll logged ${denies() - 1} extra deny row(s)`);
 
   expectStatus(await ctx.api("DELETE", `/api/sessions/tokens/${tokenId}`), [204], "revoke");
@@ -455,6 +527,7 @@ export const coreAgentAccess: Scenario = {
   async run(ctx) {
     await credentialStatus(ctx);
     await workerTokens(ctx);
+    await agentCreatedWithToken(ctx);
     await sessionTokens(ctx);
     await runtimeSecretProbeAudit(ctx);
   },

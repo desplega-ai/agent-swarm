@@ -80,7 +80,8 @@ text-imports each file so the source ships embedded in the compiled API binary.
 the `scripts` table stores in `contentHash` — so a pristine upstream row hashes
 identically to its catalog source, and the harness needs no script-specific
 logic. `apply` mirrors the `/api/scripts/upsert` pipeline (import allowlist →
-typecheck → signature + argsSchema extraction → upsert at `global` scope).
+signature + argsSchema extraction → upsert at `global` scope), without the typecheck: CI runs it
+on every catalog script. The argsSchema JSON comes from `args-schemas.generated.json`.
 
 ## How it is applied
 
@@ -100,7 +101,11 @@ typecheck → signature + argsSchema extraction → upsert at `global` scope).
 2. Text-import it in `src/be/seed-scripts/index.ts` and add a `SEED_SCRIPTS`
    manifest entry. Write a keyword-rich `description` + `intent` — they power
    `script-search` ranking.
-3. `bun run test:root -- src/tests/seed-scripts.test.ts` typechecks every catalog script and
+3. Assign the script to one built-in extension group in `src/be/extensions/builtin-groups.ts`
+   (any new seeded workflow or schedule also needs an entry there) and run
+   `bun run check:builtin-extension-groups`.
+4. Run `bun run build:seed-script-schemas` (also after an edit of a catalog script).
+5. `bun run test:root -- src/tests/seed-scripts.test.ts` typechecks every catalog script and
    verifies seeding + versioning. `bun run test:root -- src/tests/seed.test.ts` covers the
    generic harness.
 

@@ -201,6 +201,7 @@ export type WorkflowColumnUpdate = {
   vcsRepo?: string | null;
   updatedBy?: string | null;
   updatedByAgentId?: string | null;
+  createdByAgentId?: string | null;
 };
 
 /** `listWorkflows` filters, values already normalized by the caller. */
@@ -298,6 +299,7 @@ export type ApprovalRequestRow = {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: string | null;
+  createdByAgentId: string | null;
   created_by: string | null;
   updated_by?: string | null;
   createdAt: string;
@@ -316,6 +318,7 @@ export type ApprovalRequestSummaryRow = {
   resolvedAt: string | null;
   timeoutSeconds: number | null;
   expiresAt: string | null;
+  createdByAgentId: string | null;
   created_by: string | null;
   createdAt: string;
   updatedAt: string;
@@ -336,6 +339,7 @@ export type NewApprovalRequest = {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: string | null;
+  createdByAgentId?: string | null;
   createdBy: string | null;
   now: string;
 };
@@ -444,6 +448,10 @@ export interface WorkflowsRepository {
   getRunOriginChain(runId: string): Promise<string | null>;
   /** Event-triggered runs of the workflow started at or after `since`, skipped runs excluded. */
   countEventRunsSince(workflowId: string, since: string): Promise<number>;
+  /** Runs in progress (running or waiting) whose `triggeredByAgentId` starts with `prefix`. */
+  countActiveRunsStartedBy(prefix: string): Promise<number>;
+  /** Runs in progress (running or waiting) of the workflow named `name`, newest first. */
+  listActiveRunTriggers(name: string): Promise<{ id: string; triggerData: string | null }[]>;
   /** The run without `context`. */
   getRunSummary(id: string): Promise<WorkflowRunRow | null>;
   /** Summary rows of the given runs, ordered by id. */
@@ -746,6 +754,10 @@ export interface WorkflowsRepository {
   listPendingApprovalsForTasks(
     taskIds: readonly string[],
   ): Promise<{ id: string; status: "pending"; sourceTaskId: string; title: string }[]>;
+  /** Every request of the tasks, in any status, oldest first. */
+  listApprovalsForTasks(
+    taskIds: readonly string[],
+  ): Promise<{ id: string; status: string; title: string }[]>;
   /** Cancelled requests of the runs that have notification channels, in insertion order. */
   listCancelledNotifiedApprovals(
     runIds: readonly string[],
@@ -846,6 +858,21 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       sql`SELECT "originChain" FROM workflow_runs WHERE id = ${runId}`,
     );
     return row?.originChain ?? null;
+  }
+
+  async countActiveRunsStartedBy(prefix: string): Promise<number> {
+    const row = await this.db.get<{ n: number | string }>(sql`
+      SELECT COUNT(*) AS n FROM workflow_runs
+       WHERE status IN ('running', 'waiting') AND "triggeredByAgentId" LIKE ${`${prefix}%`}`);
+    return Number(row?.n ?? 0);
+  }
+
+  listActiveRunTriggers(name: string): Promise<{ id: string; triggerData: string | null }[]> {
+    return this.db.query<{ id: string; triggerData: string | null }>(sql`
+      SELECT r.id, r."triggerData" FROM workflow_runs r
+        JOIN workflows w ON w.id = r."workflowId"
+       WHERE w.name = ${name} AND r.status IN ('running', 'waiting')
+       ORDER BY r."startedAt" DESC, r.id DESC`);
   }
 
   async countEventRunsSince(workflowId: string, since: string): Promise<number> {
@@ -1268,6 +1295,8 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     if (u.updatedBy !== undefined) sets.push(sql`updated_by = ${u.updatedBy}`);
     if (u.updatedByAgentId !== undefined)
       sets.push(sql`"updatedByAgentId" = ${u.updatedByAgentId}`);
+    if (u.createdByAgentId !== undefined)
+      sets.push(sql`"createdByAgentId" = ${u.createdByAgentId}`);
     sets.push(sql`"lastUpdatedAt" = ${now}`);
     return this.db.get<WorkflowRow>(
       sql`UPDATE workflows SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id} RETURNING *`,
@@ -1491,11 +1520,11 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       INSERT INTO approval_requests
         (id, title, questions, "workflowRunId", "workflowRunStepId", "sourceTaskId",
          approvers, status, "resolutionReason", "resolvedAt", "timeoutSeconds", "expiresAt",
-         "notificationChannels", created_by, "createdAt", "updatedAt")
+         "notificationChannels", "createdByAgentId", created_by, "createdAt", "updatedAt")
       VALUES (${a.id}, ${a.title}, ${jsonText(a.questions)}, ${a.workflowRunId}, ${a.workflowRunStepId},
         ${a.sourceTaskId}, ${jsonText(a.approvers)}, ${a.status}, ${a.resolutionReason}, ${a.resolvedAt},
-        ${a.timeoutSeconds}, ${a.expiresAt}, ${jsonText(a.notificationChannels)}, ${a.createdBy}, ${a.now},
-        ${a.now})
+        ${a.timeoutSeconds}, ${a.expiresAt}, ${jsonText(a.notificationChannels)}, ${a.createdByAgentId ?? null},
+        ${a.createdBy}, ${a.now}, ${a.now})
       RETURNING *`);
   }
 
@@ -1713,6 +1742,15 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     }>(sql`
       SELECT id, status, "sourceTaskId", title FROM approval_requests
        WHERE "sourceTaskId" IN (${sqlList(taskIds)}) AND status = 'pending'
+       ORDER BY "createdAt", id`);
+  }
+
+  listApprovalsForTasks(
+    taskIds: readonly string[],
+  ): Promise<{ id: string; status: string; title: string }[]> {
+    return this.db.query<{ id: string; status: string; title: string }>(sql`
+      SELECT id, status, title FROM approval_requests
+       WHERE "sourceTaskId" IN (${sqlList(taskIds)})
        ORDER BY "createdAt", id`);
   }
 

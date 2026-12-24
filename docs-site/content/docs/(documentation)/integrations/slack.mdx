@@ -144,7 +144,7 @@ Slack can send buffered thread feedback into a task that is still running:
 | Variable | Default | Behavior |
 |---|---|---|
 | `SLACK_THREAD_STEERING` | `lead` | `lead` targets the latest in-progress lead task in the thread; `all` targets the latest active task regardless of role. Explicit `off` and invalid values preserve normal follow-up task routing. |
-| `SLACK_THREAD_STEERING_MODE` | `queue` | `queue` adds the message at a turn boundary. `steer` requests an interrupt and degrades when the harness cannot interrupt. |
+| `SLACK_THREAD_STEERING_MODE` | `steer` | `steer` requests an interrupt and degrades to `queue` when the harness cannot interrupt. `queue` adds the message at a turn boundary. |
 
 This changes a thread reply from a durable follow-up task into input for an already-running task. Slack posts an acknowledgement that reflects the actual server outcome (`steered`, `queued`, or promoted to a follow-up).
 

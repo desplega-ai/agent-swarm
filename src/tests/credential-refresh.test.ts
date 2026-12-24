@@ -80,6 +80,14 @@ describe("runner credential refresh", () => {
     }
   });
 
+  test("the fingerprint changes when a bridge or binary change moves the unset Claude transport", () => {
+    const oauth = { CLAUDE_CODE_OAUTH_TOKEN: "test-oauth" };
+    const before = credentialFingerprint(oauth);
+    expect(credentialFingerprint({ ...oauth, SWARM_USE_CLAUDE_BRIDGE: "true" })).not.toBe(before);
+    expect(credentialFingerprint({ ...oauth, CLAUDE_BINARY: "/opt/wrapper" })).not.toBe(before);
+    expect(credentialFingerprint({ ...oauth, CLAUDE_TRANSPORT: "cli" })).toBe(before);
+  });
+
   test("resolved credential env preserves the full pool before selection", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (url) => {

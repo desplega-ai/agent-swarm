@@ -320,6 +320,7 @@ const createUserRoute = route({
     },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "Agent tokens cannot do this" },
     409: { description: "A user with this email already exists (user_exists)" },
   },
   auth: { apiKey: true },
@@ -374,7 +375,7 @@ const resolveUnmapped = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+        "Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "Target user not found" },
   },
@@ -402,6 +403,7 @@ const dismissUnmapped = route({
     },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "Agent tokens cannot do this" },
   },
   auth: { apiKey: true },
   rbac: DISMISS_RBAC,
@@ -421,6 +423,7 @@ const restoreUnmapped = route({
     },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "Agent tokens cannot do this" },
   },
   auth: { apiKey: true },
   rbac: DISMISS_RBAC,
@@ -492,7 +495,7 @@ const updateUserRoute = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+        "Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "User not found" },
     409: { description: "last_admin: the last active admin must stay active" },
@@ -525,7 +528,7 @@ const mintUserMcpTokenRoute = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+        "Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "User not found" },
   },
@@ -549,6 +552,7 @@ const revokeUserMcpTokenRoute = route({
       schema: z.object({ user: ComposedUserSchema.nullable() }),
     },
     401: { description: "Unauthorized" },
+    403: { description: "Agent tokens cannot do this" },
     404: { description: "User or token not found" },
   },
   auth: { apiKey: true },
@@ -580,7 +584,7 @@ const createConnectorCodeRoute = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+        "Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "User not found" },
   },
@@ -649,7 +653,7 @@ const createInviteRoute = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Not allowed to manage roles, or assigning an operator-only role with a user token",
+        "Agent token, not allowed to manage roles, or assigning an operator-only role with a user token",
     },
     409: { description: "The email belongs to an active or suspended user" },
   },
@@ -737,7 +741,7 @@ const mergeUsersRoute = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+        "Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "Target or source user not found" },
     409: {
@@ -826,7 +830,7 @@ const addIdentityRoute = route({
     401: { description: "Unauthorized" },
     403: {
       description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+        "Agent token, or the target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "User not found" },
     409: { description: "The (kind, externalId) identity is already linked (identity_taken)" },
@@ -848,6 +852,7 @@ const deleteIdentityRoute = route({
       schema: z.object({ identities: z.array(UserIdentityLinkSchema) }),
     },
     401: { description: "Unauthorized" },
+    403: { description: "Agent tokens cannot do this" },
     404: { description: "User not found" },
   },
   auth: { apiKey: true },

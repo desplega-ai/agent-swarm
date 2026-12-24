@@ -21,6 +21,7 @@ import { z } from "zod";
  *     reply=false only for reaction_only | banter_between_others |
  *     not_addressed_to_lead, and only when the summed probability of those
  *     three labels is >= minConfidence (a banter/reaction split is still a skip).
+ *   - In a 1:1 DM nobody else can be the addressee, so only reaction_only counts.
  *   - Fails OPEN on every error, timeout or missing key.
  *
  * Provider (config.provider): the decision is made server-side by the
@@ -61,7 +62,7 @@ export const config = z.object({
   openrouterModel: z.string().default("typesafe/jev-1.13"),
   /** Clef model on Cloudflare Workers AI: clef or clef-flash. */
   cloudflareModel: z.string().default("clef"),
-  minConfidence: z.number().min(0).max(1).default(0.55),
+  minConfidence: z.number().min(0).max(1).default(0.8),
   contextMessages: z.number().int().min(0).max(20).default(6),
   leadAliases: z.array(z.string()).default(["lead"]),
   botSlackUserIds: z.array(z.string()).default([]),
@@ -107,6 +108,12 @@ const SKIP_REASONS: ReadonlySet<string> = new Set([
   "banter_between_others",
   "not_addressed_to_lead",
 ]);
+/** In a 1:1 DM every message is for Lead, so only a pure reaction needs no answer. */
+const DM_SKIP_REASONS: ReadonlySet<string> = new Set(["reaction_only"]);
+
+/** Slack gives only 1:1 DMs a `D` id; group DMs are `G` or `C`, like channels. */
+const isDirectMessage = (channelId: string | undefined): boolean =>
+  channelId?.startsWith("D") ?? false;
 
 const cfgOf = (raw: unknown): Cfg => {
   const parsed = config.safeParse(raw ?? {});
@@ -151,7 +158,7 @@ export const parseFollowUp = (
     open >= 0
       ? before
           .slice(open + CTX_OPEN.length, before.length - CTX_CLOSE.length)
-          .split(/\n(?=<@[A-Z0-9]+[|>]|\[Agent\]:)/)
+          .split(/\n(?=<@[A-Z0-9]+[|>]|\[Agent\]:|\[Person via dashboard\]:)/)
           .map((m) => m.trim())
           .filter(Boolean)
       : [];
@@ -359,6 +366,7 @@ export const askModel = async (
     context: string[];
     sender: string;
     leadNames: readonly string[];
+    directMessage: boolean;
   },
   target: DecisionTarget,
   cfg: Cfg,
@@ -380,6 +388,9 @@ export const askModel = async (
       state: {
         role: "Decide whether Lead, the coordinating AI agent of a team's agent swarm, should answer a new Slack message in a thread it takes part in. Lead is woken by every message in the thread, including ones not meant for it. Answering noise wastes everyone's time; missing a real ask is worse.",
         lead_names: [...input.leadNames],
+        conversation_kind: input.directMessage
+          ? "1:1 direct message between one person and Lead. Nobody else can read it, so every message is addressed to Lead."
+          : "channel or group DM. Several people and bots can take part.",
         recent_thread_messages: input.context,
         new_message: input.messages.join("\n---\n"),
         new_message_sender: input.sender,
@@ -388,7 +399,7 @@ export const askModel = async (
         reason: {
           type: "choice",
           instructions:
-            "Which label best describes new_message from Lead's point of view? Use recent_thread_messages to tell who it is talking to. Lines starting with [Agent] are swarm bots.",
+            "Which label best describes new_message from Lead's point of view? Use recent_thread_messages to tell who it is talking to. Lines starting with [Agent] are swarm bots. Lines starting with [Person via dashboard] are a human teammate.",
           criteria: REASONS,
         },
       },
@@ -451,11 +462,14 @@ export const askFirstAvailable = async (
 };
 
 /** Probability that the message needs no reply: the summed mass of the skip labels. */
-export const skipProbability = (verdict: Verdict): number | null => {
+export const skipProbability = (
+  verdict: Verdict,
+  skipReasons: ReadonlySet<string> = SKIP_REASONS,
+): number | null => {
   if (verdict.probabilities) {
     let sum = 0;
     for (const [label, p] of Object.entries(verdict.probabilities)) {
-      if (SKIP_REASONS.has(label) && typeof p === "number") sum += p;
+      if (skipReasons.has(label) && typeof p === "number") sum += p;
     }
     return sum;
   }
@@ -466,10 +480,12 @@ export const skipProbability = (verdict: Verdict): number | null => {
 export const decide = (
   verdict: Verdict,
   minConfidence: number,
+  directMessage = false,
 ): { reply: boolean; reason: Reason; skipP: number | null; lowConfidence: boolean } => {
   const reason = verdict.reason as Reason;
-  const skipP = skipProbability(verdict);
-  if (!SKIP_REASONS.has(reason)) return { reply: true, reason, skipP, lowConfidence: false };
+  const skipReasons = directMessage ? DM_SKIP_REASONS : SKIP_REASONS;
+  const skipP = skipProbability(verdict, skipReasons);
+  if (!skipReasons.has(reason)) return { reply: true, reason, skipP, lowConfidence: false };
   const lowConfidence = skipP !== null && skipP < minConfidence;
   return { reply: lowConfidence, reason, skipP, lowConfidence };
 };
@@ -562,6 +578,7 @@ const extension: SwarmExtension = (api) => {
       }
 
       const targets = resolveProviders(cfg);
+      const directMessage = isDirectMessage(opts.slackChannelId);
 
       const sender =
         opts.slackUserId && cfg.botSlackUserIds.includes(opts.slackUserId)
@@ -577,12 +594,13 @@ const extension: SwarmExtension = (api) => {
           context: context.slice(-cfg.contextMessages).map((m) => m.slice(0, 500)),
           sender,
           leadNames: cfg.leadAliases,
+          directMessage,
         },
         targets,
         cfg,
         ctx.signal,
       );
-      const decision = decide(verdict, cfg.minConfidence);
+      const decision = decide(verdict, cfg.minConfidence, directMessage);
 
       const skip = !decision.reply;
       const action = skip ? (cfg.mode === "enforce" ? "skipped" : "shadow-skip") : "pass";

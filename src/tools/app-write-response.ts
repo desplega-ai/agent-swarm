@@ -2,7 +2,52 @@ import * as z from "zod";
 import { AppMigrationReportOutputSchema } from "@/apps/schema-migrate";
 import { appWriteTypesWarnings } from "@/apps/script-types";
 import type { AppDefinitionWriteResult } from "@/apps/write";
-import { type SwarmToolResult, toolErr, toolOk } from "@/tools/utils";
+import { getAgentById } from "@/be/db";
+import { assertCanManageApp } from "@/be/resources/apps";
+import { ResourceManagedError } from "@/be/resources/errors";
+import type { RbacPrincipal } from "@/rbac";
+import {
+  managedRefusal,
+  managedToolErr,
+  resourceErrorToToolErr,
+  type SwarmToolResult,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
+
+/**
+ * The principal of an app definition tool call, after the `app.manage` pre-check of
+ * src/be/resources/apps.ts on `appId` (none for a new app). A refusal is the tool error.
+ */
+export async function appManager(
+  agentId: string,
+  appId: string | undefined,
+): Promise<{ principal: RbacPrincipal } | { refused: SwarmToolResult }> {
+  const agent = await getAgentById(agentId);
+  const principal: RbacPrincipal = { kind: "agent", agentId, isLead: agent?.isLead ?? false };
+  try {
+    assertCanManageApp(principal, appId, "mcp");
+  } catch (error) {
+    const refused = resourceErrorToToolErr(error);
+    if (refused) return { refused };
+    throw error;
+  }
+  return { principal };
+}
+
+/** The written value, or the tool error of the managed lock (an extension manages the app). */
+export async function unlessManaged<T>(
+  write: () => Promise<T>,
+): Promise<{ value: T } | { refused: SwarmToolResult }> {
+  try {
+    return { value: await write() };
+  } catch (error) {
+    if (error instanceof ResourceManagedError) {
+      return { refused: managedToolErr(managedRefusal(error)) };
+    }
+    throw error;
+  }
+}
 
 /**
  * The compact write response shared by `app-patch` and `app-patch-node`. The
