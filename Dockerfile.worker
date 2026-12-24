@@ -552,6 +552,26 @@ RUN case "$TARGETARCH" in \
     && dpkg -i /tmp/glab.deb \
     && rm /tmp/glab.deb
 
+# Experimental jq clone written in Blood (pre-1.0) for fast filtering and
+# counting of large JSON/NDJSON files. `jq` stays installed and untouched.
+# Uses the x64-baseline build on amd64 so the image does not require newer CPU
+# instructions. Bump BJQ_VERSION and both pins together from
+# https://anoma.ly/release/bjq/cli/stable.json.
+ARG BJQ_VERSION=0.1.2
+ARG BJQ_SHA256_AMD64=20d6d71c8ceeabf250dbb4a508ef7efd6f6315ac42099fea71f4c82c1f0e35e8
+ARG BJQ_SHA256_ARM64=27865a29cc932edbf5f8b4791d7190de9bc5b0781dbd7b99c6d795a58f451ca5
+RUN case "$TARGETARCH" in \
+      amd64) bjq_target="linux-x64-baseline"; bjq_sha256="$BJQ_SHA256_AMD64" ;; \
+      arm64) bjq_target="linux-arm64"; bjq_sha256="$BJQ_SHA256_ARM64" ;; \
+      *) echo "Unsupported bjq architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://anoma.ly/release/bjq/files/${bjq_sha256}/bjq-${BJQ_VERSION}-${bjq_target}.tar.gz" -o /tmp/bjq.tgz \
+    && echo "${bjq_sha256}  /tmp/bjq.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/bjq.tgz --no-same-owner -C /usr/local/bin bjq \
+    && chmod 0755 /usr/local/bin/bjq \
+    && test "$(env -i HOME=/tmp/bjq-home /usr/local/bin/bjq --version)" = "bjq ${BJQ_VERSION}" \
+    && rm -rf /tmp/bjq.tgz /tmp/bjq-home
+
 # Install the Azure CLI (az) + azure-devops extension for Azure Repos.
 # ~600 MB uncompressed, ~130 MB compressed (the .deb bundles its own Python
 # under /opt/az), so it lives here and not in worker-base. The extension goes
