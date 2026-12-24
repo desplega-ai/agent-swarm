@@ -220,7 +220,7 @@ async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   addRows(newestFirst(done.rows), "done");
 
   const mains = await mainObjectsOf(userId, [...needs.keys()]);
-  const people = await newestPersonEvents(userId, mains.values(), daysAgo(SAID_DAYS));
+  const people = await peopleOn(userId, [...mains.values()]);
   const marks = await marksOf(userId, mains, people);
   const threads = groupByMain([...needs.values()], mains).flatMap((group) => {
     const main = mains.get(group[0]!.id);
@@ -282,6 +282,39 @@ const seedsOf = ({ id, ask }: Need) => ask?.seeds ?? [`task:${id}`];
 
 const newestFirst = (rows: SessionPageRow[]) =>
   rows.toSorted((a, b) => b.__lastActivityAt.localeCompare(a.__lastActivityAt));
+
+/** What people said on the things in the last days, and before that on the ones in Later. */
+async function peopleOn(
+  userId: string,
+  things: MainObject[],
+): Promise<ReadonlyMap<string, PersonEvent>> {
+  const [recent, inLater] = await Promise.all([
+    newestPersonEvents(userId, things, daysAgo(SAID_DAYS)),
+    laterIds(userId, "to_read", SAID_DAYS, [...new Set(things.map(objectKey))]),
+  ]);
+  const older = things.filter((thing) => {
+    const key = objectKey(thing);
+    return inLater.includes(key) && !recent.has(key);
+  });
+  const everything = new Date(0).toISOString();
+  return new Map([...(await newestPersonEvents(userId, older, everything)), ...recent]);
+}
+
+/**
+ * What this person put in Later, until some days after it came back: a thing that gets old in
+ * Later must not disappear there.
+ */
+async function laterIds(
+  userId: string,
+  itemType: InboxItemState["itemType"],
+  days: number,
+  itemIds?: string[],
+): Promise<string[]> {
+  if (itemIds?.length === 0) return [];
+  const marks = await listInboxState({ userId, itemType, status: "snoozed", itemIds });
+  const since = daysAgo(days);
+  return marks.filter((mark) => (mark.snoozeUntil ?? "") > since).map((mark) => mark.itemId);
+}
 
 /**
  * What the person did with the things that closed or that people talk about, and with the sessions
@@ -672,7 +705,14 @@ async function credentialAsks(): Promise<Asks> {
 /** Workflows that fail, without the runs that this person marked Done. The next failure is new. */
 async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
   const { inbox } = getStorage().repos;
-  const rows = await inbox.listFailedWorkflows(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1);
+  const [recent, fromLater] = await Promise.all([
+    inbox.listFailedWorkflows(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1),
+    laterIds(userId, "workflow_run", FAILED_RUN_DAYS).then((runIds) =>
+      inbox.listStandingFailures(runIds.slice(0, FAILED_RUN_LIMIT)),
+    ),
+  ]);
+  const shown = [...recent.slice(0, FAILED_RUN_LIMIT), ...fromLater];
+  const rows = [...new Map(shown.map((row) => [row.runId, row])).values()];
   if (rows.length === 0) return NO_ASKS;
   const marks = await listInboxState({
     userId,
@@ -680,7 +720,7 @@ async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
     itemIds: rows.map((row) => row.runId),
   });
   const putAway = new Set(marks.filter(isPutAway).map((mark) => mark.itemId));
-  const open = rows.slice(0, FAILED_RUN_LIMIT).filter((row) => !putAway.has(row.runId));
+  const open = rows.filter((row) => !putAway.has(row.runId));
   const asks = await Promise.all(
     open.map(async ({ id, name, runId, error, failedAt }) => {
       const item: InboxItem = {
@@ -698,7 +738,7 @@ async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
       return { id: item.id, item };
     }),
   );
-  return { asks, truncated: rows.length > FAILED_RUN_LIMIT };
+  return { asks, truncated: recent.length > FAILED_RUN_LIMIT };
 }
 
 /** An error can repeat the row or task that started the run, so it has the access rule of the run. */

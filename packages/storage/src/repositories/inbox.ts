@@ -144,6 +144,10 @@ const personOf = (data: SqlQuery) =>
     dialect.name === "postgres" ? sql`(${data}::jsonb ->> 'person')` : sql`(${data} ->> 'person')`,
   );
 
+/** A `FailedWorkflowRow`, of the run `failed` and its workflow `w`. */
+const FAILED_WORKFLOW = sql`w.id, w.name, failed.id AS "runId", failed."finishedAt" AS "failedAt",
+  substr(failed.error, 1, ${SESSION_TEXT_CHARS}) AS error`;
+
 /** What the inbox reads about the things its sessions worked on. */
 export class InboxRepository {
   constructor(private readonly db: SqlExecutor) {}
@@ -256,9 +260,7 @@ export class InboxRepository {
    */
   listFailedWorkflows(since: string, limit: number): Promise<FailedWorkflowRow[]> {
     return this.db.query<FailedWorkflowRow>(sql`
-      SELECT w.id, w.name, failed.id AS "runId", failed."finishedAt" AS "failedAt",
-        substr(failed.error, 1, ${SESSION_TEXT_CHARS}) AS error
-      FROM (
+      SELECT ${FAILED_WORKFLOW} FROM (
         SELECT r.id, r."workflowId", r.error, r."startedAt", r."finishedAt", ROW_NUMBER() OVER (
           PARTITION BY r."workflowId" ORDER BY r."startedAt" DESC, r.id DESC) AS place
         FROM workflow_runs r WHERE r.status = 'failed' AND r."finishedAt" >= ${since}
@@ -269,6 +271,19 @@ export class InboxRepository {
         SELECT 1 FROM workflow_runs n WHERE n."workflowId" = failed."workflowId"
           AND n.status = 'completed' AND n."startedAt" > failed."startedAt")
       ORDER BY failed."finishedAt" DESC, failed.id LIMIT ${limit}`);
+  }
+
+  /** Those of the runs that failed and are still the newest result of their workflow. */
+  async listStandingFailures(runIds: readonly string[]): Promise<FailedWorkflowRow[]> {
+    if (runIds.length === 0) return [];
+    return this.db.query<FailedWorkflowRow>(sql`
+      SELECT ${FAILED_WORKFLOW} FROM workflow_runs failed
+      JOIN workflows w ON w.id = failed."workflowId"
+      WHERE failed.id IN (${sqlList(runIds)}) AND failed.status = 'failed' AND NOT EXISTS (
+        SELECT 1 FROM workflow_runs n WHERE n."workflowId" = failed."workflowId"
+          AND n.status IN ('completed', 'failed')
+          AND (n."startedAt" > failed."startedAt"
+            OR (n."startedAt" = failed."startedAt" AND n.id > failed.id)))`);
   }
 
   /** The sessions that link to the object and that `userId` can read, the last active one first. */

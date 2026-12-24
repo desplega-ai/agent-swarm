@@ -227,6 +227,20 @@ export function inboxContract(engine: ContractEngine): void {
         },
       ]);
       expect((await repo.listFailedWorkflows(day(5), 1)).map((row) => row.id)).toEqual(["sync"]);
+
+      // By their id, however old they are.
+      const standing = await repo.listStandingFailures([
+        ...["report-2", "report-3", "report-4", "sync-1", "old-1", "good-1", "good-2"],
+      ]);
+      expect(standing.map((row) => row.runId).toSorted()).toEqual(["old-1", "report-3", "sync-1"]);
+      expect(standing.find((row) => row.id === "old")).toEqual({
+        id: "old",
+        name: "The old",
+        runId: "old-1",
+        error: "old-1 broke",
+        failedAt: day(2),
+      });
+      expect(await repo.listStandingFailures([])).toEqual([]);
     });
 
     test("the sessions of an object that the person can read, the last active one first", async () => {

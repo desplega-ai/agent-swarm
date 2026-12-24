@@ -26,6 +26,8 @@ import { createWorkflow, expectRunStatus, triggerWorkflow } from "./workflow-hel
 type Row = Record<string, unknown>;
 type Socket = Awaited<ReturnType<typeof openSocket>>;
 
+const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+
 const PLAN = "docs/plan.md";
 const WORDS = "please use the other color";
 
@@ -38,6 +40,7 @@ export const inboxPeople: Scenario = {
   order: 715,
   async run(shared) {
     const ana: string = crypto.randomUUID();
+    const weekly = { id: crypto.randomUUID(), runId: crypto.randomUUID() };
     const { fixture } = editDbFixture(
       await loadDbFixture("base-db"),
       "inbox-people",
@@ -58,6 +61,15 @@ export const inboxPeople: Scenario = {
             id,
           ]);
         }
+        db.run("INSERT INTO workflows (id, name, definition) VALUES (?, 'weekly', ?)", [
+          weekly.id,
+          '{"nodes":[]}',
+        ]);
+        db.run(
+          `INSERT INTO workflow_runs (id, workflowId, status, error, startedAt, finishedAt)
+           VALUES (?, ?, 'failed', 'Too late', ?, ?)`,
+          [weekly.runId, weekly.id, daysFromNow(-5), daysFromNow(-5)],
+        );
       },
       { migrate: true },
     );
@@ -239,6 +251,34 @@ export const inboxPeople: Scenario = {
       await finish(open);
       await say({ ...comment("robin"), issue: { ...pull(2), pull_request: {} } });
       await expectItem(`task:${open}`, { lane: "review" }, "a comment on work to review");
+
+      // ── What gets too old for the inbox while it is in Later comes back all the same. ──
+      const quiet = await start("Fix the search");
+      const quietPr = await ctx.api("PATCH", `/api/tasks/${quiet}/vcs`, { body: pr(3) });
+      expectStatus(quietPr, [200], "set the third PR");
+      await finish(quiet);
+      const quietSeed = `task:${quiet}`;
+      await mark(await expectItem(quietSeed, { lane: "review" }, "the third PR"), DONE);
+      const oldComment = comment("robin", { created_at: daysFromNow(-20) });
+      await say({ ...oldComment, issue: { ...pull(3), pull_request: {} } });
+      for (const [what, oldSeed, itemType, itemId, lane, days] of [
+        ["comment", quietSeed, "to_read", `pull-request github|${REPO}#3`, "outside", 14],
+        ["failure", `workflow:${weekly.id}`, "workflow_run", weekly.runId, "problem", 3],
+      ] as const) {
+        const snooze = (wakesIn: number) => {
+          const at = daysFromNow(wakesIn);
+          const old = { marks: [{ itemType, itemId }] };
+          return mark(old, { status: "snoozed", snoozeUntil: at }).then(() => at);
+        };
+        await expectNone(oldSeed, `an old ${what}`);
+        const wakesAt = await snooze(6);
+        await expectNone(oldSeed, `an old ${what} in Later is in the queue`);
+        await expectItem(oldSeed, { snoozeUntil: wakesAt }, `an old ${what} in Later`, "later");
+        await snooze(1 - days);
+        await expectItem(oldSeed, { lane }, `an old ${what} after Later`);
+        await snooze(-1 - days);
+        await expectNone(oldSeed, `an old ${what} long after Later`);
+      }
 
       // ── A comment on a file. ──
       const filesReady = () =>
