@@ -31,9 +31,18 @@ async function expandGroups(nav: Locator) {
 /** Picks `name` in the sidebar's connection switcher, without a reload. */
 async function switchTo(page: Page, from: string, name: string) {
   // Sessions keeps the sidebar to its icon rail, which hides the switcher.
+  // Poll instead of `if (isVisible()) click()` so a sidebar that expands
+  // between the check and the click does not stall on the now-hidden button.
+  const switcher = sidebar(page).getByRole("button", { name: from, exact: true });
   const expand = page.getByRole("button", { name: "Expand sidebar" });
-  if (await expand.isVisible()) await expand.click();
-  await sidebar(page).getByRole("button", { name: from, exact: true }).click();
+  await expect
+    .poll(async () => {
+      if (await switcher.isVisible()) return true;
+      if (await expand.isVisible()) await expand.click({ timeout: 1_000 }).catch(() => {});
+      return switcher.isVisible();
+    })
+    .toBe(true);
+  await switcher.click();
   await page.getByRole("menuitem", { name }).click();
 }
 
