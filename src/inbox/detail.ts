@@ -90,7 +90,7 @@ const InboxEventSchema = z
   })
   .openapi("InboxEvent");
 
-export const InboxDetailKindSchema = z.enum(["task", "approval", "agent"]);
+export const InboxDetailKindSchema = z.enum(["task", "approval", "agent", "workflow"]);
 
 export const InboxDetailSchema = InboxItemSchema.extend({
   events: z.array(InboxEventSchema).describe("The newest 100, the oldest first"),
@@ -143,9 +143,9 @@ export async function inboxDetail(
 ): Promise<InboxDetail | null> {
   const { userId } = viewer;
   const shows = await sectionsOf(userId);
-  const taskId = kind === "approval" ? (await getApprovalRequestById(id))?.sourceTaskId : id;
-  const mayRead = kind !== "agent" && taskId && shows("sessions");
-  const root = mayRead ? await getSessionRoot(taskId) : null;
+  const ofApproval = kind === "approval" && (await getApprovalRequestById(id))?.sourceTaskId;
+  const taskId = ofApproval || (kind === "task" ? id : null);
+  const root = taskId && shows("sessions") ? await getSessionRoot(taskId) : null;
   const rootIds =
     root && hasSessionAccess(await sessionAccessForRoot(userId, root), "read")
       ? await sessionsAround(userId, root.id)

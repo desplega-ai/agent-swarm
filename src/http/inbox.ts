@@ -14,7 +14,7 @@ const getInbox = route({
   pattern: ["api", "inbox"],
   summary: "List what waits for one person",
   description:
-    "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems and finished work (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
+    "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems (failed sessions, checks and workflows), finished work, and what people said on it since the person put it away (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
   tags: ["Inbox"],
   query: z.object({
     shelf: InboxShelfSchema.default("queue"),
@@ -96,5 +96,5 @@ async function inboxViewer(
   // The shared key answers approvals as "operator", whichever person is picked.
   const { userId } = actor;
   const voteKeys = authUserId(getRequestAuth(req)) ? [userId] : [userId, "operator"];
-  return { userId, voteKeys, changesOwnerless: await mayChangeOwnerless(req) };
+  return { userId, principal, voteKeys, changesOwnerless: await mayChangeOwnerless(req) };
 }

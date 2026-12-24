@@ -1637,6 +1637,7 @@ export type IdentityEventType = z.infer<typeof IdentityEventTypeSchema>;
 //   - notification       — dashboard notification-center items (see
 //                           apps/ui/src/lib/notifications/definitions.ts);
 //                           itemId is the notification definition's key
+//   - workflow_run       — a failed run that is the newest of its workflow
 //
 // Statuses:
 //   - open      — visible in inbox
@@ -1650,6 +1651,7 @@ export const InboxItemTypeSchema = z.enum([
   "to_read",
   "to_start_template",
   "notification",
+  "workflow_run",
 ]);
 export type InboxItemType = z.infer<typeof InboxItemTypeSchema>;
 

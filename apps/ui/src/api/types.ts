@@ -1290,7 +1290,8 @@ export type InboxItemType =
   | "broken_task"
   | "to_read"
   | "to_start_template"
-  | "notification";
+  | "notification"
+  | "workflow_run";
 
 /** Something the inbox names: a pull request, a file, a session, an app and so on. */
 export interface InboxThing {

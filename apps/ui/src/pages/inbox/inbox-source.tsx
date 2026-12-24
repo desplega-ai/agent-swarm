@@ -73,6 +73,7 @@ const ROUTES: Record<string, string> = {
   skill: "/skills",
   task: "/sessions",
   workflow: "/workflows",
+  "workflow-run": "/workflow-runs",
 };
 
 type ThingId = Pick<InboxThing, "kind" | "ref">;
@@ -142,15 +143,23 @@ export const OpenThing = createContext<
 >(() => undefined);
 
 /** The address of a thing, its plain click, and the same for a key. */
-export function useOpenThing(thing: ThingId | undefined, options?: { write?: boolean }) {
+export function useOpenThing(
+  thing: (ThingId & Partial<Pick<InboxThing, "url">>) | undefined,
+  options?: { write?: boolean },
+) {
   const openIn = useContext(OpenThing);
   const navigate = useNavigate();
   const to = (thing && pathOf(thing)) ?? "";
   const inPanel = thing && openIn(thing, options);
+  const open = () => {
+    if (inPanel) inPanel();
+    else if (to) void navigate(to);
+    else if (thing?.url) window.open(thing.url, "_blank", "noopener");
+  };
   return {
     /** Empty for a thing without a page in the swarm. */
     to,
-    open: () => (inPanel ? inPanel() : to && navigate(to)),
+    open,
     // Another click keeps the link: a new tab, or a new window.
     onClick: (event: MouseEvent) => {
       if (!inPanel || !isPlainClick(event)) return;
@@ -168,10 +177,12 @@ export function ThingLink({
   thing,
   className,
   children,
+  ...props
 }: {
   thing: InboxThing;
-  className: string;
+  className?: string;
   children: ReactNode;
+  "aria-keyshortcuts"?: string;
 }) {
   const { to, onClick } = useOpenThing(thing);
   const look = cn(
@@ -180,14 +191,14 @@ export function ThingLink({
   );
   if (to) {
     return (
-      <Link to={to} onClick={onClick} className={look}>
+      <Link to={to} onClick={onClick} className={look} {...props}>
         {children}
       </Link>
     );
   }
   if (!thing.url) return <span className={cn(look, "no-underline")}>{children}</span>;
   return (
-    <a href={thing.url} target="_blank" rel="noopener noreferrer" className={look}>
+    <a href={thing.url} target="_blank" rel="noopener noreferrer" className={look} {...props}>
       {children}
     </a>
   );

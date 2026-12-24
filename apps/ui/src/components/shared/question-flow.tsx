@@ -15,7 +15,7 @@ import { SubmitBar } from "@/components/shared/questions/submit-bar";
 import type { StatusTone } from "@/components/shared/status-icon";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { answerHint, answerProgress, isAnswered } from "@/lib/approval-format";
-import { type DetailShortcut, matchDetailShortcut } from "@/lib/approval-shortcuts";
+import { type DetailShortcut, isTypingTarget, matchDetailShortcut } from "@/lib/approval-shortcuts";
 import { cn } from "@/lib/utils";
 
 export type QuestionFlowValues = Record<string, unknown>;
@@ -25,6 +25,16 @@ const NO_DISCARD: Pick<ApprovalRequest, "status" | "workflowRunId"> = {
   status: "approved",
   workflowRunId: null,
 };
+
+/** These work without the pointer or the focus on an `alwaysListens` flow. The page has the rest. */
+const ANSWER_KEYS: ReadonlySet<DetailShortcut["type"]> = new Set([
+  "approve",
+  "reject",
+  "pick",
+  "other",
+  "edit",
+  "submit",
+]);
 
 function keyHintFor(question: ApprovalQuestion) {
   if (question.type === "multi-select") return "1–9 · Space";
@@ -40,7 +50,8 @@ function keyHintFor(question: ApprovalQuestion) {
  *
  * Keys listen only while the pointer or focus is inside the flow, because
  * several flows can be mounted at once. Focus wins over hover: a hovered flow
- * yields its keys while focus sits inside another flow.
+ * yields its keys while focus sits inside another flow. A host with one flow
+ * can set `alwaysListens`.
  */
 export function QuestionFlow({
   questions,
@@ -52,6 +63,7 @@ export function QuestionFlow({
   foldAnswered,
   submitLabel,
   embedded = false,
+  alwaysListens = false,
 }: {
   questions: ApprovalQuestion[];
   /** Pre-filled answers (for example a website from the email domain). Read on mount. */
@@ -76,6 +88,11 @@ export function QuestionFlow({
    * flat question bodies, and the submit bar as the card footer.
    */
   embedded?: boolean;
+  /**
+   * The answer keys also work while the pointer and the focus are somewhere else on the page. The
+   * keys that move (J, K, arrows, Space, O) stay with the page then.
+   */
+  alwaysListens?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const finePointer = useFinePointer();
@@ -90,6 +107,7 @@ export function QuestionFlow({
   const [error, setError] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
+  const isNear = hovered || focusWithin;
   const cards = useRef<(HTMLElement | null)[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -162,12 +180,14 @@ export function QuestionFlow({
 
   const onShortcut = (action: DetailShortcut): boolean | undefined => {
     // Every enabled flow hears the key, and the first to handle it prevents
-    // the rest. A hovered flow passes when the focused element belongs to
-    // another flow, so the focused one answers.
-    const focusedFlow = (document.activeElement as HTMLElement | null)?.closest(
-      "[data-question-flow]",
-    );
-    if (focusedFlow && focusedFlow !== rootRef.current) return false;
+    // the rest. The focused flow answers, and the hovered one when none has
+    // the focus.
+    const near =
+      document.activeElement?.closest("[data-question-flow]") ??
+      document.querySelector("[data-question-flow]:hover");
+    if (near && near !== rootRef.current) return false;
+    if (alwaysListens && !focusWithin && isTypingTarget(document.activeElement)) return false;
+    if (!isNear && !ANSWER_KEYS.has(action.type)) return false;
     const n = questions.length;
     const question = questions[targetIndex];
     switch (action.type) {
@@ -256,7 +276,7 @@ export function QuestionFlow({
   useKeyboardShortcuts(
     matchDetailShortcut,
     onShortcut,
-    !submitted && (hovered || focusWithin),
+    !submitted && (isNear || alwaysListens),
     rootRef,
   );
 

@@ -3,6 +3,7 @@
  * here is one log line, never an error of the webhook.
  */
 import { createHash } from "node:crypto";
+import { publishInboxChanged } from "../../inbox/realtime";
 import { vcsObjectRef } from "../../links/refs";
 import { githubWebLink } from "../../utils/github-host";
 import { scrubSecrets } from "../../utils/secret-scrubber";
@@ -37,7 +38,7 @@ export async function storeObjectEvents(
   source: "webhook" | "poll",
 ): Promise<void> {
   const createdAt = new Date().toISOString();
-  await getStorage().repos.objectEvents.insertEvents(
+  const added = await getStorage().repos.objectEvents.insertEvents(
     events.map(({ object, verb, actor, occurredAt, data, dedupKey }) => ({
       id: crypto.randomUUID(),
       kind: object.kind,
@@ -51,6 +52,7 @@ export async function storeObjectEvents(
       createdAt,
     })),
   );
+  if (added > 0) publishInboxChanged();
 }
 
 /**

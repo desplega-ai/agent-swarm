@@ -1,5 +1,6 @@
 import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { AgentRow as StorageAgentRow } from "@desplega/storage";
+import { publishInboxChanged } from "../../inbox/realtime";
 import type {
   Agent,
   AgentAvatar,
@@ -146,7 +147,14 @@ export async function updateAgentCredentialState(
   // reports don't clobber a legitimately accumulated count and defeat the
   // MAX_EMPTY_POLLS polling gate.
   if (ready && prev?.status === "waiting_for_credentials") await resetEmptyPollCount(agentId);
+  tellInbox(prev?.status, status);
   return row ? rowToAgent(row) : null;
+}
+
+/** An agent is in the inbox while it waits for credentials. */
+function tellInbox(before: AgentStatus | undefined, after: AgentStatus): void {
+  const waits = (status: AgentStatus | undefined) => status === "waiting_for_credentials";
+  if (waits(before) !== waits(after)) publishInboxChanged();
 }
 
 /**
@@ -426,6 +434,7 @@ export async function updateAgentStatus(
   }
   const oldAgent = previous ?? (await getAgentHeader(id));
   const row = await agentsRepo().setAgentColumns(id, { status });
+  tellInbox(oldAgent?.status, status);
   if (row && oldAgent) {
     try {
       await dependencies.createLogEntry({

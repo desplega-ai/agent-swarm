@@ -31,7 +31,7 @@ export function appChannelNamespace(appId: string): string {
 }
 
 /** A ticket route that 404s predates app realtime: stop like a refusal. */
-async function appTicket(): Promise<string> {
+export async function appTicket(): Promise<string> {
   try {
     return await api.fetchRealtimeTicket();
   } catch (error) {

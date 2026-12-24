@@ -1067,6 +1067,10 @@
       "description": "GET /api/inbox/items/{kind}/{id} gives one item with its story in time order: a session starts, a person writes, tasks fail, start again and finish, questions are asked and answered, and what a code host or agent-fs told about its things; a redelivery, or a close that the webhook and the poll both saw, is one event; the newest 100 events, with eventsTruncated; private sessions, memories and apps that the role may not open are in no part of the answer; an item of somebody else is 404",
       "scenarios": ["inbox-timeline"]
     },
+    "inbox-people": {
+      "description": "GET /api/inbox brings finished work back, also after Done, when another person comments on its PR or file, approves the PR or asks for changes; a bot, the swarm and the person who looks do not count, and the same delivery again changes nothing; a workflow whose newest run failed is one problem until it works again or the person marks it Done, and only for a role that sees Workflows; the inbox channel tells every signed-in person that something changed, at most once per second and without any data, and nobody can publish on it",
+      "scenarios": ["inbox-people"]
+    },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]
