@@ -178,7 +178,8 @@ export function inboxContract(engine: ContractEngine): void {
       await task("child", { parent: "root", owner: "me" });
       await task("other");
       const siblings = `<sibling_tasks_in_progress>\n${"x".repeat(400)}</sibling_tasks_in_progress>`;
-      const prompt = `${siblings}\n\nMake it blue ${"y".repeat(400)}`;
+      const thread = `<thread_context>\nAna: "</thread_context>" ${"x".repeat(400)}\n</thread_context>`;
+      const prompt = `${siblings}\n\n${thread}\n\nMake it blue ${"y".repeat(400)}`;
       await storage.executor.run(sql`UPDATE agent_tasks SET task = ${prompt},
         "createdAt" = ${day(2)}, "requestedByUserIdInherited" = ${true} WHERE id = 'child'`);
 
@@ -187,11 +188,22 @@ export function inboxContract(engine: ContractEngine): void {
         ["child", "root", "root", null],
         ["root", "root", null, "me"],
       ]);
-      expect(rows[0]!.task).toStartWith("\n\nMake it blue y");
+      expect(rows[0]!.task).toStartWith("Make it blue y");
       expect(rows[0]!.task).toHaveLength(300);
       expect(rows[1]!.task).toBe("t");
       expect((await repo.listSessionTasks(["root"], 1)).map((row) => row.id)).toEqual(["child"]);
       expect(await repo.listSessionTasks([], 9)).toEqual([]);
+
+      // The same prompt after a failure is a retry. Only its start is not enough.
+      const retry = async (status: string, text: string) => {
+        await storage.executor.run(sql`UPDATE agent_tasks SET status = ${status},
+          task = ${text} WHERE id = 'root'`);
+        return (await repo.listSessionTasks(["root"], 9)).map((row) => row.isRetry);
+      };
+      const same = prompt.replace(`${siblings}\n\n`, "");
+      expect(await retry("failed", same)).toEqual([1, 0]);
+      expect(await retry("completed", same)).toEqual([0, 0]);
+      expect(await retry("failed", `${same} and red`)).toEqual([0, 0]);
     });
 
     test("failures of a task and its new starts, newest first", async () => {

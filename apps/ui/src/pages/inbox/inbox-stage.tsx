@@ -42,7 +42,7 @@ export function CenterStage({
   const top = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
-  /** What holds its place: the item, a part above it, or nothing after a scroll by hand. */
+  /** What holds its place: the item, a part above it, or nothing after a move by the person. */
   const held = useRef<"item" | HTMLElement | null>("item");
   /** The scroll position at which the item is at the top edge. */
   const start = useRef(0);
@@ -144,7 +144,13 @@ export function CenterStage({
     // A field can grow while someone types in it: take the center back after.
     const left = () =>
       requestAnimationFrame(() => {
-        if (held.current && !measure()?.focus) glide();
+        if (!held.current || measure()?.focus) return;
+        const next = document.activeElement;
+        if (!next || !view.contains(next) || !next.matches(":focus-visible")) return glide();
+        // The keyboard went to another control: that one must stay in view.
+        stop();
+        held.current = null;
+        next.scrollIntoView({ block: "nearest" });
       });
     view.addEventListener("focusout", left);
     return () => {
@@ -183,7 +189,7 @@ export function CenterStage({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
+        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
       >
         <div ref={top} aria-hidden />
         <div ref={body}>

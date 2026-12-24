@@ -32,6 +32,7 @@ export const inboxTimeline: Scenario = {
   async run(shared) {
     const userA = crypto.randomUUID();
     const [long, polled, filed] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const stuck = crypto.randomUUID();
     const file = "agent-fs|org/drive/notes/plan.md";
     const { fixture } = editDbFixture(
       await loadDbFixture("base-db"),
@@ -57,6 +58,28 @@ export const inboxTimeline: Scenario = {
             `INSERT INTO links (id, fromKind, fromRef, relation, toKind, toRef, writer, createdAt)
              VALUES (?, 'task', ?, 'changed', ?, ?, 'rule:task-vcs', ?)`,
             [crypto.randomUUID(), id, kind, ref, minutesAgo(500)],
+          );
+        }
+        // 21 sessions on one PR. The oldest one failed, and it is the one that needs Ana.
+        for (let n = 0; n <= 20; n++) {
+          const [id, end] = n === 0 ? [stuck, 300] : [crypto.randomUUID(), 100 - n];
+          db.run(
+            `INSERT INTO agent_tasks
+               (id, task, status, source, requestedByUserId, createdAt, lastUpdatedAt, finishedAt)
+             VALUES (?, 'Move the cart', ?, 'ui', ?, ?, ?, ?)`,
+            [
+              id,
+              n === 0 ? "failed" : "completed",
+              userA,
+              minutesAgo(400),
+              minutesAgo(end),
+              minutesAgo(end),
+            ],
+          );
+          db.run(
+            `INSERT INTO links (id, fromKind, fromRef, relation, toKind, toRef, writer, createdAt)
+             VALUES (?, 'task', ?, 'works-on', 'pull-request', ?, 'rule:task-vcs', ?)`,
+            [crypto.randomUUID(), id, `github|${REPO}#50`, minutesAgo(400)],
           );
         }
         const event = (
@@ -325,6 +348,37 @@ export const inboxTimeline: Scenario = {
           restarted.events[6]!.detail === "Now the docs" &&
           restarted.events[6]!.who === "You",
         `the texts of it: ${restarted.text}`,
+      );
+
+      // ── A message in a thread comes after the earlier messages, and only the message is told. ──
+      const thread = `<thread_context>\nAna: ${"Please look at the cart. ".repeat(20)}\n</thread_context>`;
+      const asked = await start("Fix the cart", userA);
+      await finish(asked);
+      const test = await start(`${thread}\n\nAdd a test for it`, userA, { parentTaskId: asked });
+      await finish(test, "No runner");
+      const docs = await start(`${thread}\n\nOnly update the docs`, userA, { parentTaskId: test });
+      await finish(docs);
+      const talk = await expectStory(
+        userA,
+        `task:${asked}`,
+        ["started", "finished", "wrote", "failed", "wrote", "finished"],
+        "messages in a thread",
+      );
+      expect(
+        talk.events[2]!.detail === "Add a test for it" &&
+          talk.events[4]!.detail === "Only update the docs",
+        `the messages: ${talk.text}`,
+      );
+
+      // ── 21 sessions on one PR: the one that needs Ana is among the 20. ──
+      const crowd = await read(userA, `task:${stuck}`);
+      expect(
+        crowd.item.id === `task:${stuck}` &&
+          crowd.item.sessionCount === 21 &&
+          asRecords(crowd.item, "sessions").length === 20 &&
+          crowd.verbs.split(",").filter((verb) => verb === "failed").length === 1 &&
+          crowd.item.eventsTruncated === true,
+        `21 sessions on one PR: ${crowd.text}`,
       );
 
       // ── 120 events: the newest 100. ──

@@ -107,7 +107,7 @@ export const InboxDetailSchema = InboxItemSchema.extend({
         at: z.string().describe("Its last activity"),
       }),
     )
-    .describe("The newest 20 sessions about the main thing that the person may read"),
+    .describe("At most 20 sessions about the main thing: the ones of the item, then the newest"),
   next: z.array(z.string()).describe("What comes after the answer"),
 }).openapi("InboxDetail");
 
@@ -156,14 +156,18 @@ export async function inboxDetail(
   return { ...item, ...story, next: item.lane ? NEXT[item.lane] : [] };
 }
 
-/** The session, and the others that this person can read with the same main object. */
+/** The session, then the others that this person can read with the same main object, newest first. */
 async function sessionsAround(userId: string, rootId: string): Promise<string[]> {
   const main = (await mainObjectsOf(userId, [rootId])).get(rootId);
   if (!main) return [rootId];
   const { inbox } = getStorage().repos;
   const found = await inbox.listObjectSessions(main, JOINING, userId, CANDIDATE_LIMIT);
-  const mains = await mainObjectsOf(userId, [...new Set([rootId, ...found])]);
-  return [...mains].flatMap(([id, other]) => (objectKey(other) === objectKey(main) ? id : []));
+  const rootIds = [...new Set([rootId, ...found])];
+  const mains = await mainObjectsOf(userId, rootIds);
+  return rootIds.filter((id) => {
+    const other = mains.get(id);
+    return other && objectKey(other) === objectKey(main);
+  });
 }
 
 /** Rows of the sessions among `rootIds` that this person can read, the last active one first. */
@@ -180,7 +184,10 @@ async function storyOf(
   const { main } = item;
   const isMain = (object: InboxObject) => main !== null && objectKey(object) === objectKey(main);
 
-  const sessions = await readableSessions(userId, candidates, SESSION_LIMIT);
+  // The sessions that need the person come first: older ones than the newest 20 can be among them.
+  const own = item.seeds.flatMap((seed) => (seed.startsWith("task:") ? seed.slice(5) : []));
+  const picked = [...new Set([...own, ...candidates])].slice(0, SESSION_LIMIT);
+  const sessions = await readableSessions(userId, picked, SESSION_LIMIT);
   const rootIds = sessions.map((row) => row.id);
   const linkKinds = (await canOpenApps(userId)) ? [...KINDS, ...APP_KINDS] : KINDS;
   const [taskRows, asks, linkRows] = await Promise.all([

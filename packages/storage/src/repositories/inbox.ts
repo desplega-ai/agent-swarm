@@ -1,5 +1,5 @@
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, sql, sqlJoin, sqlList } from "../sql";
+import { dialectFragment, type SqlQuery, sql, sqlJoin, sqlList } from "../sql";
 import type { ObjectEventRow } from "./object-events";
 import { SESSION_TEXT_CHARS } from "./sessions";
 import { hiddenRootSql, TASK_PREVIEW_LENGTH, TASK_SIBLING_BLOCK } from "./tasks";
@@ -32,8 +32,10 @@ export type SessionTaskRow = {
   status: string;
   statusKind: string | null;
   title: string | null;
-  /** The start of the prompt. */
+  /** The start of the prompt, after the blocks that the swarm puts before it. */
   task: string;
+  /** 1 when the task before it failed and had the same prompt, else 0. */
+  isRetry: number;
   /** The person who asked for this task, and not only for the one before it. */
   askedBy: string | null;
   failureReason: string | null;
@@ -99,17 +101,17 @@ const linksOfSessions = (rootIds: readonly string[]) =>
   sql`session_members m CROSS JOIN links l
     WHERE l."fromKind" = 'task' AND l."fromRef" = m."taskId" AND m."rootId" IN (${sqlList(rootIds)})`;
 
-const { open: SIBLINGS_OPEN, close: SIBLINGS_CLOSE } = TASK_SIBLING_BLOCK;
-const siblingsEnd = dialectFragment((dialect) =>
-  dialect.name === "postgres"
-    ? sql`strpos(t.task, ${SIBLINGS_CLOSE})`
-    : sql`instr(t.task, ${SIBLINGS_CLOSE})`,
-);
-/** The start of the prompt of `t`, after the generated block that names the tasks next to it. */
-const promptStart = sql`substr(CASE
-          WHEN substr(t.task, 1, ${SIBLINGS_OPEN.length}) = ${SIBLINGS_OPEN} AND ${siblingsEnd} > 0
-          THEN substr(t.task, ${siblingsEnd} + ${SIBLINGS_CLOSE.length})
-          ELSE t.task END, 1, ${TASK_PREVIEW_LENGTH})`;
+/** The earlier messages of a thread. Its end is alone on a line: a quoted message can not have it. */
+const THREAD_BLOCK = { open: "<thread_context>", close: "\n</thread_context>" };
+
+/** `text` after the generated block that it starts with, or all of it. */
+function afterBlock(text: SqlQuery, { open, close }: { open: string; close: string }) {
+  const end = dialectFragment((dialect) =>
+    dialect.name === "postgres" ? sql`strpos(${text}, ${close})` : sql`instr(${text}, ${close})`,
+  );
+  return sql`CASE WHEN substr(${text}, 1, ${open.length}) = ${open} AND ${end} > 0
+          THEN ltrim(substr(${text}, ${end} + ${close.length}), ${"\n "}) ELSE ${text} END`;
+}
 
 /** What the inbox reads about the things its sessions worked on. */
 export class InboxRepository {
@@ -209,14 +211,26 @@ export class InboxRepository {
   async listSessionTasks(rootIds: readonly string[], limit: number): Promise<SessionTaskRow[]> {
     if (rootIds.length === 0) return [];
     return this.db.query<SessionTaskRow>(sql`
-      SELECT t.id, m."rootId", t."parentTaskId", t."agentId", t.source, t."taskType", t.status,
-        t."statusKind", t.title, ${promptStart} AS task,
-        CASE WHEN t."requestedByUserIdInherited" = ${false} THEN t."requestedByUserId" END AS "askedBy",
-        substr(t."failureReason", 1, ${SESSION_TEXT_CHARS}) AS "failureReason",
-        t."createdAt", t."finishedAt"
-      FROM session_members m JOIN agent_tasks t ON t.id = m."taskId"
-      WHERE m."rootId" IN (${sqlList(rootIds)})
-      ORDER BY t."createdAt" DESC, t.id DESC LIMIT ${limit}`);
+      SELECT id, "rootId", "parentTaskId", "agentId", source, "taskType", status, "statusKind",
+        title, substr(${afterBlock(sql`prompt`, THREAD_BLOCK)}, 1, ${TASK_PREVIEW_LENGTH}) AS task,
+        CASE WHEN "parentStatus" = 'failed' AND prompt = "parentPrompt" THEN 1 ELSE 0 END AS "isRetry",
+        "askedBy", "failureReason", "createdAt", "finishedAt"
+      FROM (
+        SELECT t.id, newest."rootId", t."parentTaskId", t."agentId", t.source, t."taskType",
+          t.status, t."statusKind", t.title, ${afterBlock(sql`t.task`, TASK_SIBLING_BLOCK)} AS prompt,
+          p.status AS "parentStatus", ${afterBlock(sql`p.task`, TASK_SIBLING_BLOCK)} AS "parentPrompt",
+          CASE WHEN t."requestedByUserIdInherited" = ${false} THEN t."requestedByUserId" END AS "askedBy",
+          substr(t."failureReason", 1, ${SESSION_TEXT_CHARS}) AS "failureReason",
+          t."createdAt", t."finishedAt"
+        FROM (
+          SELECT t.id, m."rootId" FROM session_members m JOIN agent_tasks t ON t.id = m."taskId"
+          WHERE m."rootId" IN (${sqlList(rootIds)})
+          ORDER BY t."createdAt" DESC, t.id DESC LIMIT ${limit}
+        ) newest
+        JOIN agent_tasks t ON t.id = newest.id
+        LEFT JOIN agent_tasks p ON p.id = t."parentTaskId"
+      ) told
+      ORDER BY "createdAt" DESC, id DESC`);
   }
 
   /**

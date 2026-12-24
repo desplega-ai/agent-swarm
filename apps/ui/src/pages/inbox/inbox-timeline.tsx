@@ -332,10 +332,15 @@ export function Timeline({
   children: ReactNode;
 }) {
   const [all, setAll] = useState(false);
+  /** The first stop that stands open. A new stop does not take it away from the person. */
+  const [shownFrom, setShownFrom] = useState<string>();
   const top = useRef<HTMLLIElement | null>(null);
   const focus = useStageFocus();
   const stops = stopsOf(story?.events ?? [], item);
-  const split = Math.max(stops.length - SHOWN, 0);
+  const kept = stops.findIndex((stop) => stop.events[0].id === shownFrom);
+  const split = kept < 0 ? Math.max(stops.length - SHOWN, 0) : kept;
+  const firstShown = stops[split]?.events[0].id;
+  if (firstShown !== shownFrom) setShownFrom(firstShown);
   const next = story?.next ?? [];
   const more = story?.eventsTruncated ? "+" : "";
   const row = (stop: Stop, index: number) => (

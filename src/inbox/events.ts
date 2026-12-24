@@ -116,11 +116,10 @@ export function taskEvents(
   );
   const steps = [...tasks.values()].flatMap((task) => {
     const on = sessionObject(task.rootId);
-    const parent = tasks.get(task.parentTaskId ?? "");
     // An agent that hands work to another one uses the source "mcp".
     const isMessage =
       task.id !== task.rootId && task.askedBy && !isMachine(task.source) && task.source !== "mcp";
-    const isRetry = parent?.status === "failed" && parent.task === task.task;
+    const isRetry = task.isRetry === 1;
     const found: StoryEvent[] = [];
     if (isMessage) {
       found.push(

@@ -37178,7 +37178,7 @@ export interface components {
                 /** @enum {string} */
                 relation: "works-on" | "made" | "changed" | "attached" | "about" | "uses" | "cites" | "mentions";
             })[];
-            /** @description The newest 20 sessions about the main thing that the person may read */
+            /** @description At most 20 sessions about the main thing: the ones of the item, then the newest */
             sessions: {
                 rootId: string;
                 title: string;
