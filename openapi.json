@@ -41929,7 +41929,7 @@
     },
     "/api/objects/agent-fs-webhook/{id}": {
       "post": {
-        "summary": "Receive agent-fs file.changed events that keep primitive objects in sync",
+        "summary": "Receive agent-fs file and comment events: they keep primitive objects in sync and tell which task wrote a file",
         "tags": [
           "Webhooks"
         ],

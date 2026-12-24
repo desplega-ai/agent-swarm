@@ -1047,6 +1047,14 @@
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]
     },
+    "object-events-files": {
+      "description": "The shared agent-fs drive gets a signed webhook at boot; a write that names its task links the file to it, a person's write, a task of another agent, an unknown one and another text do not; changes and comments on linked files are stored once without the comment text, and on other files not at all; a webhook from an earlier release is updated in place with the same secret, and still works when that update fails; when agent-fs comes up after the API, the first worker that asks for its account registers the webhook",
+      "scenarios": ["object-events-files"]
+    },
+    "worker-task-source": {
+      "description": "A real worker with stub harnesses gives each session AGENT_FS_SOURCE with the id of its own task, also when it runs two Claude tasks at the same time, and an ACP agent gets it in its short list of variables",
+      "scenarios": ["worker-task-source"]
+    },
     "object-events-poll": {
       "description": "Without webhooks the swarm reads the open PRs its tasks work on from GitHub and GitLab and stores opened, merged, closed and check results once; a merged PR, a PR that a text only names, a PR that only a task token or its script named, and a PR whose webhooks are complete are not read; at most 50 per run with the longest unread first; VCS_LINK_POLL_MINUTES 0 turns it off without a restart",
       "scenarios": ["object-events-poll"]

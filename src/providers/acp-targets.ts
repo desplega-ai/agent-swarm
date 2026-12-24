@@ -145,6 +145,8 @@ const BASE_ENV_KEYS = [
   // The task's trace, for the harness and the shell commands it runs.
   "TRACEPARENT",
   "TRACESTATE",
+  // Which task a file on agent-fs comes from (set per task in runner.ts).
+  "AGENT_FS_SOURCE",
 ] as const;
 
 function readEnv(config: ProviderSessionConfig, key: string): string | undefined {
