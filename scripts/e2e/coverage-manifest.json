@@ -1048,7 +1048,7 @@
       "scenarios": ["links-by-hand"]
     },
     "object-events-files": {
-      "description": "The shared agent-fs drive gets a signed webhook at boot; a write that names its task links the file to it, a task of another agent, an unknown one and another text do not; changes and comments on linked files are stored once without the comment text, and on other files not at all; a webhook from an earlier release is updated in place with the same secret, and still works when that update fails",
+      "description": "The shared agent-fs drive gets a signed webhook at boot; a write that names its task links the file to it, a task of another agent, an unknown one and another text do not; changes and comments on linked files are stored once without the comment text, and on other files not at all; a webhook from an earlier release is updated in place with the same secret, and still works when that update fails; when agent-fs comes up after the API, the first worker that asks for its account registers the webhook",
       "scenarios": ["object-events-files"]
     },
     "object-events-poll": {

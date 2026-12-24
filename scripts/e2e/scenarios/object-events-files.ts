@@ -221,6 +221,21 @@ export const objectEventsFiles: Scenario = {
       await restartSut(sut);
       await Bun.sleep(1_000);
       expect(updates().length === before, "a boot with nothing new updates the webhook");
+
+      // ── agent-fs came up after the API: the first worker that asks for its account is enough. ──
+      agentFs.hooks.length = 0;
+      await seedOfflineDb(sutDbTarget(sut), [sql`DELETE FROM agent_fs_object_webhooks`]);
+      const key = { scope: "agent", scopeId: worker, key: "AGENT_FS_API_KEY", value: "af_worker" };
+      expectStatus(await ctx.api("PUT", "/api/config", { body: key }), [200], "agent-fs key");
+      const account = await ctx.api("POST", "/api/fs/agent-credentials", {
+        agentId: worker,
+        body: {},
+      });
+      expectStatus(account, [200], "agent-fs account of the worker");
+      expect(
+        await pollUntil(() => row()?.status === "active" && agentFs.hooks.length === 1, 15_000),
+        "no webhook without a restart",
+      );
     } finally {
       db.close();
       await stopSut(sut, false);
