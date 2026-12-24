@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getPage } from "../be/db";
 import { findUserById, isLiveUserToken } from "../be/users";
 import { isActiveUser, resolveHttpRequestAuth } from "../http/auth";
+import { INBOX_NAMESPACE } from "../inbox/realtime";
 import { getApiKey } from "../utils/api-key";
 import { extractAndVerifyCookie } from "../utils/page-session";
 import {
@@ -438,6 +439,9 @@ function connect(
               throw new Error(denied);
             }
           }
+          // An older server accepts this channel too, and never sends anything on it. So the page
+          // polls less only after a first event.
+          if (namespace === INBOX_NAMESPACE) send({ type: "channel", name: msg.name, namespace });
           if (namespace.startsWith("worker:")) {
             workerAgentId = auth.identity.agentId!;
             addWorkerSubscription(workerAgentId, ws);

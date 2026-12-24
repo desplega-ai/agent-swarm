@@ -66,6 +66,19 @@ export function LoadFailed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/** The address names a thing that is not in this inbox. */
+export function Gone({ onShow }: { onShow: () => void }) {
+  return (
+    <div data-no-match className="m-auto flex flex-col items-center gap-3 p-6 text-center">
+      <h1 className="text-xl font-semibold">This does not wait for you</h1>
+      <p className="text-[15px]">It is done already, or it is for somebody else.</p>
+      <Button size="sm" variant="outline" className="max-md:h-11" onClick={onShow}>
+        Show what waits
+      </Button>
+    </div>
+  );
+}
+
 export function NobodyPicked() {
   return (
     <EmptyState

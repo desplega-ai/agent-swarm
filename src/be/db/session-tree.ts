@@ -28,6 +28,7 @@ import {
   sessionThreadGroupKey,
   sourceOfKey,
 } from "../../assets/source-key";
+import { publishInboxChanged } from "../../inbox/realtime";
 import { type AgentTaskStatus, isTerminalTaskStatus, TERMINAL_TASK_STATUSES } from "../../types";
 import { literalPrefixPattern } from "../db";
 import type { DbParam } from "../db-client";
@@ -686,7 +687,7 @@ export async function triageSessionList(
   // The conflict rules copy `upsertInboxState` in src/be/db.ts (sticky readAt,
   // lastReadAt only when the action sets it, snooze and dismiss cleared). Keep
   // the two in step.
-  return sessionsRepo().triageSessionList(treeRules(), spec, {
+  const written = await sessionsRepo().triageSessionList(treeRules(), spec, {
     userId,
     status: action === "done" ? "done" : "open",
     doneAt: action === "done" ? now : null,
@@ -699,4 +700,6 @@ export async function triageSessionList(
           ? { kind: "value", value: UNREAD_CURSOR }
           : undefined,
   });
+  if (written > 0 && (action === "done" || action === "inbox")) publishInboxChanged();
+  return written;
 }

@@ -1,13 +1,19 @@
 import { SESSION_TEXT_CHARS, type SessionNewestTaskRow } from "@desplega/storage";
 import { type ApprovalRequest, listApprovalRequests, listInboxState } from "../be/db";
 import { getAgentNamesByIds, listCredentialWaits } from "../be/db/agents";
-import { type MainObject, mainObjectsOf } from "../be/db/inbox";
+import {
+  type MainObject,
+  mainObjectsOf,
+  newestPersonEvents,
+  type PersonEvent,
+} from "../be/db/inbox";
 import {
   listSessionPageRows,
   type SessionFilters,
   type SessionPageRow,
 } from "../be/db/session-tree";
 import { rowToAgentTaskSummary } from "../be/db/tasks/read";
+import { getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getUserSections } from "../be/rbac-roles";
 import {
   getSessionRoots,
@@ -25,8 +31,10 @@ import { userApprovalResponder } from "../http/person-responder";
 import { OBJECT_KINDS } from "../links/refs";
 import { isRbacEnabled } from "../rbac";
 import type { DashboardSectionId } from "../rbac/sections";
+import type { RbacPrincipal } from "../rbac/types";
 import { type InboxItemState, InboxItemTypeSchema } from "../types";
 import { z } from "../utils/zod-openapi";
+import { ontologyRunReadError } from "../workflows/ontology-access";
 import { groupByMain, objectKey, sourceOfObject } from "./threads";
 
 /** The most rows one read of the inbox loads per kind of need. */
@@ -37,6 +45,11 @@ const NAMED_KEYS = 3;
 const PROBLEM_DAYS = 7;
 /** Merged and closed things stay on the Closed shelf for this long. */
 const CLOSED_DAYS = 14;
+/** What people said before that does not come to the inbox. */
+const SAID_DAYS = 14;
+/** A failed run of a workflow is a problem for this long. */
+const FAILED_RUN_DAYS = 3;
+const FAILED_RUN_LIMIT = 50;
 
 export const InboxShelfSchema = z.enum(["queue", "working", "later", "closed"]);
 
@@ -77,7 +90,7 @@ export const InboxItemSchema = z
     at: z
       .string()
       .describe(
-        "When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed.",
+        "When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it.",
       ),
     main: InboxThingSchema.nullable().describe(
       "What the sessions of this item are about. Sessions with the same main thing are one item.",
@@ -111,14 +124,14 @@ type Shelf = z.infer<typeof InboxShelfSchema>;
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 type SessionRows = { rows: SessionPageRow[]; truncated: boolean };
 
-/** One thing that can need the person: a session, an approval without one, or an agent. */
+/** One thing that can need the person: a session, an approval without one, an agent, a workflow. */
 type Need = {
   /** The root task of a session. For the others, the id of their item. */
   id: string;
-  /** `quiet`: Sessions moved it to Done by itself, so it shows only among the closed things. */
-  state: "open" | "later" | "quiet";
+  /** `done`: by hand, or Sessions did it by itself after some quiet hours. */
+  state: "open" | "later" | "done";
   row?: SessionPageRow;
-  /** The item of an approval or of missing credentials. */
+  /** The item of everything that is not a session. */
   ask?: InboxItem;
 };
 type Asks = { asks: { id: string; item: InboxItem }[]; truncated: boolean };
@@ -134,17 +147,25 @@ type Thread = {
   at: string;
   /** The text of a thread that is not about its lead. */
   text?: Pick<InboxItem, "title" | "why" | "failedTaskId">;
+  /** What a person said about `main`. Done and Later are then on `main`, and not on its sessions. */
+  said?: PersonEvent;
+  /** When the thread comes back, if its own needs do not tell it. */
+  wakesAt?: string;
 };
+
+type Marks = ReadonlyMap<string, InboxItemState>;
 
 export type InboxViewer = {
   userId: string;
+  /** Who the request is for the access checks of workflow runs: the person, or the shared key. */
+  principal: RbacPrincipal;
   /** The names under which approvals store an answer of this request. */
   voteKeys: readonly string[];
   /** Whether the request may start a task again in a session that nobody owns. */
   changesOwnerless: boolean;
 };
 
-/** The fields that approvals and credentials share or do not use. */
+/** The fields that approvals, credentials and workflows share or do not use. */
 const BASE_ITEM = {
   lane: "blocking",
   main: null,
@@ -172,9 +193,10 @@ async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   const shows = await sectionsOf(userId);
   const sessions = (filter: SessionFilters) =>
     shows("sessions") ? sessionRows(userId, { ...filter, rootIds }) : NO_ROWS;
-  const [approvals, credentials, mine, failed, snoozed, done] = await Promise.all([
+  const [approvals, credentials, workflows, mine, failed, snoozed, done] = await Promise.all([
     shows("approvals") ? approvalAsks(viewer, shows("sessions")) : NO_ASKS,
     shows("agents") ? credentialAsks() : NO_ASKS,
+    shows("workflows") ? workflowAsks(viewer) : NO_ASKS,
     sessions({ tree: true, mine: true, triage: "open" }),
     sessions({ status: "failed", triage: "open" }),
     sessions({ triage: "later" }),
@@ -182,7 +204,8 @@ async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   ]);
 
   const needs = new Map<string, Need>();
-  for (const ask of await withSnoozes(userId, [...approvals.asks, ...credentials.asks])) {
+  const asks = [approvals, credentials, workflows].flatMap((read) => read.asks);
+  for (const ask of await withSnoozes(userId, asks)) {
     needs.set(ask.id, {
       id: ask.id,
       state: ask.item.snoozeUntil ? "later" : "open",
@@ -194,32 +217,29 @@ async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   };
   addRows(newestFirst([...mine.rows, ...failed.rows.filter((r) => isProblem(r, userId))]), "open");
   addRows(newestFirst(snoozed.rows), "later");
-  addRows(newestFirst(done.rows.filter(isFinished)), "quiet");
+  addRows(newestFirst(done.rows), "done");
 
   const mains = await mainObjectsOf(userId, [...needs.keys()]);
-  const marks = await closedMarks(userId, [...needs.values()], mains);
-  for (const { id, state } of needs.values()) {
-    const { status } = marks.get(id) ?? {};
-    // Done by hand: it left the inbox before its thing closed.
-    if (state === "quiet" && (status === "done" || status === "dismissed")) needs.delete(id);
-  }
-  const threads = groupByMain([...needs.values()], mains).flatMap(
-    (group) => threadOf(group, mains.get(group[0]!.id), marks, userId) ?? [],
-  );
-  return { threads, approvals, credentials, mine, failed, snoozed, done };
+  const people = await peopleOn(userId, [...mains.values()]);
+  const marks = await marksOf(userId, mains, people);
+  const threads = groupByMain([...needs.values()], mains).flatMap((group) => {
+    const main = mains.get(group[0]!.id);
+    return threadOf(group, main, main && people.get(objectKey(main)), marks, userId) ?? [];
+  });
+  return { threads, approvals, credentials, workflows, mine, failed, snoozed, done };
 }
 
 /**
  * What waits for one person: approvals to answer (oldest first), agents without
- * credentials, then problems and results (newest first). Sessions about the same
- * thing are one item, together with their approvals. Done and Later are the rows
- * that Sessions uses too.
+ * credentials, then problems, results and what people said (newest first). Sessions
+ * about the same thing are one item, together with their approvals. Done and Later
+ * are the rows that Sessions uses too.
  */
 export async function inboxFor(
   viewer: InboxViewer,
   { shelf, limit }: { shelf: Shelf; limit: number },
 ): Promise<z.infer<typeof InboxSchema>> {
-  const { threads, approvals, credentials, mine, failed, snoozed, done } =
+  const { threads, approvals, credentials, workflows, mine, failed, snoozed, done } =
     await readThreads(viewer);
   const onShelf = (name: Shelf) => threads.filter((thread) => thread.shelf === name);
 
@@ -227,11 +247,13 @@ export async function inboxFor(
   const items = await threadItems(viewer, shown.slice(0, limit));
   // The oldest Done session that was read: older ones can only be on things that closed long ago.
   const oldestDone = done.rows.at(-1)?.__lastActivityAt ?? "";
+  const cutsDone = done.truncated && oldestDone > daysAgo(CLOSED_DAYS);
+  const asks = [approvals, credentials, workflows];
   const cut = {
-    queue: [approvals, credentials, mine, failed].some((read) => read.truncated),
+    queue: cutsDone || [...asks, mine, failed].some((read) => read.truncated),
     working: mine.truncated,
-    later: [approvals, credentials, snoozed].some((read) => read.truncated),
-    closed: mine.truncated || (done.truncated && oldestDone > daysAgo(CLOSED_DAYS)),
+    later: cutsDone || [...asks, snoozed].some((read) => read.truncated),
+    closed: cutsDone || mine.truncated,
   } satisfies Record<Shelf, boolean>;
   return {
     items,
@@ -261,19 +283,61 @@ const seedsOf = ({ id, ask }: Need) => ask?.seeds ?? [`task:${id}`];
 const newestFirst = (rows: SessionPageRow[]) =>
   rows.toSorted((a, b) => b.__lastActivityAt.localeCompare(a.__lastActivityAt));
 
+/** What people said on the things in the last days, and before that on the ones in Later. */
+async function peopleOn(
+  userId: string,
+  things: MainObject[],
+): Promise<ReadonlyMap<string, PersonEvent>> {
+  const [recent, inLater] = await Promise.all([
+    newestPersonEvents(userId, things, daysAgo(SAID_DAYS)),
+    laterIds(userId, "to_read", SAID_DAYS, [...new Set(things.map(objectKey))]),
+  ]);
+  const older = things.filter((thing) => {
+    const key = objectKey(thing);
+    return inLater.includes(key) && !recent.has(key);
+  });
+  const everything = new Date(0).toISOString();
+  return new Map([...(await newestPersonEvents(userId, older, everything)), ...recent]);
+}
+
 /**
- * What the person said about closed things, by the id of the row: a session that they marked Done,
- * and a thing that they took back from the Closed shelf.
+ * What this person put in Later, until some days after it came back, by itself or by hand: a
+ * thing that gets old in Later must not disappear.
  */
-async function closedMarks(userId: string, needs: Need[], mains: ReadonlyMap<string, MainObject>) {
+async function laterIds(
+  userId: string,
+  itemType: InboxItemState["itemType"],
+  days: number,
+  itemIds?: string[],
+): Promise<string[]> {
+  if (itemIds?.length === 0) return [];
+  const [snoozed, open] = await Promise.all(
+    (["snoozed", "open"] as const).map((status) =>
+      listInboxState({ userId, itemType, status, itemIds }),
+    ),
+  );
+  const since = daysAgo(days);
+  return [
+    ...snoozed!.filter((mark) => (mark.snoozeUntil ?? "") > since),
+    ...open!.filter((mark) => mark.lastUpdatedAt > since),
+  ].map((mark) => mark.itemId);
+}
+
+/**
+ * What the person did with the things that closed or that people talk about, and with the sessions
+ * on them, by the id of the row.
+ */
+async function marksOf(
+  userId: string,
+  mains: ReadonlyMap<string, MainObject>,
+  people: ReadonlyMap<string, PersonEvent>,
+): Promise<Marks> {
   const ids = new Set<string>();
-  for (const { id, state } of needs) {
-    const main = mains.get(id);
-    if (!main || !closedAt(main)) continue;
-    ids.add(objectKey(main));
-    if (state === "quiet") ids.add(id);
+  for (const [rootId, main] of mains) {
+    const key = objectKey(main);
+    if (closedAt(main) || people.has(key)) ids.add(key).add(rootId);
   }
-  if (ids.size === 0) return new Map<string, InboxItemState>();
+  if (ids.size === 0) return new Map();
   const rows = await listInboxState({ userId, itemType: "to_read", itemIds: [...ids] });
   return new Map(rows.map((row) => [row.itemId, row]));
 }
@@ -281,38 +345,88 @@ async function closedMarks(userId: string, needs: Need[], mains: ReadonlyMap<str
 const closedAt = ({ state, stateAt }: MainObject) =>
   state === "merged" || state === "closed" ? stateAt : null;
 
+const isPutAway = (mark: InboxItemState | undefined) =>
+  mark?.status === "done" || mark?.status === "dismissed";
+
+const isAsleep = (mark: InboxItemState | undefined) =>
+  mark?.status === "snoozed" && (mark.snoozeUntil ?? "") > new Date().toISOString();
+
+/** The last time that the person looked at it or put it away. A Later that ended does not count. */
+function lastMarkAt(mark: InboxItemState | undefined): string {
+  if (!mark) return "";
+  return isPutAway(mark) || isAsleep(mark) ? mark.lastUpdatedAt : (mark.lastReadAt ?? "");
+}
+
+/** What a person said, when it is news: the viewer did nothing with the thing or its sessions since. */
+function saidThread(
+  group: Need[],
+  main: MainObject,
+  said: PersonEvent,
+  marks: Marks,
+): Thread | null {
+  const lead = group.find((need) => need.row && !need.ask);
+  const mark = marks.get(objectKey(main));
+  const seenAt = group.flatMap(({ id, row }) => [
+    row?.__lastActivityAt ?? "",
+    lastMarkAt(marks.get(id)),
+  ]);
+  if (!lead || said.at <= (closedAt(main) ?? "") || seenAt.some((at) => at >= said.storedAt)) {
+    return null;
+  }
+  const isNews = lastMarkAt(mark) < said.storedAt;
+  if (!isNews && !isAsleep(mark)) return null;
+  const title = `${said.who} ${SAID[said.verb]} ${shortRef(main)}`;
+  return {
+    ...(isNews
+      ? { shelf: "queue", lane: "outside" }
+      : { shelf: "later", lane: null, wakesAt: mark?.snoozeUntil }),
+    lead,
+    needs: group,
+    main,
+    at: said.at,
+    text: { title, why: main.title, failedTaskId: null },
+    said,
+  };
+}
+
 /** Where a thread shows, or null when nothing in it needs the person or tells them something. */
 function threadOf(
   group: Need[],
   main: MainObject | undefined,
-  marks: ReadonlyMap<string, InboxItemState>,
+  said: PersonEvent | undefined,
+  marks: Marks,
   userId: string,
 ): Thread | null {
   const open = group.filter(({ state }) => state === "open");
   const later = group.filter(({ state }) => state === "later");
+  // Done by hand: it left the inbox before its thing closed.
+  const isQuiet = ({ id, state, row }: Need) =>
+    state === "done" && row && isFinished(row) && !isPutAway(marks.get(id));
   const thread = (shelf: Shelf, lane: InboxItem["lane"], lead: Need, at?: string): Thread => ({
     shelf,
     lane,
     lead,
-    needs: group.filter(({ state }) => state !== "quiet" || shelf === "closed"),
+    needs: group.filter((need) => need.state !== "done" || (shelf === "closed" && isQuiet(need))),
     main,
     at: at ?? lead.row?.__lastActivityAt ?? lead.ask?.at ?? "",
   });
 
   const ask = open.find((need) => need.ask);
-  if (ask) return thread("queue", "blocking", ask, ask.ask?.at);
+  if (ask?.ask) return thread("queue", ask.ask.lane, ask, ask.ask.at);
   const working = open.find(({ row }) => row && isWorking(row));
   if (working) return thread("working", null, working);
   const failed = open.find(({ row }) => row && isProblem(row, userId));
   if (failed) return thread("queue", "problem", failed);
 
   const finished = open.find(({ row }) => row && isFinished(row));
+  const news = main && said ? saidThread(group, main, said, marks) : null;
   const closed = main && closedAt(main);
   if (closed) {
     const back = marks.get(objectKey(main));
     const takenBack = back?.status === "open" && back.lastUpdatedAt > closed;
     if (finished && takenBack) return thread("queue", "review", finished);
-    const left = finished ?? group.find(({ state }) => state === "quiet");
+    if (news) return news;
+    const left = finished ?? group.find(isQuiet);
     if (left && closed > daysAgo(CLOSED_DAYS)) return thread("closed", null, left, closed);
   } else {
     const own = open.find(({ row }) => row && isFinished(row) && isOwn(row, userId));
@@ -323,8 +437,14 @@ function threadOf(
     }
     if (finished) return thread("queue", "review", finished);
   }
-  return later[0] ? thread("later", null, later[0]) : null;
+  return news ?? (later[0] ? thread("later", null, later[0]) : null);
 }
+
+const SAID: Record<string, string> = {
+  commented: "commented on",
+  approved: "approved",
+  "changes-requested": "asked for changes on",
+};
 
 /** "shop#482", or "shop!482" for a merge request on GitLab. */
 function shortRef({ kind, ref }: MainObject): string {
@@ -332,7 +452,7 @@ function shortRef({ kind, ref }: MainObject): string {
   return kind === "pull-request" && ref.startsWith("gitlab|") ? name.replace("#", "!") : name;
 }
 
-const LANES: InboxItem["lane"][] = ["blocking", "problem", "review"];
+const LANES: InboxItem["lane"][] = ["blocking", "problem", "review", "outside"];
 
 /** Questions keep their order, the oldest first. All others come newest first, or by wake time. */
 function inOrder(threads: Thread[], shelf: Shelf): Thread[] {
@@ -345,7 +465,8 @@ function inOrder(threads: Thread[], shelf: Shelf): Thread[] {
 }
 
 /** When the first part of a snoozed thread comes back. */
-function wakeOf({ needs }: Thread): string {
+function wakeOf({ needs, wakesAt }: Thread): string {
+  if (wakesAt) return wakesAt;
   const wakes = needs.flatMap(({ row, ask }) => ask?.snoozeUntil ?? row?.__snoozeUntil ?? []);
   return wakes.toSorted()[0] ?? "";
 }
@@ -386,12 +507,12 @@ async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<Inbo
   const names = await getAgentNamesByIds(newest.flatMap((task) => task.agentId ?? []));
 
   return threads.map((thread): InboxItem => {
-    const { shelf, lane, lead, main, at, text } = thread;
+    const { shelf, lane, lead, main, at, text, said } = thread;
     const item = lead.ask ?? sessionItem(viewer, lead.row!, tasks.get(lead.id), names);
     const needs = [lead, ...thread.needs.filter((need) => need !== lead)];
-    const marks = needs.flatMap((need) => need.ask?.marks ?? [sessionMark(need.id)]);
+    const marks = said ? [] : needs.flatMap((need) => need.ask?.marks ?? [sessionMark(need.id)]);
     // "Back" from the Closed shelf also marks the thing: its sessions alone do not say why.
-    if (shelf === "closed" && main) marks.push(sessionMark(objectKey(main)));
+    if ((shelf === "closed" || said) && main) marks.push(sessionMark(objectKey(main)));
     return {
       ...item,
       ...text,
@@ -400,7 +521,13 @@ async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<Inbo
       source: (main && sourceOfObject(main)) ?? item.source,
       seeds: needs.flatMap(seedsOf),
       main: main
-        ? { kind: main.kind, ref: main.ref, title: main.title, url: main.url, state: main.state }
+        ? {
+            kind: main.kind,
+            ref: main.ref,
+            title: main.title,
+            url: said?.url ?? main.url,
+            state: main.state,
+          }
         : null,
       sessionCount: needs.reduce((sum, need) => sum + (need.ask?.sessionCount ?? 1), 0),
       marks,
@@ -580,4 +707,49 @@ async function credentialAsks(): Promise<Asks> {
     return { id: item.id, item };
   });
   return { asks, truncated: waits.length > READ_LIMIT };
+}
+
+/** Workflows that fail, without the runs that this person marked Done. The next failure is new. */
+async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
+  const { inbox } = getStorage().repos;
+  const [recent, fromLater] = await Promise.all([
+    inbox.listFailedWorkflows(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1),
+    laterIds(userId, "workflow_run", FAILED_RUN_DAYS).then((runIds) =>
+      inbox.listStandingFailures(runIds.slice(0, FAILED_RUN_LIMIT)),
+    ),
+  ]);
+  const shown = [...recent.slice(0, FAILED_RUN_LIMIT), ...fromLater];
+  const rows = [...new Map(shown.map((row) => [row.runId, row])).values()];
+  if (rows.length === 0) return NO_ASKS;
+  const marks = await listInboxState({
+    userId,
+    itemType: "workflow_run",
+    itemIds: rows.map((row) => row.runId),
+  });
+  const putAway = new Set(marks.filter(isPutAway).map((mark) => mark.itemId));
+  const open = rows.filter((row) => !putAway.has(row.runId));
+  const asks = await Promise.all(
+    open.map(async ({ id, name, runId, error, failedAt }) => {
+      const item: InboxItem = {
+        ...BASE_ITEM,
+        lane: "problem",
+        id: `workflow:${id}`,
+        seeds: [`workflow:${id}`],
+        source: "workflow",
+        title: `${name} failed`,
+        why: error && (await readsRun(principal, runId)) ? error.split("\n")[0]! : null,
+        agent: null,
+        at: failedAt,
+        marks: [{ itemType: "workflow_run", itemId: runId }],
+      };
+      return { id: item.id, item };
+    }),
+  );
+  return { asks, truncated: recent.length > FAILED_RUN_LIMIT };
+}
+
+/** An error can repeat the row or task that started the run, so it has the access rule of the run. */
+async function readsRun(principal: RbacPrincipal, runId: string) {
+  const run = await getWorkflowRunSummary(runId);
+  return !!run && !(await ontologyRunReadError(principal, run));
 }

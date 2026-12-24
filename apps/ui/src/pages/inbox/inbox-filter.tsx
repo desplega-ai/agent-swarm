@@ -9,6 +9,7 @@ import {
   type LucideIcon,
   ShieldQuestion,
   TriangleAlert,
+  Users,
 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import {
@@ -36,6 +37,7 @@ const KINDS: Record<string, { label: string; icon: LucideIcon }> = {
   blocking: { label: "Approvals", icon: ShieldQuestion },
   problem: { label: "Problems", icon: TriangleAlert },
   review: { label: "Reviews", icon: Eye },
+  outside: { label: "People", icon: Users },
 };
 
 export const matches = (item: InboxItem, filter: Filter) =>

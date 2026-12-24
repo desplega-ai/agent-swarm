@@ -6,6 +6,7 @@ for (const route of routes) {
   test(`smoke ${route.path}`, { tag }, async ({ page, seed, clean }, testInfo) => {
     test.skip(Boolean(route.needs) && !seed, "remote run without seed");
     test.skip(Boolean(route.skip), route.skip);
+    test.skip(Boolean(route.flag), "its own spec turns the flag on");
     const path = route.needs ? resolveRoute(route, seed!) : route.path;
     test.skip(path === null, "seed has no entity for this route");
     if (route.needs === "page") {

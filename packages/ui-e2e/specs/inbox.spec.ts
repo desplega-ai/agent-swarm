@@ -1,9 +1,11 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Response } from "@playwright/test";
 import { expect, test } from "../fixtures";
 
 const FLAG = "AS_FF_NEW_INBOX";
-/** The page asks again every 10 s. An answer goes out after 5 s. */
+/** Without live updates, the page asks again every 10 s. An answer goes out after 5 s. */
 const NEXT_POLL = { timeout: 20_000 };
+/** An event goes out after 1 s, and the page reads at most every 5 s. */
+const LIVE = { timeout: 7_500 };
 
 type Api = {
   get: <T>(path: string) => Promise<T>;
@@ -116,6 +118,7 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     /** The last merge request is the main one. */
     finished: (title: string, ...vcs: TaskVcs[]) =>
       run(title, { status: "completed", output: `The result of **${title}**` }, vcs),
+    answered: (title: string, output: string) => run(title, { status: "completed", output }),
     failed: (title: string) =>
       run(title, { status: "failed", failureReason: `No access for ${title}` }),
     close: () => callAs(swarm, agent, "POST", "/close", {}),
@@ -132,17 +135,17 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
   const iid = Date.now() % 1_000_000;
   const project = "https://gitlab.com/acme/shop";
   const url = `${project}/-/merge_requests/${iid}`;
-  const say = (action: "open" | "approved" | "merge") =>
+  const send = (kind: "merge_request" | "note", event: Record<string, unknown>) =>
     fetch(`${swarm.apiUrl}/api/gitlab/webhook`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Gitlab-Token": GITLAB.GITLAB_WEBHOOK_SECRET,
-        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Event": kind === "note" ? "Note Hook" : "Merge Request Hook",
       },
       body: JSON.stringify({
-        object_kind: "merge_request",
-        event_type: "merge_request",
+        object_kind: kind,
+        event_type: kind,
         user: { id: 1, name: "Robin", username: "robin", avatar_url: "" },
         project: {
           id: 1,
@@ -151,19 +154,20 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
           web_url: project,
           default_branch: "main",
         },
-        object_attributes: {
-          id: iid,
-          iid,
-          title,
-          description: "",
-          state: action === "merge" ? "merged" : "opened",
-          action,
-          source_branch: "fix",
-          target_branch: "main",
-          url,
-          updated_at: new Date().toISOString(),
-        },
+        ...event,
       }),
+    });
+  const mr = { iid, title, source_branch: "fix", target_branch: "main", url };
+  const say = (action: "open" | "approved" | "merge") =>
+    send("merge_request", {
+      object_attributes: {
+        id: iid,
+        ...mr,
+        description: "",
+        state: action === "merge" ? "merged" : "opened",
+        action,
+        updated_at: new Date().toISOString(),
+      },
     });
   // The swarm reads its configuration again a moment after the change.
   await expect.poll(async () => (await say("open")).status).toBe(200);
@@ -173,6 +177,15 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
     vcs: { vcsProvider: "gitlab", vcsRepo: "acme/shop", vcsNumber: iid, vcsUrl: url },
     approve: async () => expect((await say("approved")).status).toBe(200),
     merge: async () => expect((await say("merge")).status).toBe(200),
+    /** Robin writes a comment. Returns its address. */
+    comment: async (note: string) => {
+      const [id, created_at] = [Date.now(), new Date().toISOString()];
+      const comment = { id, note, url: `${url}#note_${id}`, created_at, action: "create" };
+      const noted = { ...comment, noteable_type: "MergeRequest", system: false };
+      const { status } = await send("note", { merge_request: mr, object_attributes: noted });
+      expect(status).toBe(200);
+      return comment.url;
+    },
   };
 }
 
@@ -208,6 +221,10 @@ function countInboxCalls(page: Page) {
   return calls;
 }
 
+/** The page then finds out by itself, every 10 s. */
+const withoutChannel = (page: Page) =>
+  page.route(/\/api\/realtime\/ticket$/, (route) => route.abort());
+
 const sidebarEntry = (page: Page) =>
   page
     .locator('[data-sidebar="menu-item"]')
@@ -242,10 +259,80 @@ const topOf = async (item: Locator) => (await item.boundingBox())?.y ?? 0;
 
 const receipt = (page: Page, text: string) => page.locator("output", { hasText: text });
 
+const sidePanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
+
+/** The composer of an open session tab. */
+async function panelComposer(panel: Locator) {
+  const field = panel.getByRole("textbox", { name: "Follow up" });
+  // The editor replaced the plain field that stands in while it loads.
+  await expect(field).toHaveAttribute("contenteditable", "true");
+  return field;
+}
+
+/** Writes a follow-up in it. */
+async function followUp(panel: Locator, text: string) {
+  const field = await panelComposer(panel);
+  await expect(field).toBeFocused();
+  await field.pressSequentially(text);
+  return field;
+}
+
+/** Answers for an agent-fs server with one drive. This browser has no key for it yet. */
+async function fakeAgentFs(page: Page, swarm: Swarm, files: Record<string, string>) {
+  const [org_id, drive_id] = ["acme", "main"];
+  const api_url = "http://agent-fs.test";
+  const me = { userId: "fs-user", email: "e2e@example.com", displayName: null };
+  await page.route(`${swarm.apiUrl}/status`, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const body = await response.json();
+    body.agent_fs.comb = { enabled: true, reason: null, api_url, org_id, drive_id };
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/fs/me", (route) =>
+    route.fulfill({ json: { status: "ready", email: me.email } }),
+  );
+  await page.route("**/api/fs/keys", (route) =>
+    route.fulfill({
+      status: 201,
+      json: {
+        apiKey: "af_e2e",
+        keyId: "key",
+        label: "e2e",
+        agentFsUserId: me.userId,
+        orgId: org_id,
+        driveId: drive_id,
+      },
+    }),
+  );
+  await page.route(`${api_url}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const answer = (json: unknown) => route.fulfill({ json });
+    if (pathname === "/health") return answer({ ok: true, version: "0.18.48", features: [] });
+    if (pathname === "/auth/me") return answer({ ...me, defaultOrgId: org_id });
+    const raw = /\/files\/([^/]+)\/raw$/.exec(pathname)?.[1];
+    if (raw) {
+      const body = files[decodeURIComponent(raw)];
+      return route.fulfill({ contentType: "text/markdown", body });
+    }
+    const { op, path } = route.request().postDataJSON();
+    if (op === "stat")
+      return answer({
+        path,
+        size: files[path]?.length,
+        contentType: "text/markdown",
+        author: me.userId,
+        currentVersion: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        modifiedAt: "2026-01-01T00:00:00.000Z",
+        isDeleted: false,
+      });
+    return answer({ comments: [], versions: [], entries: [] });
+  });
+}
+
 /** On a phone: each control of the page is 44 px high, and nothing is wider than the screen. */
-async function expectBigControls(page: Page) {
-  const small = await page
-    .locator("main")
+async function expectBigControls(page: Page, root = page.locator("main")) {
+  const small = await root
     .locator("button:visible, a:visible, [role=radio]:visible")
     .evaluateAll((controls) =>
       controls
@@ -309,7 +396,7 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     await page.goto("/");
     await expect(sidebarEntry(page).getByText("Alpha")).toBeVisible();
     await (await searchEntry(page)).first().click();
-    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page).toHaveURL(/\/inbox\?item=approval/);
 
     // The oldest one, with its reason and the answer form.
     await expect(card(page, first).getByText(`Why: ${first}`)).toBeVisible();
@@ -402,6 +489,7 @@ test("the inbox says it when the swarm does not answer, and when somebody was fi
   await askApproval(api, "Merge the second one");
   let down = true;
   await page.route(/\/api\/inbox\?/, (route) => (down ? route.abort() : route.fallback()));
+  await withoutChannel(page);
   await page.goto("/inbox");
   await expect(page.getByText("The inbox did not load")).toBeVisible(NEXT_POLL);
   down = false;
@@ -670,6 +758,347 @@ test("sessions on one merge request are one item, which closes when it is merged
   }
 });
 
+test("what a person says brings a Done item back, without a reload", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Fix the bug ${Date.now()}`;
+  try {
+    const mr = await mergeRequest(api, swarm, "Fix the cart");
+    await sessions.finished(title, mr.vcs);
+    await page.goto("/inbox");
+    await expect(card(page, title)).toBeFocused();
+    await page.keyboard.press("e");
+    const empty = page.getByRole("heading", { name: "Nothing needs you" });
+    const sent = page.waitForResponse(/\/api\/inbox-state\/bulk$/);
+    await expect(empty).toBeVisible();
+    await sent;
+
+    const address = await mr.comment("Private words");
+    const item = card(page, `robin commented on ${mr.name}`);
+    await expect(item).toBeVisible(LIVE);
+    await expect(item.getByRole("link", { name: "Open on GitLab" })).toHaveAttribute(
+      "href",
+      address,
+    );
+    await expect(item.getByRole("link", { name: `${mr.name} Fix the cart` })).toBeVisible();
+    await expect(page.getByText("Private words")).toHaveCount(0);
+    const line = page.getByRole("list", { name: "Timeline" });
+    await expect(line.getByText(`robin commented on ${mr.name}`).first()).toBeVisible();
+
+    // It has a filter of its own, and its place in the queue and in the details.
+    await page.getByRole("button", { name: "1 of 1" }).click();
+    const queue = page.getByRole("dialog", { name: "What waits for you" });
+    await expect(queue.getByRole("region", { name: "From people" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(queue).toHaveCount(0);
+    await page.keyboard.press("f");
+    await page
+      .getByRole("group", { name: "Filter" })
+      .getByRole("button", { name: "People 1" })
+      .click();
+    await expect(item).toBeVisible();
+    await page.keyboard.press("d");
+    await expect(sidePanel(page).getByRole("region", { name: "Facts" })).toContainText(
+      "From people",
+    );
+    await page.keyboard.press("d");
+
+    // A opens it at the provider. The session is there too.
+    await page.evaluate(() => {
+      window.open = (url) => {
+        document.title = `Opened ${url}`;
+        return null;
+      };
+    });
+    await page.keyboard.press("a");
+    await expect(page).toHaveTitle(`Opened ${address}`);
+    await page.keyboard.press("o");
+    await expect(sidePanel(page).getByRole("tab", { name: title })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(sidePanel(page)).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectBigControls(page);
+    await item.getByRole("button", { name: "Done" }).click();
+    await expect(empty).toBeVisible();
+    await clean.assertClean();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("a comment on a file opens the file in the panel", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  await fakeAgentFs(page, swarm, { "/plan.md": "# The plan\n\nThree steps." });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  // This swarm has no agent-fs that could tell about a comment.
+  await page.route(/\/api\/inbox\?/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const item of body.items) {
+      const file = { kind: "file", ref: "agent-fs|acme/main/plan.md", title: "plan.md" };
+      item.lane = "outside";
+      item.source = "file";
+      item.title = "Robin commented on plan.md";
+      item.main = { ...file, url: null, state: null };
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/inbox");
+  const item = card(page, "Robin commented on plan.md");
+  await expect(item.getByRole("link", { name: "Open file" })).toHaveAttribute(
+    "href",
+    "/file/~/acme/main/plan.md",
+  );
+  await page.keyboard.press("a");
+  await expect(sidePanel(page).getByRole("heading", { name: "The plan" })).toBeVisible();
+  await expect(item).toBeVisible();
+  await sessions.close();
+});
+
+test("a workflow that failed is a problem until it is Done", async ({ page, api, clean }) => {
+  await setFlag(api, "true");
+  const name = `nightly-${Date.now()}`;
+  const { id } = await api.post<{ id: string }>("/api/workflows", {
+    name,
+    definition: {
+      nodes: [
+        {
+          id: "a",
+          type: "script",
+          config: { runtime: "bash", script: "echo hi" },
+          inputSchema: {
+            type: "object",
+            required: ["trigger"],
+            properties: { trigger: { type: "object", required: ["ready"] } },
+          },
+        },
+      ],
+    },
+  });
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  const { runId } = await api.post<{ runId: string }>(`/api/workflows/${id}/trigger`, {});
+  const item = card(page, `${name} failed`);
+  await expect(item).toBeVisible(LIVE);
+  await expect(item.getByText("Input schema validation failed")).toBeVisible();
+  await expect(item.getByRole("img", { name: "Workflow" })).toBeVisible();
+  await page.keyboard.press("a");
+  await expect(page).toHaveURL(new RegExp(`/workflow-runs/${runId}$`));
+  // The address changes before the run is there.
+  await expect(item).toHaveCount(0);
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await page.goBack();
+  await expect(item).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectBigControls(page);
+  await item.getByRole("button", { name: "Done" }).click();
+  await expect(item).toHaveCount(0);
+  await expect(receipt(page, "Marked done")).toBeVisible();
+  await clean.assertClean();
+});
+
+test("the poll waits while the channel is there, and goes on without it", async ({ page, api }) => {
+  await setFlag(api, "true");
+  await askApproval(api, "Merge it");
+  let tell = () => {};
+  let hangUp = async () => {};
+  await page.routeWebSocket(/\/api\/realtime\?/, (socket) => {
+    const channel = { namespace: "inbox", name: "changed" };
+    tell = () => socket.send(JSON.stringify({ type: "channel", ...channel }));
+    hangUp = () => socket.close();
+    socket.onMessage((raw) => {
+      const { id, op, ...asked } = JSON.parse(String(raw));
+      if (op !== "subscribe") return;
+      expect(asked).toEqual(channel);
+      tell();
+      socket.send(JSON.stringify({ id, type: "result" }));
+    });
+  });
+  let reads = 0;
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname === "/api/inbox") reads += 1;
+  });
+  /** Also waits for a read that must not come, and until the page has the answer. */
+  const expectReads = async (count: number) => {
+    await expect.poll(() => reads).toBe(count);
+    await page.waitForTimeout(300);
+    expect(reads).toBe(count);
+  };
+  await page.clock.install();
+  await page.goto("/inbox");
+  await expect(card(page, "Merge it")).toBeVisible();
+  // The first event reads what the page missed before it was connected.
+  await page.clock.fastForward(3_000);
+  await expectReads(2);
+  await page.clock.fastForward(50_000);
+  await expectReads(2);
+  // Events in a row are one read.
+  for (let n = 0; n < 5; n++) tell();
+  await page.waitForTimeout(100);
+  await page.clock.fastForward(3_000);
+  await expectReads(3);
+  await page.clock.fastForward(62_000);
+  await expectReads(4);
+
+  await withoutChannel(page);
+  await hangUp();
+  await page.waitForTimeout(300);
+  await page.clock.fastForward(11_000);
+  await expectReads(5);
+});
+
+test("the keys answer the question that is open, and J and K go to the next item", async ({
+  page,
+  api,
+}) => {
+  await setFlag(api, "true");
+  const first = await askApproval(api, "Merge the first one");
+  await askApproval(api, "Which name is best?", {
+    questions: [
+      {
+        id: "name",
+        type: "single-select",
+        label: "The name",
+        options: ["Acme", "Zenith"].map((label) => ({ value: label.toLowerCase(), label })),
+        required: true,
+      },
+    ],
+  });
+  await page.goto("/inbox");
+  const merge = card(page, "Merge the first one");
+  const name = card(page, "Which name is best?");
+  const approve = merge.getByRole("radio", { name: "Approve" });
+  const reject = merge.getByRole("radio", { name: "Reject" });
+  await expect(merge).toBeFocused();
+
+  // The pointer and the focus are not on the form. A and R only select. The item has the focus
+  // before its question is here.
+  await expect(approve).toBeVisible();
+  await page.keyboard.press("a");
+  await expect(approve).toBeChecked();
+  await page.keyboard.press("r");
+  await expect(reject).toBeChecked();
+  await expect(merge).toBeFocused();
+
+  // J goes to the next item and K back. The answer is still there.
+  await page.keyboard.press("j");
+  await expect(name).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  // It is the last one: J does not go into the form either.
+  await page.keyboard.press("j");
+  await expect(name).toBeFocused();
+  await expect(name.getByRole("radio", { name: "Zenith" })).toBeVisible();
+  await page.keyboard.press("2");
+  await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
+  await page.keyboard.press("k");
+  await expect(merge).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(reject).toBeChecked();
+
+  // A press on the text around the item: the keys work, and the next item takes the focus.
+  await page.getByText("Agent continues").click();
+  await expect(page.locator("main:focus")).toHaveCount(1);
+  await page.keyboard.press("a");
+  await expect(approve).toBeChecked();
+  await page.keyboard.press("j");
+  await expect(name).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.keyboard.press("k");
+  await expect(merge).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+
+  // A text field somewhere else keeps its keys, also when the pointer is on the form.
+  await approve.hover();
+  await page.evaluate(() => {
+    const field = document.querySelector("main")!.appendChild(document.createElement("input"));
+    field.focus();
+  });
+  await page.keyboard.type("r");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(approve).toBeChecked();
+  await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible();
+  await page.evaluate(() => document.querySelector("main > input")!.remove());
+
+  const { approvalRequest } = await api.get<{ approvalRequest: { status: string } }>(
+    `/api/approval-requests/${first}`,
+  );
+  expect(approvalRequest.status).toBe("pending");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(receipt(page, "Approved")).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
+});
+
+test("a live update does not move or lose what the person does", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Name the product ${Date.now()}`;
+  try {
+    const mr = await mergeRequest(api, swarm, "Fix the cart");
+    const sourceTaskId = await sessions.finished(title, mr.vcs);
+    await mr.approve();
+    await askApproval(api, "Which name is best?", {
+      sourceTaskId,
+      questions: [{ id: "name", type: "text", label: "The name", required: true }],
+    });
+    // So wide that the panel does not make the item narrow.
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto("/inbox");
+    const item = card(page, "Which name is best?");
+    const panel = sidePanel(page);
+    const line = page.getByRole("list", { name: "Timeline" });
+    await item.getByRole("textbox").fill("Acme");
+    await line.getByRole("button", { name: /earlier$/ }).click();
+    await line.getByRole("link", { name: "this session" }).first().click();
+    const message = await panelComposer(panel);
+    await message.pressSequentially("Make it");
+    await page.waitForTimeout(600);
+    const place = await topOf(item);
+
+    const other = await askApproval(api, "Merge the other one");
+    await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible(LIVE);
+    await expect(message).toBeFocused();
+    await message.pressSequentially(" short");
+    await expect(message).toHaveText("Make it short");
+    await expect(item.getByRole("textbox")).toHaveValue("Acme");
+    await expect(line.getByRole("button", { name: /^Hide/ })).toBeVisible();
+    expect(await topOf(item)).toBeCloseTo(place, 0);
+
+    // Enter with a modifier sends the message, and not the answer under the pointer.
+    await item.getByRole("button", { name: "Submit" }).hover();
+    const sent = page.waitForResponse(
+      (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
+    );
+    await page.keyboard.press("ControlOrMeta+Enter");
+    const { id } = await (await sent).json();
+    await expect(item.getByRole("textbox")).toHaveValue("Acme");
+    await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible();
+
+    // Somebody else answers the other one: it leaves the list, and the open item stays.
+    await answerAs(api, other);
+    await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible(LIVE);
+    await expect(item).toBeVisible();
+    await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
 test("the story of an item comes after it, and the item keeps its place", async ({
   page,
   api,
@@ -928,5 +1357,518 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await undo.click();
   await expect(result).toBeVisible();
+  await sessions.close();
+});
+
+test("a session, a page and the details open next to the item, and the item keeps its place", async ({
+  page,
+  context,
+  baseURL,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Write the overview ${Date.now()}`;
+  const file = "/file/~/acme/main/overview.md";
+  const id = await sessions.answered(
+    title,
+    `The page: ${baseURL}/pages/${seed!.pages.public.id}. The file: ${baseURL}${file}`,
+  );
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "PATCH" && request.method() !== "PUT") return;
+    if (new URL(request.url()).pathname.startsWith("/api/inbox-state")) reads.push(request.url());
+  });
+  // So wide that the panel does not make the item narrow.
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await page.goto("/inbox");
+  const item = card(page, title);
+  const panel = sidePanel(page);
+  await expect(item.getByRole("list", { name: "Related" })).toBeVisible();
+  await page.waitForTimeout(400);
+  const place = await topOf(item);
+  await expect(panel).toHaveCount(0);
+
+  // The details: the panel says what is around the item. That is not reading its session.
+  await page.keyboard.press("d");
+  await expect(panel.getByRole("tab", { name: "Details" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(panel.getByRole("region", { name: "Session" }).getByText(title)).toBeVisible();
+  await expect(panel.getByRole("region", { name: "Related" }).getByRole("link")).toHaveCount(2);
+  expect(reads).toEqual([]);
+
+  // The session. It is read now, once.
+  await item.getByRole("link", { name: "Open session" }).click();
+  await expect(panel.getByRole("tab", { name: title })).toBeFocused();
+  await expect(panel.getByText("The page:")).toBeVisible();
+  await expect.poll(() => reads.length).toBe(1);
+  await expect(page).toHaveURL(new RegExp(`\\?item=task%3A${id}&tab=${id}$`));
+
+  // Wider and narrower with the keyboard, and open: the item stays where it is.
+  const edge = panel.getByRole("separator", { name: "Resize the side panel" });
+  await edge.press("ArrowLeft");
+  await expect(edge).toHaveAttribute("aria-valuenow", "432");
+  await page.waitForTimeout(400);
+  expect(await topOf(item)).toBeCloseTo(place, 0);
+
+  // Escape closes it, and the focus is on the link again.
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(item.getByRole("link", { name: "Open session" })).toBeFocused();
+  await expect(page).toHaveURL(new RegExp(`\\?item=task%3A${id}$`));
+  expect(await topOf(item)).toBeCloseTo(place, 0);
+
+  // A page has a tab, and its text is there. Another click keeps the link.
+  const related = item.getByRole("list", { name: "Related" });
+  await related.getByRole("link", { name: "e2e public page" }).click();
+  await expect(panel.getByRole("tab", { name: "e2e public page" })).toBeFocused();
+  await expect(
+    panel.frameLocator("iframe").getByRole("heading", { name: "e2e public page" }),
+  ).toBeVisible();
+  const [other] = await Promise.all([
+    context.waitForEvent("page"),
+    related.getByRole("link", { name: "e2e public page" }).click({ modifiers: ["ControlOrMeta"] }),
+  ]);
+  await expect(other).toHaveURL(new RegExp(`/pages/${seed!.pages.public.id}`));
+  await other.close();
+
+  // The panel keeps its width and its tabs after a reload.
+  await page.reload();
+  await expect(panel.getByRole("tab", { name: "e2e public page" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(edge).toHaveAttribute("aria-valuenow", "432");
+  await expect(card(page, title)).toBeVisible();
+  await clean.assertClean();
+
+  // Without agent-fs a file has no tab: its link opens it.
+  await related.getByRole("link", { name: "overview.md" }).click();
+  await expect(page).toHaveURL(new RegExp(file));
+  await page.goBack();
+  await expect(panel.getByRole("tab", { name: "e2e public page" })).toBeVisible();
+  await sessions.close();
+});
+
+test("a file opens in the panel and large, and each tab closes on its own", async ({
+  page,
+  baseURL,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await fakeAgentFs(page, swarm, { "/plan.md": "# The plan\n\nThree steps." });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Write the plan ${Date.now()}`;
+  const file = `${baseURL}/file/~/acme/main/plan.md`;
+  const id = await sessions.answered(
+    title,
+    `The file: [plan.md](${file}). The page: ${baseURL}/pages/${seed!.pages.public.id}`,
+  );
+  await page.goto(`/inbox?item=task:${id}`);
+  const item = card(page, title);
+  const panel = sidePanel(page);
+  const tabs = panel.getByRole("tab");
+  const shown = panel.getByRole("tab", { selected: true });
+
+  // The button in the head opens and closes the panel.
+  const details = page.getByRole("button", { name: "Details", exact: true });
+  await details.click();
+  await expect(shown).toHaveText("Details");
+  await details.click();
+  await expect(panel).toHaveCount(0);
+
+  // A link in the text of the item, and the same file in the line of things: one tab.
+  await item.getByRole("paragraph").getByRole("link", { name: "plan.md" }).click();
+  await expect(panel.getByRole("heading", { name: "The plan" })).toBeVisible();
+  await item.getByRole("list", { name: "Related" }).getByRole("link", { name: "plan.md" }).click();
+  await expect(tabs).toHaveText(["Details", "plan.md"]);
+
+  // Large, with the same content. Escape closes the window and not the panel.
+  await panel.getByRole("button", { name: "Open large" }).click();
+  const large = page.getByRole("dialog", { name: "plan.md" });
+  await expect(large.getByRole("heading", { name: "The plan" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(large).toHaveCount(0);
+  await expect(shown).toHaveText("plan.md");
+
+  // A thing in the timeline and in the details, and a link in a session, open next to the others.
+  const line = page.getByRole("list", { name: "Timeline" });
+  await line.getByRole("link", { name: "This session" }).click();
+  await expect(shown).toHaveText(title);
+  await tabs.filter({ hasText: "Details" }).click();
+  await panel.getByRole("region", { name: "Session" }).getByRole("link").click();
+  await expect(shown).toHaveText(title);
+  await expect(panel.getByRole("link", { name: "Open in Sessions" })).toHaveAttribute(
+    "href",
+    `/sessions/${id}`,
+  );
+  await panel.getByRole("tabpanel").getByRole("link", { name: "e2e public page" }).click();
+  await expect(tabs).toHaveText(["Details", "plan.md", title, "e2e public page"]);
+
+  // The arrow keys go from tab to tab, and Delete closes one.
+  await expect(tabs.nth(3)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(0)).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(tabs.nth(3)).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(tabs).toHaveText(["Details", "plan.md", title]);
+  await expect(shown).toHaveText(title);
+  await expect(shown).toBeFocused();
+
+  // A middle click closes another tab. The text in progress keeps the focus.
+  await page.keyboard.press("Escape");
+  await item.getByRole("link", { name: "Ask for a change" }).click();
+  const field = await followUp(panel, "Make it");
+  await tabs.filter({ hasText: "plan.md" }).click({ button: "middle" });
+  await expect(tabs).toHaveText(["Details", title]);
+  await field.pressSequentially(" short");
+  await expect(field).toHaveText("Make it short");
+
+  // The details come back with their button.
+  await panel.getByRole("button", { name: "Close Details" }).click();
+  await expect(tabs).toHaveText([title]);
+  await details.click();
+  await expect(panel).toHaveCount(0);
+  await details.click();
+  await expect(shown).toHaveText("Details");
+
+  // The last tab closes the panel, and so does the button.
+  await panel.getByRole("button", { name: `Close ${title}` }).click();
+  await panel.getByRole("button", { name: "Close Details" }).click();
+  await expect(panel).toHaveCount(0);
+  await details.click();
+  await panel.getByRole("button", { name: "Close the panel" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(details).toBeFocused();
+  await sessions.close();
+});
+
+test("with the panel open, the keyboard goes through the page, and each control is in view", async ({
+  page,
+  baseURL,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await page.setViewportSize({ width: 1280, height: 460 });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const ask = `Make the list ${Date.now()}`;
+  const thread = "<thread_context>\nSam: The shop opens on Tuesday\n</thread_context>";
+  const id = await sessions.answered(
+    `${thread}\n\n${ask}`,
+    `${"One more line of the result.\n\n".repeat(12)}${baseURL}/pages/${seed!.pages.public.id}`,
+  );
+  // A session that starts with a thread has the message of the person as its name.
+  await page.goto(`/inbox?item=task:${id}&tab=details`);
+  await expect(card(page, ask)).toBeFocused();
+  const panel = sidePanel(page);
+  await expect(panel.getByRole("region", { name: "Session" }).getByRole("link")).toContainText(ask);
+
+  const walk = async (last: Locator) => {
+    await expect(last).toBeVisible();
+    for (let stop = 0; stop < 40; stop += 1) {
+      await page.keyboard.press("Tab");
+      // Longer than a move of the page.
+      await page.waitForTimeout(400);
+      // The strip cuts a pixel of a tab.
+      await expect(page.locator(":focus")).toBeInViewport({ ratio: 0.95 });
+      if (await last.evaluate((control) => control === document.activeElement)) return;
+    }
+    throw new Error("The keyboard does not reach the end of the panel");
+  };
+  await walk(panel.getByRole("region", { name: "Related" }).getByRole("link"));
+  await page.goto(`/inbox?item=task:${id}&tab=${id}`);
+  await expect(panel.getByRole("tab", { name: ask })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: ask })).toBeVisible();
+  await panel.getByRole("separator").focus();
+  await walk(panel.getByRole("textbox", { name: "Follow up" }));
+  await sessions.close();
+});
+
+test("a change goes to the session, its item goes to Working, and the next one opens", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [first, second] = [`Write the letter ${suffix}`, `Write the invoice ${suffix}`];
+  await sessions.finished(first);
+  await sessions.finished(second);
+  await page.goto("/inbox");
+  const open = page.getByRole("article");
+  await expect(open).toHaveCount(1);
+  const title = (await open.getAttribute("aria-label")) as string;
+  const next = title === first ? second : first;
+
+  // The keys of the inbox are letters here.
+  await page.keyboard.press("r");
+  const change = "Add a joke, and keep the end";
+  const field = await followUp(sidePanel(page), change);
+  await expect(field).toHaveText(change);
+  await expect(card(page, title)).toBeVisible();
+  const created = page.waitForResponse(
+    (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
+  );
+  await page.keyboard.press("Enter");
+  const { id } = await (await created).json();
+  await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+  await expect(card(page, next)).toBeFocused();
+  await expect(card(page, title)).toHaveCount(0);
+  // The panel stays open, for the new item.
+  await expect(
+    sidePanel(page).getByRole("region", { name: "Session" }).getByText(next),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "1 of 1" }).click();
+  const queue = page.getByRole("dialog", { name: "What waits for you" });
+  await queue.getByRole("button", { name: /^Working/ }).click();
+  await expect(queue.getByText(title)).toBeVisible();
+  await clean.assertClean();
+  await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the keys stay with the panel or with the inbox, and a change with its item", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [first, second] = [`Write the letter ${suffix}`, `Write the invoice ${suffix}`];
+  await sessions.finished(first);
+  await sessions.finished(second);
+  await page.goto("/inbox");
+  const open = page.getByRole("article");
+  await expect(open).toHaveCount(1);
+  const title = (await open.getAttribute("aria-label")) as string;
+  const next = title === first ? second : first;
+  const panel = sidePanel(page);
+  const isOpen = async (name: string) => {
+    await expect(card(page, name)).toBeVisible();
+    await expect(open).toHaveCount(1);
+  };
+  const session = (name: string) => panel.getByRole("tab", { name, selected: true });
+
+  // The session of each item is open.
+  await page.keyboard.press("o");
+  await expect(session(title)).toBeFocused();
+  await page.keyboard.press("j");
+  await isOpen(next);
+  await page.keyboard.press("o");
+  await expect(session(next)).toBeFocused();
+  await page.keyboard.press("k");
+  await isOpen(title);
+
+  // After a press in the panel, the arrow keys scroll there.
+  await panel.getByText(`The result of ${title}`).click();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(400);
+  await isOpen(title);
+  await card(page, title).getByRole("heading", { name: title }).click();
+  await page.keyboard.press("ArrowDown");
+  await isOpen(next);
+  await page.keyboard.press("ArrowUp");
+  await isOpen(title);
+
+  // The next item does not take the focus into its composer, and this one does not later.
+  await page.keyboard.press("r");
+  await followUp(panel, "Make it short");
+  await page.getByRole("button", { name: /^Next: / }).click();
+  await isOpen(next);
+  await expect(session(next)).toBeVisible();
+  await expect(panel.getByRole("textbox", { name: "Follow up" })).toBeVisible();
+  await page.keyboard.press("k");
+  await isOpen(title);
+  const field = panel.getByRole("textbox", { name: "Follow up" });
+  await expect(field).toHaveText("Make it short");
+  await page.keyboard.press("j");
+  await isOpen(next);
+  await page.keyboard.press("k");
+  await isOpen(title);
+
+  // It does not go out at first. Retry counts as sent.
+  await page.keyboard.press("r");
+  await expect(field).toBeFocused();
+  let failed = false;
+  await page.route("**/api/tasks", (route) => {
+    if (failed || route.request().method() !== "POST") return route.fallback();
+    failed = true;
+    return route.abort();
+  });
+  await page.keyboard.press("Enter");
+  await expect(panel.getByText("Not sent")).toBeVisible();
+  await isOpen(title);
+  const created = page.waitForResponse(
+    (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
+  );
+  await panel.getByRole("button", { name: "Retry" }).click();
+  const { id } = await (await created).json();
+  await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+  await isOpen(next);
+  await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("an item that leaves does not take the text away that the person writes", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const title = `Write the letter ${suffix}`;
+  const id = await sessions.finished(title);
+  await withoutChannel(page);
+  await page.goto(`/inbox?item=task:${id}`);
+  await expect(card(page, title)).toBeFocused();
+  await page.keyboard.press("r");
+  const field = await followUp(sidePanel(page), "Make it");
+  await callAs(swarm, { "X-Swarm-User-Id": seed!.user.id }, "PATCH", "/api/inbox-state/bulk", {
+    userId: seed!.user.id,
+    items: [{ itemType: "to_read", itemId: id, status: "done" }],
+  });
+  // The first answer of the list can be older than that. The second one is without the item.
+  const list = (response: Response) => new URL(response.url()).pathname === "/api/inbox";
+  await page.waitForResponse(list, NEXT_POLL);
+  await page.waitForResponse(list, NEXT_POLL);
+  await expect(field).toBeFocused();
+  await field.pressSequentially(" short");
+  await expect(field).toHaveText("Make it short");
+  await expect(card(page, title)).toBeVisible();
+
+  // The person is done with it: now it goes.
+  await page.keyboard.press("Escape");
+  await expect(sidePanel(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await sessions.close();
+});
+
+test("a link opens its item and its tab, and an item that does not wait has a calm page", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [first, second] = [`Write the letter ${suffix}`, `Write the invoice ${suffix}`];
+  const ids = [await sessions.finished(first), await sessions.finished(second)];
+  for (const [index, title] of [first, second].entries()) {
+    await page.goto(`/inbox?item=task:${ids[index]}&tab=${ids[index]}`);
+    await expect(card(page, title)).toBeVisible();
+    await expect(sidePanel(page).getByRole("tab", { name: title })).toBeVisible();
+    await expect(sidePanel(page).getByText(`The result of ${title}`)).toBeVisible();
+  }
+
+  // This one never was in the inbox.
+  await page.goto(`/inbox?item=task:${crypto.randomUUID()}&tab=details`);
+  await expect(page.getByText("This does not wait for you")).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await expect(sidePanel(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Show what waits" }).click();
+  await expect(page.getByRole("article")).toBeVisible();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("a role that does not see Sessions and Pages gets no tab for them", async ({
+  asUser,
+  baseURL,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Write the overview ${Date.now()}`;
+  const path = `/pages/${seed!.pages.public.id}`;
+  const id = await sessions.answered(title, `The page: ${baseURL}${path}`);
+  const page = await (await asUser(seed!.user.id)).open();
+  await page.route("**/api/whoami", async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const body = await response.json();
+    body.grants = { ...body.grants, grantsAll: false, sections: ["home", "approvals"] };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(`/inbox?item=task:${id}&tab=${id}`);
+  await expect(sidePanel(page).getByRole("tab")).toHaveText(["Details"]);
+  // The links are what they were: the text opens a new tab, and "Open session" its own page.
+  const [other] = await Promise.all([
+    page.context().waitForEvent("page"),
+    card(page, title).getByRole("paragraph").getByRole("link").click(),
+  ]);
+  await expect(other).toHaveURL(new RegExp(path));
+  await other.close();
+  await expect(sidePanel(page).getByRole("tab")).toHaveText(["Details"]);
+  await card(page, title).getByRole("link", { name: "Open session" }).click();
+  await expect(page).not.toHaveURL(/\/inbox/);
+  await sessions.close();
+});
+
+test("on a phone, the session opens over the item and gives the place back", async ({
+  page,
+  baseURL,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Write the overview ${Date.now()}`;
+  await sessions.answered(title, `${baseURL}/pages/${seed!.pages.public.id}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/inbox");
+  const item = card(page, title);
+  const sheet = page.getByRole("dialog", { name: "Side panel" });
+  await item.getByRole("link", { name: "Page e2e public page" }).click();
+  await expect(
+    sheet.frameLocator("iframe").getByRole("heading", { name: "e2e public page" }),
+  ).toBeVisible();
+  await expectBigControls(page, sheet);
+  await sheet.getByRole("button", { name: "Close the panel" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(item.getByRole("link", { name: "Page e2e public page" })).toBeFocused();
+
+  // A link in the session opens in the sheet too.
+  await item.getByRole("link", { name: "Open session" }).click();
+  const session = sheet.getByRole("tabpanel", { name: "Session" });
+  await session.getByRole("link", { name: "e2e public page" }).click();
+  await expect(sheet.getByRole("tab", { selected: true })).toHaveText("e2e public page");
+  await expect(
+    sheet.frameLocator("iframe").getByRole("heading", { name: "e2e public page" }),
+  ).toBeVisible();
+  await sheet.getByRole("button", { name: "Close the panel" }).click();
+  await expect(sheet).toHaveCount(0);
+
+  await item.getByRole("link", { name: "Ask for a change" }).click();
+  await followUp(sheet, "Make it short");
+  const created = page.waitForResponse(
+    (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
+  );
+  await sheet.getByRole("button", { name: "Follow up" }).click();
+  const { id } = await (await created).json();
+  await expect(sheet).toHaveCount(0);
+  await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
   await sessions.close();
 });

@@ -38,6 +38,7 @@ export function inboxContract(engine: ContractEngine): void {
       object: { kind: string; ref: string },
       verb: string,
       occurredAt: string,
+      over: { actor?: string; data?: string } = {},
     ) =>
       storage.repos.objectEvents.insertEvents([
         {
@@ -50,6 +51,7 @@ export function inboxContract(engine: ContractEngine): void {
           data: `{"title":"${id}"}`,
           dedupKey: id,
           createdAt: day(20),
+          ...over,
         },
       ]);
 
@@ -140,6 +142,105 @@ export function inboxContract(engine: ContractEngine): void {
       const checks = await repo.listNewestEvents([pull(1), pull(2)], ["checks-failed"]);
       expect(checks.map((row) => [row.ref, row.verb])).toEqual([[pull(2).ref, "checks-failed"]]);
       expect(await repo.listNewestEvents([], ["opened"])).toEqual([]);
+    });
+
+    test("the newest event of a person, per object", async () => {
+      const file = (path: string) => ({ kind: "file", ref: `agent-fs|org/drive/${path}` });
+      const by = (actor: string, data?: string) => ({ actor, ...(data ? { data } : {}) });
+      const said = async (object: { kind: string; ref: string }, since = day(1)) =>
+        (
+          await repo.listNewestPersonEvents([object], ["commented", "approved"], {
+            since,
+            exceptActors: ["swarm-bot"],
+          })
+        ).map((row) => `${row.actor} ${row.verb}`);
+
+      await event("robin", pull(1), "commented", day(2), by("robin"));
+      expect(await said(pull(1))).toEqual(["robin commented"]);
+      // None of these hides what Robin said.
+      await event("poll", pull(1), "approved", day(3));
+      await event("app", pull(1), "commented", day(4), by("Renovate[bot]"));
+      await event("swarm", pull(1), "commented", day(5), by("Swarm-Bot"));
+      await event("merge", pull(1), "merged", day(7), by("robin"));
+      expect(await said(pull(1))).toEqual(["robin commented"]);
+      expect(await said(pull(1), day(3))).toEqual([]);
+      // The text of a review is a second event at the same time.
+      for (const verb of ["commented", "approved"]) {
+        await event(verb, pull(1), verb, day(8), by("sam"));
+      }
+      expect(await said(pull(1))).toEqual(["sam approved"]);
+
+      // The writer of a file comment has only a display name: the data tells who it is.
+      await event("agent", file("a.md"), "commented", day(3), by("Coder"));
+      expect(await said(file("a.md"))).toEqual([]);
+      await event("theirs", file("a.md"), "commented", day(2), by("Robin", '{"person":"them"}'));
+      expect(await said(file("a.md"))).toEqual(["Robin commented"]);
+
+      const [row] = await repo.listNewestPersonEvents([pull(1)], ["commented"], {
+        since: day(1),
+        exceptActors: [],
+      });
+      expect(row).toEqual({
+        ...pull(1),
+        verb: "commented",
+        actor: "sam",
+        occurredAt: day(8),
+        createdAt: day(20),
+        data: '{"title":"commented"}',
+      });
+    });
+
+    test("workflows whose newest run with a result failed, newest first", async () => {
+      const workflow = (id: string) =>
+        storage.executor.run(
+          sql`INSERT INTO workflows (id, name, definition) VALUES (${id}, ${`The ${id}`}, '{}')`,
+        );
+      const run = (id: string, workflowId: string, status: string, n: number, end = n) =>
+        storage.executor.run(sql`
+          INSERT INTO workflow_runs (id, "workflowId", status, error, "startedAt", "finishedAt")
+          VALUES (${id}, ${workflowId}, ${status}, ${`${id} broke`}, ${day(n)}, ${day(end)})`);
+      for (const id of ["report", "sync", "old", "good"]) await workflow(id);
+      await run("report-1", "report", "completed", 4);
+      await run("report-2", "report", "failed", 5);
+      await run("report-3", "report", "failed", 6);
+      await run("report-4", "report", "skipped", 7);
+      await run("report-5", "report", "cancelled", 8);
+      await run("sync-1", "sync", "failed", 1, 9);
+      await run("old-1", "old", "failed", 2);
+      await run("good-1", "good", "failed", 6);
+      await run("good-2", "good", "completed", 7);
+
+      expect(await repo.listFailedWorkflows(day(5), 9)).toEqual([
+        {
+          id: "sync",
+          name: "The sync",
+          runId: "sync-1",
+          error: "sync-1 broke",
+          failedAt: day(9),
+        },
+        {
+          id: "report",
+          name: "The report",
+          runId: "report-3",
+          error: "report-3 broke",
+          failedAt: day(6),
+        },
+      ]);
+      expect((await repo.listFailedWorkflows(day(5), 1)).map((row) => row.id)).toEqual(["sync"]);
+
+      // By their id, however old they are.
+      const standing = await repo.listStandingFailures([
+        ...["report-2", "report-3", "report-4", "sync-1", "old-1", "good-1", "good-2"],
+      ]);
+      expect(standing.map((row) => row.runId).toSorted()).toEqual(["old-1", "report-3", "sync-1"]);
+      expect(standing.find((row) => row.id === "old")).toEqual({
+        id: "old",
+        name: "The old",
+        runId: "old-1",
+        error: "old-1 broke",
+        failedAt: day(2),
+      });
+      expect(await repo.listStandingFailures([])).toEqual([]);
     });
 
     test("the sessions of an object that the person can read, the last active one first", async () => {

@@ -1,12 +1,13 @@
 /** The header of the inbox: the filter, then Prev, the queue, and Next around the exact center. */
 
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, PanelRight, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -14,10 +15,11 @@ import { hasTime } from "./inbox-item";
 import { Shelves, type ShelvesProps } from "./inbox-shelves";
 import { SourceMark, SourceTile, sourceLabel } from "./inbox-source";
 
-const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
+export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
   { id: "blocking", label: "Waiting on you" },
   { id: "problem", label: "Problems" },
   { id: "review", label: "To review" },
+  { id: "outside", label: "From people" },
 ];
 
 /** The bar at the top. It keeps its height while the items load. */
@@ -34,7 +36,7 @@ export function InboxHeader({
     <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b px-2 md:px-4">
       <div className="flex min-w-0 items-center">{left}</div>
       <div className="flex min-w-0 items-center justify-center">{children}</div>
-      <div className="flex min-w-0 items-center justify-end">{right}</div>
+      <div className="flex min-w-0 items-center justify-end gap-1">{right}</div>
     </header>
   );
 }
@@ -51,6 +53,30 @@ export function NewTaskButton({ onClick }: { onClick: () => void }) {
     >
       <Plus /> <span className="max-md:hidden">New task</span> <KeyHint>N</KeyHint>
     </Button>
+  );
+}
+
+export function DetailsButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  const label = open ? "Hide details" : "Show details";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant={open ? "secondary" : "ghost"}
+          aria-label="Details"
+          aria-pressed={open}
+          aria-keyshortcuts="D"
+          className="max-lg:hidden"
+          onClick={onClick}
+        >
+          <PanelRight />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="flex items-center gap-1.5">
+        {label} <KeyHint tone="inverted">D</KeyHint>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

@@ -1290,7 +1290,8 @@ export type InboxItemType =
   | "broken_task"
   | "to_read"
   | "to_start_template"
-  | "notification";
+  | "notification"
+  | "workflow_run";
 
 /** Something the inbox names: a pull request, a file, a session, an app and so on. */
 export interface InboxThing {
@@ -1369,6 +1370,8 @@ export interface InboxStory {
   events: InboxEvent[];
   eventsTruncated: boolean;
   things: InboxThing[];
+  /** The newest sessions about the main thing, the last active one first. */
+  sessions: { rootId: string; title: string; status: AgentTaskStatus; at: string }[];
   /** What comes after the answer. */
   next: string[];
 }

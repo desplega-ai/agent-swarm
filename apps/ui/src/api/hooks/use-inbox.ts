@@ -18,14 +18,17 @@ function withTitles(response: InboxResponse): InboxResponse {
   return { ...response, items };
 }
 
-/** One shelf of this person's inbox (`GET /api/inbox`). Nothing is sent without a person. */
-export function useInbox(userId: string | null, shelf: InboxShelf = "queue") {
+/**
+ * One shelf of this person's inbox (`GET /api/inbox`). Nothing is sent without a person. While the
+ * list is `live` (see `useInboxRealtime`), the poll is only for what the swarm does not tell.
+ */
+export function useInbox(userId: string | null, shelf: InboxShelf = "queue", live = false) {
   return useQuery({
     queryKey: inboxKey(userId, shelf),
     queryFn: () => api.fetchInbox(shelf),
     select: withTitles,
     enabled: userId !== null,
-    refetchInterval: LIVE_POLL_MS,
+    refetchInterval: live ? 60_000 : LIVE_POLL_MS,
     // The page renders on each answer of the API, also an equal one: "2m ago" must not stand still.
     notifyOnChangeProps: ["data", "dataUpdatedAt", "isError"],
   });
@@ -38,6 +41,10 @@ function withStoryTitles(story: InboxStory): InboxStory {
   return {
     ...story,
     things: story.things.map(withSessionTitle),
+    sessions: story.sessions.map((session) => ({
+      ...session,
+      title: taskListTitle({ task: session.title }),
+    })),
     events: story.events.map((event) => ({
       ...event,
       thing: withSessionTitle(event.thing),
@@ -49,19 +56,21 @@ function withStoryTitles(story: InboxStory): InboxStory {
 
 /**
  * What happened around the open item. It is read again after each answer of the list (`listAt`),
- * because the list knows first that an item left: the story of that one is a 404.
+ * because the list knows first that an item left: the story of that one is a 404. With null, it
+ * stays as it is: the item left, or another part of the page reads it already.
  */
-export function useInboxStory(userId: string, itemId: string, listAt: number) {
+export function useInboxStory(userId: string, itemId: string, listAt: number | null) {
   const query = useQuery({
     // Not under "inbox": a write asks for the list only.
     queryKey: ["inbox-story", userId, itemId],
     queryFn: () => api.fetchInboxStory(itemId),
     select: withStoryTitles,
+    refetchOnMount: listAt !== null,
   });
   const { refetch } = query;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new answer of the list starts it.
+  // A new answer of the list starts it.
   useEffect(() => {
-    void refetch({ cancelRefetch: false });
+    if (listAt !== null) void refetch({ cancelRefetch: false });
   }, [refetch, listAt]);
   return query;
 }
