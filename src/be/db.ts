@@ -54,6 +54,7 @@ import { type AttributionWindow, SKILL_SLIM_COLUMNS } from "@desplega/storage";
 import pkg from "../../package.json";
 import { defaultAssetKey, normalizeAssetKey } from "../assets/key";
 import { sessionSourceKey, sessionThreadGroupKey } from "../assets/source-key";
+import { publishInboxChanged } from "../inbox/realtime";
 import {
   generateDefaultClaudeMd,
   generateDefaultIdentityMd,
@@ -7627,6 +7628,7 @@ export async function createApprovalRequest(data: {
 
   const created = rowToApprovalRequest(row!);
   getStorage().afterCommit(() => recordHitlCreated(created));
+  publishInboxChanged();
   return created;
 }
 

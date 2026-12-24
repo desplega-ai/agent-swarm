@@ -59,6 +59,7 @@ import {
 import { initGitHub } from "../github";
 import { initGitLab } from "../gitlab";
 import { stopHeartbeat } from "../heartbeat";
+import { startInboxLiveUpdates } from "../inbox/realtime";
 import { startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { initJira } from "../jira";
 import { initLinear } from "../linear";
@@ -548,6 +549,7 @@ const { attachControllerTransport } = await import("./controllers-connect");
 const detachControllers = attachControllerTransport(httpServer);
 const stopWorkerNudges = startWorkerNudgeListener();
 const taskAutoTitles = startTaskAutoTitleListener();
+const stopInboxLiveUpdates = startInboxLiveUpdates();
 const stopRoomDeletion = realtimeBus.subscribe("room:namespace-deleted", (namespace) => {
   void Promise.resolve(removeNamespaceRooms(String(namespace))).catch((error) =>
     console.error("[rooms] Deletion failed:", scrubSecrets(String(error))),
@@ -558,6 +560,7 @@ globalState.__closeRealtime = () => {
   detachControllers();
   stopWorkerNudges();
   taskAutoTitles.stop();
+  stopInboxLiveUpdates();
   stopRoomDeletion();
 };
 globalState.__httpServer = httpServer;

@@ -1,4 +1,5 @@
 import type { ApprovalListFilter } from "@desplega/storage";
+import { publishInboxChanged } from "../../inbox/realtime";
 import { type ScrubbedText, scrubObject, scrubSecrets } from "../../utils/secret-scrubber";
 import { normalizeDate, normalizeDateRequired } from "../date-utils";
 import { breaksJsonValidity } from "../scrub-json";
@@ -99,11 +100,13 @@ export async function getPendingApprovalVoteState(
  * is no longer pending.
  */
 export async function recordApprovalVotes(id: string, approvals: ApprovalVote[]): Promise<boolean> {
-  return getStorage().repos.workflows.recordApprovalVotes(
+  const recorded = await getStorage().repos.workflows.recordApprovalVotes(
     id,
     scrubApprovalVotesJson(approvals),
     new Date().toISOString(),
   );
+  if (recorded) publishInboxChanged();
+  return recorded;
 }
 
 /**
@@ -170,13 +173,14 @@ export async function listUndeliveredCancelledApprovalRequestIds(
 }
 
 /**
- * Every terminal transition passes through here: once it commits, edit each
- * request's Slack and Telegram cards to show the outcome. Fire and forget; a Slack failure
+ * Every terminal transition passes through here: once it commits, tell the open inboxes, and edit
+ * each request's Slack and Telegram cards to show the outcome. Fire and forget; a Slack failure
  * never touches the resolution.
  */
 export function scheduleApprovalCardUpdates(
   approvals: Array<{ id: string; notificationChannels: unknown[] | null }>,
 ): void {
+  if (approvals.length > 0) publishInboxChanged();
   const posted = approvals.filter((approval) =>
     (
       approval.notificationChannels as Array<{
